@@ -82,7 +82,36 @@
     "src/visual/workspace_transition.rs": 818,
     "src/x11_overlay.rs": 1178
   },
-  "boundaries": [],
+  "boundaries": [
+    {
+      "name": "effects only decorate: visual/ reads config but never changes windows, layouts or engines",
+      "paths": [
+        "src/visual/**/*.rs"
+      ],
+      "forbid": [
+        "\\b(crate|super)::(tide_core::)?(state|layout|ocean|scroll)\\b"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]",
+      "legacy": [
+        "src/visual/source_picker.rs"
+      ]
+    },
+    {
+      "name": "core works without effects: tide_core/ never calls into visual/",
+      "paths": [
+        "src/tide_core/**/*.rs"
+      ],
+      "forbid": [
+        "\\b(crate|super)::visual\\b"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]",
+      "legacy": [
+        "src/tide_core/config/animation.rs"
+      ]
+    }
+  ],
   "forbid": [
     {
       "name": "no machine-specific paths",
