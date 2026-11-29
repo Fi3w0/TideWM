@@ -2,7 +2,7 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
 - In Scroll, pointer hit-testing and coordinate delivery now match the per-axis
   resize scale used by `window_surface_elements` during animated or viscous
@@ -26,7 +26,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 - Native `0.91.41` diagnostics recorded 75,492 clear fullscreen frames on
   one output with zero primary-plane scanouts and zero plane test failures.
   An offscreen GBM probe confirmed the old and new filter behavior on both
-  render devices. A native fullscreen retest is pending.
+  render devices. Native retest confirmed 2,094 of 2,094 clear fullscreen
+  frames scanned out on the primary plane at 1.25x scale with zero plane
+  test failures.
 - `tabs { switch_animation = true }` crossfades the tab colors and titles
   over `switch_duration_ms` (150 ms by default). Tab activation and keyboard
   focus take effect immediately. Rapid switches start from the current
