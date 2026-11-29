@@ -1670,6 +1670,7 @@ fn perf_snapshot_json(state: &mut Smallvil) -> serde_json::Value {
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "backend": state.backend_name,
+        "native_drm": state.udev_gpu.as_ref().map(|gpu| gpu.drm_capabilities),
         "uptime_secs": state.start_time.elapsed().as_secs(),
         "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
         "spatial_engine": match state.spatial.engine {

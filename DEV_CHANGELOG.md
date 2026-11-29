@@ -4,6 +4,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- The native backend samples legacy and atomic async flip capabilities on the
+  selected DRM device at startup. `tidectl perf` reports the driver's
+  advertised flags and the active modesetting API under `native_drm`.
+- The fullscreen blocker report now uses the cursor element Smithay assigned
+  to the cursor plane. Any remaining composited cursor is counted as a
+  blocker.
 - The native framebuffer exporter now matches the selected GPU's render
   node when opening or reconnecting an output. The old `None` filter rejected
   all client DMA-BUFs before Smithay could test the primary plane. Imports

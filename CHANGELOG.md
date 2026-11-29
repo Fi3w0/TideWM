@@ -6,6 +6,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 - The DRM backend lets eligible fullscreen DMA-BUF buffers reach the
   direct scanout test.
+- `tidectl perf` reports async flip support and counts a cursor as a
+  fullscreen scanout blocker when it falls back to composition.
 - Group tabs can crossfade the active highlight and draw a shadow. You can
   enable either effect in `tabs { }`.
 - Translucent tabs can show frosted glass. Enable it with `tabs { frost = true }`.

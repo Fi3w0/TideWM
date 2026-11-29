@@ -2130,6 +2130,12 @@ tidectl subscribe focus workspace window   # long-lived event stream, one JSON l
 
 On the native DRM backend, each entry in `outputs` also includes `native_render`: cumulative submitted/empty/failed frames, primary scanout and cursor-plane counts, synchronization/fence counts, backdrop renders/skips and shader-chain updates. Its `scene`, `backdrops`, `render`, `queue`, `fence_wait` and `total` objects contain `samples`, `total_ns` and `max_ns`. Subtract counters from two snapshots for a window; `max_ns` is the maximum since that output connected. These durations measure CPU-side preparation/submission and actual blocking waits, not GPU execution. A required-sync frame with no actual fence is not counted as a GPU wait. Counters reset when an output disconnects; nested outputs report `null`.
 
+The top-level `native_drm` object reports `atomic_modesetting` and the driver's
+`legacy_async_page_flip` and `atomic_async_page_flip` capabilities. A failed
+capability query reports `null` for that flag. Nested sessions report
+`native_drm: null`. The fullscreen blocker counters skip the cursor that
+Smithay assigned to the cursor plane and count any composited cursors.
+
 **Diagnostics.** Two host-side commands run entirely outside the socket, so they work even when TideWM won't start:
 
 - `tidectl doctor` runs a quick health check battery (compositor reachability, build profile, config warnings, PipeWire, xdg-desktop-portal, GPU, XWayland, journal errors, core dumps, compositor memory) and prints one `PASS`/`WARN`/`FAIL`/`SKIP` line per check. Exit code 0 = nothing wrong, 1 = warnings, 2 = failures. `tidectl doctor --json` emits the same checks as machine-readable JSON.

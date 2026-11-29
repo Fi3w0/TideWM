@@ -6,9 +6,38 @@ use std::{collections::BTreeMap, time::Duration};
 
 use serde::Serialize;
 use smithay::{
-    backend::renderer::element::{Element, Id, Kind},
+    backend::{
+        drm::DrmDevice,
+        renderer::element::{Element, Id, Kind},
+    },
+    reexports::drm::{Device, DriverCapability},
     utils::{Physical, Rectangle, Scale},
 };
+
+/// Capabilities advertised by the scanout device. A plane commit may still
+/// fail for a particular buffer or output state.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct NativeDrmCapabilities {
+    atomic_modesetting: bool,
+    legacy_async_page_flip: Option<bool>,
+    atomic_async_page_flip: Option<bool>,
+}
+
+impl NativeDrmCapabilities {
+    pub(crate) fn probe(device: &DrmDevice) -> Self {
+        let supports = |capability| {
+            device
+                .get_driver_capability(capability)
+                .ok()
+                .map(|value| value != 0)
+        };
+        Self {
+            atomic_modesetting: device.is_atomic(),
+            legacy_async_page_flip: supports(DriverCapability::ASyncPageFlip),
+            atomic_async_page_flip: supports(DriverCapability::AtomicASyncPageFlip),
+        }
+    }
+}
 
 /// Why a fullscreen window's surface could not be handed to the display as
 /// it is. Mirrors the conditions Smithay's `DrmCompositor` applies before it
@@ -28,18 +57,17 @@ pub(crate) enum ScanoutBlocker {
     Missing,
 }
 
-/// `cursor_plane`: the frame allows cursor-plane scanout, so `Kind::Cursor`
-/// elements go to their own plane and never block the primary plane.
+/// Skip the cursor only when Smithay actually assigned it to its own plane.
 pub(crate) fn scanout_blocker<E: Element>(
     elements: &[E],
     target: &Id,
     output: Rectangle<i32, Physical>,
     scale: Scale<f64>,
-    cursor_plane: bool,
+    cursor_on_plane: Option<&Id>,
 ) -> ScanoutBlocker {
     let mut above = None;
     for (index, element) in elements.iter().enumerate() {
-        if cursor_plane && element.kind() == Kind::Cursor {
+        if cursor_on_plane == Some(element.id()) && element.kind() == Kind::Cursor {
             continue;
         }
         let geometry = element.geometry(scale);
@@ -241,7 +269,7 @@ mod tests {
         let wallpaper = solid((1920, 1080), 1.0);
         let target = game.id().clone();
         let check = |elements: &[SolidColorRenderElement], target: &Id| {
-            scanout_blocker(elements, target, output, scale, true)
+            scanout_blocker(elements, target, output, scale, None)
         };
         // Whatever sits below an opaque full-output window is not a blocker.
         assert_eq!(
@@ -253,19 +281,41 @@ mod tests {
             check(&[toast, game.clone(), wallpaper.clone()], &target),
             ScanoutBlocker::ElementAbove(0)
         );
-        // A cursor goes to the cursor plane when the frame allows it.
-        let cursor = SolidColorRenderElement::new(
-            Id::new(),
-            Rectangle::from_size((24, 24).into()),
-            CommitCounter::default(),
-            [1.0, 1.0, 1.0, 1.0],
-            Kind::Cursor,
-        );
-        let with_cursor = [cursor, game.clone(), wallpaper.clone()];
-        assert_eq!(check(&with_cursor, &target), ScanoutBlocker::Clear);
+        // A cursor that fell back to primary-plane composition still blocks.
+        let cursor = || {
+            SolidColorRenderElement::new(
+                Id::new(),
+                Rectangle::from_size((24, 24).into()),
+                CommitCounter::default(),
+                [1.0, 1.0, 1.0, 1.0],
+                Kind::Cursor,
+            )
+        };
+        let with_cursor = [cursor(), game.clone(), wallpaper.clone()];
         assert_eq!(
-            scanout_blocker(&with_cursor, &target, output, scale, false),
+            check(&with_cursor, &target),
             ScanoutBlocker::ElementAbove(0)
+        );
+        assert_eq!(
+            scanout_blocker(
+                &with_cursor,
+                &target,
+                output,
+                scale,
+                Some(with_cursor[0].id())
+            ),
+            ScanoutBlocker::Clear
+        );
+        let two_cursors = [cursor(), cursor(), game];
+        assert_eq!(
+            scanout_blocker(
+                &two_cursors,
+                &target,
+                output,
+                scale,
+                Some(two_cursors[0].id())
+            ),
+            ScanoutBlocker::ElementAbove(1)
         );
         let translucent = solid((1920, 1080), 0.5);
         assert_eq!(

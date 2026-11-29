@@ -231,6 +231,7 @@ pub(crate) struct UdevGpu {
     manager: Rc<RefCell<GpuManager<GbmGlesApi>>>,
     primary_device_node: DrmNode,
     primary_render_node: DrmNode,
+    pub(crate) drm_capabilities: super::perf::NativeDrmCapabilities,
 }
 
 impl UdevGpu {
@@ -622,6 +623,7 @@ pub fn init_udev(
         manager,
         primary_device_node: selected_node,
         primary_render_node: render_node,
+        drm_capabilities: super::perf::NativeDrmCapabilities::probe(&drm),
     };
     state.udev_gpu = Some(gpu.clone());
 
@@ -1795,6 +1797,9 @@ fn scanout_blocker_label(
     element: &OutputRenderElements,
 ) -> String {
     use smithay::backend::renderer::element::{Element, Id};
+    if element.kind() == Kind::Cursor {
+        return "cursor".to_owned();
+    }
     let id = element.id();
     let owns = |root: &WlSurface| {
         let found = std::cell::Cell::new(false);
@@ -2196,11 +2201,8 @@ fn render_surface(
     } else {
         state.closing_window_frame_elements(renderer, output)
     };
-    // Every cursor representation stays in front of every compositor
-    // overlay. The themed/fallback glyph is CPU-composited, not a
-    // `Kind::Cursor` plane element, so its old position behind the
-    // minimap/overview/toast/error chain hid the real pointer underneath a
-    // full-screen minimap on outputs using the software cursor path.
+    // Keep both cursor representations above compositor overlays when
+    // Smithay falls back to drawing them on the primary plane.
     let mut elements: Vec<OutputRenderElements> = Vec::new();
     elements.extend(
         cursor_surface_element
@@ -2236,8 +2238,27 @@ fn render_surface(
     sample.scene = render_start
         .duration_since(frame_start)
         .saturating_sub(sample.backdrops);
+    let render_result = surface.compositor.render_frame::<_, OutputRenderElements>(
+        renderer,
+        &elements,
+        [0.05, 0.05, 0.05, 1.0],
+        FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
+            | if state.config.hardware_cursor {
+                FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
+            } else {
+                FrameFlags::empty()
+            },
+    );
+    sample.render = render_start.elapsed();
+
     // Report-only: on frames with a fullscreen window, note what would keep
     // its surface off the primary plane (see `tidectl perf`).
+    use smithay::backend::renderer::element::Element;
+    let cursor_on_plane = render_result
+        .as_ref()
+        .ok()
+        .and_then(|frame| frame.cursor_element)
+        .map(Element::id);
     sample.fullscreen = state
         .fullscreen
         .iter()
@@ -2251,24 +2272,12 @@ fn render_surface(
                     output.current_transform().transform_size(mode.size),
                 ),
                 smithay::utils::Scale::from(output.current_scale().fractional_scale()),
-                state.config.hardware_cursor,
+                cursor_on_plane,
             ))
         });
     if let Some(super::perf::ScanoutBlocker::ElementAbove(index)) = sample.fullscreen {
         sample.fullscreen_above = Some(scanout_blocker_label(state, output, &elements[index]));
     }
-    let render_result = surface.compositor.render_frame::<_, OutputRenderElements>(
-        renderer,
-        &elements,
-        [0.05, 0.05, 0.05, 1.0],
-        FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
-            | if state.config.hardware_cursor {
-                FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
-            } else {
-                FrameFlags::empty()
-            },
-    );
-    sample.render = render_start.elapsed();
 
     let empty_frame_retry = match render_result {
         Ok(mut render_result) => {
