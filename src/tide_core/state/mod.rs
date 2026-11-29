@@ -5,6 +5,7 @@ mod ebb;
 mod ebb_trim;
 mod effects;
 mod focus;
+mod group_tabs;
 mod groups_depth;
 mod init;
 mod ipc;
@@ -780,10 +781,10 @@ pub struct WindowGroup {
     /// Index into `members` of whichever one currently occupies the tree
     /// leaf.
     pub active: usize,
-    /// Cached tabs (see `tab_strip.rs`), rebuilt when its key (titles,
-    /// active/urgent tab, physical size, scale, style generation) changes.
-    /// `None` forces a rebuild; membership/active changes set it.
+    /// Cached strip pixels, updated when its appearance or size changes.
     strip: Option<crate::tab_strip::Strip>,
+    tab_switch: Option<crate::tab_strip::TabSwitch>,
+    tab_shadow_id: smithay::backend::renderer::element::Id,
 }
 
 pub struct FloatingTag {

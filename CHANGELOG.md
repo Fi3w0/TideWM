@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Group tabs can crossfade the active highlight and draw a shadow. You can
+  enable either effect in `tabs { }`.
 - In Scroll, you can group neighboring tiles even with a floating window
   between them.
 

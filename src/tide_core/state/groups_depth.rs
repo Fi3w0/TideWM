@@ -5,7 +5,7 @@ use std::{
 
 use smithay::{
     backend::renderer::{
-        element::{memory::MemoryRenderBufferRenderElement, solid::SolidColorRenderElement, Kind},
+        element::{solid::SolidColorRenderElement, Id, Kind},
         gles::{GlesRenderer, GlesTexture},
     },
     desktop::Window,
@@ -739,6 +739,7 @@ impl Smallvil {
                 parked_window: Some(b_window),
             });
             self.groups[idx].strip = None;
+            self.groups[idx].tab_switch = None;
         } else {
             let group_ui_node_id = self.allocate_ui_node_id();
             let a_ui_node_id = self.allocate_ui_node_id();
@@ -762,6 +763,8 @@ impl Smallvil {
                 ],
                 active: 0,
                 strip: None,
+                tab_switch: None,
+                tab_shadow_id: Id::new(),
             });
         }
         // b's leaf is gone from the tree, so the group's slot just grew;
@@ -814,6 +817,7 @@ impl Smallvil {
 
         self.groups[idx].active = new_active;
         self.groups[idx].strip = None;
+        self.groups[idx].tab_switch = None;
         if was_active {
             if let Some(window) = self.groups[idx].members[new_active].parked_window.take() {
                 if !self.replace_tiled_group_leaf(surface, &window) {
@@ -934,8 +938,8 @@ impl Smallvil {
         }
         self.space.unmap_elem(&old_window);
         self.groups[idx].members[old_active].parked_window = Some(old_window);
+        self.begin_tab_switch(idx);
         self.groups[idx].active = new_active;
-        self.groups[idx].strip = None;
         self.retile();
 
         let new_surface = self.groups[idx].members[new_active].surface.clone();
@@ -1271,8 +1275,6 @@ impl Smallvil {
         self.scroll_columns_changed(focused);
     }
 
-    /// Builds visible group tab strips at their active placement. Cached pixels
-    /// rebuild only after invalidation or a live width change.
     /// A grouped window's rectangle inside its tile `slot`: outside tabs
     /// take their band from the slot so they never cover the window.
     pub(crate) fn group_tab_reserve(
@@ -1289,93 +1291,6 @@ impl Smallvil {
         } else {
             slot
         }
-    }
-
-    /// Each visible group's tabs on `output`, keyed by the active member's
-    /// surface so the element walk can draw them right above that window.
-    #[allow(clippy::mutable_key_type)] // Stable Wayland protocol identity.
-    pub(crate) fn group_tab_elements(
-        &mut self,
-        renderer: &mut GlesRenderer,
-        output: &Output,
-        scene: &[crate::placement::PlacedWindow],
-    ) -> HashMap<WlSurface, MemoryRenderBufferRenderElement<GlesRenderer>> {
-        let mut elements = HashMap::new();
-        if self.groups.is_empty() {
-            return elements;
-        }
-        let output_name = output.name();
-        // Render elements take output-local physical positions; placements
-        // are global logical rects.
-        let Some(output_geo) = self.space.output_geometry(output) else {
-            return elements;
-        };
-        let scale = output.current_scale().fractional_scale();
-        let mut look = crate::tab_strip::TabLook::resolve(
-            &self.config.tabs,
-            &self.config.border,
-            &self.config.rounding,
-        );
-        // Ocean reefs do not reserve the tab band (`group_tab_reserve` runs
-        // in the Classic/Scroll tiling paths only).
-        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
-            look = look.overlaid();
-        }
-        let generation = self.tab_style_generation;
-        for group in &mut self.groups {
-            if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Workspaces
-                && group.output != output_name
-            {
-                continue;
-            }
-            let active_surface = group.members[group.active].surface.clone();
-            if self.fullscreen.contains_key(&active_surface) {
-                continue;
-            }
-            let Some(window_rect) = scene.iter().find_map(|placement| {
-                (placement.surface() == Some(&active_surface)).then(|| {
-                    crate::placement::translated_rect(placement.rect, placement.view_offset)
-                })
-            }) else {
-                continue;
-            };
-            let rect = look.strip_rect(window_rect, group.members.len());
-            let physical = (
-                (f64::from(rect.size.w) * scale).round().max(1.0) as i32,
-                (f64::from(rect.size.h) * scale).round().max(1.0) as i32,
-            );
-            let tabs: Vec<crate::tab_strip::Tab> = group
-                .members
-                .iter()
-                .enumerate()
-                .map(|(index, member)| crate::tab_strip::Tab {
-                    title: crate::tab_strip::window_title(&member.surface),
-                    active: index == group.active,
-                    urgent: self.urgent.contains(&member.surface),
-                })
-                .collect();
-            let key = crate::tab_strip::StripKey::new(tabs, physical, scale, generation);
-            let reuse = group
-                .strip
-                .as_ref()
-                .is_some_and(|strip| strip.key() == &key);
-            if !reuse {
-                group.strip = crate::tab_strip::build_strip(&look, key, rect, scale);
-            }
-            let Some(strip) = group.strip.as_mut() else {
-                continue;
-            };
-            // The window moved without changing size: keep the pixels.
-            strip.rect = rect;
-            let location = Point::from((
-                f64::from(rect.loc.x - output_geo.loc.x) * scale,
-                f64::from(rect.loc.y - output_geo.loc.y) * scale,
-            ));
-            if let Some(element) = crate::tab_strip::render_element(strip, renderer, location) {
-                elements.insert(active_surface, element);
-            }
-        }
-        elements
     }
 
     /// Parks the focused ordinary tiled window below its current Classic

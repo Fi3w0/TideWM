@@ -1055,6 +1055,7 @@ impl Smallvil {
     /// Prunes completed animations and reports whether another frame is
     /// needed even when no client or input event produced damage.
     pub fn has_active_animation(&mut self) -> bool {
+        let tab_switch_active = self.prune_tab_switches();
         // Completion cleanup must not depend on an output actually being
         // rendered. A DPMS-off/minimized output can skip its frame path;
         // pruning here still releases the full-output transition texture
@@ -1152,6 +1153,7 @@ impl Smallvil {
         self.toast
             .as_ref()
             .is_some_and(|toast| toast.needs_continued_redraw())
+            || tab_switch_active
             || !self.render.motion.ripples.is_empty()
             || !self.render.motion.workspace_transitions.is_empty()
             || !self.render.motion.workspace_glides.is_empty()
@@ -1213,6 +1215,7 @@ impl Smallvil {
         self.toast
             .as_ref()
             .is_some_and(|toast| toast.needs_continued_redraw())
+            || self.tab_switch_visible(placements)
             || self
                 .render
                 .motion

@@ -4,6 +4,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `tabs { switch_animation = true }` crossfades the tab colors and titles
+  over `switch_duration_ms` (150 ms by default). Tab activation and keyboard
+  focus take effect immediately. Rapid switches start from the current
+  highlight weights. The tab strip reuses its same-size buffer during the fade.
+- `tabs { shadow = true }` draws a shadow behind the strip with the existing
+  shadow shader and theme settings. Both effects default off.
 - Scroll directional grouping uses `scroll_focus_target` to find its target
   in the strip. The old screen-space search could select a closer floating
   window and bail out before reaching the adjacent tile. Groups still

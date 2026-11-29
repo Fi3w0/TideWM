@@ -28,6 +28,10 @@ use crate::config::ShadowConfig;
 /// notice a color-only config reload without retaining one fresh element id
 /// per frame (the exact leak shape backdrop elements already avoid).
 pub fn shadow_id(surface: &WlSurface, config: &ShadowConfig, focused: bool, urgent: bool) -> Id {
+    shadow_id_for(&Id::from(surface), config, focused, urgent)
+}
+
+pub fn shadow_id_for(id: &Id, config: &ShadowConfig, focused: bool, urgent: bool) -> Id {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     for value in [
         config.softness,
@@ -55,7 +59,7 @@ pub fn shadow_id(surface: &WlSurface, config: &ShadowConfig, focused: bool, urge
     config.fullscreen.hash(&mut hash);
     focused.hash(&mut hash);
     urgent.hash(&mut hash);
-    Id::from(surface).namespaced(hash.finish() as usize)
+    id.namespaced(hash.finish() as usize)
 }
 
 const SHADOW_FRAGMENT_SHADER: &str = r#"

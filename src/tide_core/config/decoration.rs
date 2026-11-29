@@ -1355,6 +1355,9 @@ pub struct TabsConfig {
     pub text_color: [f32; 4],
     pub inactive_text_color: [f32; 4],
     pub opacity: f32,
+    pub shadow: bool,
+    pub switch_animation: bool,
+    pub switch_duration_ms: u32,
 }
 
 impl Default for TabsConfig {
@@ -1381,6 +1384,9 @@ impl Default for TabsConfig {
             text_color: [0.96, 0.97, 1.0, 1.0],
             inactive_text_color: [0.80, 0.84, 0.90, 0.85],
             opacity: 1.0,
+            shadow: false,
+            switch_animation: false,
+            switch_duration_ms: 150,
         }
     }
 }
@@ -1532,6 +1538,16 @@ pub(super) fn apply_tabs_block(cfg: &mut TabsConfig, body: &[waves::Entry]) {
             "opacity" => {
                 if let Some(opacity) = number(value, 0.0, 1.0) {
                     cfg.opacity = opacity;
+                }
+            }
+            "shadow" | "switch_animation" => match parse_bool(value) {
+                Some(enabled) if key == "shadow" => cfg.shadow = enabled,
+                Some(enabled) => cfg.switch_animation = enabled,
+                None => tracing::warn!(value, %key, "Expected a boolean tab setting, ignoring"),
+            },
+            "switch_duration_ms" => {
+                if let Some(duration) = number(value, 1.0, 2000.0) {
+                    cfg.switch_duration_ms = duration.round() as u32;
                 }
             }
             other => tracing::warn!(key = %other, "Unknown key in `tabs` block, ignoring"),

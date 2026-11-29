@@ -6,7 +6,10 @@
 //! change. Title commits from active or parked members invalidate the owning
 //! group so the next frame uses current labels.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use fontdue::Font;
 use smithay::{
@@ -48,8 +51,36 @@ pub fn window_title(surface: &WlSurface) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab {
     pub title: String,
-    pub active: bool,
+    pub highlight: f32,
     pub urgent: bool,
+}
+
+/// Interpolates the highlight each member had when the new tab was selected.
+/// Starting another switch mid-flight reuses the sampled weights.
+pub struct TabSwitch {
+    from: Vec<f32>,
+    progress: crate::animation::Animation,
+}
+
+impl TabSwitch {
+    pub fn new(from: Vec<f32>, duration: Duration) -> Self {
+        Self {
+            from,
+            progress: crate::animation::Animation::new(0.0, 1.0, Instant::now(), duration),
+        }
+    }
+
+    pub fn sample(&self, active: usize) -> impl Iterator<Item = f32> + '_ {
+        let progress = self.progress.value();
+        self.from
+            .iter()
+            .enumerate()
+            .map(move |(index, from)| from + (f32::from(index == active) - from) * progress)
+    }
+
+    pub fn finished(&self) -> bool {
+        self.progress.finished()
+    }
 }
 
 /// Everything a cached strip depends on; equal keys reuse the buffer.
@@ -65,7 +96,7 @@ pub struct StripKey {
 pub struct Strip {
     key: StripKey,
     buffer: MemoryRenderBuffer,
-    pub rect: Rectangle<i32, Logical>,
+    rect: Rectangle<i32, Logical>,
 }
 
 /// Resolved colors and geometry for one frame's strips.
@@ -92,6 +123,10 @@ pub struct TabLook {
 }
 
 impl TabLook {
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+
     pub fn resolve(tabs: &TabsConfig, border: &BorderConfig, rounding: &RoundingConfig) -> Self {
         let size = tabs.size_or_default();
         let theme_radius = if rounding.enabled {
@@ -247,8 +282,30 @@ impl TabLook {
 }
 
 impl Strip {
-    pub fn key(&self) -> &StripKey {
-        &self.key
+    pub fn update(
+        &mut self,
+        look: &TabLook,
+        key: StripKey,
+        rect: Rectangle<i32, Logical>,
+        scale: f64,
+    ) -> Option<()> {
+        if key.physical != self.key.physical {
+            *self = build_strip(look, key, rect, scale)?;
+            return Some(());
+        }
+        if key != self.key {
+            let size = key.physical;
+            self.buffer
+                .render()
+                .draw::<_, std::convert::Infallible>(|pixels| {
+                    paint_strip(pixels, look, &key, scale);
+                    Ok(vec![Rectangle::from_size(size.into())])
+                })
+                .ok()?;
+            self.key = key;
+        }
+        self.rect = rect;
+        Some(())
     }
 }
 
@@ -291,6 +348,13 @@ fn rasterize(look: &TabLook, key: &StripKey, scale: f64) -> Option<Vec<u8>> {
     let mut pixels = Vec::new();
     pixels.try_reserve_exact(pixel_len).ok()?;
     pixels.resize(pixel_len, 0);
+    paint_strip(&mut pixels, look, key, scale);
+    Some(pixels)
+}
+
+fn paint_strip(pixels: &mut [u8], look: &TabLook, key: &StripKey, scale: f64) {
+    pixels.fill(0);
+    let (width, height) = key.physical;
     let count = key.tabs.len().max(1);
     let s = scale as f32;
     let gap = (look.gap * s).round() as i32;
@@ -310,15 +374,21 @@ fn rasterize(look: &TabLook, key: &StripKey, scale: f64) -> Option<Vec<u8>> {
         if w <= 0 || h <= 0 || y0 >= height || x0 >= width {
             continue;
         }
+        let mix = |from: [f32; 4], to: [f32; 4]| {
+            std::array::from_fn(|channel| {
+                from[channel] + (to[channel] - from[channel]) * tab.highlight
+            })
+        };
         let (from, to) = if tab.urgent {
             look.urgent
-        } else if tab.active {
-            look.active
         } else {
-            look.inactive
+            (
+                mix(look.inactive.0, look.active.0),
+                mix(look.inactive.1, look.active.1),
+            )
         };
         fill_tab(
-            &mut pixels,
+            pixels,
             width,
             height,
             (x0, y0, w, h),
@@ -328,13 +398,13 @@ fn rasterize(look: &TabLook, key: &StripKey, scale: f64) -> Option<Vec<u8>> {
             look,
         );
         if look.style == TabStyle::Bar {
-            let color = if tab.active || tab.urgent {
+            let color = if tab.urgent {
                 look.text
             } else {
-                look.inactive_text
+                mix(look.inactive_text, look.text)
             };
             draw_label(
-                &mut pixels,
+                pixels,
                 width,
                 height,
                 look,
@@ -345,7 +415,6 @@ fn rasterize(look: &TabLook, key: &StripKey, scale: f64) -> Option<Vec<u8>> {
             );
         }
     }
-    Some(pixels)
 }
 
 /// The `index`-th of `count` equal segments along `length`, `gap` apart.
@@ -592,12 +661,12 @@ mod tests {
         let tabs = vec![
             Tab {
                 title: "a".into(),
-                active: true,
+                highlight: 1.0,
                 urgent: false,
             },
             Tab {
                 title: "b".into(),
-                active: false,
+                highlight: 0.0,
                 urgent: false,
             },
         ];
@@ -609,5 +678,24 @@ mod tests {
         assert!(pixel(50)[3] > 0 && pixel(150)[3] > 0);
         // The gap between the two tabs stays transparent.
         assert_eq!(pixel(99)[3].min(pixel(100)[3]), 0);
+    }
+
+    #[test]
+    fn intermediate_highlights_mix_the_tab_colors() {
+        let mut look = look(TabStyle::Indicator, TabPosition::Top);
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let blue = [0.0, 0.0, 1.0, 1.0];
+        look.active = (red, red);
+        look.inactive = (blue, blue);
+        let tabs = [0.25, 0.75].map(|highlight| Tab {
+            title: String::new(),
+            highlight,
+            urgent: false,
+        });
+        let key = StripKey::new(tabs.into(), (200, 4), 1.0, 0);
+        let pixels = rasterize(&look, &key, 1.0).unwrap();
+        let pixel = |x: usize| &pixels[(2 * 200 + x) * 4..(2 * 200 + x) * 4 + 4];
+        assert_eq!(pixel(50), [191, 0, 64, 255]);
+        assert_eq!(pixel(150), [64, 0, 191, 255]);
     }
 }

@@ -706,12 +706,7 @@ impl Smallvil {
             placements: &[crate::placement::PlacedWindow],
             depth_layers: &mut HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>>,
             glass_layers: &mut HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>>,
-            tab_layers: &mut HashMap<
-                WlSurface,
-                smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement<
-                    GlesRenderer,
-                >,
-            >,
+            tab_layers: &mut HashMap<WlSurface, super::group_tabs::GroupTabElements>,
             result: &mut Vec<crate::backend::udev::OutputRenderElements>,
         ) {
             let Some(output_geo) = state.space.output_geometry(output) else {
@@ -771,7 +766,13 @@ impl Smallvil {
                     // A group's tabs sit above its own window and below
                     // anything stacked over that window.
                     if let Some(tabs) = tab_layers.remove(surface) {
-                        result.push(crate::backend::udev::OutputRenderElements::Composited(tabs));
+                        result.push(crate::backend::udev::OutputRenderElements::Composited(
+                            tabs.strip,
+                        ));
+                        result.extend(
+                            tabs.shadow
+                                .map(crate::backend::udev::OutputRenderElements::Shadow),
+                        );
                     }
                     if let Some(program) = border_program {
                         if let Some(border) = state.window_border_element(
