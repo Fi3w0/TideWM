@@ -229,6 +229,7 @@ struct DeviceData {
 #[derive(Clone)]
 pub(crate) struct UdevGpu {
     manager: Rc<RefCell<GpuManager<GbmGlesApi>>>,
+    primary_device_node: DrmNode,
     primary_render_node: DrmNode,
 }
 
@@ -244,7 +245,14 @@ impl UdevGpu {
         let imported = ImportBridge::new(renderer)
             .import_dmabuf(dmabuf, None)
             .is_ok();
-        if imported && dmabuf.node().is_none() {
+        // The scanout feedback tranche advertises the KMS device. A
+        // client can use that primary-node alias as its sampling hint.
+        // Use the render-node identity the framebuffer exporter matches.
+        if imported
+            && dmabuf
+                .node()
+                .is_none_or(|node| node == self.primary_device_node)
+        {
             dmabuf.set_node(Some(self.primary_render_node));
         }
         imported
@@ -591,10 +599,10 @@ pub fn init_udev(
             match create_surface(
                 &mut drm,
                 &gbm,
+                render_node,
                 &render_formats,
                 &connector,
                 crtc,
-                &display_handle,
                 state,
             ) {
                 Some(surface) => {
@@ -612,6 +620,7 @@ pub fn init_udev(
     let manager = Rc::new(RefCell::new(gpu_manager));
     let gpu = UdevGpu {
         manager,
+        primary_device_node: selected_node,
         primary_render_node: render_node,
     };
     state.udev_gpu = Some(gpu.clone());
@@ -950,7 +959,6 @@ pub fn init_udev(
     // Whole render-only GPUs may appear/disappear at runtime and are added to
     // or removed from the import manager without changing output ownership.
     let device_for_udev = Rc::clone(&device);
-    let display_handle_for_udev = display_handle.clone();
     let loop_handle_for_udev = event_loop.handle();
     let mut session_for_udev = session.clone();
     event_loop
@@ -1065,7 +1073,7 @@ pub fn init_udev(
                     return;
                 }
                 tracing::info!(?device_id, "udev device changed, rescanning connectors");
-                handle_connector_change(&mut dev, &display_handle_for_udev, state);
+                handle_connector_change(&mut dev, state);
             }
             UdevEvent::Removed { device_id } => {
                 let mut dev = device_for_udev.borrow_mut();
@@ -1392,10 +1400,10 @@ fn pick_mode(modes: &[DrmMode], requested: Option<&str>) -> Option<DrmMode> {
 fn create_surface(
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
+    render_node: DrmNode,
     render_formats: &[Format],
     connector: &connector::Info,
     crtc: crtc::Handle,
-    display_handle: &smithay::reexports::wayland_server::DisplayHandle,
     state: &mut Smallvil,
 ) -> Option<SurfaceData> {
     let connector_name = connector_type_name(connector);
@@ -1545,7 +1553,7 @@ fn create_surface(
         drm_surface,
         Some(planes),
         allocator,
-        GbmFramebufferExporter::new(gbm.clone(), None.into()),
+        GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
         SUPPORTED_COLOR_FORMATS.iter().copied(),
         render_formats.iter().copied(),
         drm.cursor_size(),
@@ -1561,7 +1569,7 @@ fn create_surface(
     // Publish the output only after every fallible DRM setup step succeeds.
     // A failed plane query or compositor construction must not leave a
     // mapped `wl_output` global that has no scanout surface behind it.
-    let global = output.create_global::<Smallvil>(display_handle);
+    let global = output.create_global::<Smallvil>(&state.display_handle);
     state.space.map_output(&output, position);
     state.refresh_input_device_outputs();
     state.adopt_orphaned_output_windows(&output.name());
@@ -1591,11 +1599,7 @@ fn create_surface(
 /// call (same path startup uses), a disconnected one gets torn down and
 /// unmapped from `state.space`. Called on the udev `Changed` event for this
 /// device -- see `init_udev`'s hotplug registration.
-fn handle_connector_change(
-    dev: &mut DeviceData,
-    display_handle: &smithay::reexports::wayland_server::DisplayHandle,
-    state: &mut Smallvil,
-) {
+fn handle_connector_change(dev: &mut DeviceData, state: &mut Smallvil) {
     let scan_result = match dev.scanner.scan_connectors(&dev.drm) {
         Ok(r) => r,
         Err(e) => {
@@ -1616,10 +1620,10 @@ fn handle_connector_change(
                 match create_surface(
                     &mut dev.drm,
                     &dev.gbm,
+                    dev.gpu.primary_render_node,
                     &dev.render_formats,
                     &connector,
                     crtc,
-                    display_handle,
                     state,
                 ) {
                     Some(surface) => {

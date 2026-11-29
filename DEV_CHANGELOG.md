@@ -4,6 +4,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- The native framebuffer exporter now matches the selected GPU's render
+  node when opening or reconnecting an output. The old `None` filter rejected
+  all client DMA-BUFs before Smithay could test the primary plane. Imports
+  that name the selected GPU's KMS device now use its render-node identity.
+- Native `0.91.41` diagnostics recorded 75,492 clear fullscreen frames on
+  one output with zero primary-plane scanouts and zero plane test failures.
+  An offscreen GBM probe confirmed the old and new filter behavior on both
+  render devices. A native fullscreen retest is pending.
 - `tabs { switch_animation = true }` crossfades the tab colors and titles
   over `switch_duration_ms` (150 ms by default). Tab activation and keyboard
   focus take effect immediately. Rapid switches start from the current

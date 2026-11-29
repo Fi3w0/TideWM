@@ -163,7 +163,7 @@ For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orient
 | Water stack: ripples, wave transitions, water/frost glass, shadows, gradient borders, viscosity, sway, buoyancy, caustics, currents | Done |
 | Custom GLSL shaders (up to four chained passes) | Done |
 | Floating-window ocean physics, Ocean compass and minimap | Done; tested nested only |
-| Hardware cursors, explicit sync, direct scanout feedback, VRR | Done |
+| Hardware cursors, explicit sync, direct scanout feedback, VRR | Implemented. The native backend now admits same-GPU client DMA-BUFs for direct scanout. Fullscreen scanout needs a native retest. |
 | Multi-GPU client offload | Done; not yet tested on a hybrid laptop |
 | AUR package | Not yet |
 
