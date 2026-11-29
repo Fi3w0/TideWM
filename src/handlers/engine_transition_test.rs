@@ -765,6 +765,145 @@ rule {
 "#;
 
 #[test]
+fn scroll_pointer_tracks_the_rendered_size_of_a_resizing_window() {
+    if run_isolated(
+        "scroll_pointer_tracks_the_rendered_size_of_a_resizing_window",
+        SCROLL_OPEN_CONFIG,
+        "scroll resize pointer checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let output = f.state.output_by_name("A").unwrap();
+    output.change_current_state(None, None, Some(Scale::Fractional(1.25)), None);
+    let registry = f.next_id;
+    let seat = registry + 1;
+    let pointer_id = seat + 1;
+    f.next_id = pointer_id + 1;
+    f.request(1, 1, &[registry], &[]);
+    let seat_global = f
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, opcode, body)| {
+            let interface_len = "wl_seat".len();
+            (object == registry
+                && opcode == 0
+                && body.get(8..8 + interface_len) == Some(b"wl_seat"))
+            .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    let mut tail = string("wl_seat");
+    tail.extend_from_slice(&5_u32.to_ne_bytes());
+    tail.extend_from_slice(&seat.to_ne_bytes());
+    f.request(registry, 0, &[seat_global], &tail);
+    f.request(seat, 0, &[pointer_id], &[]);
+    f.dispatch();
+
+    let surface = map(&mut f, "a");
+    let id = surface.id().protocol_id();
+    f.request(id + 3, 2, &[400, 300], &[]); // commit a smaller viewport
+    f.request(id + 1, 3, &[0, 0, 400, 300], &[]);
+    f.request(id, 6, &[], &[]);
+    f.dispatch();
+    let window = f.state.mapped_toplevel_window(&surface).unwrap();
+    let origin = f.state.space.element_location(&window).unwrap();
+    assert_eq!(window.geometry().size, (400, 300).into());
+    let mut movement = f.state.config.animations.movement.clone();
+    movement.animate_size = true;
+    let animated_size = (800.0, 150.0).into();
+    f.state.render.motion.window_move_animations.insert(
+        surface.clone(),
+        crate::window_animation::WindowVisualAnimation::movement(
+            &movement,
+            1.0,
+            (0.0, 0.0).into(),
+            animated_size,
+            animated_size,
+        ),
+    );
+    // The pointer is past the committed right edge but inside the frame
+    // rendered at twice the width and half the height.
+    let pos = origin.to_f64() + smithay::utils::Point::from((500.0, 75.0));
+    let pointer = f.state.seat.get_pointer().unwrap();
+    pointer.motion(
+        &mut f.state,
+        None,
+        &smithay::input::pointer::MotionEvent {
+            location: pos,
+            serial: SERIAL_COUNTER.next_serial(),
+            time: smithay::backend::input::InputTime::from_millis(1),
+        },
+    );
+    f.state.refresh_pointer_focus();
+    let events = f.dispatch();
+    let (_, _, enter) = events
+        .iter()
+        .find(|(object, opcode, _)| (*object, *opcode) == (pointer_id, 0))
+        .expect("pointer should enter the visible resized client");
+    let coordinate = |offset| i32::from_ne_bytes(enter[offset..offset + 4].try_into().unwrap());
+    assert_eq!((coordinate(8), coordinate(12)), (250 * 256, 150 * 256));
+    assert_eq!(pointer.current_location(), pos);
+    println!("scroll resize pointer checked");
+}
+
+#[test]
+fn scroll_group_left_reaches_the_tile_behind_a_floater() {
+    let config = r#"engine = scroll
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+scroll {
+ tile_proportion = 0.94
+ center_focused = always
+ pages = true
+}
+rule {
+ app_id = tile
+ output = A
+}
+rule {
+ app_id = floater
+ output = A
+ float = true
+ position = "80x300"
+ size = "400x300"
+}
+"#;
+    if run_isolated(
+        "scroll_group_left_reaches_the_tile_behind_a_floater",
+        config,
+        "scroll group left checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let left = map(&mut f, "tile");
+    let right = map(&mut f, "tile");
+    let floater = map(&mut f, "floater");
+    assert_eq!(f.state.group_of(&floater), None);
+    assert!(matches!(
+        owners(&f.state, &floater).as_slice(),
+        [Owner::Floating { .. }]
+    ));
+    f.state
+        .focus_window(Some(right.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+
+    f.state.run_action(crate::config::Action::GroupDirection(
+        crate::config::Direction::Left,
+    ));
+    f.dispatch();
+
+    let group = f.state.group_of(&right).expect("right tile should group");
+    assert_eq!(f.state.group_of(&left), Some(group));
+    assert_eq!(f.state.group_of(&floater), None);
+    assert_eq!(f.state.focused_window_surface(), Some(right));
+    println!("scroll group left checked");
+}
+
+#[test]
 fn scroll_leaving_a_new_window_restores_the_view_it_replaced() {
     if run_isolated(
         "scroll_leaving_a_new_window_restores_the_view_it_replaced",
@@ -983,4 +1122,80 @@ fn ebb_trims_only_hidden_caches_and_obeys_caps_rules_off_and_budget() {
     f.state.queue_ebb_pass(true).unwrap();
     assert_eq!(f.state.render.gpu.backdrop_textures.len(), before); // queued, never inline
     println!("ebb cache safety checked");
+}
+
+const OCEAN_MAP_REVEAL_CONFIG: &str = r#"engine = ocean
+welcome_hint = false
+water_effects = false
+gaps = 8
+animations {
+ enabled = false
+}
+ocean {
+ camera_animation_ms = 0
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+
+#[test]
+fn map_focus_reveals_a_new_ocean_window_after_camera_travel() {
+    if run_isolated(
+        "map_focus_reveals_a_new_ocean_window_after_camera_travel",
+        OCEAN_MAP_REVEAL_CONFIG,
+        "ocean map reveal checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let first = map(&mut f, "a");
+    let output = f.state.output_by_name("A").unwrap();
+    let viewport = f.state.space.output_geometry(&output).unwrap().size;
+
+    // Travel the camera away from the reef. Being an output member is not
+    // the same as being on screen.
+    f.state.spatial.ocean.pan("A", 4000.0, 0.0);
+    let first_rect = f
+        .state
+        .spatial
+        .ocean
+        .world_rect(&first, f.state.config.gaps, f.state.config.bsp_split_bias)
+        .unwrap();
+    assert!(!f
+        .state
+        .spatial
+        .ocean
+        .rect_fully_visible_on_output("A", viewport, first_rect));
+
+    // The second window is inserted beside the off-camera first one, takes
+    // focus, and must bring the camera to itself.
+    let second = map(&mut f, "a");
+    assert_eq!(f.state.focused_window_surface(), Some(second.clone()));
+    let second_rect = f
+        .state
+        .spatial
+        .ocean
+        .world_rect(&second, f.state.config.gaps, f.state.config.bsp_split_bias)
+        .unwrap();
+    assert!(
+        f.state
+            .spatial
+            .ocean
+            .rect_fully_visible_on_output("A", viewport, second_rect),
+        "focused Ocean window is still outside its camera view: {:?}",
+        f.state.spatial.ocean.camera("A")
+    );
+
+    // Once the reef is in view, further maps must not move the camera.
+    let settled = f.state.spatial.ocean.camera("A");
+    let third = map(&mut f, "a");
+    assert_eq!(f.state.focused_window_surface(), Some(third));
+    assert_eq!(
+        f.state.spatial.ocean.camera("A"),
+        settled,
+        "a visible new window moved the camera anyway"
+    );
+    println!("ocean map reveal checked");
 }

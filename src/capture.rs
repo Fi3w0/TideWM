@@ -17,7 +17,7 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use smithay::{
     backend::{
-        allocator::Fourcc,
+        allocator::{dmabuf::Dmabuf, Fourcc},
         renderer::{
             damage::OutputDamageTracker,
             element::{
@@ -77,6 +77,20 @@ smithay::backend::renderer::element::render_elements! {
 /// framebuffer dimensions are already physical pixels.
 fn toplevel_capture_tracker(size: Size<i32, BufferCoords>, scale: f64) -> OutputDamageTracker {
     OutputDamageTracker::new((size.w, size.h), scale, Transform::Normal)
+}
+
+fn bind_capture_target<'a>(
+    renderer: &mut GlesRenderer,
+    dmabuf: &'a mut Option<Dmabuf>,
+    texture: &'a mut Option<GlesTexture>,
+) -> Option<GlesTarget<'a>> {
+    let target = match dmabuf.as_mut() {
+        Some(dmabuf) => renderer.bind(dmabuf),
+        None => renderer.bind(texture.as_mut().expect("capture texture exists")),
+    };
+    target
+        .map_err(|err| tracing::warn!(%err, "Failed to bind capture target"))
+        .ok()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -512,19 +526,6 @@ impl Smallvil {
         } else {
             None
         };
-        let bind_result = match direct_dmabuf.as_mut() {
-            Some(dmabuf) => renderer.bind(dmabuf),
-            None => renderer.bind(texture.as_mut().expect("capture texture exists")),
-        };
-        let mut target = match bind_result {
-            Ok(target) => target,
-            Err(err) => {
-                tracing::warn!(%err, "Failed to bind capture target");
-                fail!(completion, CaptureFailureReason::Unknown);
-                return;
-            }
-        };
-
         // A toplevel source is rendered on its own transparent/black canvas
         // at the scale of its owning output. It includes subsurfaces and
         // popups belonging to that toplevel, but no neighboring windows,
@@ -587,6 +588,11 @@ impl Smallvil {
                     );
                 }
             }
+            let Some(mut target) = bind_capture_target(renderer, &mut direct_dmabuf, &mut texture)
+            else {
+                fail!(completion, CaptureFailureReason::Unknown);
+                return;
+            };
             let mut damage_tracker = toplevel_capture_tracker(size, scale);
             if let Err(err) = damage_tracker.render_output(
                 renderer,
@@ -641,11 +647,6 @@ impl Smallvil {
             if let Some(error_element) = self.config_error_element(&output, renderer) {
                 elements.push(OutputRenderElements::Composited(error_element));
             }
-            elements.extend(
-                self.tab_strip_elements(renderer, &output, &placements)
-                    .into_iter()
-                    .map(OutputRenderElements::Composited),
-            );
             if self.should_show_welcome_hint() {
                 if let Some(welcome_element) = self
                     .welcome_hint
@@ -736,15 +737,13 @@ impl Smallvil {
             output.current_scale().fractional_scale(),
             Transform::Normal,
         );
-        let render_result = if locked {
-            let lock_elements = self.lock_render_elements(&output, renderer);
-            damage_tracker.render_output(
-                renderer,
-                &mut target,
-                0,
-                &lock_elements,
-                [0.0, 0.0, 0.0, 1.0],
-            )
+        let clear = if locked {
+            elements.extend(
+                self.lock_render_elements(&output, renderer)
+                    .into_iter()
+                    .map(OutputRenderElements::Lock),
+            );
+            [0.0, 0.0, 0.0, 1.0]
         } else {
             // Use the visible frame's effect substitutions and z-order:
             // AboveAll, chrome-less AboveWindows, windows, BelowWindows and
@@ -753,6 +752,8 @@ impl Smallvil {
             let workspace_glide = self.workspace_glide_frame_element(&output);
             let depth_transition = self.depth_transition_frame_element(renderer, &output);
             let closing_windows = self.closing_window_frame_elements(renderer, &output);
+            // Screenshots and casts show the compass like the live frame.
+            let compass_elements = self.compass_frame_elements(renderer, &output);
             let glass_surfaces = self.glass_eligible_surfaces(&placements);
             #[allow(clippy::mutable_key_type)]
             let mut glass_layers =
@@ -776,7 +777,16 @@ impl Smallvil {
                 .chain(caustics)
                 .chain(ripple_layers.below_windows)
                 .collect();
-            match self.desktop_render_elements(
+            // Backdrops can contain pixels outside a capture exclusion by
+            // the time the blur is composited. Omit tab frost in protected
+            // sessions, including screenshots and DMA-BUF captures.
+            let with_tab_frost = !self.config.has_layer_capture_exclusions()
+                && !self
+                    .config
+                    .window_rules
+                    .iter()
+                    .any(|rule| rule.block_capture);
+            let Some(space_elements) = self.desktop_render_elements(
                 renderer,
                 &output,
                 &placements,
@@ -784,34 +794,33 @@ impl Smallvil {
                 &mut depth_elements,
                 &mut glass_layers,
                 backdrop,
-            ) {
-                Some(space_elements) => {
-                    elements.extend(ripple_layers.above_all);
-                    elements.extend(depth_transition);
-                    elements.extend(ripple_layers.above_windows);
-                    elements.extend(workspace_transition);
-                    elements.extend(workspace_glide);
-                    elements.extend(closing_windows);
-                    elements.extend(space_elements);
-                    if let Some(wallpaper) = self.wallpaper_element(&output, renderer) {
-                        elements.push(OutputRenderElements::Wallpaper(wallpaper));
-                    }
-                    elements.extend(ripple_layers.below_all);
-                    damage_tracker.render_output(
-                        renderer,
-                        &mut target,
-                        0,
-                        &elements,
-                        [0.05, 0.05, 0.05, 1.0],
-                    )
-                }
-                None => {
-                    tracing::warn!("Failed to gather capture render elements");
-                    fail!(completion, CaptureFailureReason::Unknown);
-                    return;
-                }
+                with_tab_frost,
+            ) else {
+                tracing::warn!("Failed to gather capture render elements");
+                fail!(completion, CaptureFailureReason::Unknown);
+                return;
+            };
+            elements.extend(ripple_layers.above_all);
+            elements.extend(depth_transition);
+            elements.extend(ripple_layers.above_windows);
+            elements.extend(compass_elements);
+            elements.extend(workspace_transition);
+            elements.extend(workspace_glide);
+            elements.extend(closing_windows);
+            elements.extend(space_elements);
+            if let Some(wallpaper) = self.wallpaper_element(&output, renderer) {
+                elements.push(OutputRenderElements::Wallpaper(wallpaper));
             }
+            elements.extend(ripple_layers.below_all);
+            [0.05, 0.05, 0.05, 1.0]
         };
+        let Some(mut target) = bind_capture_target(renderer, &mut direct_dmabuf, &mut texture)
+        else {
+            fail!(completion, CaptureFailureReason::Unknown);
+            return;
+        };
+        let render_result =
+            damage_tracker.render_output(renderer, &mut target, 0, &elements, clear);
         let render_result = match render_result {
             Ok(result) => result,
             Err(err) => {

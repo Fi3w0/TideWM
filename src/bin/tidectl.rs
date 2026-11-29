@@ -489,6 +489,19 @@ fn print_perf_summary(snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
         bool_of("builtin_wallpaper"),
         bool_of("animation_active"),
     );
+    if let Some(drm) = snap.get("native_drm").filter(|value| value.is_object()) {
+        let support = |key| match drm.get(key).and_then(Value::as_bool) {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "unknown",
+        };
+        println!(
+            "  DRM:        atomic modesetting {}, async flips advertised (legacy {}, atomic {})",
+            support("atomic_modesetting"),
+            support("legacy_async_page_flip"),
+            support("atomic_async_page_flip"),
+        );
+    }
     if let Some(v) = visible {
         println!("  visible windows: {}", v);
     }

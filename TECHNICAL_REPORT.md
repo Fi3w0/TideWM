@@ -6,7 +6,7 @@ The quick technical picture: what TideWM is built from, what works, what's been 
 
 A Wayland compositor written in Rust on [Smithay](https://github.com/Smithay/smithay). Underneath is a complete tiling window manager: BSP, master/stack and cascade layouts, workspaces, multi-monitor, layer shell, IPC and XWayland. On top sits the water look (ripples, waves, glass, shadows, physics), and every piece of it is a config toggle.
 
-Current version: **0.91.33**, beta. 1.0 waits for a wider real-hardware pass (Intel, hybrid laptops, more distros).
+Current version: **0.91.42**, beta. 1.0 waits for a wider real-hardware pass (Intel, hybrid laptops, more distros).
 
 ## Architecture
 
@@ -163,7 +163,7 @@ For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orient
 | Water stack: ripples, wave transitions, water/frost glass, shadows, gradient borders, viscosity, sway, buoyancy, caustics, currents | Done |
 | Custom GLSL shaders (up to four chained passes) | Done |
 | Floating-window ocean physics, Ocean compass and minimap | Done; tested nested only |
-| Hardware cursors, explicit sync, direct scanout feedback, VRR | Done |
+| Hardware cursors, explicit sync, direct scanout, VRR | Direct scanout verified natively on fractional-scale fullscreen (2,094/2,094 clear frames); `tidectl perf` reports DRM async flip capabilities and composited cursor blockers. Actual async flips are next. |
 | Multi-GPU client offload | Done; not yet tested on a hybrid laptop |
 | AUR package | Not yet |
 

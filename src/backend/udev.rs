@@ -229,7 +229,9 @@ struct DeviceData {
 #[derive(Clone)]
 pub(crate) struct UdevGpu {
     manager: Rc<RefCell<GpuManager<GbmGlesApi>>>,
+    primary_device_node: DrmNode,
     primary_render_node: DrmNode,
+    pub(crate) drm_capabilities: super::perf::NativeDrmCapabilities,
 }
 
 impl UdevGpu {
@@ -244,7 +246,14 @@ impl UdevGpu {
         let imported = ImportBridge::new(renderer)
             .import_dmabuf(dmabuf, None)
             .is_ok();
-        if imported && dmabuf.node().is_none() {
+        // The scanout feedback tranche advertises the KMS device. A
+        // client can use that primary-node alias as its sampling hint.
+        // Use the render-node identity the framebuffer exporter matches.
+        if imported
+            && dmabuf
+                .node()
+                .is_none_or(|node| node == self.primary_device_node)
+        {
             dmabuf.set_node(Some(self.primary_render_node));
         }
         imported
@@ -591,10 +600,10 @@ pub fn init_udev(
             match create_surface(
                 &mut drm,
                 &gbm,
+                render_node,
                 &render_formats,
                 &connector,
                 crtc,
-                &display_handle,
                 state,
             ) {
                 Some(surface) => {
@@ -612,7 +621,9 @@ pub fn init_udev(
     let manager = Rc::new(RefCell::new(gpu_manager));
     let gpu = UdevGpu {
         manager,
+        primary_device_node: selected_node,
         primary_render_node: render_node,
+        drm_capabilities: super::perf::NativeDrmCapabilities::probe(&drm),
     };
     state.udev_gpu = Some(gpu.clone());
 
@@ -950,7 +961,6 @@ pub fn init_udev(
     // Whole render-only GPUs may appear/disappear at runtime and are added to
     // or removed from the import manager without changing output ownership.
     let device_for_udev = Rc::clone(&device);
-    let display_handle_for_udev = display_handle.clone();
     let loop_handle_for_udev = event_loop.handle();
     let mut session_for_udev = session.clone();
     event_loop
@@ -1065,7 +1075,7 @@ pub fn init_udev(
                     return;
                 }
                 tracing::info!(?device_id, "udev device changed, rescanning connectors");
-                handle_connector_change(&mut dev, &display_handle_for_udev, state);
+                handle_connector_change(&mut dev, state);
             }
             UdevEvent::Removed { device_id } => {
                 let mut dev = device_for_udev.borrow_mut();
@@ -1231,6 +1241,7 @@ fn render_requested_surfaces(
         state.render_pending_captures(renderer.as_mut(), &surface.output, true);
         state.capture_pending_workspace_transition(renderer.as_mut(), &surface.output);
     }
+    state.render_virtual_outputs(renderer.as_mut(), true);
     retries
 }
 
@@ -1391,10 +1402,10 @@ fn pick_mode(modes: &[DrmMode], requested: Option<&str>) -> Option<DrmMode> {
 fn create_surface(
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
+    render_node: DrmNode,
     render_formats: &[Format],
     connector: &connector::Info,
     crtc: crtc::Handle,
-    display_handle: &smithay::reexports::wayland_server::DisplayHandle,
     state: &mut Smallvil,
 ) -> Option<SurfaceData> {
     let connector_name = connector_type_name(connector);
@@ -1544,7 +1555,7 @@ fn create_surface(
         drm_surface,
         Some(planes),
         allocator,
-        GbmFramebufferExporter::new(gbm.clone(), None.into()),
+        GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
         SUPPORTED_COLOR_FORMATS.iter().copied(),
         render_formats.iter().copied(),
         drm.cursor_size(),
@@ -1560,7 +1571,7 @@ fn create_surface(
     // Publish the output only after every fallible DRM setup step succeeds.
     // A failed plane query or compositor construction must not leave a
     // mapped `wl_output` global that has no scanout surface behind it.
-    let global = output.create_global::<Smallvil>(display_handle);
+    let global = output.create_global::<Smallvil>(&state.display_handle);
     state.space.map_output(&output, position);
     state.refresh_input_device_outputs();
     state.adopt_orphaned_output_windows(&output.name());
@@ -1590,11 +1601,7 @@ fn create_surface(
 /// call (same path startup uses), a disconnected one gets torn down and
 /// unmapped from `state.space`. Called on the udev `Changed` event for this
 /// device -- see `init_udev`'s hotplug registration.
-fn handle_connector_change(
-    dev: &mut DeviceData,
-    display_handle: &smithay::reexports::wayland_server::DisplayHandle,
-    state: &mut Smallvil,
-) {
+fn handle_connector_change(dev: &mut DeviceData, state: &mut Smallvil) {
     let scan_result = match dev.scanner.scan_connectors(&dev.drm) {
         Ok(r) => r,
         Err(e) => {
@@ -1615,10 +1622,10 @@ fn handle_connector_change(
                 match create_surface(
                     &mut dev.drm,
                     &dev.gbm,
+                    dev.gpu.primary_render_node,
                     &dev.render_formats,
                     &connector,
                     crtc,
-                    display_handle,
                     state,
                 ) {
                     Some(surface) => {
@@ -1641,57 +1648,8 @@ fn handle_connector_change(
                     // still-connected fallback (same workspace numbers) so
                     // neither tiled nor floating content becomes permanently
                     // unreachable. No-op if this was the only output.
-                    let disconnected_name = surface.output.name();
-                    state.remove_workspace_transition_output(&disconnected_name);
-                    state.remove_backdrop_output(&disconnected_name);
-                    let fallback: Option<String> = state
-                        .space
-                        .outputs()
-                        .find(|o| o.name() != disconnected_name)
-                        .map(|o| o.name());
-                    state
-                        .spatial
-                        .ocean
-                        .remove_output(&disconnected_name, fallback.as_deref());
-                    if let Some(fallback) = fallback.as_deref() {
-                        state.migrate_output_windows(&disconnected_name, fallback);
-                    }
-                    state.remove_layer_output(&surface.output);
-                    state.space.unmap_output(&surface.output);
-                    // `unmap_output` only forgets the output; the
-                    // wl_surface.leave events go out on the next refresh.
-                    // Send them now, before the global is retracted below.
-                    state.refresh_space();
-                    state.refresh_input_device_outputs();
-                    let space = &state.space;
-                    if let Some(theme) = state.input.cursor_theme.as_mut() {
-                        theme.retain_scales(|scale| {
-                            space
-                                .outputs()
-                                .any(|output| output.current_scale().integer_scale() == scale)
-                        });
-                    }
-                    state.remove_lock_output(&surface.output);
-                    state.render.gpu.layer_dim_buffers.remove(&surface.output);
-                    #[cfg(feature = "screencast")]
-                    if let Some(screencast) = &state.screencast {
-                        screencast.refresh_outputs(state.space.outputs());
-                    }
-                    state.wlr_output_management_state.refresh(&state.space);
-                    state.refresh_ext_workspaces();
-                    state
-                        .wlr_output_power_management_state
-                        .output_removed(&surface.output);
-                    state
-                        .wlr_gamma_control_state
-                        .output_removed(&surface.output);
-                    state.retile();
-                    state.refresh_pointer_focus();
-                    state.repair_keyboard_focus_after_output_change(
-                        fallback.as_deref(),
-                        smithay::utils::SERIAL_COUNTER.next_serial(),
-                    );
-                    retract_output_global(display_handle, state, surface.global);
+                    state.disconnect_output(&surface.output);
+                    state.retract_output_global(surface.global);
                 }
             }
             _ => {}
@@ -1699,40 +1657,8 @@ fn handle_connector_change(
     }
 }
 
-/// How long a disconnected output's disabled `wl_output` global stays
-/// bindable, so clients that raced a bind still find it (niri uses the same).
-const OUTPUT_GLOBAL_REMOVE_DELAY: Duration = Duration::from_secs(10);
-
 /// How often the maintenance timer sweeps every GPU's released textures.
 const TEXTURE_CACHE_CLEANUP_INTERVAL: Duration = Duration::from_secs(5);
-
-/// Retracts a disconnected output's `wl_output` global. Must run after every
-/// surface has left the output: a client that sees `global_remove` destroys
-/// its proxy, and a later `wl_surface.leave` naming it reaches the client as
-/// a null object (kitty/glfw segfaults on that). Disabling stops new binds
-/// and tells clients now; removal follows after a delay. Without this an
-/// already-bound client keeps a stale global and a replug advertises a
-/// second one on top.
-fn retract_output_global(
-    display_handle: &smithay::reexports::wayland_server::DisplayHandle,
-    state: &mut Smallvil,
-    global: smithay::reexports::wayland_server::backend::GlobalId,
-) {
-    display_handle.disable_global::<Smallvil>(global.clone());
-    let remover = display_handle.clone();
-    let delayed = global.clone();
-    let scheduled = state.loop_handle.insert_source(
-        Timer::from_duration(OUTPUT_GLOBAL_REMOVE_DELAY),
-        move |_, _, _| {
-            remover.remove_global::<Smallvil>(delayed.clone());
-            TimeoutAction::Drop
-        },
-    );
-    if let Err(err) = scheduled {
-        tracing::warn!(%err, "Failed to schedule wl_output global removal; removing now");
-        display_handle.remove_global::<Smallvil>(global);
-    }
-}
 
 /// Estimate one retrace from the output's live millihertz refresh value. If a
 /// mode is temporarily absent, retry slowly instead of assuming hardware.
@@ -1860,6 +1786,79 @@ fn schedule_empty_frame_retry<'l>(
         }
         tracing::warn!(%e, ?crtc, "Failed to schedule empty-frame retry");
     }
+}
+
+/// Names an element reported above a fullscreen window: the layer namespace
+/// or window app_id for a client surface, otherwise TideWM's element type.
+/// Runs only on fullscreen frames that are blocked, for one element.
+fn scanout_blocker_label(
+    state: &Smallvil,
+    output: &Output,
+    element: &OutputRenderElements,
+) -> String {
+    use smithay::backend::renderer::element::{Element, Id};
+    if element.kind() == Kind::Cursor {
+        return "cursor".to_owned();
+    }
+    let id = element.id();
+    let owns = |root: &WlSurface| {
+        let found = std::cell::Cell::new(false);
+        smithay::wayland::compositor::with_surface_tree_downward(
+            root,
+            (),
+            |_, _, _| smithay::wayland::compositor::TraversalAction::DoChildren(()),
+            |surface, _, _| {
+                if Id::from_wayland_resource(surface) == *id {
+                    found.set(true);
+                }
+            },
+            |_, _, _| !found.get(),
+        );
+        found.get()
+    };
+    for layer in smithay::desktop::layer_map_for_output(output).layers() {
+        if owns(layer.wl_surface()) {
+            return format!("layer:{}", layer.namespace());
+        }
+    }
+    for window in state.space.elements() {
+        let Some(toplevel) = window.toplevel() else {
+            continue;
+        };
+        if owns(toplevel.wl_surface()) {
+            let (app_id, _) = state.toplevel_identity(toplevel.wl_surface());
+            return format!("window:{}", app_id.unwrap_or_default());
+        }
+    }
+    #[allow(unreachable_patterns)]
+    let kind = match element {
+        OutputRenderElements::Space(_) => "space",
+        OutputRenderElements::Cursor(_) => "cursor",
+        OutputRenderElements::Composited(_) => "composited",
+        OutputRenderElements::DepthImage(_) => "depth-image",
+        OutputRenderElements::Wallpaper(_) => "wallpaper",
+        OutputRenderElements::Lock(_) => "lock",
+        OutputRenderElements::WaterGlass(_) => "water-glass",
+        OutputRenderElements::FrostGlass(_) => "frost-glass",
+        OutputRenderElements::CustomShader(_) => "custom-shader",
+        OutputRenderElements::Shadow(_) => "shadow",
+        OutputRenderElements::RoundedSurface(_) => "rounded-surface",
+        OutputRenderElements::AnimatedSurface(_) => "animated-surface",
+        OutputRenderElements::AnimatedRoundedSurface(_) => "animated-rounded-surface",
+        OutputRenderElements::WindowSnapshot(_) => "window-snapshot",
+        OutputRenderElements::Border(_) => "border",
+        OutputRenderElements::Ripple(_) => "ripple",
+        OutputRenderElements::DepthOverlay(_) => "depth-overlay",
+        OutputRenderElements::DepthTransition(_) => "depth-transition",
+        OutputRenderElements::OceanCanvas(_) => "ocean-canvas",
+        OutputRenderElements::Caustics(_) => "caustics",
+        OutputRenderElements::Compass(_) => "compass",
+        OutputRenderElements::WorkspaceTransition(_) => "workspace-transition",
+        OutputRenderElements::WorkspaceGlide(_) => "workspace-glide",
+        OutputRenderElements::Dim(_) => "dim",
+        _ => "other",
+    };
+    kind.to_owned()
 }
 
 fn render_surface(
@@ -2059,11 +2058,6 @@ fn render_surface(
     // pulls layer-shell content from `layer_map_for_output(output)`
     // unconditionally, independent of whatever `spaces` it's given, so an
     // empty space alone would not have hidden a panel/bar.
-    let tab_strip_elements = if locked {
-        Vec::new()
-    } else {
-        state.tab_strip_elements(renderer, output, &placements)
-    };
 
     // The overview shows window titles too -- same lock-gating as the tab
     // strip above, same reasoning.
@@ -2156,6 +2150,7 @@ fn render_surface(
             &mut depth_elements,
             &mut glass_layers,
             backdrop,
+            true,
         )?
     };
 
@@ -2206,7 +2201,16 @@ fn render_surface(
     } else {
         state.closing_window_frame_elements(renderer, output)
     };
-    let mut elements: Vec<OutputRenderElements> = ripple_layers.above_all;
+    // Keep both cursor representations above compositor overlays when
+    // Smithay falls back to drawing them on the primary plane.
+    let mut elements: Vec<OutputRenderElements> = Vec::new();
+    elements.extend(
+        cursor_surface_element
+            .into_iter()
+            .map(OutputRenderElements::Cursor),
+    );
+    elements.extend(cursor_glyph_element.map(OutputRenderElements::Composited));
+    elements.extend(ripple_layers.above_all);
     elements.extend(
         picker_element
             .into_iter()
@@ -2215,15 +2219,8 @@ fn render_surface(
             .chain(overview_element)
             .chain(toast_element)
             .chain(error_element)
-            .chain(cursor_glyph_element)
-            .chain(tab_strip_elements)
             .chain(welcome_element)
             .map(OutputRenderElements::Composited),
-    );
-    elements.extend(
-        cursor_surface_element
-            .into_iter()
-            .map(OutputRenderElements::Cursor),
     );
     elements.extend(depth_transition);
     elements.extend(ripple_layers.above_windows);
@@ -2241,8 +2238,27 @@ fn render_surface(
     sample.scene = render_start
         .duration_since(frame_start)
         .saturating_sub(sample.backdrops);
+    let render_result = surface.compositor.render_frame::<_, OutputRenderElements>(
+        renderer,
+        &elements,
+        [0.05, 0.05, 0.05, 1.0],
+        FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
+            | if state.config.hardware_cursor {
+                FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
+            } else {
+                FrameFlags::empty()
+            },
+    );
+    sample.render = render_start.elapsed();
+
     // Report-only: on frames with a fullscreen window, note what would keep
     // its surface off the primary plane (see `tidectl perf`).
+    use smithay::backend::renderer::element::Element;
+    let cursor_on_plane = render_result
+        .as_ref()
+        .ok()
+        .and_then(|frame| frame.cursor_element)
+        .map(Element::id);
     sample.fullscreen = state
         .fullscreen
         .iter()
@@ -2256,20 +2272,12 @@ fn render_surface(
                     output.current_transform().transform_size(mode.size),
                 ),
                 smithay::utils::Scale::from(output.current_scale().fractional_scale()),
+                cursor_on_plane,
             ))
         });
-    let render_result = surface.compositor.render_frame::<_, OutputRenderElements>(
-        renderer,
-        &elements,
-        [0.05, 0.05, 0.05, 1.0],
-        FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
-            | if state.config.hardware_cursor {
-                FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
-            } else {
-                FrameFlags::empty()
-            },
-    );
-    sample.render = render_start.elapsed();
+    if let Some(super::perf::ScanoutBlocker::ElementAbove(index)) = sample.fullscreen {
+        sample.fullscreen_above = Some(scanout_blocker_label(state, output, &elements[index]));
+    }
 
     let empty_frame_retry = match render_result {
         Ok(mut render_result) => {

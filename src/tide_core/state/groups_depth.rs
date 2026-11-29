@@ -5,7 +5,7 @@ use std::{
 
 use smithay::{
     backend::renderer::{
-        element::{memory::MemoryRenderBufferRenderElement, solid::SolidColorRenderElement, Kind},
+        element::{solid::SolidColorRenderElement, Id, Kind},
         gles::{GlesRenderer, GlesTexture},
     },
     desktop::Window,
@@ -629,16 +629,10 @@ impl Smallvil {
             .position(|g| g.members.iter().any(|m| &m.surface == surface))
     }
 
-    /// Groups the focused tiled window with its neighbor in `direction` --
-    /// i3/sway's "tabbed container" idea: both end up sharing one
-    /// Classic-tree or Ocean-reef leaf, cycled via `cycle_tab`. Reuses the same
-    /// neighbor lookup `swap_direction` already does, and only ever finds a
-    /// *tiled* neighbor (a floating window nearest in that direction isn't
-    /// a valid group target, same restriction `swap_direction` applies).
-    /// Fullscreen and pseudo-tiled windows are excluded from grouping
-    /// entirely for now -- a deliberate v1 scope-out, not an oversight:
-    /// both are rect overrides on a tile's rendered size, and neither
-    /// interaction with a shared tab slot has been worked out yet.
+    /// Groups the focused tile with a directional neighbor so both share one
+    /// slot. Scroll uses the same strip navigation as directional focus.
+    /// Other engines use mapped geometry. Both tiles must share a spatial
+    /// owner. Fullscreen and pseudo-tiled windows cannot be grouped.
     pub fn group_direction(&mut self, direction: Direction) {
         let Some(focused) = self.focused_window_surface() else {
             return;
@@ -649,18 +643,18 @@ impl Smallvil {
         {
             return;
         }
-        let Some(current) = self
-            .space
-            .elements()
-            .find(|w| is_window(w, &focused))
-            .cloned()
-        else {
-            return;
+        let neighbor = if self.spatial.engine.projection()
+            == Some(crate::config::WorkspaceProjection::Scroll)
+        {
+            self.scroll_focus_target(&focused, direction)
+        } else {
+            self.space
+                .elements()
+                .find(|w| is_window(w, &focused))
+                .and_then(|current| self.neighbor_in_direction(current, direction))
+                .and_then(|neighbor| neighbor.toplevel().map(|t| t.wl_surface().clone()))
         };
-        let Some(neighbor) = self.neighbor_in_direction(&current, direction) else {
-            return;
-        };
-        let Some(neighbor_surface) = neighbor.toplevel().map(|t| t.wl_surface().clone()) else {
+        let Some(neighbor_surface) = neighbor else {
             return;
         };
         if !self.spatial_is_tiled(&neighbor_surface)
@@ -745,6 +739,7 @@ impl Smallvil {
                 parked_window: Some(b_window),
             });
             self.groups[idx].strip = None;
+            self.groups[idx].tab_switch = None;
         } else {
             let group_ui_node_id = self.allocate_ui_node_id();
             let a_ui_node_id = self.allocate_ui_node_id();
@@ -768,7 +763,9 @@ impl Smallvil {
                 ],
                 active: 0,
                 strip: None,
-                strip_width: 0,
+                tab_switch: None,
+                tab_shadow_id: Id::new(),
+                tab_frost: HashMap::new(),
             });
         }
         // b's leaf is gone from the tree, so the group's slot just grew;
@@ -821,6 +818,7 @@ impl Smallvil {
 
         self.groups[idx].active = new_active;
         self.groups[idx].strip = None;
+        self.groups[idx].tab_switch = None;
         if was_active {
             if let Some(window) = self.groups[idx].members[new_active].parked_window.take() {
                 if !self.replace_tiled_group_leaf(surface, &window) {
@@ -941,8 +939,8 @@ impl Smallvil {
         }
         self.space.unmap_elem(&old_window);
         self.groups[idx].members[old_active].parked_window = Some(old_window);
+        self.begin_tab_switch(idx);
         self.groups[idx].active = new_active;
-        self.groups[idx].strip = None;
         self.retile();
 
         let new_surface = self.groups[idx].members[new_active].surface.clone();
@@ -1278,75 +1276,22 @@ impl Smallvil {
         self.scroll_columns_changed(focused);
     }
 
-    /// Builds visible group tab strips at their active placement. Cached pixels
-    /// rebuild only after invalidation or a live width change.
-    pub(crate) fn tab_strip_elements(
-        &mut self,
-        renderer: &mut GlesRenderer,
-        output: &Output,
-        scene: &[crate::placement::PlacedWindow],
-    ) -> Vec<MemoryRenderBufferRenderElement<GlesRenderer>> {
-        let output_name = output.name();
-        // Groups are few; a flat vector avoids using Wayland objects (whose
-        // liveness flag is interior-mutable) as hash keys for transient
-        // per-frame placement data.
-        let mut placements: Vec<(WlSurface, Rectangle<i32, Logical>)> = Vec::new();
-        for placement in scene {
-            let Some(surface) = placement.surface().cloned() else {
-                continue;
-            };
-            let rect = crate::placement::translated_rect(placement.rect, placement.view_offset);
-            placements.push((surface, rect));
+    /// A grouped window's rectangle inside its tile `slot`: outside tabs
+    /// take their band from the slot so they never cover the window.
+    pub(crate) fn group_tab_reserve(
+        &self,
+        surface: &WlSurface,
+        slot: Rectangle<i32, Logical>,
+    ) -> Rectangle<i32, Logical> {
+        let active_in_group = self.group_of(surface).is_some_and(|index| {
+            let group = &self.groups[index];
+            group.members.len() > 1 && &group.members[group.active].surface == surface
+        });
+        if active_in_group && !self.fullscreen.contains_key(surface) {
+            self.config.tabs.reserve(slot)
+        } else {
+            slot
         }
-
-        // Render elements take output-local physical positions; placements
-        // are global logical rects.
-        let Some(output_geo) = self.space.output_geometry(output) else {
-            return Vec::new();
-        };
-        let scale = output.current_scale().fractional_scale();
-        let mut elements = Vec::new();
-        for group in &mut self.groups {
-            if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Workspaces
-                && group.output != output_name
-            {
-                continue;
-            }
-            let active_surface = &group.members[group.active].surface;
-            let Some(rect) = placements
-                .iter()
-                .find_map(|(surface, rect)| (surface == active_surface).then_some(*rect))
-            else {
-                continue;
-            };
-
-            if group.strip.is_none() || group.strip_width != rect.size.w {
-                group.strip = None;
-                let titles: Vec<String> = group
-                    .members
-                    .iter()
-                    .map(|m| crate::tab_strip::window_title(&m.surface))
-                    .collect();
-                if let Some((buffer, width)) =
-                    crate::tab_strip::build_buffer(&titles, group.active, rect.size.w)
-                {
-                    group.strip = Some(buffer);
-                    group.strip_width = width;
-                }
-            }
-
-            if let Some(buffer) = &group.strip {
-                let location = (
-                    f64::from(rect.loc.x - output_geo.loc.x) * scale,
-                    f64::from(rect.loc.y - output_geo.loc.y) * scale,
-                );
-                if let Some(element) = crate::tab_strip::render_element(buffer, renderer, location)
-                {
-                    elements.push(element);
-                }
-            }
-        }
-        elements
     }
 
     /// Parks the focused ordinary tiled window below its current Classic

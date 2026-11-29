@@ -1055,6 +1055,7 @@ impl Smallvil {
     /// Prunes completed animations and reports whether another frame is
     /// needed even when no client or input event produced damage.
     pub fn has_active_animation(&mut self) -> bool {
+        let tab_switch_active = self.prune_tab_switches();
         // Completion cleanup must not depend on an output actually being
         // rendered. A DPMS-off/minimized output can skip its frame path;
         // pruning here still releases the full-output transition texture
@@ -1081,17 +1082,18 @@ impl Smallvil {
             .retain(|_, animation| !animation.finished());
         let scroll_was_moving = self.spatial.engine.projection()
             == Some(crate::config::WorkspaceProjection::Scroll)
-            && !self.render.motion.window_move_animations.is_empty();
+            && (!self.render.motion.window_move_animations.is_empty()
+                || !self.physics.window_viscosity.is_empty());
         self.render
             .motion
             .window_move_animations
             .retain(|_, animation| !animation.finished());
-        if scroll_was_moving {
-            self.queue_scroll_pointer_refresh();
-        }
         self.physics
             .window_viscosity
             .retain(|_, motion| !motion.finished());
+        if scroll_was_moving {
+            self.queue_scroll_pointer_refresh();
+        }
         self.physics.window_sway.retain(|_, sway| !sway.finished());
         self.physics
             .window_float_physics
@@ -1152,6 +1154,7 @@ impl Smallvil {
         self.toast
             .as_ref()
             .is_some_and(|toast| toast.needs_continued_redraw())
+            || tab_switch_active
             || !self.render.motion.ripples.is_empty()
             || !self.render.motion.workspace_transitions.is_empty()
             || !self.render.motion.workspace_glides.is_empty()
@@ -1183,6 +1186,7 @@ impl Smallvil {
             || !self.render.motion.swim_cameras.is_empty()
             || !self.render.motion.workspace_scroll_cameras.is_empty()
             || self.spatial.ocean.has_active_camera_motion()
+            || self.render.motion.compasses.values().any(|compass| compass.pulsing)
             || (self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
                 && self.config.ocean.canvas_marker
                 && self.render.motion.ocean_canvases.values().any(|canvas| {
@@ -1212,6 +1216,7 @@ impl Smallvil {
         self.toast
             .as_ref()
             .is_some_and(|toast| toast.needs_continued_redraw())
+            || self.tab_switch_visible(placements)
             || self
                 .render
                 .motion
@@ -1228,6 +1233,12 @@ impl Smallvil {
                 .workspace_scroll_cameras
                 .contains_key(&name)
             || self.spatial.ocean.has_active_camera_motion_on(&name)
+            || self
+                .render
+                .motion
+                .compasses
+                .get(&name)
+                .is_some_and(|compass| compass.pulsing)
             || (self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
                 && self.config.ocean.canvas_marker
                 && self

@@ -720,6 +720,7 @@ impl Smallvil {
     /// Drops a disconnected or powered-off output's claims on captures.
     /// Textures still presented through another Ocean camera remain alive.
     pub(crate) fn remove_backdrop_output(&mut self, output_name: &str) {
+        self.remove_tab_frost_output(output_name);
         self.render
             .gpu
             .backdrop_textures
@@ -810,6 +811,7 @@ impl Smallvil {
             &mut depth_layers,
             &mut HashMap::new(),
             Vec::new(),
+            false,
         ) else {
             return;
         };
@@ -1127,6 +1129,7 @@ impl Smallvil {
             &mut depth_layers,
             &mut HashMap::new(),
             Vec::new(),
+            false,
         ) else {
             return;
         };

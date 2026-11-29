@@ -267,50 +267,9 @@ impl Smallvil {
             .or_else(|| {
                 if !self.spatial.hit_tests_through_space() {
                     self.render_placements(&output).and_then(|placements| {
-                        placements.into_iter().find_map(|placement| {
-                            let rect = self.placement_input_rect(&placement);
-                            let scale = placement.view_scale.max(0.05);
-                            let origin =
-                                surface_origin_for_view(&placement.window, rect.loc, scale);
-                            let local = Point::from((
-                                (pos.x - origin.x) / scale,
-                                (pos.y - origin.y) / scale,
-                            ));
-                            let bbox = placement.window.bbox_with_popups().to_f64();
-                            if local.x < bbox.loc.x
-                                || local.y < bbox.loc.y
-                                || local.x >= bbox.loc.x + bbox.size.w
-                                || local.y >= bbox.loc.y + bbox.size.h
-                            {
-                                return None;
-                            }
-                            placement
-                                .window
-                                .surface_under(local, WindowSurfaceType::ALL)
-                                .map(|(surface, point)| {
-                                    (
-                                        surface,
-                                        origin
-                                            + Point::from((
-                                                point.x as f64 * scale,
-                                                point.y as f64 * scale,
-                                            )),
-                                    )
-                                })
-                                // FitPlacement can temporarily draw a
-                                // committed client buffer at a different
-                                // compositor-owned size. The visual rect is
-                                // still authoritative for stacking: if the
-                                // client's stale surface tree misses here,
-                                // focus the topmost root instead of clicking
-                                // through a floating window into a tile.
-                                .or_else(|| {
-                                    placement
-                                        .window
-                                        .toplevel()
-                                        .map(|toplevel| (toplevel.wl_surface().clone(), origin))
-                                })
-                        })
+                        placements
+                            .into_iter()
+                            .find_map(|placement| self.surface_under_placement(&placement, pos))
                     })
                 } else {
                     // `Space::element_under` already returns the surface
@@ -367,6 +326,81 @@ impl Smallvil {
             })
     }
 
+    fn surface_under_placement(
+        &self,
+        placement: &crate::placement::PlacedWindow,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let rect = self.placement_input_rect(placement);
+        let scrolling =
+            self.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll);
+        let (local, view_scale) = if scrolling {
+            let geometry = placement.window.geometry();
+            let scale_x = if geometry.size.w > 0 && rect.size.w > 0 {
+                f64::from(rect.size.w) / f64::from(geometry.size.w)
+            } else {
+                1.0
+            };
+            let scale_y = if geometry.size.h > 0 && rect.size.h > 0 {
+                f64::from(rect.size.h) / f64::from(geometry.size.h)
+            } else {
+                1.0
+            };
+            let resize_active = (scale_x - 1.0).abs() > 0.0001 || (scale_y - 1.0).abs() > 0.0001;
+            if resize_active {
+                let local = Point::from((
+                    (pos.x - f64::from(rect.loc.x)) / scale_x + f64::from(geometry.loc.x),
+                    (pos.y - f64::from(rect.loc.y)) / scale_y + f64::from(geometry.loc.y),
+                ));
+                (local, None)
+            } else {
+                let origin = surface_origin(&placement.window, rect.loc).to_f64();
+                (pos - origin, Some((origin, 1.0)))
+            }
+        } else {
+            let scale = placement.view_scale.max(0.05);
+            let origin = surface_origin_for_view(&placement.window, rect.loc, scale);
+            let local = Point::from(((pos.x - origin.x) / scale, (pos.y - origin.y) / scale));
+            (local, Some((origin, scale)))
+        };
+
+        let bbox = placement.window.bbox_with_popups().to_f64();
+        if local.x < bbox.loc.x
+            || local.y < bbox.loc.y
+            || local.x >= bbox.loc.x + bbox.size.w
+            || local.y >= bbox.loc.y + bbox.size.h
+        {
+            return None;
+        }
+
+        let fallback_origin = view_scale.map(|(origin, _)| origin).unwrap_or(pos - local);
+        placement
+            .window
+            .surface_under(local, WindowSurfaceType::ALL)
+            .map(|(surface, point)| {
+                let focus_origin = match view_scale {
+                    Some((origin, scale)) => {
+                        let dx = f64::from(point.x) * scale;
+                        let dy = f64::from(point.y) * scale;
+                        origin + Point::from((dx, dy))
+                    }
+                    None => pos - (local - point.to_f64()),
+                };
+                (surface, focus_origin)
+            })
+            // FitPlacement and resize animations can temporarily draw a
+            // committed client buffer at a different compositor-owned size.
+            // The visual rect is still authoritative for stacking: if the
+            // client's stale surface tree misses here, focus the topmost root
+            // instead of clicking through into a window underneath.
+            .or_else(|| {
+                placement
+                    .window
+                    .toplevel()
+                    .map(|toplevel| (toplevel.wl_surface().clone(), fallback_origin))
+            })
+    }
+
     fn fullscreen_surface_under(
         &self,
         output: &Output,
@@ -377,45 +411,7 @@ impl Smallvil {
                 placements
                     .into_iter()
                     .filter(crate::placement::PlacedWindow::is_fullscreen)
-                    .find_map(|placement| {
-                        let rect = self.placement_input_rect(&placement);
-                        let scale = placement.view_scale.max(0.05);
-                        let origin = surface_origin_for_view(&placement.window, rect.loc, scale);
-                        let local =
-                            Point::from(((pos.x - origin.x) / scale, (pos.y - origin.y) / scale));
-                        let bbox = placement.window.bbox_with_popups().to_f64();
-                        if local.x < bbox.loc.x
-                            || local.y < bbox.loc.y
-                            || local.x >= bbox.loc.x + bbox.size.w
-                            || local.y >= bbox.loc.y + bbox.size.h
-                        {
-                            return None;
-                        }
-                        placement
-                            .window
-                            .surface_under(local, WindowSurfaceType::ALL)
-                            .map(|(surface, point)| {
-                                (
-                                    surface,
-                                    origin
-                                        + Point::from((
-                                            point.x as f64 * scale,
-                                            point.y as f64 * scale,
-                                        )),
-                                )
-                            })
-                            // A fullscreen FitPlacement can cover its
-                            // compositor-owned visual rect before the
-                            // client commits the matching surface size.
-                            // Keep the topmost root authoritative during
-                            // that interval instead of clicking through.
-                            .or_else(|| {
-                                placement
-                                    .window
-                                    .toplevel()
-                                    .map(|toplevel| (toplevel.wl_surface().clone(), origin))
-                            })
-                    })
+                    .find_map(|placement| self.surface_under_placement(&placement, pos))
             });
         }
         self.space
@@ -977,6 +973,24 @@ impl Smallvil {
         };
         let pos = self.clamp_to_outputs(pointer.current_location());
         let under = self.surface_under(pos);
+        // A locked pointer (wp_pointer_constraints) tells its client that only
+        // relative motion follows until the lock ends. While the locked
+        // surface is still under the pointer, re-sending the frozen lock
+        // position would arrive as a warp, and games turn the distance from
+        // where they assume the cursor is into a camera jump. Refresh only
+        // when something else is now under the pointer; that leave ends the
+        // lock as the protocol requires.
+        if self.pointer_is_locked() {
+            let locked_root = pointer
+                .current_focus()
+                .and_then(|focus| self.surface_root(&focus));
+            let under_root = under
+                .as_ref()
+                .and_then(|(surface, _)| self.surface_root(surface));
+            if locked_root.is_some() && locked_root == under_root {
+                return;
+            }
+        }
         let focus_surface = under.as_ref().map(|(surface, _)| surface.clone());
         let previous = focus_surface
             .as_ref()
@@ -1711,7 +1725,7 @@ impl Smallvil {
         self.monitor_in_direction_from(&current, direction)
     }
 
-    pub(super) fn monitor_in_direction_from(
+    pub(crate) fn monitor_in_direction_from(
         &self,
         current: &Output,
         direction: Direction,
@@ -1731,8 +1745,9 @@ impl Smallvil {
             )
         };
         let (center, start, end) = axes(from);
-        self.space
-            .outputs()
+        // Directional moves stay on visible monitors; virtual outputs are
+        // reached by name.
+        self.physical_outputs()
             .filter(|output| *output != current)
             .filter_map(|output| {
                 let (other_center, other_start, other_end) =
@@ -1817,6 +1832,10 @@ impl Smallvil {
     /// Shared by monitor focus and explicit window transfers. The caller
     /// has already checked lock/grab policy and selected window focus.
     pub(super) fn warp_pointer_to_monitor(&mut self, output: &Output) {
+        if self.is_virtual_output(output) {
+            // Nobody can see a virtual output; keep the cursor where it is.
+            return;
+        }
         let Some(geometry) = self.space.output_geometry(output) else {
             return;
         };
