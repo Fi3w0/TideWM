@@ -5,6 +5,7 @@ mod ebb;
 mod ebb_trim;
 mod effects;
 mod focus;
+mod group_tab_frost;
 mod group_tabs;
 mod groups_depth;
 mod init;
@@ -785,6 +786,7 @@ pub struct WindowGroup {
     strip: Option<crate::tab_strip::Strip>,
     tab_switch: Option<crate::tab_strip::TabSwitch>,
     tab_shadow_id: smithay::backend::renderer::element::Id,
+    tab_frost: HashMap<String, group_tab_frost::TabFrostCache>,
 }
 
 pub struct FloatingTag {

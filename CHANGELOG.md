@@ -6,6 +6,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 - Group tabs can crossfade the active highlight and draw a shadow. You can
   enable either effect in `tabs { }`.
+- Translucent tabs can show frosted glass. Enable it with `tabs { frost = true }`.
 - In Scroll, you can group neighboring tiles even with a floating window
   between them.
 

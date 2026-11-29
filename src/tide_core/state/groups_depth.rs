@@ -765,6 +765,7 @@ impl Smallvil {
                 strip: None,
                 tab_switch: None,
                 tab_shadow_id: Id::new(),
+                tab_frost: HashMap::new(),
             });
         }
         // b's leaf is gone from the tree, so the group's slot just grew;

@@ -127,6 +127,19 @@ impl TabLook {
         self.radius
     }
 
+    pub fn shape(&self, physical: (i32, i32), scale: f64, count: usize) -> TabShape {
+        let scale = scale as f32;
+        TabShape {
+            physical,
+            count,
+            style: self.style,
+            vertical: self.position.vertical(),
+            row: (self.size * scale).round() as i32,
+            gap: (self.gap * scale).round() as i32,
+            radius: self.radius * scale,
+        }
+    }
+
     pub fn resolve(tabs: &TabsConfig, border: &BorderConfig, rounding: &RoundingConfig) -> Self {
         let size = tabs.size_or_default();
         let theme_radius = if rounding.enabled {
@@ -355,25 +368,11 @@ fn rasterize(look: &TabLook, key: &StripKey, scale: f64) -> Option<Vec<u8>> {
 fn paint_strip(pixels: &mut [u8], look: &TabLook, key: &StripKey, scale: f64) {
     pixels.fill(0);
     let (width, height) = key.physical;
-    let count = key.tabs.len().max(1);
-    let s = scale as f32;
-    let gap = (look.gap * s).round() as i32;
-    let radius = look.radius * s;
-    let vertical = look.position.vertical();
-    let row = (look.size * s).round() as i32;
+    let shape = look.shape(key.physical, scale, key.tabs.len());
     for (index, tab) in key.tabs.iter().enumerate() {
-        let i = index as i32;
-        let (x0, y0, w, h) = if vertical {
-            match look.style {
-                TabStyle::Bar => (0, i * (row + gap), width, row),
-                TabStyle::Indicator => segment(height, count, i, gap).map_y(width),
-            }
-        } else {
-            segment(width, count, i, gap).map_x(height)
-        };
-        if w <= 0 || h <= 0 || y0 >= height || x0 >= width {
+        let Some(bounds) = shape.bounds(index) else {
             continue;
-        }
+        };
         let mix = |from: [f32; 4], to: [f32; 4]| {
             std::array::from_fn(|channel| {
                 from[channel] + (to[channel] - from[channel]) * tab.highlight
@@ -387,16 +386,7 @@ fn paint_strip(pixels: &mut [u8], look: &TabLook, key: &StripKey, scale: f64) {
                 mix(look.inactive.1, look.active.1),
             )
         };
-        fill_tab(
-            pixels,
-            width,
-            height,
-            (x0, y0, w, h),
-            radius,
-            from,
-            to,
-            look,
-        );
+        fill_tab(pixels, width, height, bounds, shape.radius, from, to, look);
         if look.style == TabStyle::Bar {
             let color = if tab.urgent {
                 look.text
@@ -409,12 +399,69 @@ fn paint_strip(pixels: &mut [u8], look: &TabLook, key: &StripKey, scale: f64) {
                 height,
                 look,
                 &tab.title,
-                (x0, y0, w, h),
-                s,
+                bounds,
+                scale as f32,
                 color,
             );
         }
     }
+}
+
+/// Physical geometry shared by the painted tabs and the frost coverage mask.
+#[derive(Clone, Copy, PartialEq)]
+pub struct TabShape {
+    pub physical: (i32, i32),
+    count: usize,
+    style: TabStyle,
+    vertical: bool,
+    row: i32,
+    gap: i32,
+    radius: f32,
+}
+
+impl TabShape {
+    fn bounds(&self, index: usize) -> Option<(i32, i32, i32, i32)> {
+        let (width, height) = self.physical;
+        let index = index as i32;
+        let (x, y, w, h) = if self.vertical {
+            match self.style {
+                TabStyle::Bar => (0, index * (self.row + self.gap), width, self.row),
+                TabStyle::Indicator => segment(height, self.count, index, self.gap).map_y(width),
+            }
+        } else {
+            segment(width, self.count, index, self.gap).map_x(height)
+        };
+        (w > 0 && h > 0 && y < height && x < width).then_some((x, y, w, h))
+    }
+
+    pub fn coverage_pixels(&self) -> Option<Vec<u8>> {
+        let (width, height) = self.physical;
+        let len = crate::text::checked_argb_len(width, height)?;
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(len).ok()?;
+        pixels.resize(len, 0);
+        for index in 0..self.count {
+            let Some((x0, y0, w, h)) = self.bounds(index) else {
+                continue;
+            };
+            let radius = tab_radius(self.radius, w, h);
+            for y in y0..(y0 + h).min(height) {
+                for x in x0..(x0 + w).min(width) {
+                    let coverage =
+                        crate::toast::rounded_rect_coverage_local(x, y, x0, y0, w, h, radius);
+                    pixels[((y * width + x) * 4 + 3) as usize] = (coverage * 255.0).round() as u8;
+                }
+            }
+        }
+        Some(pixels)
+    }
+}
+
+fn tab_radius(radius: f32, width: i32, height: i32) -> f32 {
+    radius
+        .min(width as f32 / 2.0)
+        .min(height as f32 / 2.0)
+        .max(0.0)
 }
 
 /// The `index`-th of `count` equal segments along `length`, `gap` apart.
@@ -454,7 +501,7 @@ fn fill_tab(
     to: [f32; 4],
     look: &TabLook,
 ) {
-    let radius = radius.min(w as f32 / 2.0).min(h as f32 / 2.0).max(0.0);
+    let radius = tab_radius(radius, w, h);
     let (sin, cos) = look.angle.to_radians().sin_cos();
     // Project the corners onto the gradient direction to normalize `t`.
     let project = |x: f32, y: f32| x * cos + y * sin;
@@ -697,5 +744,42 @@ mod tests {
         let pixel = |x: usize| &pixels[(2 * 200 + x) * 4..(2 * 200 + x) * 4 + 4];
         assert_eq!(pixel(50), [191, 0, 64, 255]);
         assert_eq!(pixel(150), [64, 0, 191, 255]);
+    }
+
+    #[test]
+    fn frost_coverage_follows_rounded_tab_edges_and_gaps() {
+        let tabs = TabsConfig {
+            style: TabStyle::Indicator,
+            position: TabPosition::Left,
+            size: Some(16.0),
+            radius: Some(6.0),
+            active_from: Some([1.0; 4]),
+            inactive_from: Some([1.0; 4]),
+            ..TabsConfig::default()
+        };
+        let look = TabLook::resolve(&tabs, &BorderConfig::default(), &RoundingConfig::default());
+        let shape = look.shape((20, 100), 1.25, 2);
+        let key = StripKey::new(
+            [1.0, 0.0]
+                .map(|highlight| Tab {
+                    title: String::new(),
+                    highlight,
+                    urgent: false,
+                })
+                .into(),
+            shape.physical,
+            1.25,
+            0,
+        );
+        let mask = shape.coverage_pixels().unwrap();
+        let painted = rasterize(&look, &key, 1.25).unwrap();
+        let alpha = |x: usize, y: usize| mask[(y * 20 + x) * 4 + 3];
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(10, 10), 255);
+        assert_eq!(alpha(10, 49), 0);
+        assert!(mask
+            .chunks_exact(4)
+            .zip(painted.chunks_exact(4))
+            .all(|(coverage, tab)| coverage[3] == tab[3]));
     }
 }

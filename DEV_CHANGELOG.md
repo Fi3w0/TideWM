@@ -10,6 +10,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
   highlight weights. The tab strip reuses its same-size buffer during the fade.
 - `tabs { shadow = true }` draws a shadow behind the strip with the existing
   shadow shader and theme settings. Both effects default off.
+- `tabs { frost = true }` captures and blurs the desktop below the strip.
+  The existing frost shader uses a coverage mask from the tab geometry.
+  Captures and masks are reused per output and released when the strip
+  leaves the scene. Capture-blocking rules suppress tab frost in output
+  captures. Workspace transition snapshots and glass backdrop passes
+  render plain tabs.
 - Scroll directional grouping uses `scroll_focus_target` to find its target
   in the strip. The old screen-space search could select a closer floating
   window and bail out before reaching the adjacent tile. Groups still

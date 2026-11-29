@@ -1355,6 +1355,7 @@ pub struct TabsConfig {
     pub text_color: [f32; 4],
     pub inactive_text_color: [f32; 4],
     pub opacity: f32,
+    pub frost: bool,
     pub shadow: bool,
     pub switch_animation: bool,
     pub switch_duration_ms: u32,
@@ -1384,6 +1385,7 @@ impl Default for TabsConfig {
             text_color: [0.96, 0.97, 1.0, 1.0],
             inactive_text_color: [0.80, 0.84, 0.90, 0.85],
             opacity: 1.0,
+            frost: false,
             shadow: false,
             switch_animation: false,
             switch_duration_ms: 150,
@@ -1540,7 +1542,8 @@ pub(super) fn apply_tabs_block(cfg: &mut TabsConfig, body: &[waves::Entry]) {
                     cfg.opacity = opacity;
                 }
             }
-            "shadow" | "switch_animation" => match parse_bool(value) {
+            "frost" | "shadow" | "switch_animation" => match parse_bool(value) {
+                Some(enabled) if key == "frost" => cfg.frost = enabled,
                 Some(enabled) if key == "shadow" => cfg.shadow = enabled,
                 Some(enabled) => cfg.switch_animation = enabled,
                 None => tracing::warn!(value, %key, "Expected a boolean tab setting, ignoring"),

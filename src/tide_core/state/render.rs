@@ -669,11 +669,14 @@ impl Smallvil {
         depth_layers: &mut HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>>,
         glass_layers: &mut HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>>,
         backdrop: Vec<crate::backend::udev::OutputRenderElements>,
+        with_tab_frost: bool,
     ) -> Option<Vec<crate::backend::udev::OutputRenderElements>> {
         self.space.output_geometry(output)?;
         let mut result = Vec::new();
+        let mut tab_frost_regions = Vec::new();
+        let with_tab_frost = with_tab_frost && self.config.tabs.frost;
         #[allow(clippy::mutable_key_type)]
-        let mut tab_layers = self.group_tab_elements(renderer, output, placements);
+        let mut tab_layers = self.group_tab_elements(renderer, output, placements, with_tab_frost);
         let shadow_program = self
             .shadows_possible()
             .then(|| crate::shadow::shadow_program(&mut self.render.gpu.shadow_program, renderer))
@@ -707,6 +710,7 @@ impl Smallvil {
             depth_layers: &mut HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>>,
             glass_layers: &mut HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>>,
             tab_layers: &mut HashMap<WlSurface, super::group_tabs::GroupTabElements>,
+            tab_frost_regions: &mut Vec<(usize, super::group_tab_frost::TabFrostRegion)>,
             result: &mut Vec<crate::backend::udev::OutputRenderElements>,
         ) {
             let Some(output_geo) = state.space.output_geometry(output) else {
@@ -769,6 +773,9 @@ impl Smallvil {
                         result.push(crate::backend::udev::OutputRenderElements::Composited(
                             tabs.strip,
                         ));
+                        if let Some(region) = tabs.frost {
+                            tab_frost_regions.push((result.len(), region));
+                        }
                         result.extend(
                             tabs.shadow
                                 .map(crate::backend::udev::OutputRenderElements::Shadow),
@@ -886,6 +893,7 @@ impl Smallvil {
             &mut *depth_layers,
             &mut *glass_layers,
             &mut tab_layers,
+            &mut tab_frost_regions,
             &mut result,
         );
         append_layers(
@@ -931,6 +939,7 @@ impl Smallvil {
             &mut *depth_layers,
             &mut *glass_layers,
             &mut tab_layers,
+            &mut tab_frost_regions,
             &mut result,
         );
         // The canvas grid and caustics sit between windows and the
@@ -949,6 +958,9 @@ impl Smallvil {
             &mut *glass_layers,
             &mut result,
         );
+        if with_tab_frost {
+            self.add_tab_frost(renderer, output, tab_frost_regions, &mut result);
+        }
         Some(result)
     }
 
@@ -1180,6 +1192,7 @@ impl Smallvil {
             &mut depth_elements,
             &mut glass_layers,
             backdrop,
+            false,
         )?;
         let closing_windows = self.closing_window_frame_elements(renderer, output);
         let elements: Vec<crate::backend::udev::OutputRenderElements> = closing_windows

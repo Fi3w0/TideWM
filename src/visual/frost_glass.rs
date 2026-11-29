@@ -62,6 +62,7 @@ uniform float u_rounding_power;
 uniform float u_corner_softness;
 uniform sampler2D u_alpha_mask;
 uniform float u_ignore_alpha;
+uniform bool u_clip_to_alpha;
 varying vec2 v_coords;
 
 #if defined(DEBUG_FLAGS)
@@ -202,7 +203,9 @@ void main() {
 #endif
 
     color *= rounded_mask();
-    if (u_ignore_alpha >= 0.0) {
+    if (u_clip_to_alpha) {
+        color *= texture2D(u_alpha_mask, v_coords).a;
+    } else if (u_ignore_alpha >= 0.0) {
         color *= step(u_ignore_alpha, texture2D(u_alpha_mask, v_coords).a);
     }
 
@@ -244,6 +247,7 @@ pub fn frost_glass_program(
             UniformName::new("u_corner_softness", UniformType::_1f),
             UniformName::new("u_alpha_mask", UniformType::_1i),
             UniformName::new("u_ignore_alpha", UniformType::_1f),
+            UniformName::new("u_clip_to_alpha", UniformType::_1i),
         ],
     ) {
         Ok(program) => {
@@ -314,7 +318,7 @@ pub struct FrostGlassElement {
     corner_radii: [f32; 4],
     rounding_power: f32,
     corner_softness: f32,
-    alpha_mask: Option<(GlesTexture, f32)>,
+    alpha_mask: Option<(GlesTexture, Option<f32>)>,
 }
 
 impl FrostGlassElement {
@@ -348,7 +352,12 @@ impl FrostGlassElement {
     }
 
     pub fn with_alpha_mask(mut self, texture: GlesTexture, threshold: f32) -> Self {
-        self.alpha_mask = Some((texture, threshold.clamp(0.0, 1.0)));
+        self.alpha_mask = Some((texture, Some(threshold.clamp(0.0, 1.0))));
+        self
+    }
+
+    pub fn with_coverage_mask(mut self, texture: GlesTexture) -> Self {
+        self.alpha_mask = Some((texture, None));
         self
     }
 }
@@ -455,10 +464,14 @@ impl RenderElement<GlesRenderer> for FrostGlassElement {
                 Uniform::new("u_corner_softness", self.corner_softness),
                 Uniform::new("u_alpha_mask", 1_i32),
                 Uniform::new(
+                    "u_clip_to_alpha",
+                    i32::from(matches!(self.alpha_mask, Some((_, None)))),
+                ),
+                Uniform::new(
                     "u_ignore_alpha",
                     self.alpha_mask
                         .as_ref()
-                        .map(|(_, threshold)| *threshold)
+                        .and_then(|(_, threshold)| *threshold)
                         .unwrap_or(-1.0),
                 ),
             ],

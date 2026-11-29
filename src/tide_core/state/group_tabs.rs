@@ -3,10 +3,13 @@
 use std::collections::HashMap;
 
 use smithay::{
-    backend::renderer::{element::memory::MemoryRenderBufferRenderElement, gles::GlesRenderer},
+    backend::renderer::{
+        element::{memory::MemoryRenderBufferRenderElement, Element},
+        gles::GlesRenderer,
+    },
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Point, Rectangle},
+    utils::{Point, Rectangle, Scale},
 };
 
 use crate::{placement::PlacedWindow, tab_strip::TabSwitch};
@@ -16,6 +19,7 @@ use super::{SessionLock, Smallvil};
 pub(super) struct GroupTabElements {
     pub strip: MemoryRenderBufferRenderElement<GlesRenderer>,
     pub shadow: Option<crate::shadow::ShadowElement>,
+    pub frost: Option<super::group_tab_frost::TabFrostRegion>,
 }
 
 impl Smallvil {
@@ -77,6 +81,7 @@ impl Smallvil {
         renderer: &mut GlesRenderer,
         output: &Output,
         scene: &[PlacedWindow],
+        frost: bool,
     ) -> HashMap<WlSurface, GroupTabElements> {
         let mut elements = HashMap::new();
         if self.groups.is_empty() {
@@ -105,7 +110,7 @@ impl Smallvil {
             config.corner_radius = look.radius();
             config
         });
-        for group in &mut self.groups {
+        for (index, group) in self.groups.iter_mut().enumerate() {
             if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Workspaces
                 && group.output != output_name
             {
@@ -185,7 +190,19 @@ impl Smallvil {
                         urgent,
                     ))
                 });
-                elements.insert(active_surface, GroupTabElements { strip, shadow });
+                let frost = frost.then(|| super::group_tab_frost::TabFrostRegion {
+                    group: index,
+                    rect: strip.geometry(Scale::from(scale)),
+                    shape: look.shape(physical, scale, group.members.len()),
+                });
+                elements.insert(
+                    active_surface,
+                    GroupTabElements {
+                        strip,
+                        shadow,
+                        frost,
+                    },
+                );
             }
         }
         elements

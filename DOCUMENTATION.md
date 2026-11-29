@@ -1181,6 +1181,7 @@ Look of grouped-window tabs (`group-*`, Scroll `toggle-column-tabbed`). With no 
 | `angle` | degrees | `border { angle }` | Gradient direction. |
 | `text_color` / `inactive_text_color` | `RRGGBB[AA]` | light / dimmer | Title color on the active (and urgent) tab, and on the others. |
 | `opacity` | float, 0–1 | `1.0` | Multiplies the whole tab row. |
+| `frost` | boolean | `false` | Blurs the scene through translucent tabs using `frost { }` settings. Set a translucent tab color or lower `opacity` to show it. Rounding and gaps follow the tab shape. Capture-blocking rules disable tab frost in output captures. |
 | `shadow` | boolean | `false` | Draws a shadow around the strip using the colors, offset, and falloff from `shadow { }`. Independent of the window shadow toggle. |
 | `switch_animation` | boolean | `false` | Crossfades the active tab highlight and title colors. Window activation is immediate. Respects `animations.enabled` and `animations.slowdown`. |
 | `switch_duration_ms` | milliseconds, 1–2000 | `150` | Duration of the highlight crossfade before animation slowdown. |

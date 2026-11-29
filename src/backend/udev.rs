@@ -2141,6 +2141,7 @@ fn render_surface(
             &mut depth_elements,
             &mut glass_layers,
             backdrop,
+            true,
         )?
     };
 

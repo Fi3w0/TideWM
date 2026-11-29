@@ -313,36 +313,16 @@ pub fn init_winit(
                 }
 
                 let render_result = {
-                    let (renderer, mut framebuffer) = match entry.backend.bind() {
-                        Ok(bound) => bound,
-                        Err(err) => {
-                            tracing::warn!(
-                                output = entry.output.name(),
-                                ?err,
-                                "Failed to bind nested output; retrying next frame"
-                            );
-                            entry.dirty = true;
-                            continue;
-                        }
-                    };
-                    if locked {
-                        // Bypass the `render_output` convenience below: it
-                        // pulls layer-shell content from
-                        // `layer_map_for_output` unconditionally (regardless
-                        // of what `spaces` it's given), so an empty window
-                        // space alone would not have hidden a panel/bar.
-                        // Rendering only `lock_render_elements` skips
-                        // windows and layers entirely.
-                        let lock_elements = state.lock_render_elements(&entry.output, renderer);
-                        let clear_color = [0.0, 0.0, 0.0, 1.0];
-                        entry.damage_tracker.render_output(
-                            renderer,
-                            &mut framebuffer,
-                            0,
-                            &lock_elements,
-                            clear_color,
-                        )
+                    // Build the whole scene before the visible bind. Tab frost,
+                    // like window and layer frost, uses an offscreen target.
+                    let elements = if locked {
+                        state
+                            .lock_render_elements(&entry.output, entry.backend.renderer())
+                            .into_iter()
+                            .map(crate::backend::udev::OutputRenderElements::Lock)
+                            .collect()
                     } else {
+                        let renderer = entry.backend.renderer();
                         let error_element = state.config_error_element(&entry.output, renderer);
                         let toast_element = state.toast_element(&entry.output, renderer);
                         if state.toast.as_ref().is_some_and(|toast| toast.expired()) {
@@ -439,6 +419,7 @@ pub fn init_winit(
                             &mut depth_elements,
                             &mut glass_layers,
                             backdrop,
+                            true,
                         ) {
                             Some(elements) => elements,
                             None => {
@@ -494,21 +475,37 @@ pub fn init_winit(
                         );
                         elements.extend(ripple_layers.below_all);
 
-                        let result = entry.damage_tracker.render_output(
-                            renderer,
-                            &mut framebuffer,
-                            0,
-                            &elements,
-                            [0.05, 0.05, 0.05, 1.0],
-                        );
-                        result.map(|mut result| {
-                            super::presentation::report_surface_identities(
-                                &elements,
-                                &mut result.states,
+                        elements
+                    };
+                    let (renderer, mut framebuffer) = match entry.backend.bind() {
+                        Ok(bound) => bound,
+                        Err(err) => {
+                            tracing::warn!(
+                                output = entry.output.name(),
+                                ?err,
+                                "Failed to bind nested output; retrying next frame"
                             );
+                            entry.dirty = true;
+                            continue;
+                        }
+                    };
+                    let clear = if locked {
+                        [0.0, 0.0, 0.0, 1.0]
+                    } else {
+                        [0.05, 0.05, 0.05, 1.0]
+                    };
+                    entry
+                        .damage_tracker
+                        .render_output(renderer, &mut framebuffer, 0, &elements, clear)
+                        .map(|mut result| {
+                            if !locked {
+                                super::presentation::report_surface_identities(
+                                    &elements,
+                                    &mut result.states,
+                                );
+                            }
                             result
                         })
-                    }
                 };
                 let render_result = match render_result {
                     Ok(result) => result,
