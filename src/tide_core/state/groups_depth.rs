@@ -629,16 +629,10 @@ impl Smallvil {
             .position(|g| g.members.iter().any(|m| &m.surface == surface))
     }
 
-    /// Groups the focused tiled window with its neighbor in `direction` --
-    /// i3/sway's "tabbed container" idea: both end up sharing one
-    /// Classic-tree or Ocean-reef leaf, cycled via `cycle_tab`. Reuses the same
-    /// neighbor lookup `swap_direction` already does, and only ever finds a
-    /// *tiled* neighbor (a floating window nearest in that direction isn't
-    /// a valid group target, same restriction `swap_direction` applies).
-    /// Fullscreen and pseudo-tiled windows are excluded from grouping
-    /// entirely for now -- a deliberate v1 scope-out, not an oversight:
-    /// both are rect overrides on a tile's rendered size, and neither
-    /// interaction with a shared tab slot has been worked out yet.
+    /// Groups the focused tile with a directional neighbor so both share one
+    /// slot. Scroll uses the same strip navigation as directional focus.
+    /// Other engines use mapped geometry. Both tiles must share a spatial
+    /// owner. Fullscreen and pseudo-tiled windows cannot be grouped.
     pub fn group_direction(&mut self, direction: Direction) {
         let Some(focused) = self.focused_window_surface() else {
             return;
@@ -649,18 +643,18 @@ impl Smallvil {
         {
             return;
         }
-        let Some(current) = self
-            .space
-            .elements()
-            .find(|w| is_window(w, &focused))
-            .cloned()
-        else {
-            return;
+        let neighbor = if self.spatial.engine.projection()
+            == Some(crate::config::WorkspaceProjection::Scroll)
+        {
+            self.scroll_focus_target(&focused, direction)
+        } else {
+            self.space
+                .elements()
+                .find(|w| is_window(w, &focused))
+                .and_then(|current| self.neighbor_in_direction(current, direction))
+                .and_then(|neighbor| neighbor.toplevel().map(|t| t.wl_surface().clone()))
         };
-        let Some(neighbor) = self.neighbor_in_direction(&current, direction) else {
-            return;
-        };
-        let Some(neighbor_surface) = neighbor.toplevel().map(|t| t.wl_surface().clone()) else {
+        let Some(neighbor_surface) = neighbor else {
             return;
         };
         if !self.spatial_is_tiled(&neighbor_surface)

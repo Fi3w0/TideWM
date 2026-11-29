@@ -2021,7 +2021,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `toggle-tag:<name>` — focus a window carrying `<name>`, cycling to the next one carrying it on repeated presses
 
 **Groups (window tabbing)**
-- `group-left` / `group-right` / `group-up` / `group-down`
+- `group-left` / `group-right` / `group-up` / `group-down`. Group the focused tile with its directional neighbor. In Scroll, these follow the strip, rows, and pages like directional focus. Grouping stays within the same workspace and output.
 - `ungroup`
 - `cycle-tab-next` / `cycle-tab-prev`
 

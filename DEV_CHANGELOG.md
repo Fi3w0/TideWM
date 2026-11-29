@@ -2,6 +2,15 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- Scroll directional grouping uses `scroll_focus_target` to find its target
+  in the strip. The old screen-space search could select a closer floating
+  window and bail out before reaching the adjacent tile. Groups still
+  require both tiles to have the same workspace and output.
+- A real xdg-shell regression test covers two centered 94%-width pages with
+  a closer floating window between the tile centers.
+
 ## 0.91.41 — Pointer above compositor overlays
 
 - Native `.40` report (Fiw): with a full-screen minimap open, the mouse pointer was above the map on one monitor but behind the purple screen on another; the configured ring marker looked wrong. The two cursor representations are independent: a client cursor surface uses `Kind::Cursor` (and is eligible for the hardware cursor plane), while the themed/fallback glyph is a CPU-composited element with `Kind::Unspecified`.

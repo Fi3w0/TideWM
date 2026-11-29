@@ -2,6 +2,11 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- In Scroll, you can group neighboring tiles even with a floating window
+  between them.
+
 ## 0.91.41 · 2026-11-26 — The pointer stays above the minimap
 
 - On outputs using the compositor's software cursor, the mouse pointer could

@@ -765,6 +765,63 @@ rule {
 "#;
 
 #[test]
+fn scroll_group_left_reaches_the_tile_behind_a_floater() {
+    let config = r#"engine = scroll
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+scroll {
+ tile_proportion = 0.94
+ center_focused = always
+ pages = true
+}
+rule {
+ app_id = tile
+ output = A
+}
+rule {
+ app_id = floater
+ output = A
+ float = true
+ position = "80x300"
+ size = "400x300"
+}
+"#;
+    if run_isolated(
+        "scroll_group_left_reaches_the_tile_behind_a_floater",
+        config,
+        "scroll group left checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let left = map(&mut f, "tile");
+    let right = map(&mut f, "tile");
+    let floater = map(&mut f, "floater");
+    assert_eq!(f.state.group_of(&floater), None);
+    assert!(matches!(
+        owners(&f.state, &floater).as_slice(),
+        [Owner::Floating { .. }]
+    ));
+    f.state
+        .focus_window(Some(right.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+
+    f.state.run_action(crate::config::Action::GroupDirection(
+        crate::config::Direction::Left,
+    ));
+    f.dispatch();
+
+    let group = f.state.group_of(&right).expect("right tile should group");
+    assert_eq!(f.state.group_of(&left), Some(group));
+    assert_eq!(f.state.group_of(&floater), None);
+    assert_eq!(f.state.focused_window_surface(), Some(right));
+    println!("scroll group left checked");
+}
+
+#[test]
 fn scroll_leaving_a_new_window_restores_the_view_it_replaced() {
     if run_isolated(
         "scroll_leaving_a_new_window_restores_the_view_it_replaced",
