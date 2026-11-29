@@ -1082,17 +1082,18 @@ impl Smallvil {
             .retain(|_, animation| !animation.finished());
         let scroll_was_moving = self.spatial.engine.projection()
             == Some(crate::config::WorkspaceProjection::Scroll)
-            && !self.render.motion.window_move_animations.is_empty();
+            && (!self.render.motion.window_move_animations.is_empty()
+                || !self.physics.window_viscosity.is_empty());
         self.render
             .motion
             .window_move_animations
             .retain(|_, animation| !animation.finished());
-        if scroll_was_moving {
-            self.queue_scroll_pointer_refresh();
-        }
         self.physics
             .window_viscosity
             .retain(|_, motion| !motion.finished());
+        if scroll_was_moving {
+            self.queue_scroll_pointer_refresh();
+        }
         self.physics.window_sway.retain(|_, sway| !sway.finished());
         self.physics
             .window_float_physics

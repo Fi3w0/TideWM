@@ -1507,26 +1507,33 @@ impl Smallvil {
 
                 let new_loc =
                     self.clamp_input_device_position(&device, current_loc + event.delta());
+                let new_under = self.surface_under(new_loc);
 
                 // Confined pointer: drop events that would leave either the
                 // constraint's region (if specified) or the surface itself
-                // (if no region). The surface check uses `under` (the
-                // pre-motion focus) so the pointer can still move within
-                // the same surface without falling off the edge.
+                // (if no region).
                 if confined {
-                    let surface_loc = under.as_ref().map(|(_, l)| *l).unwrap_or_default();
+                    let new_root = new_under.as_ref().and_then(|(s, _)| self.surface_root(s));
                     let mut drop_motion = false;
                     if let Some(region) = &confine_region {
-                        let local = (new_loc - surface_loc).to_i32_round();
-                        if !region.contains(local) {
-                            drop_motion = true;
-                        }
+                        // Scroll's origin encodes the inverse transform at
+                        // the sampled point during a visual resize.
+                        let target = if self.spatial.engine.projection()
+                            == Some(crate::config::WorkspaceProjection::Scroll)
+                        {
+                            new_under
+                                .as_ref()
+                                .filter(|_| new_root.as_ref() == constraint_root.as_ref())
+                        } else {
+                            under.as_ref()
+                        };
+                        drop_motion = target.is_none_or(|(_, origin)| {
+                            !region.contains((new_loc - *origin).to_i32_round())
+                        });
                     } else if let Some(root_surf) = constraint_root.as_ref() {
                         // No region: confine to the surface itself. If the
                         // surface-under at the new location has a different
                         // root, drop the motion.
-                        let new_under = self.surface_under(new_loc);
-                        let new_root = new_under.as_ref().and_then(|(s, _)| self.surface_root(s));
                         if new_root.as_ref() != Some(root_surf) {
                             drop_motion = true;
                         }
@@ -1541,8 +1548,6 @@ impl Smallvil {
                 }
 
                 let serial = SERIAL_COUNTER.next_serial();
-                let new_under = self.surface_under(new_loc);
-
                 let focus_surface = new_under.as_ref().map(|(surface, _)| surface.clone());
                 let previous = focus_surface
                     .as_ref()

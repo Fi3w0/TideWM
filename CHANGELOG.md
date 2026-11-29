@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- In Scroll, pointer coordinates stay aligned with a resizing window while its
+  size animation plays, instead of drifting away from the drawn frame.
 - The DRM backend lets eligible fullscreen DMA-BUF buffers reach the
   direct scanout test.
 - `tidectl perf` reports async flip support and counts a cursor as a

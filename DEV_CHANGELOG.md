@@ -4,6 +4,15 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- In Scroll, pointer hit-testing and coordinate delivery now match the per-axis
+  resize scale used by `window_surface_elements` during animated or viscous
+  resizes. `surface_under_placement` serves both regular and fullscreen Scroll
+  windows, inverting `(scale_x, scale_y)` around the animated visual rect while
+  keeping the compositor pointer location unchanged. Explicit confined-pointer
+  regions in `input.rs` now evaluate against `surface_under(new_loc)` in Scroll,
+  and `physics.rs` refreshes Scroll pointer focus while `window_viscosity` is
+  active. A real-protocol regression test covers pointer entry and coordinates
+  on an anisotropically resizing Scroll window at 1.25x output scale.
 - The native backend samples legacy and atomic async flip capabilities on the
   selected DRM device at startup. `tidectl perf` reports the driver's
   advertised flags and the active modesetting API under `native_drm`.

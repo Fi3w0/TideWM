@@ -765,6 +765,88 @@ rule {
 "#;
 
 #[test]
+fn scroll_pointer_tracks_the_rendered_size_of_a_resizing_window() {
+    if run_isolated(
+        "scroll_pointer_tracks_the_rendered_size_of_a_resizing_window",
+        SCROLL_OPEN_CONFIG,
+        "scroll resize pointer checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let output = f.state.output_by_name("A").unwrap();
+    output.change_current_state(None, None, Some(Scale::Fractional(1.25)), None);
+    let registry = f.next_id;
+    let seat = registry + 1;
+    let pointer_id = seat + 1;
+    f.next_id = pointer_id + 1;
+    f.request(1, 1, &[registry], &[]);
+    let seat_global = f
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, opcode, body)| {
+            let interface_len = "wl_seat".len();
+            (object == registry
+                && opcode == 0
+                && body.get(8..8 + interface_len) == Some(b"wl_seat"))
+            .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    let mut tail = string("wl_seat");
+    tail.extend_from_slice(&5_u32.to_ne_bytes());
+    tail.extend_from_slice(&seat.to_ne_bytes());
+    f.request(registry, 0, &[seat_global], &tail);
+    f.request(seat, 0, &[pointer_id], &[]);
+    f.dispatch();
+
+    let surface = map(&mut f, "a");
+    let id = surface.id().protocol_id();
+    f.request(id + 3, 2, &[400, 300], &[]); // commit a smaller viewport
+    f.request(id + 1, 3, &[0, 0, 400, 300], &[]);
+    f.request(id, 6, &[], &[]);
+    f.dispatch();
+    let window = f.state.mapped_toplevel_window(&surface).unwrap();
+    let origin = f.state.space.element_location(&window).unwrap();
+    assert_eq!(window.geometry().size, (400, 300).into());
+    let mut movement = f.state.config.animations.movement.clone();
+    movement.animate_size = true;
+    let animated_size = (800.0, 150.0).into();
+    f.state.render.motion.window_move_animations.insert(
+        surface.clone(),
+        crate::window_animation::WindowVisualAnimation::movement(
+            &movement,
+            1.0,
+            (0.0, 0.0).into(),
+            animated_size,
+            animated_size,
+        ),
+    );
+    // The pointer is past the committed right edge but inside the frame
+    // rendered at twice the width and half the height.
+    let pos = origin.to_f64() + smithay::utils::Point::from((500.0, 75.0));
+    let pointer = f.state.seat.get_pointer().unwrap();
+    pointer.motion(
+        &mut f.state,
+        None,
+        &smithay::input::pointer::MotionEvent {
+            location: pos,
+            serial: SERIAL_COUNTER.next_serial(),
+            time: smithay::backend::input::InputTime::from_millis(1),
+        },
+    );
+    f.state.refresh_pointer_focus();
+    let events = f.dispatch();
+    let (_, _, enter) = events
+        .iter()
+        .find(|(object, opcode, _)| (*object, *opcode) == (pointer_id, 0))
+        .expect("pointer should enter the visible resized client");
+    let coordinate = |offset| i32::from_ne_bytes(enter[offset..offset + 4].try_into().unwrap());
+    assert_eq!((coordinate(8), coordinate(12)), (250 * 256, 150 * 256));
+    assert_eq!(pointer.current_location(), pos);
+    println!("scroll resize pointer checked");
+}
+
+#[test]
 fn scroll_group_left_reaches_the_tile_behind_a_floater() {
     let config = r#"engine = scroll
 welcome_hint = false
