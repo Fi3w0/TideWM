@@ -555,6 +555,25 @@ Every TideWM release in full technical detail, newest first. For a short summary
   no longer matches (a grab restoring focus with its own enter) is not trusted.
   Test: `handlers::pointer_scale_test` (Classic, Scroll), red against the old
   code.
+- The re-enter above did not fix Dota 2 natively, while a windowed and
+  fullscreen toggle always did. TideWM now gives the pointer one fresh enter
+  in the same moments. `PointerContents` records the window's size and
+  committed fullscreen/maximized state (`pointer_toplevel`, only for a
+  surface whose client bound `wp_fractional_scale`), and `send_pointer_motion`
+  leaves first when either differs from the enter. The root commit hook
+  (`queue_pointer_reenter_on_toplevel_change` in `handlers/compositor.rs`)
+  queues one pointer refresh when the toplevel under the pointer commits such
+  a change, and never while a grab or a pointer lock is active. Smithay keeps
+  whether a client bound `wp_fractional_scale` private and placement pre-fills
+  a preferred scale on every window, so `new_fractional_scale` now marks the
+  surface (`FractionalScaleBound`) and `preferred_fractional_scale` reads
+  `None` until then: the first scale counts as a change, and a pointer already
+  on that root is refreshed. The shape follows niri's `refresh_pointer_contents`
+  and `maybe_update_pointer_focus` (`src/niri.rs`): re-resolve after a layout
+  change, skip when the recorded contents still match. Ordinary wheel,
+  button and retile steps send nothing extra (`handlers::pointer_wheel_test`).
+  Tests: `handlers::pointer_scale_test` `*_fullscreen_reenters_*` and
+  `*_first_scale_reenters_*` (Classic, Scroll), red against the old code.
 - `DISPLAY` (from `xwayland::setup`) and `TIDEWM_SOCKET` (from `ipc::init`)
   are no longer written with `set_var` after helper threads exist, and the
   SIGCHLD handler no longer calls `remove_var("DISPLAY")` when

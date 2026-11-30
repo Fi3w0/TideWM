@@ -16,9 +16,10 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{protocol::wl_surface::WlSurface, Resource},
     },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
+    utils::{Logical, Point, Rectangle, Size, SERIAL_COUNTER},
     wayland::{
         compositor::get_parent,
         fractional_scale::with_fractional_scale,
@@ -47,16 +48,30 @@ pub(crate) struct PointerContents {
     /// copies it onto the pointer on enter and scales every later motion by
     /// that copy, so a change while the pointer is inside needs a new enter.
     preferred_scale: Option<f64>,
+    /// The window's size and fullscreen/maximized state, for a surface with
+    /// a preferred scale. A windowed/fullscreen toggle fixes a stale
+    /// satellite pointer scale only by entering again, so a change here
+    /// re-enters as well.
+    toplevel: Option<PointerToplevel>,
     /// Smithay's enter serial after the send. Another one means something
     /// else entered the client since (a grab restoring focus), so the record
     /// no longer describes what the client knows.
     enter: Option<smithay::utils::Serial>,
 }
 
+/// Size, fullscreen and maximized of the window under the pointer.
+type PointerToplevel = (Size<i32, Logical>, bool, bool);
+
+/// Marks a surface whose client bound `wp_fractional_scale`. Smithay keeps
+/// that private, and placement pre-fills a preferred scale on every window,
+/// so without the mark the first scale a client hears looks like no change.
+struct FractionalScaleBound;
+
 /// The preferred scale last sent to `surface` through `wp_fractional_scale`,
 /// if the client bound it.
 fn preferred_fractional_scale(surface: &WlSurface) -> Option<f64> {
     smithay::wayland::compositor::with_states(surface, |states| {
+        states.data_map.get::<FractionalScaleBound>()?;
         with_fractional_scale(states, |fractional| fractional.preferred_scale())
     })
 }
@@ -1051,8 +1066,53 @@ impl Tide {
             local: location - *origin,
             view_scale: self.pointer_view_scale_for_surface(surface),
             preferred_scale: preferred_fractional_scale(surface),
+            toplevel: self.pointer_toplevel(surface),
             enter,
         }
+    }
+
+    /// `PointerContents::toplevel` for `surface`: only a client that reads
+    /// `wp_fractional_scale` needs the re-enter, so others get `None`.
+    fn pointer_toplevel(&self, surface: &WlSurface) -> Option<PointerToplevel> {
+        preferred_fractional_scale(surface)?;
+        let window = self.mapped_toplevel_window(&self.surface_root(surface)?)?;
+        let (fullscreen, maximized) = window.toplevel()?.with_committed_state(|state| {
+            state.map_or((false, false), |state| {
+                (
+                    state.states.contains(xdg_toplevel::State::Fullscreen),
+                    state.states.contains(xdg_toplevel::State::Maximized),
+                )
+            })
+        });
+        Some((window.geometry().size, fullscreen, maximized))
+    }
+
+    /// The toplevel `root` committed. If the pointer is on it and its size
+    /// or fullscreen/maximized state changed since the enter, queue one
+    /// refresh so `send_pointer_motion` enters it again. Like niri's
+    /// `maybe_update_pointer_focus`, this re-resolves only after a real
+    /// change; a grab or a pointer lock waits for real motion instead.
+    pub(crate) fn queue_pointer_reenter_on_toplevel_change(&self, root: &WlSurface) {
+        let Some(contents) = self.input.pointer_contents.as_ref() else {
+            return;
+        };
+        let Some(entered) = contents.toplevel else {
+            return;
+        };
+        let Ok(surface) = contents.surface.upgrade() else {
+            return;
+        };
+        if self.surface_root(&surface).as_ref() != Some(root)
+            || self.pointer_toplevel(&surface) == Some(entered)
+            || self
+                .seat
+                .get_pointer()
+                .is_none_or(|pointer| pointer.is_grabbed())
+            || self.pointer_is_locked()
+        {
+            return;
+        }
+        self.queue_pointer_focus_refresh();
     }
 
     /// Sends `wl_pointer.motion` (no frame) to whatever is `under`
@@ -1069,8 +1129,10 @@ impl Tide {
         let grabbed = pointer.is_grabbed();
         // The client entered this surface at another preferred scale (it
         // changed while the pointer stayed inside, or arrived only after the
-        // enter). Leave first so the motion below is a fresh enter that
-        // carries the current scale; xwayland-satellite only reads it there.
+        // enter), or its window has since resized or changed fullscreen or
+        // maximized state. Leave first so the motion below is a fresh enter
+        // that carries the current scale; xwayland-satellite only reads it
+        // there.
         if let (false, Some((surface, _)), Some(previous)) = (
             grabbed,
             under.as_ref(),
@@ -1079,7 +1141,8 @@ impl Tide {
             if pointer.current_focus().as_ref() == Some(surface)
                 && previous.surface == surface.downgrade()
                 && previous.enter == pointer.last_enter()
-                && previous.preferred_scale != preferred_fractional_scale(surface)
+                && (previous.preferred_scale != preferred_fractional_scale(surface)
+                    || previous.toplevel != self.pointer_toplevel(surface))
             {
                 pointer.motion(
                     self,
@@ -1332,6 +1395,23 @@ impl Tide {
         // A client under a still pointer must be entered again to see the
         // new scale (see `PointerContents::preferred_scale`).
         if changed {
+            self.queue_pointer_focus_refresh();
+        }
+    }
+
+    /// `surface`, under `root`, bound `wp_fractional_scale` and got its first
+    /// preferred scale. A pointer already on `root` entered while
+    /// xwayland-satellite still had its default scale, so enter it again.
+    pub(crate) fn fractional_scale_bound(&self, surface: &WlSurface, root: &WlSurface) {
+        smithay::wayland::compositor::with_states(surface, |states| {
+            states.data_map.insert_if_missing(|| FractionalScaleBound);
+        });
+        let pointer_root = self
+            .seat
+            .get_pointer()
+            .and_then(|pointer| pointer.current_focus())
+            .and_then(|focus| self.surface_root(&focus));
+        if pointer_root.as_ref() == Some(root) {
             self.queue_pointer_focus_refresh();
         }
     }
