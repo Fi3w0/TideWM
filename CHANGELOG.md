@@ -8,6 +8,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   now present with tearing (async page flips). Opt in globally with
   `allow_tearing = true`, per monitor in `output { allow_tearing = ... }`, or
   per app in `rule { allow_tearing = true | false | force }`.
+- While a fullscreen game tears, moving the mouse no longer drops it back to
+  vsync. Only cursor image changes still cost one vsync frame. Turn this off
+  with `async_cursor_move = false` if the cursor misbehaves on your GPU.
 - Mouse-wheel scrolling in X11 apps built on Chromium (the Steam client,
   Electron apps) no longer loses steps after the mouse moves. It had felt
   slow and jerky in every engine.

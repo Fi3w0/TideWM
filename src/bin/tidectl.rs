@@ -551,11 +551,20 @@ fn print_perf_summary(snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
             let async_flips = native_count("async_flip");
             let async_failed = native_count("async_flip_failed");
             let async_note = if async_flips > 0 || async_failed > 0 {
+                let cursor_move_max_ms = o
+                    .get("native_render")
+                    .and_then(|r| r.get("cursor_move_ioctl"))
+                    .and_then(|t| t.get("max_ns"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as f64
+                    / 1_000_000.0;
                 format!(
-                    "  async_flips={async_flips} (rejected={async_failed}, exits: cursor_moved={} cursor_image={} other={})",
+                    "  async_flips={async_flips} (rejected={async_failed}, exits: cursor_moved={} cursor_image={} other={}; cursor_moves={} failed={} max={cursor_move_max_ms:.2}ms)",
                     native_count("async_exit_cursor_moved"),
                     native_count("async_exit_cursor_image"),
                     native_count("async_exit_other"),
+                    native_count("cursor_move"),
+                    native_count("cursor_move_failed"),
                 )
             } else {
                 String::new()

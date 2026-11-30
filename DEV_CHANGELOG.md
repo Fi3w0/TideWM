@@ -22,6 +22,33 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `rule { allow_tearing = true|false|force }` config options wired to
   `wp_tearing_control_v1`. Added `async_flip` and `async_flip_failed` counters
   to `tidectl perf`.
+- Split the armed `ArmedCursor` comparison (`classify_cursor_change`) into
+  position-only moves (same element id, commit and size) and image, commit,
+  size or visibility changes. Exits from an armed async scanout are counted
+  per output as `async_exit_cursor_moved`, `async_exit_cursor_image` and
+  `async_exit_other` in `native_render` and printed by `tidectl perf`.
+- Position-only cursor changes keep async flips: with no TideWM async flip
+  pending, `try_async_flip` moves the cursor plane through drm-rs
+  `ControlDevice::move_cursor` on the `DrmSurface` (legacy
+  `DRM_IOCTL_MODE_CURSOR` with `DRM_MODE_CURSOR_MOVE`, scoped
+  `#[allow(deprecated)]`), then submits the usual `FB_ID`-only async commit.
+  The kernel rejects `CRTC_X`/`CRTC_Y` in async commits on every version, and
+  the move ioctl reuses the plane's current FB and size. The location mirrors
+  Smithay's `cursor_plane_location` and is only computed for
+  `Transform::Normal` outputs. The fast path requires exactly one cursor plane
+  on the CRTC (the ioctl acts on `crtc->cursor`), and once per armed session
+  `GETPLANE` must show that plane lit on this CRTC. With no new client buffer
+  the move still happens and the frame is skipped like an empty frame
+  (`AsyncFlipOutcome::CursorOnly`). Every move attempt sets
+  `needs_compositor_reset`, so the handoff runs `DrmCompositor::reset_state()`
+  and the next synchronous frame fully recommits its own cursor position. Any
+  failure falls back to the synchronous frame. New `native_render` counters:
+  `cursor_move`, `cursor_move_failed` and `cursor_move_ioctl`
+  (`samples`/`total_ns`/`max_ns`). New global `async_cursor_move` (default
+  `true`) turns the fast path off. Not runnable in tests or nested; the
+  NVIDIA ioctl blocks while a primary flip is pending, which the
+  no-pending-flip rule avoids, and whether NVIDIA latches the move at vblank
+  is unconfirmed.
 - Fixed lost wheel steps in Chromium-based X11 clients (Steam, Electron) in
   every engine. `refresh_pointer_focus` re-sent the client's unchanged
   position as an absolute-only `wl_pointer.motion` frame before wheel and

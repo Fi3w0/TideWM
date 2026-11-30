@@ -163,7 +163,7 @@ For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orient
 | Water stack: ripples, wave transitions, water/frost glass, shadows, gradient borders, viscosity, sway, buoyancy, caustics, currents | Done |
 | Custom GLSL shaders (up to four chained passes) | Done |
 | Floating-window ocean physics, Ocean compass and minimap | Done; tested nested only |
-| Hardware cursors, explicit sync, direct scanout, tearing, VRR | Direct scanout verified natively on fractional-scale fullscreen (2,094/2,094 clear frames); atomic async page flips (tearing) implemented behind opt-in `allow_tearing` via a raw `drm-rs` `FB_ID`-only commit beside `DrmCompositor` (native retest pending). `tidectl perf` reports DRM async flip capabilities, submitted async flips, and fallback counts. |
+| Hardware cursors, explicit sync, direct scanout, tearing, VRR | Direct scanout verified natively on fractional-scale fullscreen (2,094/2,094 clear frames); atomic async page flips (tearing) implemented behind opt-in `allow_tearing` via a raw `drm-rs` `FB_ID`-only commit beside `DrmCompositor` (native retest pending). `tidectl perf` reports DRM async flip capabilities, submitted async flips, and fallback counts by reason. Position-only hardware cursor changes keep tearing through the legacy cursor move ioctl (`async_cursor_move`, default on, `Transform::Normal` outputs with one cursor plane); ioctl time is counted (native retest pending). |
 | Multi-GPU client offload | Done; not yet tested on a hybrid laptop |
 | AUR package | Not yet |
 

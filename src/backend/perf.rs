@@ -137,6 +137,10 @@ pub(crate) struct RenderSample {
     pub async_flip_failed: bool,
     /// Set when an armed async scanout went back to `DrmCompositor`.
     pub async_exit: Option<AsyncExitReason>,
+    /// The cursor plane was moved beside an async flip, or the move failed.
+    pub cursor_move: bool,
+    pub cursor_move_failed: bool,
+    pub cursor_move_ioctl: Option<Duration>,
     pub needs_sync: bool,
     pub fence_present: bool,
     pub fence_exportable: bool,
@@ -167,6 +171,10 @@ pub(crate) struct OutputRenderStats {
     async_exit_cursor_moved: u64,
     async_exit_cursor_image: u64,
     async_exit_other: u64,
+    /// Cursor-plane moves done with the legacy ioctl to stay in async mode,
+    /// and attempts that failed and fell back to a synchronous frame.
+    cursor_move: u64,
+    cursor_move_failed: u64,
     needs_sync: u64,
     fence_present: u64,
     fence_exportable: u64,
@@ -193,6 +201,8 @@ pub(crate) struct OutputRenderStats {
     queue: StageTime,
     fence_wait: StageTime,
     total: StageTime,
+    /// Time spent in the legacy cursor move ioctl.
+    cursor_move_ioctl: StageTime,
 }
 
 impl OutputRenderStats {
@@ -215,6 +225,8 @@ impl OutputRenderStats {
             (&mut self.cursor_plane, sample.cursor_plane),
             (&mut self.async_flip, sample.async_flip),
             (&mut self.async_flip_failed, sample.async_flip_failed),
+            (&mut self.cursor_move, sample.cursor_move),
+            (&mut self.cursor_move_failed, sample.cursor_move_failed),
             (&mut self.needs_sync, sample.needs_sync),
             (&mut self.fence_present, sample.fence_present),
             (&mut self.fence_exportable, sample.fence_exportable),
@@ -268,6 +280,9 @@ impl OutputRenderStats {
         }
         if let Some(duration) = sample.fence_wait {
             self.fence_wait.record(duration);
+        }
+        if let Some(duration) = sample.cursor_move_ioctl {
+            self.cursor_move_ioctl.record(duration);
         }
     }
 }
@@ -377,6 +392,35 @@ mod tests {
         assert_eq!(stats.async_exit_cursor_image, 1);
         assert_eq!(stats.async_exit_other, 1);
         assert_eq!(stats.frames, 5);
+    }
+
+    #[test]
+    fn cursor_moves_record_count_failures_and_ioctl_time() {
+        let mut stats = OutputRenderStats::default();
+        stats.record(RenderSample {
+            cursor_move: true,
+            cursor_move_ioctl: Some(Duration::from_micros(40)),
+            async_flip: true,
+            ..Default::default()
+        });
+        stats.record(RenderSample {
+            cursor_move_failed: true,
+            cursor_move_ioctl: Some(Duration::from_micros(900)),
+            async_exit: Some(AsyncExitReason::CursorMoved),
+            ..Default::default()
+        });
+        // A failed plane check never reaches the ioctl.
+        stats.record(RenderSample {
+            cursor_move_failed: true,
+            async_exit: Some(AsyncExitReason::CursorMoved),
+            ..Default::default()
+        });
+        assert_eq!(stats.cursor_move, 1);
+        assert_eq!(stats.cursor_move_failed, 2);
+        assert_eq!(stats.cursor_move_ioctl.samples, 2);
+        assert_eq!(stats.cursor_move_ioctl.total_ns, 940_000);
+        assert_eq!(stats.cursor_move_ioctl.max_ns, 900_000);
+        assert_eq!(stats.async_exit_cursor_moved, 2);
     }
 
     #[test]

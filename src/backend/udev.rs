@@ -2306,15 +2306,46 @@ fn render_surface(
             (true, Some(_), Some(_), None) => Some(AsyncExitReason::CursorImage),
             (true, Some(fs_surface), Some(output_phys), Some(cursor_snap)) => {
                 let queue_start = Instant::now();
-                match surface.async_state.try_async_flip(
+                let outcome = surface.async_state.try_async_flip(
                     surface.compositor.surface(),
                     &elements,
                     fs_surface,
                     output_phys,
                     output_scale_f64,
                     cursor_snap,
+                    state.config.async_cursor_move,
+                    output.current_transform(),
                     |states| state.take_presentation_feedback(output, states, &scene),
-                ) {
+                );
+                if let Some(report) = surface.async_state.take_cursor_move_report() {
+                    sample.cursor_move = report.ok;
+                    sample.cursor_move_failed = !report.ok;
+                    sample.cursor_move_ioctl = report.ioctl;
+                }
+                match outcome {
+                    super::async_flip::AsyncFlipOutcome::CursorOnly { render_states } => {
+                        // Only the cursor moved and the client has nothing
+                        // new, so no flip and no VBlank: handle it like an
+                        // empty frame and stay armed.
+                        sample.empty = true;
+                        sample.cursor_plane = true;
+                        state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
+                        state.send_window_frames(output, state.start_time.elapsed(), placements);
+                        state.has_active_animation();
+                        if state.output_has_active_animation(output, placements) {
+                            surface.dirty = true;
+                        }
+                        sample.total = frame_start.elapsed();
+                        state.ebb.watch.frame(true);
+                        state
+                            .render
+                            .motion
+                            .native_render_stats
+                            .entry(output.clone())
+                            .or_default()
+                            .record(sample);
+                        return surface.dirty.then(|| output_refresh_period(output));
+                    }
                     super::async_flip::AsyncFlipOutcome::Submitted {
                         cursor_plane,
                         render_states,

@@ -349,6 +349,10 @@ pub struct Config {
     /// Off by default; per-output `output { allow_tearing = ... }` and per-app
     /// `rule { allow_tearing = true|false|force }` can refine it.
     pub allow_tearing: bool,
+    /// While tearing, move a hardware cursor that only changed position with
+    /// the legacy DRM cursor ioctl instead of leaving async flips for a
+    /// synchronous frame. On by default; a switch for drivers that misbehave.
+    pub async_cursor_move: bool,
     pub outputs: Vec<OutputConfig>,
     /// `virtual_output` blocks: compositor-only outputs created at startup
     /// and reconciled on reload.
@@ -775,6 +779,7 @@ impl Config {
             default_layout,
             adaptive_sync,
             allow_tearing: raw.allow_tearing,
+            async_cursor_move: raw.async_cursor_move,
             master_orientation,
             bsp_split_bias,
             pseudo_tile_scale: raw.pseudo_tile_scale.clamp(0.05, 1.0),
@@ -1262,6 +1267,7 @@ struct RawConfig {
     /// same raw-string-then-resolve shape as `default_layout` above.
     adaptive_sync: String,
     allow_tearing: bool,
+    async_cursor_move: bool,
     /// `"left"`/`"right"`/`"top"`/`"bottom"`, resolved via
     /// `parse_master_orientation` -- same raw-string-then-resolve shape as
     /// `default_layout` just above, for the same reason.
@@ -1430,6 +1436,7 @@ impl Default for RawConfig {
             default_layout: String::new(),
             adaptive_sync: String::new(),
             allow_tearing: false,
+            async_cursor_move: true,
             master_orientation: String::new(),
             bsp_split_bias: String::new(),
             workspace_names: Vec::new(),
@@ -1510,6 +1517,7 @@ fn is_known_top_level_key(key: &str) -> bool {
             | "layout"
             | "adaptive_sync"
             | "allow_tearing"
+            | "async_cursor_move"
             | "master_side"
             | "split_bias"
             | "pseudo_tile_scale"
@@ -1558,6 +1566,7 @@ fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
         "layout" => raw.default_layout = value.to_string(),
         "adaptive_sync" | "vrr" | "variable_refresh_rate" => raw.adaptive_sync = value.to_string(),
         "allow_tearing" => set_bool(&mut raw.allow_tearing, key, value),
+        "async_cursor_move" => set_bool(&mut raw.async_cursor_move, key, value),
         "master_side" => raw.master_orientation = value.to_string(),
         "split_bias" => raw.bsp_split_bias = value.to_string(),
         "workspace_name" => raw.workspace_names.push(value.to_string()),

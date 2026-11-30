@@ -703,6 +703,22 @@ fn adaptive_sync_parses_global_and_per_output_with_aliases() {
 }
 
 #[test]
+fn async_cursor_move_defaults_on_and_can_be_switched_off() {
+    assert!(parse_default_config().async_cursor_move);
+    let off = Config::from_raw(lower_entries(&wave_entries(
+        r#"
+        allow_tearing = true
+        async_cursor_move = false
+        "#,
+    )))
+    .0;
+    assert!(off.allow_tearing);
+    assert!(!off.async_cursor_move);
+    let malformed = Config::from_raw(lower_entries(&wave_entries("async_cursor_move = maybe"))).0;
+    assert!(malformed.async_cursor_move);
+}
+
+#[test]
 fn allow_tearing_parses_global_output_and_rule_policies() {
     let default = parse_default_config();
     assert!(!default.allow_tearing);
@@ -1177,6 +1193,7 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         default_layout: LayoutAlgorithm::Bsp,
         adaptive_sync: AdaptiveSync::Off,
         allow_tearing: false,
+        async_cursor_move: true,
         master_orientation: MasterOrientation::Left,
         bsp_split_bias: SplitBias::Auto,
         pseudo_tile_scale: 0.7,

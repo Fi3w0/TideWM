@@ -122,6 +122,7 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 | `pseudo_tile_scale` | float, `0.05`–`1.0` | `0.7` | Fraction of its tile a pseudo-tiled window keeps, centered within it. Out-of-range values are clamped, not rejected. |
 | `adaptive_sync` (aliases `vrr`, `variable_refresh_rate`) | `off` \| `on` \| `on-demand` | `off` | Global adaptive-sync (VRR) preference; a `[[output]]`'s own `adaptive_sync` beats it. The udev backend applies the resolved value through DRM; `on-demand` enables VRR only while an unlocked fullscreen window owns the output. The nested winit backend has no DRM surface, so this setting is inert there. |
 | `allow_tearing` | bool | `false` | Global opt-in for asynchronous (tearing) page flips on fullscreen direct-scanout windows on native DRM atomic outputs when the client requests async presentation via `wp_tearing_control_v1`. Per-output `output { allow_tearing = true\|false }` overrides it (setting `false` on an output also blocks tearing rules on that monitor), and `rule { allow_tearing = true\|false\|force }` overrides it per app. VRR stays as configured; if DRM rejects an async flip, TideWM falls back to vsync cleanly. Inert on nested winit. |
+| `async_cursor_move` | bool | `true` | While a fullscreen window tears, a hardware cursor that only moved (same image) is moved with the legacy DRM cursor ioctl so the game keeps tearing. A cursor image change still takes one vsync frame. Applies to outputs with `transform = normal` and a single cursor plane; other outputs keep the vsync frame. Set `false` if the cursor stutters, lags or jumps on your GPU while tearing. Inert unless tearing is active. |
 | `spawn` | list | none | Commands launched once at startup, as a real list: `spawn = [waybar, "swaybg -i ~/wallpaper.png -m fill"]`. Args split on whitespace, with quoting for arguments that contain spaces: `'...'` is literal, `"..."` honors `\"` and `\\`, and `\` escapes the next character outside quotes. No shell is involved, so `$VARS`, globs and pipes stay literal; use `sh -c '...'` when you need those, e.g. `spawn = ["kitty sh -c 'fastfetch; exec fish'"]`. An unterminated quote falls back to a plain whitespace split. |
 
 ### Classic edge and corner snap
@@ -2138,9 +2139,16 @@ The top-level `native_drm` object reports `atomic_modesetting` and the driver's
 capability query reports `null` for that flag. Nested sessions report
 `native_drm: null`. Each output's `native_render` also counts `async_flip`
 frames submitted with `DRM_MODE_PAGE_FLIP_ASYNC` and `async_flip_failed`
-rejections that fell back to vsync. The fullscreen blocker counters skip the
-cursor that Smithay assigned to the cursor plane and count any composited
-cursors.
+rejections that fell back to vsync. When an armed tearing session falls back
+to a vsync frame for another reason, it counts why: `async_exit_cursor_moved`
+(same cursor image at a new position, and the cursor could not be moved
+beside the flip), `async_exit_cursor_image` (cursor image, size or visibility
+changed) and `async_exit_other` (scene, window, buffer or policy changes).
+`cursor_move` and `cursor_move_failed` count legacy cursor moves made to keep
+tearing (`async_cursor_move`), and `cursor_move_ioctl` holds the time spent in
+that ioctl as `samples`, `total_ns` and `max_ns`. The fullscreen blocker
+counters skip the cursor that Smithay assigned to the cursor plane and count
+any composited cursors.
 
 **Diagnostics.** Two host-side commands run entirely outside the socket, so they work even when TideWM won't start:
 

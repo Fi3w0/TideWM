@@ -12,12 +12,20 @@
 //!    and unchanged cursor state export their new `wl_buffer` via the same
 //!    render-node-filtered `GbmFramebufferExporter` and submit a minimal
 //!    `FB_ID`-only atomic commit (`NONBLOCK | PAGE_FLIP_EVENT | PAGE_FLIP_ASYNC`).
-//! 3. Any rejection, scene change, cursor motion, or mode/VRR change exits back
-//!    to `DrmCompositor`, holding the last async-flipped buffer alive until
-//!    `DrmCompositor`'s next synchronous VBlank completes and resetting
-//!    `DrmCompositor` state so reused client buffers are never skipped.
+//! 3. A cursor that only moved (same image) is moved with the legacy
+//!    `DRM_IOCTL_MODE_CURSOR` move ioctl before the flip, because the kernel
+//!    rejects any `CRTC_X`/`CRTC_Y` change inside an async commit. See
+//!    `move_cursor_plane`.
+//! 4. Any rejection, scene change, cursor image change, or mode/VRR change
+//!    exits back to `DrmCompositor`, holding the last async-flipped buffer
+//!    alive until `DrmCompositor`'s next synchronous VBlank completes and
+//!    resetting `DrmCompositor` state so reused client buffers and cursor
+//!    positions set here are never trusted as current.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     backend::{
@@ -41,7 +49,7 @@ use smithay::{
     desktop::utils::OutputPresentationFeedback,
     reexports::{
         drm::control::{
-            atomic::AtomicModeReq, framebuffer, property, AtomicCommitFlags,
+            atomic::AtomicModeReq, framebuffer, plane, property, AtomicCommitFlags,
             Device as ControlDevice,
         },
         wayland_server::{
@@ -163,6 +171,61 @@ pub(crate) enum AsyncExitReason {
     Other,
 }
 
+/// Where the cursor plane's top-left corner goes for a cursor element at
+/// `element_location`, computed the way Smithay's
+/// `DrmCompositor::try_assign_cursor_plane` computes `cursor_plane_location`:
+///
+/// ```text
+/// t = output_transform.invert()
+/// t.transform_point_in(element_location, output_size)
+///     - t.transform_point_in((0, 0), cursor_plane_size)
+/// ```
+///
+/// TideWM does not know which `cursor_plane_size` Smithay picked from the
+/// plane's size hints, so only `Transform::Normal` is supported. Other
+/// transforms return `None` and keep the synchronous path.
+pub(crate) fn cursor_plane_location(
+    element_location: Point<i32, Physical>,
+    output_transform: Transform,
+    output_size: Size<i32, Physical>,
+) -> Option<Point<i32, Physical>> {
+    if output_transform != Transform::Normal {
+        return None;
+    }
+    // `Normal` inverts to itself and `transform_point_in` is the identity for
+    // it, so the cursor plane size term is (0, 0) whatever size Smithay chose.
+    let transform = output_transform.invert();
+    Some(transform.transform_point_in(element_location, &output_size))
+}
+
+/// Decide what an armed async frame does about the cursor: keep it, move it
+/// with the legacy ioctl to the returned plane location, or leave async mode.
+pub(crate) fn plan_cursor(
+    change: CursorChange,
+    cursor_move_enabled: bool,
+    output_transform: Transform,
+    output_size: Size<i32, Physical>,
+) -> Result<Option<Point<i32, Physical>>, AsyncExitReason> {
+    match change {
+        CursorChange::Unchanged => Ok(None),
+        CursorChange::Changed => Err(AsyncExitReason::CursorImage),
+        CursorChange::Moved(location) => cursor_move_enabled
+            .then(|| cursor_plane_location(location, output_transform, output_size))
+            .flatten()
+            .map(Some)
+            .ok_or(AsyncExitReason::CursorMoved),
+    }
+}
+
+/// One attempt to move the cursor plane outside `DrmCompositor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CursorMoveReport {
+    pub ok: bool,
+    /// Time spent in the move ioctl, when it ran. On NVIDIA it blocks while
+    /// a primary flip is still pending, so its maximum shows stalls.
+    pub ioctl: Option<Duration>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ArmedScanout {
     pub surface: Weak<WlSurface>,
@@ -170,6 +233,9 @@ pub(crate) struct ArmedScanout {
     pub last_buffer: Weak<WlBuffer>,
     pub last_commit: CommitCounter,
     pub cursor: ArmedCursor,
+    /// The cursor plane was found lit on this CRTC once in this armed
+    /// session, so the legacy move ioctl moves the plane Smithay programmed.
+    pub cursor_plane_checked: bool,
 }
 
 /// Pure eligibility verdict for one candidate frame against an armed scanout.
@@ -208,10 +274,19 @@ pub(crate) enum AsyncFlipOutcome {
     /// DRM rejected the async atomic commit (e.g. `EINVAL` / `EBUSY`); caller
     /// should count the rejection and fall back to `DrmCompositor`.
     Rejected,
+    /// The cursor plane was moved and the client has no new buffer. Nothing
+    /// was flipped, so the caller skips this frame and stays in async mode.
+    CursorOnly { render_states: RenderElementStates },
 }
 
 pub(crate) struct AsyncFlipState {
     primary_fb_id_prop: Option<property::Handle>,
+    /// The only cursor plane usable on this CRTC, if there is exactly one.
+    /// The legacy move ioctl acts on the kernel's `crtc->cursor`; with a
+    /// single candidate that is the plane Smithay assigns too.
+    cursor_plane: Option<plane::Handle>,
+    cursor_move_report: Option<CursorMoveReport>,
+    logged_cursor_move_error: bool,
     exporter: GbmFramebufferExporter<DrmDeviceFd>,
     fb_cache: Vec<(Weak<WlBuffer>, Arc<GbmFramebuffer>)>,
     pending_arm: Option<ArmedScanout>,
@@ -237,8 +312,15 @@ impl AsyncFlipState {
         } else {
             lookup_primary_fb_id_prop(drm_surface)
         };
+        let cursor_plane = match drm_surface.planes().cursor.as_slice() {
+            [only] if !drm_surface.is_legacy() => Some(only.handle),
+            _ => None,
+        };
         Self {
             primary_fb_id_prop,
+            cursor_plane,
+            cursor_move_report: None,
+            logged_cursor_move_error: false,
             exporter: GbmFramebufferExporter::new(gbm, NodeFilter::Node(render_node)),
             fb_cache: Vec::new(),
             pending_arm: None,
@@ -314,6 +396,13 @@ impl AsyncFlipState {
         self.needs_compositor_reset = false;
         self.rejected_for = None;
         self.logged_rejection = false;
+        self.cursor_move_report = None;
+        self.logged_cursor_move_error = false;
+    }
+
+    /// The cursor move attempted by the last `try_async_flip`, if any.
+    pub(crate) fn take_cursor_move_report(&mut self) -> Option<CursorMoveReport> {
+        self.cursor_move_report.take()
     }
 
     /// Attempt to present the next frame of an armed fullscreen direct-scanout
@@ -327,9 +416,12 @@ impl AsyncFlipState {
         output_phys: Rectangle<i32, Physical>,
         scale: Scale<f64>,
         cursor_snapshot: &ArmedCursor,
+        cursor_move_enabled: bool,
+        output_transform: Transform,
         take_feedback: impl FnOnce(&RenderElementStates) -> OutputPresentationFeedback,
     ) -> AsyncFlipOutcome {
-        use AsyncExitReason::{CursorImage, CursorMoved, Other};
+        use AsyncExitReason::{CursorMoved, Other};
+        self.cursor_move_report = None;
         let Some(fb_id_prop) = self.primary_fb_id_prop else {
             return AsyncFlipOutcome::NotEligible(Other);
         };
@@ -342,11 +434,15 @@ impl AsyncFlipState {
         if armed.surface.upgrade().ok().as_ref() != Some(fullscreen_surface) {
             return AsyncFlipOutcome::NotEligible(Other);
         }
-        match classify_cursor_change(&armed.cursor, cursor_snapshot) {
-            CursorChange::Unchanged => {}
-            CursorChange::Moved(_) => return AsyncFlipOutcome::NotEligible(CursorMoved),
-            CursorChange::Changed => return AsyncFlipOutcome::NotEligible(CursorImage),
-        }
+        let cursor_target = match plan_cursor(
+            classify_cursor_change(&armed.cursor, cursor_snapshot),
+            cursor_move_enabled && self.cursor_plane.is_some(),
+            output_transform,
+            output_phys.size,
+        ) {
+            Ok(target) => target,
+            Err(reason) => return AsyncFlipOutcome::NotEligible(reason),
+        };
 
         let target_id = Id::from_wayland_resource(fullscreen_surface);
         let cursor_id = match cursor_snapshot {
@@ -376,16 +472,35 @@ impl AsyncFlipState {
         let Some(armed) = self.armed.as_ref() else {
             return AsyncFlipOutcome::NotEligible(Other);
         };
-        match check_armed_eligibility(
+        let eligibility = check_armed_eligibility(
             armed,
             fullscreen_surface,
             wl_buffer,
             current_commit,
             &candidate_geometry,
-        ) {
-            AsyncEligibility::Eligible => {}
-            AsyncEligibility::SameBuffer | AsyncEligibility::FallbackToCompositor => {
+        );
+        match (eligibility, cursor_target) {
+            (AsyncEligibility::FallbackToCompositor, _) | (AsyncEligibility::SameBuffer, None) => {
                 return AsyncFlipOutcome::NotEligible(Other);
+            }
+            _ => {}
+        }
+        if let Some(location) = cursor_target {
+            if !self.move_cursor_plane(drm_surface, location) {
+                return AsyncFlipOutcome::NotEligible(CursorMoved);
+            }
+            if let Some(armed) = self.armed.as_mut() {
+                armed.cursor = cursor_snapshot.clone();
+            }
+            // `DrmCompositor` still records the old cursor position.
+            // `move_cursor_plane` set `needs_compositor_reset`, so the handoff
+            // `reset_state()` makes its next frame a full commit of its own
+            // current cursor location instead of a partial update that could
+            // skip the cursor plane.
+            if eligibility == AsyncEligibility::SameBuffer {
+                return AsyncFlipOutcome::CursorOnly {
+                    render_states: zero_copy_states(target_id, output_phys),
+                };
             }
         }
 
@@ -401,20 +516,7 @@ impl AsyncFlipState {
             | AtomicCommitFlags::PAGE_FLIP_ASYNC;
         match drm_surface.atomic_commit(flags, req) {
             Ok(()) => {
-                let area = output_phys
-                    .size
-                    .w
-                    .max(0)
-                    .saturating_mul(output_phys.size.h.max(0)) as usize;
-                let mut render_states = RenderElementStates::default();
-                render_states.states.insert(
-                    target_id,
-                    RenderElementState {
-                        visible_area: area,
-                        presentation_state: RenderElementPresentationState::ZeroCopy,
-                        needs_capture: false,
-                    },
-                );
+                let render_states = zero_copy_states(target_id, output_phys);
                 let feedback = take_feedback(&render_states);
                 let cursor_plane = matches!(cursor_snapshot, ArmedCursor::HardwarePlane { .. });
                 if let Some(armed) = self.armed.as_mut() {
@@ -457,6 +559,75 @@ impl AsyncFlipState {
         }
     }
 
+    /// Move the hardware cursor plane that `DrmCompositor` programmed to
+    /// `location` without touching anything else on the CRTC.
+    ///
+    /// The kernel rejects `CRTC_X`/`CRTC_Y` changes in an async atomic commit,
+    /// and a separate vblank-synced cursor commit would throttle tearing. The
+    /// legacy `DRM_IOCTL_MODE_CURSOR` with only `DRM_MODE_CURSOR_MOVE` keeps
+    /// the plane's current framebuffer and size and is accepted from atomic
+    /// clients. amdgpu and i915 apply it unsynced; nvidia-drm turns it into a
+    /// blocking cursor-only commit, which is quick here because callers only
+    /// get this far while no TideWM async flip is pending.
+    fn move_cursor_plane(
+        &mut self,
+        drm_surface: &DrmSurface,
+        location: Point<i32, Physical>,
+    ) -> bool {
+        if !self.cursor_plane_lit(drm_surface) {
+            self.cursor_move_report = Some(CursorMoveReport {
+                ok: false,
+                ioctl: None,
+            });
+            return false;
+        }
+        let start = Instant::now();
+        // drm-rs deprecates the legacy cursor ioctls in favour of cursor
+        // planes. This moves the cursor plane Smithay already set up; no
+        // atomic property may carry the move beside an async flip.
+        #[allow(deprecated)]
+        let result = drm_surface.move_cursor(drm_surface.crtc(), (location.x, location.y));
+        let ioctl = start.elapsed();
+        // Even a failed move may have reached the plane, so never let
+        // `DrmCompositor` reuse its old cursor state after this.
+        self.needs_compositor_reset = true;
+        self.cursor_move_report = Some(CursorMoveReport {
+            ok: result.is_ok(),
+            ioctl: Some(ioctl),
+        });
+        match result {
+            Ok(()) => true,
+            Err(error) => {
+                if !self.logged_cursor_move_error {
+                    tracing::debug!(
+                        %error,
+                        crtc = ?drm_surface.crtc(),
+                        "Legacy cursor move failed; leaving async flips for this frame"
+                    );
+                    self.logged_cursor_move_error = true;
+                }
+                false
+            }
+        }
+    }
+
+    /// Check once per armed session that the single cursor plane is lit on
+    /// this CRTC, so the move ioctl targets the plane Smithay programmed.
+    fn cursor_plane_lit(&mut self, drm_surface: &DrmSurface) -> bool {
+        let Some(plane) = self.cursor_plane else {
+            return false;
+        };
+        let Some(armed) = self.armed.as_mut() else {
+            return false;
+        };
+        if !armed.cursor_plane_checked {
+            armed.cursor_plane_checked = drm_surface.get_plane(plane).is_ok_and(|info| {
+                info.crtc() == Some(drm_surface.crtc()) && info.framebuffer().is_some()
+            });
+        }
+        armed.cursor_plane_checked
+    }
+
     /// Build arming metadata after a synchronous `DrmCompositor` direct-scanout
     /// frame succeeds for `fullscreen_surface`.
     pub(crate) fn build_armed_scanout<E: Element>(
@@ -490,6 +661,7 @@ impl AsyncFlipState {
             last_buffer: wl_buffer.downgrade(),
             last_commit: element.current_commit(),
             cursor,
+            cursor_plane_checked: false,
         })
     }
 
@@ -576,6 +748,26 @@ fn check_armed_eligibility(
         return AsyncEligibility::SameBuffer;
     }
     AsyncEligibility::Eligible
+}
+
+/// Presentation states for a frame whose only visible content is the
+/// fullscreen surface on the primary plane.
+fn zero_copy_states(target_id: Id, output_phys: Rectangle<i32, Physical>) -> RenderElementStates {
+    let area = output_phys
+        .size
+        .w
+        .max(0)
+        .saturating_mul(output_phys.size.h.max(0)) as usize;
+    let mut render_states = RenderElementStates::default();
+    render_states.states.insert(
+        target_id,
+        RenderElementState {
+            visible_area: area,
+            presentation_state: RenderElementPresentationState::ZeroCopy,
+            needs_capture: false,
+        },
+    );
+    render_states
 }
 
 fn surface_dmabuf(surface: &WlSurface) -> Option<(WaylandBuffer, Dmabuf)> {
@@ -733,6 +925,59 @@ mod tests {
         assert_eq!(
             classify_cursor_change(&ArmedCursor::Hidden, &armed),
             CursorChange::Changed
+        );
+    }
+
+    #[test]
+    fn cursor_plane_location_matches_smithay_for_normal_outputs_only() {
+        let output = Size::from((2560, 1440));
+        for location in [(0, 0), (1280, 720), (2550, 1430), (-12, -3)] {
+            assert_eq!(
+                cursor_plane_location(location.into(), Transform::Normal, output),
+                Some(location.into())
+            );
+        }
+        for transform in [
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+            Transform::Flipped,
+            Transform::Flipped90,
+            Transform::Flipped180,
+            Transform::Flipped270,
+        ] {
+            assert_eq!(
+                cursor_plane_location((10, 10).into(), transform, output),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn cursor_plan_moves_only_enabled_position_changes_on_normal_outputs() {
+        let output = Size::from((1920, 1080));
+        let to = Point::from((40, 50));
+        assert_eq!(
+            plan_cursor(CursorChange::Unchanged, true, Transform::Normal, output),
+            Ok(None)
+        );
+        assert_eq!(
+            plan_cursor(CursorChange::Moved(to), true, Transform::Normal, output),
+            Ok(Some(to))
+        );
+        // Switched off, or a rotated output: leave async mode as before.
+        assert_eq!(
+            plan_cursor(CursorChange::Moved(to), false, Transform::Normal, output),
+            Err(AsyncExitReason::CursorMoved)
+        );
+        assert_eq!(
+            plan_cursor(CursorChange::Moved(to), true, Transform::_90, output),
+            Err(AsyncExitReason::CursorMoved)
+        );
+        // Image changes always need a synchronous frame.
+        assert_eq!(
+            plan_cursor(CursorChange::Changed, true, Transform::Normal, output),
+            Err(AsyncExitReason::CursorImage)
         );
     }
 
