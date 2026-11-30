@@ -93,6 +93,28 @@ Every TideWM release in full technical detail, newest first. For a short summary
   per-window `outputs_for_element` list is built only when Smithay has to
   choose between two outputs. A test counts the builds per frame in Classic,
   Scroll and Ocean. No visible change.
+- Native idle outputs no longer render a second empty frame for every redraw
+  request. After `FrameError::EmptyFrame`, `schedule_empty_frame_retry` arms
+  an estimated-VBlank timer that paces the CRTC; when it fired it called
+  `render_surface` even if nothing had been queued while it waited, so each
+  idle request cost two empty frames per output it named. The timer now
+  renders only when the surface is dirty (damage requested meanwhile, or an
+  animation left running by the previous frame) and otherwise lets the
+  output go idle (`estimated_vblank_renders`). This follows niri's
+  `RedrawState` machine: `Niri::on_estimated_vblank_timer` (`src/niri.rs`)
+  moves `WaitingForEstimatedVBlank` to `Idle` and redraws only from
+  `WaitingForEstimatedVBlankAndQueued` or with unfinished animations.
+  TideWM's VBlank path already rendered only when dirty, matching niri's
+  `Tty::on_vblank` (`src/backend/tty.rs`). New `native_render` counter
+  `estimated_vblank_idle` counts the timers that went idle. Nested idle
+  measurement (release, no damage, effects off, clients `SIGSTOP`ped, Classic
+  and a copy of the daily Scroll config, including a live reload from effects
+  on) showed zero redraw requests from shared state, so the residual native
+  wakeup source is udev-only and still needs a native trace. Regression tests:
+  `idle_estimated_vblank_does_not_render_another_empty_frame` (udev) and
+  `handlers::idle_redraw_test` (an idle mapped window in Classic, Scroll and
+  Ocean gets no redraw request or active animation from four maintenance
+  ticks).
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

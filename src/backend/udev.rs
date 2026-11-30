@@ -1703,11 +1703,22 @@ fn surface_redraw_ready(dirty: bool, pending: bool, retry_pending: bool) -> bool
     dirty && !pending && !retry_pending
 }
 
+/// Whether an estimated-VBlank timer renders when it fires. It only paces
+/// the CRTC after an empty frame; it renders when damage was requested while
+/// it waited or the previous frame left an animation running, and never on a
+/// powered-off CRTC. Otherwise the output goes idle, like niri's `Niri::on_estimated_vblank_timer` moving
+/// `WaitingForEstimatedVBlank` to `Idle`.
+fn estimated_vblank_renders(dirty: bool, powered_off: bool) -> bool {
+    dirty && !powered_off
+}
+
 /// `FrameError::EmptyFrame` does not produce a page flip, and therefore no
 /// VBlank event to drive the next render. Arm at most one estimated-VBlank
-/// timer per CRTC. The timer renders once directly; it re-arms only when that
-/// render still has an active animation (`surface.dirty` was set again), so a
-/// damage-free client commit cannot create a permanent wake-up loop.
+/// timer per CRTC. Redraw requests that arrive meanwhile only mark the
+/// surface dirty. The timer renders once if the surface is dirty and re-arms
+/// only when that render still has an active animation, so a damage-free
+/// client commit cannot create a permanent wake-up loop and an idle output
+/// does not render a second empty frame.
 fn schedule_empty_frame_retry<'l>(
     loop_handle: &LoopHandle<'l, Smallvil>,
     device: Rc<RefCell<DeviceData>>,
@@ -1773,7 +1784,19 @@ fn schedule_empty_frame_retry<'l>(
                 // already-scheduled retry timer) -- don't render or queue a
                 // frame on a CRTC that's supposed to be dark. `dirty` is
                 // left alone: powering back on is what sets it, not this.
-                if surface.powered_off {
+                // Otherwise, nothing queued while this timer paced the CRTC
+                // means the output goes idle instead of rendering a second
+                // empty frame.
+                if !estimated_vblank_renders(surface.dirty, surface.powered_off) {
+                    if !surface.powered_off {
+                        state
+                            .render
+                            .motion
+                            .native_render_stats
+                            .entry(surface.output.clone())
+                            .or_default()
+                            .record_idle_estimated_vblank();
+                    }
                     return TimeoutAction::Drop;
                 }
                 let mut manager = gpu.manager.borrow_mut();
@@ -2683,6 +2706,18 @@ mod tests {
                 Duration::from_nanos(1_000_000_000_000 / refresh as u64)
             );
         }
+    }
+
+    #[test]
+    fn idle_estimated_vblank_does_not_render_another_empty_frame() {
+        // Damage requested while the timer waited, or an animation left
+        // running by the previous frame, renders once at the estimate.
+        assert!(estimated_vblank_renders(true, false));
+        // Nothing queued: the empty frame that armed the timer was the last
+        // one until something requests a redraw.
+        assert!(!estimated_vblank_renders(false, false));
+        assert!(!estimated_vblank_renders(true, true));
+        assert!(!estimated_vblank_renders(false, true));
     }
 
     #[test]

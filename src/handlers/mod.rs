@@ -448,6 +448,10 @@ impl XdgDecorationHandler for Smallvil {
 }
 
 #[cfg(test)]
+#[path = "idle_redraw_test.rs"]
+mod idle_redraw_test;
+
+#[cfg(test)]
 #[path = "kde_decoration_test.rs"]
 mod kde_decoration_test;
 
