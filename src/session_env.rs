@@ -6,7 +6,9 @@
 //! instead. TideWM's own readers (the cursor theme) go through [`get`].
 //! Values TideWM learns only after threads exist (`DISPLAY` from
 //! xwayland-satellite, `TIDEWM_SOCKET` from IPC) live here too, through
-//! [`set_runtime`] and [`clear_runtime`].
+//! [`set_runtime`] and [`clear_runtime`]. Below everything sit TideWM's own
+//! defaults ([`crate::session_defaults`]): a child gets one only when
+//! neither the process environment nor the config has that key.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -56,6 +58,9 @@ struct ChildEnv {
     /// Values TideWM itself owns and changes after threads exist
     /// (`DISPLAY`, `TIDEWM_SOCKET`). `None` means removed for children.
     runtime: HashMap<String, Option<OsString>>,
+    /// TideWM's fallbacks, used only where nothing above sets the key. An
+    /// empty `env { }` value for one of these keys removes it instead.
+    defaults: HashMap<String, String>,
 }
 
 impl ChildEnv {
@@ -69,7 +74,7 @@ impl ChildEnv {
             self.baseline
                 .entry(key.clone())
                 .or_insert_with(|| process(key));
-            if self.effective(key, &process).as_deref() != Some(value.as_str()) {
+            if self.visible(key, &process).as_deref() != Some(value.as_str()) {
                 change.set.push((key.clone(), value.clone()));
             }
             self.unset.remove(key);
@@ -91,7 +96,11 @@ impl ChildEnv {
                     self.restored.insert(key, original);
                 }
                 None => {
-                    change.unset.push(key.clone());
+                    // Back to TideWM's own default, if it has one.
+                    match self.defaults.get(&key) {
+                        Some(default) => change.set.push((key.clone(), default.clone())),
+                        None => change.unset.push(key.clone()),
+                    }
                     self.unset.insert(key);
                 }
             }
@@ -111,6 +120,18 @@ impl ChildEnv {
         }
         process(key)
     }
+
+    /// [`Self::effective`] with TideWM's default underneath.
+    fn visible(&self, key: &str, process: impl Fn(&str) -> Option<String>) -> Option<String> {
+        self.effective(key, process)
+            .or_else(|| self.defaults.get(key).cloned())
+    }
+
+    /// An empty config value for a key TideWM has a default for means
+    /// "leave it unset" (`env { QT_QPA_PLATFORM = "" }`).
+    fn removes_default(&self, key: &str, value: &str) -> bool {
+        value.is_empty() && self.defaults.contains_key(key)
+    }
 }
 
 impl ChildEnv {
@@ -121,11 +142,11 @@ impl ChildEnv {
     /// `environment {}` applied over it.
     fn lookup(&self, key: &str, process: impl Fn(&str) -> Option<String>) -> Option<String> {
         if let Some(value) = self.set.get(key) {
-            return Some(value.clone());
+            return (!self.removes_default(key, value)).then(|| value.clone());
         }
         match self.runtime.get(key) {
             Some(value) => value.clone().and_then(|value| value.into_string().ok()),
-            None => self.effective(key, process),
+            None => self.visible(key, process),
         }
     }
 }
@@ -153,13 +174,22 @@ fn valid_entries(env: &HashMap<String, String>) -> HashMap<String, String> {
 
 /// Startup: records the pre-config values, then writes `env` into this
 /// process so the backend (cursor theme, GL drivers) and every child see
-/// it. Must run before TideWM starts any thread.
-pub fn apply_startup(env: &HashMap<String, String>) {
+/// it. `defaults` are TideWM's fallbacks ([`crate::session_defaults`]);
+/// they stay out of the process environment and reach children through
+/// [`apply_to`]. Must run before TideWM starts any thread.
+pub fn apply_startup(env: &HashMap<String, String>, defaults: Vec<(String, String)>) {
     let env = valid_entries(env);
-    let mut state = ChildEnv::default();
+    let mut state = ChildEnv {
+        defaults: defaults.into_iter().collect(),
+        ..ChildEnv::default()
+    };
     state.update(&env, process_var);
     for (key, value) in &env {
-        std::env::set_var(key, value);
+        if state.removes_default(key, value) {
+            std::env::remove_var(key);
+        } else {
+            std::env::set_var(key, value);
+        }
     }
     let mut current = lock();
     if let Some(previous) = current.take() {
@@ -208,9 +238,16 @@ pub fn clear_runtime(key: &str) {
 /// spawned, in [`ChildEnv::lookup`] order (later writes win).
 pub fn apply_to(command: &mut Command) {
     if let Some(state) = lock().as_ref() {
+        for (key, value) in &state.defaults {
+            if state.unset.contains(key) || process_var(key).is_none() {
+                command.env(key, value);
+            }
+        }
         command.envs(&state.restored);
         for key in &state.unset {
-            command.env_remove(key);
+            if !state.defaults.contains_key(key) {
+                command.env_remove(key);
+            }
         }
         for (key, value) in &state.runtime {
             match value {
@@ -218,8 +255,36 @@ pub fn apply_to(command: &mut Command) {
                 None => command.env_remove(key),
             };
         }
-        command.envs(&state.set);
+        for (key, value) in &state.set {
+            if state.removes_default(key, value) {
+                command.env_remove(key);
+            } else {
+                command.env(key, value);
+            }
+        }
     }
+}
+
+/// TideWM's defaults that children actually receive right now (nothing in
+/// the process environment or the config overrides them), for publishing
+/// to systemd and D-Bus alongside the session environment.
+pub fn active_defaults() -> Vec<(String, String)> {
+    let guard = lock();
+    let Some(state) = guard.as_ref() else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = state
+        .defaults
+        .iter()
+        .filter(|(key, value)| {
+            !state.runtime.contains_key(*key)
+                && state.lookup(key, process_var).as_deref() == Some(value.as_str())
+                && (state.unset.contains(*key) || process_var(key).is_none())
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    out.sort();
+    out
 }
 
 #[cfg(test)]
@@ -355,6 +420,58 @@ mod tests {
         assert_eq!(child_value(), Some(None));
         assert_eq!(get(KEY), None);
         assert!(std::env::var_os(KEY).is_none());
+    }
+
+    #[test]
+    fn defaults_sit_under_the_process_and_the_config() {
+        let host = |key: &str| (key == "XCURSOR_SIZE").then(|| "32".to_string());
+        let mut state = ChildEnv {
+            defaults: env(&[
+                ("XCURSOR_SIZE", "24"),
+                ("XCURSOR_THEME", "breeze_cursors"),
+                ("QT_QPA_PLATFORM", "wayland;xcb"),
+            ]),
+            ..ChildEnv::default()
+        };
+        state.update(&HashMap::new(), host);
+        // The login environment wins over a default.
+        assert_eq!(state.lookup("XCURSOR_SIZE", host).as_deref(), Some("32"));
+        // Nothing else set: the default.
+        assert_eq!(
+            state.lookup("XCURSOR_THEME", host).as_deref(),
+            Some("breeze_cursors")
+        );
+
+        // The config wins over both, and an empty value removes a default.
+        state.update(
+            &env(&[("XCURSOR_THEME", "Adwaita"), ("QT_QPA_PLATFORM", "")]),
+            host,
+        );
+        assert_eq!(
+            state.lookup("XCURSOR_THEME", host).as_deref(),
+            Some("Adwaita")
+        );
+        assert_eq!(state.lookup("QT_QPA_PLATFORM", host), None);
+
+        // Dropping the config key returns to the default, and the reload
+        // reports that value instead of an unset.
+        let change = state.update(&HashMap::new(), host);
+        assert_eq!(
+            change.set,
+            vec![
+                ("QT_QPA_PLATFORM".to_string(), "wayland;xcb".to_string()),
+                ("XCURSOR_THEME".to_string(), "breeze_cursors".to_string()),
+            ]
+        );
+        assert!(change.unset.is_empty());
+        assert_eq!(
+            state.lookup("XCURSOR_THEME", host).as_deref(),
+            Some("breeze_cursors")
+        );
+        assert_eq!(
+            state.lookup("QT_QPA_PLATFORM", host).as_deref(),
+            Some("wayland;xcb")
+        );
     }
 
     #[test]

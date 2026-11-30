@@ -13,6 +13,7 @@ mod frame_clock;
 mod grabs;
 #[cfg(feature = "screencast")]
 mod screencast;
+mod session_defaults;
 mod session_env;
 mod tide_core;
 mod visual;
@@ -224,7 +225,7 @@ fn split_command(cmd: &str) -> Option<Vec<String>> {
 /// `WAYLAND_DISPLAY` the backend sets up and so can only run afterward.
 /// Reload-time changes go through `session_env::update` instead.
 fn apply_user_env(env: &std::collections::HashMap<String, String>) {
-    session_env::apply_startup(env);
+    session_env::apply_startup(env, session_defaults::startup_defaults());
 }
 
 /// Publishes a reload's `env { }` changes to the systemd user manager and
@@ -378,12 +379,14 @@ fn start_session_environment_worker(
 ) -> std::io::Result<(JoinHandle<()>, mpsc::Receiver<()>)> {
     start_session_environment_worker_with_runner(
         validated_session_environment_keys(env),
+        session_env::active_defaults(),
         ProcessSessionEnvironmentRunner,
     )
 }
 
 fn start_session_environment_worker_with_runner<R>(
     env_keys: Vec<String>,
+    defaults: Vec<(String, String)>,
     runner: R,
 ) -> std::io::Result<(JoinHandle<()>, mpsc::Receiver<()>)>
 where
@@ -392,15 +395,19 @@ where
     let (ready, exported) = mpsc::channel();
     let worker = thread::Builder::new()
         .name("tidewm-session-environment".to_string())
-        .spawn(move || run_session_environment_tasks(&env_keys, &runner, ready))?;
+        .spawn(move || run_session_environment_tasks(&env_keys, &defaults, &runner, ready))?;
     Ok((worker, exported))
 }
 
-fn run_session_environment_tasks<R>(env_keys: &[String], runner: &R, exported: mpsc::Sender<()>)
-where
+fn run_session_environment_tasks<R>(
+    env_keys: &[String],
+    defaults: &[(String, String)],
+    runner: &R,
+    exported: mpsc::Sender<()>,
+) where
     R: SessionEnvironmentRunner,
 {
-    export_session_environment(env_keys, runner);
+    export_session_environment(env_keys, defaults, runner);
     let recovery = restart_stale_portal_frontend(runner);
 
     // Readiness is signalled only after portal recovery: a client that reads
@@ -422,7 +429,7 @@ where
     }
 }
 
-fn export_session_environment<R>(env_keys: &[String], runner: &R)
+fn export_session_environment<R>(env_keys: &[String], defaults: &[(String, String)], runner: &R)
 where
     R: SessionEnvironmentRunner,
 {
@@ -451,6 +458,22 @@ where
             ),
             Err(err) => {
                 tracing::debug!(%err, program, "Session environment export command not available")
+            }
+        }
+    }
+
+    // TideWM's own defaults (cursor theme and size, toolkit fallbacks) are
+    // not in the process environment, so they go by value. `--systemd`
+    // updates the systemd user manager too.
+    if !defaults.is_empty() {
+        let args: Vec<String> = std::iter::once("--systemd".to_string())
+            .chain(defaults.iter().map(|(key, value)| format!("{key}={value}")))
+            .collect();
+        match runner.status("dbus-update-activation-environment", &args) {
+            Ok(status) if status.success() => {}
+            Ok(status) => tracing::debug!(?status, "Default environment export exited non-zero"),
+            Err(err) => {
+                tracing::debug!(%err, "Default environment export command not available")
             }
         }
     }
@@ -1181,10 +1204,40 @@ mod session_environment_tests {
     }
 
     #[test]
+    fn session_defaults_are_exported_by_value_after_the_session_keys() {
+        let runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=tidewm\0");
+        let (exported, _waiting) = mpsc::channel();
+        let defaults = [
+            ("XCURSOR_SIZE".to_string(), "24".to_string()),
+            ("QT_QPA_PLATFORM".to_string(), "wayland;xcb".to_string()),
+        ];
+        run_session_environment_tasks(&[], &defaults, &runner, exported);
+        let calls = runner.calls();
+        assert!(
+            matches!(&calls[1], Call::Status(program, _) if program == "systemctl"),
+            "{calls:?}"
+        );
+        assert_eq!(
+            calls[2],
+            Call::Status(
+                "dbus-update-activation-environment".to_string(),
+                [
+                    "--systemd",
+                    "XCURSOR_SIZE=24",
+                    "QT_QPA_PLATFORM=wayland;xcb"
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            )
+        );
+    }
+
+    #[test]
     fn session_environment_tasks_keep_order_and_restart_only_stale_portal() {
         let runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=Hyprland\0");
         let (exported, _waiting) = mpsc::channel();
-        run_session_environment_tasks(&["CUSTOM_SESSION_KEY".to_string()], &runner, exported);
+        run_session_environment_tasks(&["CUSTOM_SESSION_KEY".to_string()], &[], &runner, exported);
 
         let calls = runner.calls();
         assert_eq!(calls.len(), 10);
@@ -1272,7 +1325,7 @@ mod session_environment_tests {
 
         let fresh_runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=tidewm\0");
         let (exported, _waiting) = mpsc::channel();
-        run_session_environment_tasks(&[], &fresh_runner, exported);
+        run_session_environment_tasks(&[], &[], &fresh_runner, exported);
         assert_eq!(fresh_runner.calls().len(), 8);
         assert!(!fresh_runner.calls().iter().any(|call| {
             matches!(call, Call::Status(program, args) if program == "systemctl" && args.iter().any(|arg| arg == "restart"))
@@ -1285,7 +1338,7 @@ mod session_environment_tests {
         runner.status_error = true;
 
         let (exported, _waiting) = mpsc::channel();
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         let calls = runner.calls();
         assert_eq!(calls.len(), 8);
@@ -1347,7 +1400,7 @@ mod session_environment_tests {
         };
 
         let (worker, _exported) =
-            start_session_environment_worker_with_runner(Vec::new(), runner).unwrap();
+            start_session_environment_worker_with_runner(Vec::new(), Vec::new(), runner).unwrap();
         entered.wait();
         assert_eq!(
             worker_name.lock().unwrap().as_deref(),
@@ -1403,7 +1456,7 @@ mod session_environment_tests {
         runner.frontend_pid = 0;
         let (exported, waiting) = mpsc::channel();
         drop(waiting);
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         let calls = runner.calls();
         assert_eq!(calls.len(), 5); // four env exports + the MainPID query
@@ -1416,7 +1469,7 @@ mod session_environment_tests {
         let mut runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=tidewm\0");
         runner.frontend_start = 100; // started before this compositor (200)
         let (exported, waiting) = mpsc::channel();
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         assert!(
             waiting.try_recv().is_ok(),
@@ -1435,7 +1488,7 @@ mod session_environment_tests {
         let runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=tidewm\0");
         let (exported, waiting) = mpsc::channel();
         drop(waiting); // startup stopped waiting for the export
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         let calls = runner.calls();
         assert_eq!(calls.len(), 9);
@@ -1452,7 +1505,7 @@ mod session_environment_tests {
         runner.frontend_start = 100;
         runner.restart_error = true; // queued with --no-block, not healthy yet
         let (exported, waiting) = mpsc::channel();
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         assert!(waiting.try_recv().is_ok());
         assert!(runner.calls().iter().any(|call| matches!(call,

@@ -4,6 +4,31 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Cursor theme and size discovery (survey item A4). New
+  `src/session_defaults.rs` reads `$XDG_CONFIG_HOME/gtk-3.0/settings.ini`
+  (`[Settings]` `gtk-cursor-theme-name`/`gtk-cursor-theme-size`, 0 ignored)
+  and then `kcminputrc` (`[Mouse]` `cursorTheme`/`cursorSize`, `[$e]` key
+  suffixes stripped) field by field with a plain INI reader, no new
+  dependency. Theme names are bounded to 255 bytes without `/` or control
+  characters, sizes to 1..=512. Order follows KWin's
+  `Cursor::loadThemeSettings` then `loadThemeFromKConfig`
+  (`src/cursor.cpp`: environment first, then `kcminputrc`) with GTK in
+  front, as Hyprland's `cursor:sync_gsettings_theme` (`ConfigValues.cpp`)
+  follows the GTK theme. Export follows sway's `seat_configure_xcursor`
+  (`sway/input/seat.c`): `XCURSOR_SIZE` always (24 when nothing names
+  one), `XCURSOR_THEME` only when found.
+- The values never enter the process environment. `session_env::ChildEnv`
+  gained a `defaults` layer below the process environment, the config and
+  runtime values: `lookup` (and so `session_env::get`, which
+  `cursor::Theme::load` uses) and `apply_to` fall back to it only when
+  nothing else has the key. Removing a key from `env { }` on reload now
+  reports the default as a set instead of an unset, so systemd/D-Bus and
+  the cursor reload follow it. `apply_startup` takes the defaults as an
+  argument; `session_env::active_defaults()` lists the ones children
+  actually receive, and the startup export worker publishes them by value
+  with one extra `dbus-update-activation-environment --systemd KEY=VALUE`
+  call (only when the list is non-empty). An empty `env { }` value for a
+  key that has a default removes it for children.
 - Shipped keybinds work without editing (survey item A3). The generated
   `keybinds.wave` (`config/defaults.rs`) binds `$mod+D`, the
   `XF86Audio{Raise,Lower}Volume`/`XF86AudioMute`,

@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- TideWM now uses the cursor theme and size from your GTK or KDE settings
+  when you have not set `XCURSOR_THEME`/`XCURSOR_SIZE`, and passes them on
+  to the apps it starts, X11 apps included. `env { }` still wins.
 - New configs come with working keys for a terminal (`Super+Return`), an app
   launcher (`Super+D`), volume, screen brightness and screenshots (`Print`
   saves the screen, `Shift+Print` copies an area). Each one uses the first
