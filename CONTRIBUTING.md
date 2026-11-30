@@ -11,7 +11,7 @@ for scope and the separately published Scorium project's own terms.
 ## Getting Started
 
 1. Fork and clone the repo.
-2. Install a Rust stable toolchain, 1.86 or newer (`rustup default stable`) plus `rust-src`, `clippy`, `rustfmt`. See TECHNICAL_REPORT.md's "Building" section for how the MSRV was verified.
+2. Install a Rust stable toolchain, 1.88 or newer (`rustup default stable`) plus `rust-src`, `clippy`, `rustfmt`. See TECHNICAL_REPORT.md's "Building" section for how the MSRV was verified.
 3. Make sure your system has `pkg-config` and the native libs TECHNICAL_REPORT.md's "Building" section lists, mapped to the exact Smithay features TideWM enables.
 
 ## Build

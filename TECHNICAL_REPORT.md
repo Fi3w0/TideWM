@@ -207,7 +207,7 @@ universal or long-session guarantee. See [profile setup and rollback](packaging/
 
 ## Building
 
-**Rust:** stable, 1.86 or newer.
+**Rust:** stable, 1.88 or newer.
 
 | Library | Notes |
 | --- | --- |

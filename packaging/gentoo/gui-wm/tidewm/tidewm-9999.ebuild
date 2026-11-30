@@ -3,7 +3,7 @@
 
 EAPI=8
 
-# Cargo.lock currently includes mlua 0.12, whose MSRV is Rust 1.88.
+# Cargo.lock includes Smithay and mlua 0.12, both with an MSRV of Rust 1.88.
 RUST_MIN_VER="1.88.0"
 
 inherit cargo git-r3 xdg

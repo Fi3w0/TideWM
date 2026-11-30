@@ -93,6 +93,30 @@ Every TideWM release in full technical detail, newest first. For a short summary
   per-window `outputs_for_element` list is built only when Smithay has to
   choose between two outputs. A test counts the builds per frame in Classic,
   Scroll and Ocean. No visible change.
+- Moved `smithay` and `smithay-drm-extras` from upstream `6b37edc0` to
+  `840be4e6` (36 commits). `Cargo.lock` only changes the two Smithay source
+  revisions. Upstream `62ec78db` raises Smithay's MSRV to Rust 1.88, which
+  mlua 0.12 already required, so `rust-version` is now `1.88` (also
+  `CONTRIBUTING.md`, `TECHNICAL_REPORT.md` and the Gentoo ebuild comment).
+  The higher MSRV enables clippy's `manual_is_multiple_of` and
+  `chunks_exact_to_as_chunks` lints; their sites now use `is_multiple_of` and
+  `as_chunks`.
+- Implemented the new mandatory `XdgDecorationHandler::decoration_destroyed`
+  (upstream `d0c12bc2`, which also advertises xdg-decoration v2) as a no-op:
+  Smithay resets the toplevel's mode to `None` once the destroy is committed,
+  and a later decoration object reaches `new_decoration`, which advertises
+  server-side again. A decoration object replaced before the destroy is
+  committed keeps its state and no longer calls `new_decoration`.
+- Upstream `f581531d` samples y-inverted GLES textures at `v -> 1 - v`
+  instead of `-v`. `surface_input_to_geometry` now inverts with the same
+  matrix, so the rounded-corner and window-animation masks stay aligned on
+  y-inverted client buffers.
+- Other upstream changes need no code change: the input grab mutex split
+  (`4d80d1c5`, `PointerInnerHandle::current_pressed` now returns a `Vec`),
+  `UnderlyingStorage::SolidColor` (`SolidColorRenderElement` now reports it,
+  so a full-output opaque solid element can become the DRM primary plane
+  clear color), `Output::create_global_with_filter`, and the XWM withdraw and
+  unmap fixes (TideWM does not enable Smithay's `xwayland` feature).
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

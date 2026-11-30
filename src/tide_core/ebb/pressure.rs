@@ -168,7 +168,7 @@ impl PressureWatch {
 /// systemd's optional WRITE payload is base64; accepting it does not require
 /// systemd. A PSI trigger is tiny, so bound both encoded and decoded data.
 fn decode_trigger(value: &str) -> Option<Vec<u8>> {
-    if value.len() > 512 || value.len() % 4 != 0 {
+    if value.len() > 512 || !value.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::new();

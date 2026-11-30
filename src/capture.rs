@@ -1290,7 +1290,7 @@ fn black_out_rects(
             if end > pixels.len() {
                 continue;
             }
-            for pixel in pixels[start..end].chunks_exact_mut(4) {
+            for pixel in pixels[start..end].as_chunks_mut::<4>().0 {
                 pixel.copy_from_slice(&[0, 0, 0, 255]);
             }
         }
@@ -1386,9 +1386,9 @@ mod tests {
                 .unwrap();
             drop(target);
             let pixels = renderer.map_texture(&mapping).unwrap();
-            for pixel in pixels.chunks_exact(4) {
+            for pixel in pixels.as_chunks::<4>().0 {
                 assert_eq!(
-                    pixel,
+                    *pixel,
                     [255, 0, 255, 255],
                     "unfilled capture at source scale {scale}"
                 );

@@ -445,6 +445,15 @@ impl XdgDecorationHandler for Smallvil {
             state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
     }
+
+    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {
+        // The destroy has been committed and Smithay has already reset the
+        // toplevel's decoration mode to `None`: the client is back on its own
+        // decorations by protocol. TideWM keeps no per-window SSD state to
+        // update, and a later decoration object goes through `new_decoration`,
+        // which advertises server-side again because the mode is no longer
+        // server-side.
+    }
 }
 
 #[cfg(test)]

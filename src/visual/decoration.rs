@@ -381,8 +381,11 @@ pub(crate) fn surface_input_to_geometry(
     let transform_matrix = Mat3::from_translation(Vec2::splat(0.5))
         * Mat3::from(transform.matrix())
         * Mat3::from_translation(Vec2::splat(-0.5));
+    // Smithay samples a y-inverted texture at `v -> 1 - v` (upstream
+    // f581531d); this matrix is its own inverse, so applying it here maps the
+    // sampled coordinate back to the upright buffer coordinate.
     let y_invert = if buffer_y_inverted(inner.buffer()).unwrap_or(false) {
-        Mat3::from_scale(Vec2::new(1.0, -1.0))
+        Mat3::from_cols_array(&[1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0])
     } else {
         Mat3::IDENTITY
     };

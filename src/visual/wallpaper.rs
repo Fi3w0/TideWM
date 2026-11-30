@@ -312,7 +312,11 @@ mod tests {
     fn canonical_wallpaper_decodes_into_the_fixed_bgra_buffer() {
         let pixels = decode_canonical_wallpaper().unwrap();
         assert_eq!(pixels.len(), (WIDTH * HEIGHT * 4) as usize);
-        assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255));
     }
 
     #[test]

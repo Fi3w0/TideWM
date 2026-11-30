@@ -448,12 +448,16 @@ fn gif_frames(bytes: Arc<[u8]>) -> Result<image::Frames<'static>, String> {
 fn convert(image: image::RgbaImage, delay: Option<Duration>) -> DecodedFrame {
     let size = (image.width() as i32, image.height() as i32);
     let mut pixels = image.into_raw();
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
         let premultiply = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
         pixel.copy_from_slice(&[premultiply(b), premultiply(g), premultiply(r), a]);
     }
-    let opaque = pixels.chunks_exact(4).all(|pixel| pixel[3] == 255);
+    let opaque = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| pixel[3] == 255);
     DecodedFrame {
         size,
         pixels,
