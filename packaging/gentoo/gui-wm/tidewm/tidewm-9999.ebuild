@@ -52,7 +52,7 @@ src_unpack() {
 		einfo "Building from local checkout ${TIDEWM_SRC}"
 		mkdir -p "${S}" || die
 		# .hermes holds private, owner-only worklogs; userpriv cannot read them.
-		tar -C "${TIDEWM_SRC}" --exclude=./target --exclude=./.git \
+		tar -C "${TIDEWM_SRC}" --exclude=./target --exclude=./.claude --exclude=./.git \
 			--exclude=./.hermes --exclude=./.idea -cf - . |
 			tar -C "${S}" -xf - || die
 	else
