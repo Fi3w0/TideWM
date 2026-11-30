@@ -175,6 +175,10 @@ pub struct TouchpadConfig {
 pub struct XwaylandConfig {
     pub enabled: bool,
     pub path: String,
+    /// Tell every X11 app the largest output scale (`Xft.dpi` and
+    /// XSETTINGS) instead of satellite's smallest one. See
+    /// `crate::xwayland_settings`.
+    pub pin_x11_scale: bool,
 }
 
 impl Default for XwaylandConfig {
@@ -182,6 +186,7 @@ impl Default for XwaylandConfig {
         Self {
             enabled: true,
             path: "xwayland-satellite".to_string(),
+            pin_x11_scale: true,
         }
     }
 }
@@ -608,6 +613,7 @@ pub(super) fn apply_xwayland_block(xwayland: &mut XwaylandConfig, body: &[waves:
         match key.as_str() {
             "enabled" => set_bool(&mut xwayland.enabled, key, value),
             "path" => xwayland.path = value.clone(),
+            "pin_x11_scale" => set_bool(&mut xwayland.pin_x11_scale, key, value),
             other => tracing::warn!(key = %other, "Unknown key in `xwayland` block, ignoring"),
         }
     }

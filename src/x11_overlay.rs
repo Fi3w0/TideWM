@@ -433,6 +433,21 @@ fn output_for_record<'a>(
     })
 }
 
+/// Makes a TideWM X11 helper child die with the compositor even on SIGKILL:
+/// without this, a child blocked on its X connection could outlive an
+/// abruptly killed parent. Shared by the overlay observer and the X11
+/// settings helper.
+pub(crate) fn die_with_parent(command: &mut std::process::Command) {
+    // Safety: after fork and before exec this calls only `prctl` with plain
+    // integer arguments; it captures nothing.
+    unsafe {
+        command.pre_exec(|| {
+            let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+}
+
 /// Starts the observer child and registers its stdout with the compositor
 /// loop. Failures are soft: the returned state simply has no records, so OR
 /// windows keep TideWM's ordinary placement.
@@ -447,16 +462,7 @@ pub(crate) fn start(handle: &LoopHandle<'static, Smallvil>, display: &str) -> X1
     };
 
     let mut command = crate::child_command(exe);
-    // Die with the compositor even on SIGKILL: without this, an observer
-    // waiting for an OR window could outlive an abruptly killed parent.
-    // Safety: after fork and before exec this calls only `prctl` with plain
-    // integer arguments; it captures nothing.
-    unsafe {
-        command.pre_exec(|| {
-            let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            Ok(())
-        });
-    }
+    die_with_parent(&mut command);
     command
         .arg(OBSERVER_FLAG)
         .env("DISPLAY", display)
@@ -903,7 +909,7 @@ fn protocol_error(err: impl std::fmt::Display) -> io::Error {
     io::Error::other(err.to_string())
 }
 
-fn connect_with_retry() -> io::Result<(x11rb::rust_connection::RustConnection, usize)> {
+pub(crate) fn connect_with_retry() -> io::Result<(x11rb::rust_connection::RustConnection, usize)> {
     let mut last = None;
     for _ in 0..20 {
         match x11rb::connect(None) {

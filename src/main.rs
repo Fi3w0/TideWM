@@ -18,6 +18,7 @@ mod tide_core;
 mod visual;
 mod x11_overlay;
 mod xwayland;
+mod xwayland_settings;
 
 pub(crate) use tide_core::{
     classic_depth, config, ebb, ipc, layout, ocean, output_layout, placement, redraw, scroll, snap,
@@ -817,6 +818,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(x11_overlay::OBSERVER_FLAG)) {
         return x11_overlay::run_observer().map_err(Into::into);
     }
+    // Same shape for the X11 apps scale helper (`xwayland_settings`).
+    if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(xwayland_settings::HELPER_FLAG)) {
+        std::process::exit(xwayland_settings::run_helper());
+    }
     let args = parse_args();
 
     // Log to stderr, not fmt()'s default stdout: a display-manager session
@@ -849,7 +854,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Signal::SIGHUP,
         ])?,
         |event, _, state| match event.signal() {
-            Signal::SIGCHLD => reap_spawned_children(state),
+            Signal::SIGCHLD => {
+                reap_spawned_children(state);
+                state.reap_x11_settings();
+            }
             signal => {
                 tracing::info!(?signal, "Stopping after process signal");
                 state.loop_signal.stop();
@@ -1034,6 +1042,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the near-frozen redraw rate on an all-tiled udev-backend desktop.
     let result = event_loop.run(None, &mut state, move |state| {
         state.emit_state_change_events();
+        state.sync_x11_settings();
         let _ = state.display_handle.flush_clients();
     });
 

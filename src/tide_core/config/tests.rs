@@ -4578,3 +4578,19 @@ fn session_config_path_keeps_symlinks() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn xwayland_pins_the_x11_scale_unless_turned_off() {
+    let mut xwayland = XwaylandConfig::default();
+    assert!(xwayland.pin_x11_scale);
+    apply_xwayland_block(
+        &mut xwayland,
+        &[waves::Entry::Assign("pin_x11_scale".into(), "false".into())],
+    );
+    assert!(!xwayland.pin_x11_scale);
+    apply_xwayland_block(
+        &mut xwayland,
+        &[waves::Entry::Assign("pin_x11_scale".into(), "maybe".into())],
+    );
+    assert!(!xwayland.pin_x11_scale);
+}
