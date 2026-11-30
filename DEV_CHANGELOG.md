@@ -54,6 +54,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
   New build and runtime dependency: `pixman-1` (system library, already
   required by Xwayland); CI, `README.md`, `TECHNICAL_REPORT.md` and the Arch,
   Gentoo and Nix packages list it.
+- Each output frame now builds its window scene (`render_placements`) once.
+  `take_presentation_feedback`, `send_native_dmabuf_feedback` and
+  `send_window_frames` take the backend's frame list instead of rebuilding
+  it, so a native frame goes from 4 builds to 1 (sync and async-flip paths)
+  and a nested frame from 3 to 1. Nothing between the build and those
+  consumers moves a window, and frame callbacks now match the windows the
+  frame actually drew. Nested frames that apply a queued workspace switch
+  after drawing still rebuild for frame callbacks, as do virtual outputs.
+  The presentation visited set reuses one allocation across frames, and the
+  per-window `outputs_for_element` list is built only when Smithay has to
+  choose between two outputs. A test counts the builds per frame in Classic,
+  Scroll and Ocean. No visible change.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

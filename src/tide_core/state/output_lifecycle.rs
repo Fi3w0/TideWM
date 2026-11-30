@@ -309,7 +309,10 @@ impl Smallvil {
     fn send_virtual_output_frames(&mut self, output: &Output) {
         let time = self.start_time.elapsed();
         if matches!(self.session_lock, super::SessionLock::Unlocked) {
-            self.send_window_frames(output, time);
+            // Virtual outputs have no backend frame to share a scene from.
+            if let Some(placements) = self.render_placements(output) {
+                self.send_window_frames(output, time, &placements);
+            }
             for layer in layer_map_for_output(output).layers() {
                 if self.unmapped_layer_surfaces.contains(layer.wl_surface()) {
                     continue;

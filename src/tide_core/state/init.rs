@@ -378,6 +378,7 @@ impl Smallvil {
                     window_depths: HashMap::new(),
                     depth_last_tick: Instant::now(),
                 },
+                presentation_visited: HashSet::new(),
                 motion: RenderMotionState {
                     ripples: Vec::new(),
                     window_open_animations: HashMap::new(),

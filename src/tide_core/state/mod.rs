@@ -15,6 +15,8 @@ mod output_lifecycle;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
 mod physics;
 mod render;
+#[cfg(test)]
+pub(crate) use render::RENDER_PLACEMENTS_CALLS;
 mod scroll;
 mod session;
 mod spatial;

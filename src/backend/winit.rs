@@ -288,18 +288,20 @@ pub fn init_winit(
                 let size = entry.backend.window_size();
 
                 let locked = !matches!(state.session_lock, SessionLock::Unlocked);
-                let placements = if locked {
-                    Vec::new()
-                } else {
-                    match state.render_placements(&entry.output) {
-                        Some(placements) => placements,
-                        None => {
-                            tracing::warn!("Failed to gather nested output placements");
-                            entry.dirty = true;
-                            continue;
-                        }
+                // Built once for this frame and shared through presentation
+                // feedback. A locked frame draws no windows, but feedback
+                // still needs the scene to clear their scanout state.
+                let scene = match state.render_placements(&entry.output) {
+                    Some(scene) => scene,
+                    None if locked => Vec::new(),
+                    None => {
+                        tracing::warn!("Failed to gather nested output placements");
+                        entry.dirty = true;
+                        continue;
                     }
                 };
+                let placements: &[crate::placement::PlacedWindow] =
+                    if locked { &[] } else { &scene };
 
                 // Backdrop capture is FBO-only and must happen outside the
                 // visible bind/submit lifetime. Running it immediately
@@ -308,8 +310,8 @@ pub fn init_winit(
                 // behind. Same-sized recaptures reuse their window texture.
                 if !locked {
                     let renderer = entry.backend.renderer();
-                    state.capture_window_backdrops(renderer, &entry.output, &placements);
-                    state.capture_layer_backdrops(renderer, &entry.output, &placements);
+                    state.capture_window_backdrops(renderer, &entry.output, placements);
+                    state.capture_layer_backdrops(renderer, &entry.output, placements);
                 }
 
                 let render_result = {
@@ -363,17 +365,17 @@ pub fn init_winit(
                         // space_elements -- see glass_frame_elements'
                         // own doc comment for why this means "topmost
                         // among windows," not real multi-window z-order.
-                        let glass_surfaces = state.glass_eligible_surfaces(&placements);
+                        let glass_surfaces = state.glass_eligible_surfaces(placements);
                         #[allow(clippy::mutable_key_type)]
                         let mut glass_layers = state.glass_layer_elements(
                             renderer,
                             &entry.output,
-                            &placements,
+                            placements,
                             &glass_surfaces,
                         );
                         glass_layers.extend(state.layer_glass_elements(renderer, &entry.output));
                         let (mut depth_elements, depth_surfaces) =
-                            state.depth_frame_elements(renderer, &entry.output, &placements);
+                            state.depth_frame_elements(renderer, &entry.output, placements);
                         // Only skip from the normal walk what actually got a
                         // replacement element built -- a shader-compile
                         // failure or missing output geometry makes
@@ -414,7 +416,7 @@ pub fn init_winit(
                         let space_elements = match state.desktop_render_elements(
                             renderer,
                             &entry.output,
-                            &placements,
+                            placements,
                             &skip,
                             &mut depth_elements,
                             &mut glass_layers,
@@ -547,7 +549,7 @@ pub fn init_winit(
                 // here, which discards the callbacks (see
                 // `take_presentation_feedback`).
                 let mut feedback =
-                    state.take_presentation_feedback(&entry.output, &render_result.states);
+                    state.take_presentation_feedback(&entry.output, &render_result.states, &scene);
                 if submitted {
                     feedback.presented(
                         state.clock.now(),
@@ -576,6 +578,14 @@ pub fn init_winit(
                 // pointer on screen is the host compositor's, never part
                 // of TideWM's own frame.
                 let renderer = entry.backend.renderer();
+                // A queued workspace switch is applied just below, after this
+                // frame was drawn. Frame callbacks then follow the new scene,
+                // so only that case builds it again.
+                let switch_queued = state
+                    .render
+                    .motion
+                    .pending_workspace_transitions
+                    .contains_key(&entry.output.name());
                 state.render_pending_captures(renderer, &entry.output, false);
                 state.capture_pending_workspace_transition(renderer, &entry.output);
                 let output = &entry.output;
@@ -583,14 +593,17 @@ pub fn init_winit(
                     state.send_lock_frames(output, state.start_time.elapsed());
                     state.send_dnd_icon_frames(output, state.start_time.elapsed());
                 } else {
-                    state.send_window_frames(output, state.start_time.elapsed());
+                    let switched_scene =
+                        switch_queued.then(|| state.render_placements(output).unwrap_or_default());
+                    let frame_scene = switched_scene.as_deref().unwrap_or(placements);
+                    state.send_window_frames(output, state.start_time.elapsed(), frame_scene);
                     state.send_layer_frames(
                         output,
                         state.start_time.elapsed(),
                         &render_result.states,
                     );
                 }
-                entry.dirty = state.output_has_active_animation(output, &placements);
+                entry.dirty = state.output_has_active_animation(output, placements);
             }
             // Virtual outputs have no window of their own; drain their
             // captures every tick, whether or not the host window redrew.

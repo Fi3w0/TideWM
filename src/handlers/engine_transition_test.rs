@@ -1199,3 +1199,95 @@ fn map_focus_reveals_a_new_ocean_window_after_camera_travel() {
     );
     println!("ocean map reveal checked");
 }
+
+const FRAME_SCENE_CONFIG: &str = r#"engine = classic
+welcome_hint = false
+water_effects = false
+gaps = 8
+animations {
+ enabled = false
+}
+ocean {
+ camera_animation_ms = 0
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+
+/// The backends build an output's scene once per frame and hand that list
+/// to presentation feedback, frame callbacks and the animation check. Pins
+/// that those consumers do not rebuild it, in every engine, and that the
+/// shared scene still reaches every visible window's frame callback.
+#[test]
+fn one_frame_scene_serves_feedback_and_frame_callbacks_in_every_engine() {
+    if run_isolated(
+        "one_frame_scene_serves_feedback_and_frame_callbacks_in_every_engine",
+        FRAME_SCENE_CONFIG,
+        "frame scene checked",
+    ) {
+        return;
+    }
+    use crate::state::RENDER_PLACEMENTS_CALLS;
+    let calls = || RENDER_PLACEMENTS_CALLS.with(|calls| calls.get());
+
+    let mut f = two_output_fixture();
+    let windows = [map(&mut f, "a"), map(&mut f, "a")];
+    let a = f.state.output_by_name("A").unwrap();
+    for engine in [
+        SpatialEngine::Classic,
+        SpatialEngine::Scroll,
+        SpatialEngine::Ocean,
+    ] {
+        if f.state.spatial.engine != engine {
+            assert!(f.state.migrate_spatial_engine(engine));
+        }
+        f.dispatch();
+        f.state.refresh_space();
+
+        // Each window asks for a frame callback, as a client does after
+        // drawing.
+        let mut callbacks = Vec::new();
+        for surface in &windows {
+            let callback = f.next_id;
+            f.next_id += 1;
+            let id = surface.id().protocol_id();
+            f.request(id, 3, &[callback], &[]); // wl_surface.frame
+            f.request(id, 6, &[], &[]); // wl_surface.commit
+            callbacks.push(callback);
+        }
+        f.dispatch();
+
+        let before = calls();
+        let scene = f.state.render_placements(&a).unwrap();
+        for surface in &windows {
+            assert!(
+                scene.iter().any(|p| p.surface() == Some(surface)),
+                "{engine:?} scene is missing a visible window"
+            );
+        }
+        let states = smithay::backend::renderer::element::RenderElementStates::default();
+        drop(f.state.take_presentation_feedback(&a, &states, &scene));
+        f.state
+            .send_window_frames(&a, f.state.start_time.elapsed(), &scene);
+        f.state.output_has_active_animation(&a, &scene);
+        assert_eq!(
+            calls() - before,
+            1,
+            "{engine:?} frame consumers rebuilt the scene"
+        );
+        assert!(f.state.render.presentation_visited.is_empty());
+
+        let events = f.dispatch();
+        for callback in callbacks {
+            assert!(
+                events
+                    .iter()
+                    .any(|(object, op, _)| (*object, *op) == (callback, 0)),
+                "{engine:?} frame callback {callback} was not sent"
+            );
+        }
+    }
+    println!("frame scene checked");
+}

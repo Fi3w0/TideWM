@@ -1925,11 +1925,16 @@ fn render_surface(
     } else if surface.compositor.vrr_enabled() == vrr_requested {
         surface.vrr_target = Some(vrr_requested);
     }
-    let placements = if locked {
-        Vec::new()
-    } else {
-        state.render_placements(output)?
+    // Built once for this frame and shared by every consumer below; nothing
+    // between here and the frame callbacks moves a window. A locked frame
+    // draws no windows, but presentation feedback still needs the scene to
+    // clear their scanout state.
+    let scene = match state.render_placements(output) {
+        Some(scene) => scene,
+        None if locked => Vec::new(),
+        None => return None,
     };
+    let placements: &[crate::placement::PlacedWindow] = if locked { &[] } else { &scene };
     // The renderer has a current EGL context here, but the DRM target has
     // not been bound by `render_frame` yet. Capture now so glass uses the
     // current window position in this visible frame; capturing afterward
@@ -1937,8 +1942,8 @@ fn render_surface(
     // reuse their existing window texture.
     let backdrop_start = Instant::now();
     if !locked {
-        state.capture_window_backdrops(renderer, output, &placements);
-        state.capture_layer_backdrops(renderer, output, &placements);
+        state.capture_window_backdrops(renderer, output, placements);
+        state.capture_layer_backdrops(renderer, output, placements);
     }
     sample.backdrops = backdrop_start.elapsed();
     let size = output.current_mode().map(|m| m.size).unwrap_or_default();
@@ -2126,14 +2131,14 @@ fn render_surface(
     let (mut depth_elements, depth_surfaces) = if locked {
         (HashMap::new(), Vec::new())
     } else {
-        state.depth_frame_elements(renderer, output, &placements)
+        state.depth_frame_elements(renderer, output, placements)
     };
     #[allow(clippy::mutable_key_type)]
     let mut glass_layers = if locked {
         HashMap::new()
     } else {
-        let surfaces = state.glass_eligible_surfaces(&placements);
-        let mut layers = state.glass_layer_elements(renderer, output, &placements, &surfaces);
+        let surfaces = state.glass_eligible_surfaces(placements);
+        let mut layers = state.glass_layer_elements(renderer, output, placements, &surfaces);
         layers.extend(state.layer_glass_elements(renderer, output));
         layers
     };
@@ -2165,7 +2170,7 @@ fn render_surface(
         state.desktop_render_elements(
             renderer,
             output,
-            &placements,
+            placements,
             &replaced_surfaces,
             &mut depth_elements,
             &mut glass_layers,
@@ -2304,7 +2309,7 @@ fn render_surface(
                 output_phys,
                 output_scale_f64,
                 cursor_snap,
-                |states| state.take_presentation_feedback(output, states),
+                |states| state.take_presentation_feedback(output, states, &scene),
             ) {
                 super::async_flip::AsyncFlipOutcome::Submitted {
                     cursor_plane,
@@ -2319,12 +2324,18 @@ fn render_surface(
                     surface.pending = true;
                     surface.empty_frame_retry_pending = None;
                     if let Some((render, scanout)) = &surface.dmabuf_feedback {
-                        state.send_native_dmabuf_feedback(output, &render_states, render, scanout);
+                        state.send_native_dmabuf_feedback(
+                            output,
+                            &render_states,
+                            render,
+                            scanout,
+                            placements,
+                        );
                     }
                     state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
-                    state.send_window_frames(output, state.start_time.elapsed());
+                    state.send_window_frames(output, state.start_time.elapsed(), placements);
                     state.has_active_animation();
-                    if state.output_has_active_animation(output, &placements) {
+                    if state.output_has_active_animation(output, placements) {
                         surface.dirty = true;
                     }
                     sample.total = frame_start.elapsed();
@@ -2476,7 +2487,7 @@ fn render_surface(
             // `queue_frame` fails (including EmptyFrame) the value is
             // dropped, which discards the callbacks -- the correct answer
             // for content that never reached the display.
-            let feedback = state.take_presentation_feedback(output, &render_result.states);
+            let feedback = state.take_presentation_feedback(output, &render_result.states, &scene);
             if let Some(default) = &state.native_dmabuf_feedback {
                 if surface
                     .dmabuf_feedback
@@ -2521,6 +2532,7 @@ fn render_surface(
                         &render_result.states,
                         render,
                         scanout,
+                        placements,
                     );
                 }
             }
@@ -2574,7 +2586,7 @@ fn render_surface(
         state.send_lock_frames(output, state.start_time.elapsed());
         state.send_dnd_icon_frames(output, state.start_time.elapsed());
     } else {
-        state.send_window_frames(output, state.start_time.elapsed());
+        state.send_window_frames(output, state.start_time.elapsed(), placements);
     }
 
     // Keep this CRTC's animation chain local to its own VBlank cadence. A
@@ -2583,7 +2595,7 @@ fn render_surface(
     // redraw eventfd here would immediately retry an EmptyFrame and turn an
     // otherwise damage-free animation gate into a busy loop.
     state.has_active_animation();
-    if state.output_has_active_animation(output, &placements) {
+    if state.output_has_active_animation(output, placements) {
         surface.dirty = true;
     }
 

@@ -1,4 +1,4 @@
-use std::{collections::HashSet, time::Duration};
+use std::time::Duration;
 
 use smithay::{
     backend::renderer::{
@@ -517,11 +517,14 @@ impl Smallvil {
         elements
     }
 
-    /// Send frame callbacks only to windows which this output actually rendered.
-    pub(crate) fn send_window_frames(&self, output: &Output, time: Duration) {
-        let Some(placements) = self.render_placements(output) else {
-            return;
-        };
+    /// Send frame callbacks only to windows which this output actually
+    /// rendered. `placements` is that frame's scene from `render_placements`.
+    pub(crate) fn send_window_frames(
+        &self,
+        output: &Output,
+        time: Duration,
+        placements: &[crate::placement::PlacedWindow],
+    ) {
         for placement in placements {
             placement
                 .window
@@ -538,22 +541,26 @@ impl Smallvil {
     /// without presenting discards every callback inside
     /// (`SurfacePresentationFeedback`'s own Drop), which is the correct
     /// answer for a frame that never reached the display. Modeled on
-    /// anvil's helper of the same name.
+    /// anvil's helper of the same name. `placements` is the scene the
+    /// backend built for this frame with `render_placements`, also on a
+    /// locked frame that drew none of it.
     pub(crate) fn take_presentation_feedback(
-        &self,
+        &mut self,
         output: &Output,
         render_element_states: &RenderElementStates,
+        placements: &[crate::placement::PlacedWindow],
     ) -> OutputPresentationFeedback {
         let mut feedback = OutputPresentationFeedback::new(output);
-        let placements = self.render_placements(output).unwrap_or_default();
 
         // Smithay's feedback collector requires primary-scanout state. Update
         // it from this frame, including windows absent from this output so an
         // old output is cleared when a window moves away (Anvil's pattern).
         // Include placement-only Ocean windows and visit each surface once.
         // Resource identity/hash is stable even though liveness is mutable.
+        // The set keeps its allocation across frames and is emptied before
+        // returning, so it never holds a surface between frames.
         #[allow(clippy::mutable_key_type)]
-        let mut visited = HashSet::new();
+        let mut visited = std::mem::take(&mut self.render.presentation_visited);
         for window in self
             .space
             .elements()
@@ -565,7 +572,6 @@ impl Smallvil {
             if !visited.insert(surface.clone()) {
                 continue;
             }
-            let overlaps = self.space.outputs_for_element(window);
             window.with_surfaces(|surface, states| {
                 update_surface_primary_scanout_output(
                     surface,
@@ -577,6 +583,9 @@ impl Smallvil {
                         // A previous frame's visibility must not pin feedback
                         // to an output the window has already left. Ocean
                         // placement owns its camera/output mapping directly.
+                        // Smithay calls this only when another live output
+                        // already holds the surface, so the overlap list is
+                        // built only then instead of for every window.
                         prefer_presentation_output(
                             current,
                             current_state,
@@ -584,12 +593,14 @@ impl Smallvil {
                             next_state,
                             self.spatial.engine.ownership()
                                 == crate::config::SpatialOwnership::Workspaces
-                                && overlaps.contains(current),
+                                && self.space.outputs_for_element(window).contains(current),
                         )
                     },
                 );
             });
         }
+        visited.clear();
+        self.render.presentation_visited = visited;
 
         for placement in placements {
             placement.window.take_presentation_feedback(
@@ -642,6 +653,7 @@ impl Smallvil {
         states: &RenderElementStates,
         render: &smithay::wayland::dmabuf::DmabufFeedback,
         scanout: &smithay::wayland::dmabuf::DmabufFeedback,
+        placements: &[crate::placement::PlacedWindow],
     ) {
         use smithay::{
             backend::renderer::element::utils::select_dmabuf_feedback,
@@ -653,7 +665,7 @@ impl Smallvil {
         // Presentation collection has just refreshed window/layer primary
         // output state from the actual frame, including decorated IDs.
         if matches!(self.session_lock, SessionLock::Unlocked) {
-            for placement in self.render_placements(output).unwrap_or_default() {
+            for placement in placements {
                 placement.window.send_dmabuf_feedback(
                     output,
                     surface_primary_scanout_output,

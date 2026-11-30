@@ -28,6 +28,19 @@ pub(crate) struct RenderState {
     pub(crate) gpu: RenderGpuState,
     pub(crate) windows: RenderWindowsState,
     pub(crate) motion: RenderMotionState,
+    /// Scratch set for `take_presentation_feedback`, which visits each
+    /// window surface once per output frame. Empty between frames; kept
+    /// only so the set's allocation is reused at high refresh rates.
+    #[allow(clippy::mutable_key_type)] // Stable Wayland protocol identity.
+    pub(crate) presentation_visited: HashSet<WlSurface>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Counts `render_placements` calls so tests can pin how often one
+    /// frame builds the scene.
+    pub(crate) static RENDER_PLACEMENTS_CALLS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// GPU programs, the custom-shader cache and per-surface GPU textures:
@@ -615,6 +628,8 @@ impl Smallvil {
         &self,
         output: &Output,
     ) -> Option<Vec<crate::placement::PlacedWindow>> {
+        #[cfg(test)]
+        RENDER_PLACEMENTS_CALLS.with(|calls| calls.set(calls.get() + 1));
         match self.spatial.engine.ownership() {
             crate::config::SpatialOwnership::Workspaces => self.classic_render_placements(output),
             crate::config::SpatialOwnership::Ocean => {
