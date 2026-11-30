@@ -51,11 +51,40 @@ impl ConnectionLease {
     }
 }
 
-/// A `pick-window` request waiting for its click. One at a time.
+/// What a waiting pick answers with when the click comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PickKind {
+    /// `pick-window`: the window under the click.
+    Window,
+    /// `pick-color`: the composited pixel under the click.
+    Color,
+}
+
+/// A `pick-window` or `pick-color` request waiting for its click. One at a
+/// time; a newer request of either kind replaces the waiting one.
 pub(crate) struct WindowPick {
+    pub(crate) kind: PickKind,
     pub(crate) stream: UnixStream,
     pub(crate) _connection_lease: ConnectionLease,
     pub(crate) timer: Option<RegistrationToken>,
+}
+
+impl WindowPick {
+    /// Writes the one reply line, which ends the request. A client that
+    /// cannot take one short line into an empty socket buffer has gone, and
+    /// there is nobody to retry for.
+    pub(crate) fn reply(mut self, result: Result<serde_json::Value, &str>) {
+        let reply = match result {
+            Ok(data) => json!({ "ok": true, "data": data }),
+            Err(error) => json!({ "ok": false, "error": error }),
+        };
+        let mut line = serde_json::to_vec(&reply).unwrap_or_default();
+        line.push(b'\n');
+        let _ = self.stream.set_nonblocking(true);
+        if let Err(error) = self.stream.write_all(&line) {
+            tracing::debug!(%error, "pick reply not delivered");
+        }
+    }
 }
 
 pub(crate) const PICK_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -131,6 +160,12 @@ enum Request {
     /// Answers with the window under the next left click. The reply waits
     /// for that click, Escape, another button or the timeout.
     PickWindow {
+        timeout_ms: Option<u64>,
+    },
+    /// Answers with the composited pixel under the next left click, read at
+    /// the output's real scale. Same wait and cancel rules as `PickWindow`,
+    /// except that cancelling or timing out answers null.
+    PickColor {
         timeout_ms: Option<u64>,
     },
     EbbRun {
@@ -754,12 +789,20 @@ fn register_connection(
                             );
                             finish!();
                         }
-                        Ok(Request::PickWindow { timeout_ms }) => {
+                        Ok(
+                            request @ (Request::PickWindow { timeout_ms }
+                            | Request::PickColor { timeout_ms }),
+                        ) => {
+                            let kind = match request {
+                                Request::PickColor { .. } => PickKind::Color,
+                                _ => PickKind::Window,
+                            };
                             let pick_lease = lease
                                 .take()
                                 .expect("IPC request lease must exist until conversion");
                             match stream.try_clone() {
-                                Ok(stream) => state.begin_window_pick(
+                                Ok(stream) => state.begin_pick(
+                                    kind,
                                     stream,
                                     pick_lease,
                                     timeout_ms.map(Duration::from_millis),
@@ -1106,6 +1149,10 @@ fn handle_request(state: &mut Smallvil, request: Request) -> serde_json::Value {
         Request::PickWindow { .. } => json!({
             "ok": false,
             "error": "pick-window must be its own request",
+        }),
+        Request::PickColor { .. } => json!({
+            "ok": false,
+            "error": "pick-color must be its own request",
         }),
         Request::Subscribe { .. } => json!({
             "ok": false,
@@ -2135,6 +2182,29 @@ mod tests {
         match parsed {
             Request::Subscribe { events: None } => {}
             other => panic!("expected Subscribe with no events, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pick_color_parses_with_an_optional_timeout_and_rejects_bad_ones() {
+        match serde_json::from_str(r#"{"request":"pick-color"}"#).unwrap() {
+            Request::PickColor { timeout_ms: None } => {}
+            other => panic!("expected PickColor, got {other:?}"),
+        }
+        match serde_json::from_str(r#"{"request":"pick-color","timeout_ms":5000}"#).unwrap() {
+            Request::PickColor {
+                timeout_ms: Some(5000),
+            } => {}
+            other => panic!("expected PickColor with a timeout, got {other:?}"),
+        }
+        // Out-of-range numbers are clamped to 1..=120 s by `begin_pick`;
+        // anything that is not an unsigned integer never parses.
+        for bad in [
+            r#"{"request":"pick-color","timeout_ms":-1}"#,
+            r#"{"request":"pick-color","timeout_ms":"5"}"#,
+            r#"{"request":"pick-color","timeout_ms":1e99}"#,
+        ] {
+            assert!(serde_json::from_str::<Request>(bad).is_err(), "{bad}");
         }
     }
 

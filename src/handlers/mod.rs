@@ -452,6 +452,10 @@ impl XdgDecorationHandler for Smallvil {
 mod kde_decoration_test;
 
 #[cfg(test)]
+#[path = "pick_color_test.rs"]
+mod pick_color_test;
+
+#[cfg(test)]
 #[path = "pointer_fixture.rs"]
 mod pointer_fixture;
 

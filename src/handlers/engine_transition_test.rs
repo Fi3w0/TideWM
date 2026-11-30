@@ -698,8 +698,12 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
     };
     let begin = |f: &mut Fixture| -> Socket {
         let (server, client) = Socket::pair().unwrap();
-        f.state
-            .begin_window_pick(server, crate::ipc::ConnectionLease::for_test(), None);
+        f.state.begin_pick(
+            crate::ipc::PickKind::Window,
+            server,
+            crate::ipc::ConnectionLease::for_test(),
+            None,
+        );
         client
     };
     let inside = {
@@ -717,8 +721,8 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
 
     // Left click on a window: its `windows` entry.
     let client = begin(&mut f);
-    assert!(f.state.window_pick_waiting());
-    f.state.answer_window_pick(0x110, inside);
+    assert!(f.state.pick_waiting());
+    f.state.answer_pick(0x110, inside);
     assert!(f.state.ipc.pick.is_none());
     let picked = reply(client);
     assert_eq!(picked["ok"], true);
@@ -727,23 +731,23 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
     // Empty space answers null; another button cancels.
     let client = begin(&mut f);
     f.state
-        .answer_window_pick(0x110, smithay::utils::Point::from((-5000.0, -5000.0)));
+        .answer_pick(0x110, smithay::utils::Point::from((-5000.0, -5000.0)));
     let empty = reply(client);
     assert_eq!(empty["ok"], true);
     assert!(empty["data"].is_null());
     let client = begin(&mut f);
-    f.state.answer_window_pick(0x111, inside);
+    f.state.answer_pick(0x111, inside);
     assert_eq!(reply(client)["error"], "cancelled");
 
     // A newer request replaces the waiting one, which is told so.
     let first = begin(&mut f);
     let second = begin(&mut f);
     assert_eq!(reply(first)["ok"], false);
-    assert!(f.state.window_pick_waiting());
+    assert!(f.state.pick_waiting());
 
     // A client that went away must not keep the next click.
     drop(second);
-    assert!(!f.state.window_pick_waiting());
+    assert!(!f.state.pick_waiting());
     assert!(f.state.ipc.pick.is_none());
     println!("pick-window checked");
 }

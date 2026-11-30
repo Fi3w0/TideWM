@@ -157,7 +157,7 @@ fn main() {
         cmd_subscribe(&socket, socket_override.is_none(), &args[1..]);
     }
 
-    if args[0] == "ebb" {
+    if args[0] == "ebb" || args[0] == "pick-color" {
         json_output |= args[1..].iter().any(|arg| arg == "--json" || arg == "-j");
         args.retain(|arg| arg != "--json" && arg != "-j");
     }
@@ -865,16 +865,19 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "workspaces" => Ok(json!({ "request": "workspaces" })),
         "windows" => Ok(json!({ "request": "windows" })),
         "focused-window" | "focused" => Ok(json!({ "request": "focused-window" })),
-        "pick-window" => match rest {
-            [] => Ok(json!({ "request": "pick-window" })),
-            [flag, seconds] if flag == "--timeout" => seconds
-                .parse::<u64>()
-                .ok()
-                .filter(|seconds| (1..=120).contains(seconds))
-                .map(|seconds| json!({ "request": "pick-window", "timeout_ms": seconds * 1000 }))
-                .ok_or_else(|| "pick-window --timeout takes 1 to 120 seconds".to_string()),
-            _ => Err("usage: tidectl pick-window [--timeout <seconds>]".into()),
-        },
+        "pick-window" | "pick-color" => {
+            let command = args[0].as_str();
+            match rest {
+                [] => Ok(json!({ "request": command })),
+                [flag, seconds] if flag == "--timeout" => seconds
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|seconds| (1..=120).contains(seconds))
+                    .map(|seconds| json!({ "request": command, "timeout_ms": seconds * 1000 }))
+                    .ok_or_else(|| format!("{command} --timeout takes 1 to 120 seconds")),
+                _ => Err(format!("usage: tidectl {command} [--timeout <seconds>]")),
+            }
+        }
         "active-mode" => Ok(json!({ "request": "active-mode" })),
         "focused-output" => Ok(json!({ "request": "focused-output" })),
         "pointer-output" => Ok(json!({ "request": "pointer-output" })),
@@ -1003,9 +1006,10 @@ fn connect_with_timeout(socket_path: &Path) -> std::io::Result<UnixStream> {
 
 fn send_request(socket_path: &Path, request: &Value) -> std::io::Result<Value> {
     let mut stream = connect_with_timeout(socket_path)?;
-    // `pick-window` answers when the user clicks, so wait as long as the
-    // compositor will (its default is 30 s) plus a margin.
-    let read_timeout = if request["request"] == "pick-window" {
+    // `pick-window` and `pick-color` answer when the user clicks, so wait as
+    // long as the compositor will (its default is 30 s) plus a margin.
+    let read_timeout = if request["request"] == "pick-window" || request["request"] == "pick-color"
+    {
         Duration::from_millis(request["timeout_ms"].as_u64().unwrap_or(30_000)) + IPC_IO_TIMEOUT
     } else {
         IPC_IO_TIMEOUT
@@ -1140,6 +1144,7 @@ fn print_response(command: &str, data: &Value) {
         "focused-window" | "focused" => print_window(data),
         "pick-window" if data.is_null() => println!("(no window there)"),
         "pick-window" => print_window(data),
+        "pick-color" => println!("{}", picked_color_line(data)),
         "active-mode" => match data.as_str() {
             Some(name) => println!("{name}"),
             None => println!("(none, base keybinds active)"),
@@ -1257,6 +1262,26 @@ fn print_windows(data: &Value) {
     }
 }
 
+/// `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`: hex, the channels,
+/// and the output with the physical pixel that was read.
+fn picked_color_line(data: &Value) -> String {
+    if data.is_null() {
+        return "(no color picked)".into();
+    }
+    let channel = |name: &str| data[name].as_u64().unwrap_or(0);
+    format!(
+        "{}  rgba({}, {}, {}, {})  {} @ {},{}",
+        data["hex"].as_str().unwrap_or("?"),
+        channel("r"),
+        channel("g"),
+        channel("b"),
+        channel("a"),
+        data["output"].as_str().unwrap_or("?"),
+        data["physical_x"],
+        data["physical_y"],
+    )
+}
+
 fn print_window(w: &Value) {
     if w.is_null() {
         println!("(none)");
@@ -1348,6 +1373,8 @@ DIAGNOSTICS:
     doctor              run quick health checks (PASS/WARN/FAIL/SKIP)
     doctor --json       same checks as machine-readable JSON
     pick-window [--timeout <s>]  click a window to print it; Escape cancels
+    pick-color [--timeout <s>]   click to print the on-screen pixel color;
+                        Escape cancels
     ebb stats [--json]     show Ebb resource history and warnings
     ebb run [--deep]       queue a safe cache pass
     ebb init [--config <path>] create ebb.wave and add its include
@@ -1419,6 +1446,35 @@ mod tests {
         assert!(build_request(&args(&["pick-window", "--timeout", "0"])).is_err());
         assert!(build_request(&args(&["pick-window", "--timeout", "999"])).is_err());
         assert!(build_request(&args(&["pick-window", "now"])).is_err());
+    }
+
+    #[test]
+    fn pick_color_takes_an_optional_bounded_timeout_and_prints_one_line() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            build_request(&args(&["pick-color"])).unwrap(),
+            json!({"request":"pick-color"})
+        );
+        assert_eq!(
+            build_request(&args(&["pick-color", "--timeout", "120"])).unwrap(),
+            json!({"request":"pick-color","timeout_ms":120000})
+        );
+        assert!(build_request(&args(&["pick-color", "--timeout", "0"])).is_err());
+        assert!(build_request(&args(&["pick-color", "--timeout", "121"])).is_err());
+        assert!(build_request(&args(&["pick-color", "--timeout", "-3"])).is_err());
+        assert!(build_request(&args(&["pick-color", "--timeout"])).is_err());
+        assert!(build_request(&args(&["pick-color", "red"])).is_err());
+
+        let picked = json!({
+            "output": "HDMI-A-2", "x": 987.2, "y": 453.6,
+            "physical_x": 1234, "physical_y": 567,
+            "r": 30, "g": 32, "b": 48, "a": 255, "hex": "#1e2030",
+        });
+        assert_eq!(
+            picked_color_line(&picked),
+            "#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567"
+        );
+        assert_eq!(picked_color_line(&Value::Null), "(no color picked)");
     }
 
     #[test]

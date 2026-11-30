@@ -205,6 +205,10 @@ pub enum CaptureCompletion {
     /// render/readback/privacy-exclusion path above the final copy.
     #[cfg(feature = "screencast")]
     Screencast(Vec<crate::screencast::FrameTarget>),
+    /// `pick-color`: a one-pixel region of a full output render, read back
+    /// on its own and answered over IPC. Shares the composition, lock and
+    /// `block_capture` handling of every other output capture.
+    ColorPick(crate::color_pick::ColorSample),
 }
 
 impl CaptureCompletion {
@@ -224,6 +228,7 @@ impl CaptureCompletion {
                     target.complete(None);
                 }
             }
+            Self::ColorPick(sample) => sample.fail(),
         }
     }
 
@@ -243,6 +248,7 @@ impl CaptureCompletion {
                     target.close();
                 }
             }
+            Self::ColorPick(sample) => sample.output_unavailable(),
         }
     }
 }
@@ -1019,6 +1025,13 @@ impl Smallvil {
         excluded_rects: Vec<Rectangle<i32, BufferCoords>>,
         completion: CaptureCompletion,
     ) {
+        let completion = match completion {
+            CaptureCompletion::ColorPick(sample) => {
+                crate::color_pick::read_sample(renderer, target, rect, &excluded_rects, sample);
+                return;
+            }
+            completion => completion,
+        };
         let full_rect = Rectangle::from_size(size);
         let mapping = match renderer.copy_framebuffer(&target, full_rect, Fourcc::Argb8888) {
             Ok(mapping) => mapping,
@@ -1078,6 +1091,7 @@ impl Smallvil {
             CaptureCompletion::PipewireDmabuf { .. } => unreachable!(),
             #[cfg(feature = "screencast")]
             CaptureCompletion::Screencast(_) => unreachable!(),
+            CaptureCompletion::ColorPick(_) => unreachable!(),
         };
 
         // The client buffer was already validated against the advertised
@@ -1200,6 +1214,7 @@ impl Smallvil {
             #[cfg(feature = "screencast")]
             (_, CaptureCompletion::Screencast(_)) => unreachable!(),
             (_, CaptureCompletion::WlrDmabuf { .. }) => unreachable!(),
+            (_, CaptureCompletion::ColorPick(_)) => unreachable!(),
             #[cfg(feature = "screencast")]
             (_, CaptureCompletion::PipewireDmabuf { .. }) => unreachable!(),
             (Ok(false), completion) => completion.fail(CaptureFailureReason::BufferConstraints),
