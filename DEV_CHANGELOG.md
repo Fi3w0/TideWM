@@ -89,6 +89,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
   on use. A client that kept those objects after `finished`/`failed` pinned
   one disconnected `Output` per hotplug until it disconnected. No protocol
   test exists for these handlers yet; behavior for live outputs is unchanged.
+- Ebb sample cost, measured nested (release, NVIDIA winit, three kitty with
+  the blur shader plus dolphin, 26 samples): `/proc/self/smaps_rollup` took a
+  median 1,373 µs (max 3,909) of a 1,498 µs sample (max 4,097); every other
+  step was under 70 µs. Each light or deep pass read the rollup again (median
+  1,416 µs, 19 passes), and both reads also read `/proc/self/status` for a
+  thread count Ebb drops. Ebb now reads PSS through
+  `ebb::probe::read_self_pss_bytes` (rollup only), and `ebb_maintain` reads it
+  only when `ram_cap` is set, the one gate that uses it (`caps_allow_trim`
+  ignores PSS without it; `caps_ignore_pss_without_a_ram_cap` checks that).
+  htop does the same: `LinuxProcessTable_readSmapsFile` in
+  `linux/LinuxProcessTable.c` opens `smaps_rollup` only when a PSS column is
+  shown. Sample data is unchanged.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

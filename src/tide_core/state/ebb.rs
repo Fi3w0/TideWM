@@ -2,7 +2,7 @@
 use super::{SessionLock, Smallvil};
 use crate::{
     ebb::{Leftover, Sample},
-    ipc::{read_self_proc, tide_texture_estimate, IpcEvent},
+    ipc::{tide_texture_estimate, IpcEvent},
 };
 use smithay::{reexports::wayland_server::Resource, utils::IsAlive};
 use std::time::Instant;
@@ -74,7 +74,7 @@ impl Smallvil {
             return;
         }
         let started = Instant::now();
-        let pss_bytes = read_self_proc().map(|(pss, _, _)| pss.saturating_mul(1024));
+        let pss_bytes = crate::ebb::probe::read_self_pss_bytes();
         let texture_bytes = tide_texture_estimate(self).tide_texture_estimate_bytes;
         let fd_count = std::fs::read_dir("/proc/self/fd").ok().and_then(|mut fds| {
             fds.try_fold(0_u64, |count, entry| entry.map(|_| count + 1))

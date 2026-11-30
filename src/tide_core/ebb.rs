@@ -1,5 +1,6 @@
 //! Bounded, report-only resource monitoring. Owners still clean up on destruction.
 pub(crate) mod pressure;
+pub(crate) mod probe;
 pub(crate) mod trim;
 pub(crate) mod watch;
 use serde::Serialize;
@@ -585,6 +586,28 @@ mod tests {
         assert!(ebb.caps_allow_trim(&config, None, 100));
         config.mode = crate::config::EbbMode::Off;
         assert!(!ebb.caps_allow_trim(&config, Some(1000), 1000));
+    }
+
+    /// Maintenance skips the PSS read without `ram_cap`; the gate must give
+    /// the same answer whatever PSS would have been.
+    #[test]
+    fn caps_ignore_pss_without_a_ram_cap() {
+        for (cache_cap, vram_cap) in [(None, None), (Some(100), None), (None, Some(100))] {
+            let config = crate::config::EbbConfig {
+                cache_cap,
+                vram_cap,
+                ..Default::default()
+            };
+            for textures in [0, 95, 100, 200] {
+                let mut read = Ebb::default();
+                let mut skipped = Ebb::default();
+                assert_eq!(
+                    read.caps_allow_trim(&config, Some(u64::MAX), textures),
+                    skipped.caps_allow_trim(&config, None, textures),
+                );
+                assert_eq!(read.cap_active, skipped.cap_active);
+            }
+        }
     }
 
     #[test]
