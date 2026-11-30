@@ -117,6 +117,26 @@ Every TideWM release in full technical detail, newest first. For a short summary
   so a full-output opaque solid element can become the DRM primary plane
   clear color), `Output::create_global_with_filter`, and the XWM withdraw and
   unmap fixes (TideWM does not enable Smithay's `xwayland` feature).
+- Added the `pick-color` IPC request and `tidectl pick-color`. It reuses the
+  `pick-window` flow: `WindowPick` gained a `PickKind`, and the state API is
+  now `begin_pick`/`pick_waiting`/`answer_pick`/`cancel_pick`/`finish_pick`
+  (cancel answers `null` for a color pick, the error for a window pick). A
+  left click resolves the output under the pointer and maps the logical
+  position to an upright physical pixel with `color_pick::output_pixel`
+  (floor of position times fractional scale, bounded by the transformed mode
+  size), then queues an ordinary `PendingCapture` with a 1x1 `region`, no
+  cursor and the new `CaptureCompletion::ColorPick`, which owns the IPC
+  stream. Both backends drain it through `render_pending_captures`; the
+  output still renders in full, but `color_pick::read_sample` reads back only
+  that pixel with `copy_framebuffer`. `fail` answers an error and
+  `output_unavailable` answers `null`, so every capture outcome replies. A
+  `block_capture` window under the pointer (`window_under`) or a blocked
+  layer covering it answers opaque black without rendering; the readback
+  also honors the capture's layer exclusion rects. Tests:
+  `color_pick::tests` (scale 1.25, quarter-turn transforms),
+  `handlers::pick_color_test` (real-protocol click is consumed, queues the
+  right pixel, cancel, orphaned output, block rule), tidectl parsing and
+  output, and IPC parsing.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

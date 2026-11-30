@@ -19,6 +19,12 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   longer stops fullscreen games from scanning out directly or tearing.
 - Updated Smithay to its latest upstream version. Building TideWM now needs
   Rust 1.88 or newer.
+- New `tidectl pick-color [--timeout <seconds>]` (IPC
+  `{"request":"pick-color"}`): your next left click prints the color on
+  screen under the pointer, like `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @
+  1234,567`, read at the monitor's real scale. Escape, another button or the
+  timeout print nothing. Windows and layers with `block_capture` read as
+  black.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

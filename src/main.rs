@@ -7,6 +7,7 @@ mod protocols;
 mod accessibility;
 mod backend;
 mod capture;
+mod color_pick;
 mod cursor;
 mod frame_clock;
 mod grabs;
