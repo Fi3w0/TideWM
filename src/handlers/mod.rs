@@ -717,7 +717,9 @@ impl FractionalScaleHandler for Tide {
                 fractional.set_preferred_scale(scale);
             });
         });
-        self.fractional_scale_bound(&surface, &root);
+        if self.is_xwayland_surface(&surface) {
+            self.fractional_scale_bound(&surface, &root);
+        }
     }
 }
 

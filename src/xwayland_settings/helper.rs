@@ -126,6 +126,10 @@ struct Manager {
     owns_settings: bool,
     settings: XSettings,
     dpi: Vec<u8>,
+    /// The `Xft.dpi` value TideWM itself last wrote to `RESOURCE_MANAGER`, so
+    /// a later scale change does not save TideWM's own previous value as
+    /// satellite's.
+    last_written_dpi: Option<Vec<u8>>,
     /// The `Xft.dpi` value someone else last wrote (satellite, normally),
     /// put back on a clean stop. `Some(None)` means there was no line.
     others_dpi: Option<Option<Vec<u8>>>,
@@ -197,8 +201,9 @@ impl Manager {
     }
 
     /// Writes TideWM's `Xft.dpi` unless the database already holds it, and
-    /// records the value it replaces. Comparing first keeps the helper's own
-    /// write from echoing back into another write.
+    /// records the value it replaces when that value was not written by TideWM.
+    /// Comparing first keeps the helper's own write from echoing back into
+    /// another write.
     fn reassert_dpi(&mut self) -> Result<(), Failure> {
         if self.stopping {
             return Ok(());
@@ -210,8 +215,12 @@ impl Manager {
         if current == Some(self.dpi.as_slice()) {
             return Ok(());
         }
-        self.others_dpi = Some(current.map(<[u8]>::to_vec));
-        self.write_resources(&rewrite_xft_dpi(&resources, Some(&self.dpi)))
+        if should_remember_other_dpi(current, self.last_written_dpi.as_deref()) {
+            self.others_dpi = Some(current.map(<[u8]>::to_vec));
+        }
+        self.write_resources(&rewrite_xft_dpi(&resources, Some(&self.dpi)))?;
+        self.last_written_dpi = Some(self.dpi.clone());
+        Ok(())
     }
 
     /// Puts back the value TideWM replaced, if TideWM's is still there.
@@ -229,6 +238,12 @@ impl Manager {
         self.conn.flush()?;
         Ok(())
     }
+}
+
+/// Whether `current` came from another client (not TideWM's own last write)
+/// and should be saved as the value to restore on stop.
+fn should_remember_other_dpi(current: Option<&[u8]>, last_written: Option<&[u8]>) -> bool {
+    last_written.is_none_or(|written| current != Some(written))
 }
 
 fn lock(manager: &Mutex<Manager>) -> MutexGuard<'_, Manager> {
@@ -379,6 +394,7 @@ fn start(scale: f64) -> Result<Manager, Failure> {
         root,
         window,
         owns_settings: false,
+        last_written_dpi: None,
         others_dpi: None,
         stopping: false,
     };
@@ -427,7 +443,7 @@ fn take_selection(manager: &Manager, timestamp: u32) -> Result<bool, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_scale;
+    use super::{parse_scale, should_remember_other_dpi};
 
     #[test]
     fn scale_lines_must_be_positive_finite_numbers() {
@@ -436,5 +452,23 @@ mod tests {
         for bad in ["", "0", "-1", "NaN", "inf", "max"] {
             assert_eq!(parse_scale(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn remembers_other_dpi_only_when_not_written_by_tidewm() {
+        // Before TideWM writes anything, both a value and an absent line are remembered.
+        assert!(should_remember_other_dpi(Some(b"96".as_slice()), None));
+        assert!(should_remember_other_dpi(None, None));
+        // Updating TideWM's own pinned DPI must not overwrite satellite's saved value.
+        assert!(!should_remember_other_dpi(
+            Some(b"120".as_slice()),
+            Some(b"120".as_slice()),
+        ));
+        // A value written by satellite (or a removed database) is remembered.
+        assert!(should_remember_other_dpi(
+            Some(b"108".as_slice()),
+            Some(b"120".as_slice()),
+        ));
+        assert!(should_remember_other_dpi(None, Some(b"120".as_slice())));
     }
 }

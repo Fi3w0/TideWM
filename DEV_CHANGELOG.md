@@ -654,6 +654,15 @@ Every TideWM release in full technical detail, newest first. For a short summary
 - Renamed the compositor state type `Smallvil` (left from Smithay's smallvil
   example) to `Tide` across the code and docs. Mechanical rename, no behavior
   change.
+- Review fixes: the pointer re-enter after a scale, size or fullscreen change
+  now only applies to xwayland-satellite's surfaces (`is_xwayland_surface`);
+  native Wayland apps got a needless leave/enter (cursor flash, closed
+  tooltips). The X11 settings helper counts failed starts, failed writes and
+  unexpected exits against its restart cap with a 3 s backoff instead of
+  respawning every loop tick, and only remembers satellite's own Xft.dpi. The
+  welcome card centers with the rotated output size. An empty `env { }` value
+  unsets the variable for systemd/D-Bus instead of exporting it empty. Ebb
+  falls back to inline reads when its probe thread's channel closes.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

@@ -65,14 +65,13 @@ pub(crate) struct Probe {
 impl Probe {
     pub fn start<D: 'static>(
         handle: &LoopHandle<'static, D>,
-        mut on_reading: impl FnMut(KernelReading, &mut D) + 'static,
+        mut on_event: impl FnMut(Option<KernelReading>, &mut D) + 'static,
     ) -> std::io::Result<Self> {
         let (reply, replies) = channel::channel();
         let token = handle
-            .insert_source(replies, move |event, _, data| {
-                if let channel::Event::Msg(reading) = event {
-                    on_reading(reading, data);
-                }
+            .insert_source(replies, move |event, _, data| match event {
+                channel::Event::Msg(reading) => on_event(Some(reading), data),
+                channel::Event::Closed => on_event(None, data),
             })
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         let (requests, incoming) = mpsc::channel::<()>();
@@ -135,7 +134,9 @@ Shared_Clean:     100000 kB
         let mut event_loop: EventLoop<Vec<(KernelReading, std::thread::ThreadId)>> =
             EventLoop::try_new().unwrap();
         let probe = Probe::start(&event_loop.handle(), |reading, got: &mut Vec<_>| {
-            got.push((reading, std::thread::current().id()));
+            if let Some(reading) = reading {
+                got.push((reading, std::thread::current().id()));
+            }
         })
         .unwrap();
         assert!(probe.request());
@@ -155,5 +156,27 @@ Shared_Clean:     100000 kB
             assert!(reading.pss_bytes.is_some_and(|pss| pss > 0));
             assert!(reading.fd_count.is_some_and(|fds| fds > 0));
         }
+    }
+
+    #[test]
+    fn closed_worker_channel_notifies_the_loop() {
+        use smithay::reexports::calloop::EventLoop;
+        use std::time::{Duration, Instant};
+        let mut event_loop: EventLoop<bool> = EventLoop::try_new().unwrap();
+        let probe = Probe::start(&event_loop.handle(), |reading, closed: &mut bool| {
+            if reading.is_none() {
+                *closed = true;
+            }
+        })
+        .unwrap();
+        drop(probe);
+        let mut closed = false;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !closed && Instant::now() < deadline {
+            event_loop
+                .dispatch(Some(Duration::from_millis(50)), &mut closed)
+                .unwrap();
+        }
+        assert!(closed);
     }
 }

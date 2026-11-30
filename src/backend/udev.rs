@@ -2189,7 +2189,10 @@ fn render_surface(
         state.capture_layer_backdrops(renderer, output, placements);
     }
     sample.backdrops = backdrop_start.elapsed();
-    let size = output.current_mode().map(|m| m.size).unwrap_or_default();
+    let size = output
+        .current_mode()
+        .map(|m| output.current_transform().transform_size(m.size))
+        .unwrap_or_default();
     let output_scale = output.current_scale();
     let scale = output_scale.fractional_scale();
     let output_loc = state
