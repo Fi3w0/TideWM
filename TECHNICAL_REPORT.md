@@ -179,7 +179,10 @@ heap trimming, per-app `rule { ebb = ... }`, generated `ebb.wave` with
 PSI pressure triggers. Phase 3 (0.91.24) adds a per-app "who holds what" list
 to `tidectl ebb stats`, an `ebb-pressure` event shells can react to, and two
 report-only findings (constant redraws with nothing to draw, costly pointer
-motion). It adds no dependency or telemetry thread. Multi-day soak evidence
+motion). It adds no dependency. Since then, a sample's PSS and open-file
+reads run on one idle worker thread that returns plain numbers through a
+calloop channel (nested NVIDIA: main-loop sample cost fell from a median
+1.5 ms to under 0.1 ms). Multi-day soak evidence
 remains planned. Phase 2 passes were exercised on a native session (manual
 light/deep runs); pressure delivery was fixed in 0.91.24 and checked with real
 kernel pressure in a nested session, while real eviction of a surviving cache,

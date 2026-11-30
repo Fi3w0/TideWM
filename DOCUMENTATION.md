@@ -2356,8 +2356,13 @@ in stats. Neither the estimate nor PSS is a hard process-memory limit.
 
 Checks prefer quiet moments. Continuous decorative animation may defer one
 check interval, then sampling proceeds outside rendering. An active grab still
-postpones it. A sample taking over 2 ms is reported for investigation. No
-telemetry thread or systemd service is required.
+postpones it. The two costly reads of a sample, PSS from
+`/proc/self/smaps_rollup` and the open-file count, run on one small thread
+that sleeps between samples and hands the numbers back to the main loop; if
+that thread cannot start, they run inline as before. A sample that keeps the
+main loop busy for over 2 ms is reported for investigation. No systemd service
+is required, and `tidectl ebb stats --json` shows where the reads ran and how
+long they took under `kernel_reads`.
 
 Steady-growth findings need at least six samples across `leak_window`, at least
 80% nondecreasing steps and an hourly increase of at least 8 MiB (PSS/textures)

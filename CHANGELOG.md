@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Ebb's periodic memory check no longer holds up the compositor for about a
+  millisecond each time: its slowest reads now happen on a small background
+  thread. NVIDIA setups that saw the "sample-cost" finding should no longer
+  get it.
 - Fullscreen windows scanning out directly on native DRM atomic outputs can
   now present with tearing (async page flips). Opt in globally with
   `allow_tearing = true`, per monitor in `output { allow_tearing = ... }`, or

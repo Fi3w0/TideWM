@@ -939,6 +939,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.sync_accessibility_tree();
     }
 
+    // Here rather than in `Smallvil::new` so test fixtures keep sampling
+    // inline and record each sample before `ebb_tick` returns.
+    state.ebb_start_probe();
+
     // Owned by `Smallvil` so a successful reload can replace the include
     // graph and its directory registrations transactionally.
     state.config_watcher = match config::spawn_watcher(&state.config.source_paths) {
