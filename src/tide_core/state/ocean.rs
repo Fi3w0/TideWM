@@ -981,10 +981,12 @@ impl Smallvil {
                 .flatten()
                 .unwrap_or_else(|| nearest_output(&rect));
             let ws = ws_counters.entry(target_output.clone()).or_insert(1);
-            self.spatial
-                .workspaces
-                .layout
-                .insert_migrated_tree(target_output.clone(), *ws, tree);
+            // Skips past any Classic workspace that already holds windows.
+            *ws = self.spatial.workspaces.layout.insert_migrated_tree(
+                target_output.clone(),
+                *ws,
+                tree,
+            );
             let center_x = rect.loc.x as f64 + rect.size.w as f64 / 2.0;
             let center_y = rect.loc.y as f64 + rect.size.h as f64 / 2.0;
             let camera = camera_center(&target_output);

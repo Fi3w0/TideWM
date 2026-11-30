@@ -102,6 +102,17 @@ Every TideWM release in full technical detail, newest first. For a short summary
   readers go through `session_env::get`. Tests:
   `runtime_values_reach_children_without_touching_the_process`,
   `runtime_values_sit_between_the_config_and_the_process`.
+- `Layouts::insert_migrated_tree` removed and unindexed any tree already at
+  the target `(output, workspace)` during Ocean to Classic migration, so
+  those windows stayed alive with no engine tracking them. It now skips to
+  the next workspace number on that output without windows and returns the
+  number it used; `migrate_ocean_to_classic` continues its per-output
+  counter from there, so reef slots, floater placement and the active
+  workspace follow the real number. This mirrors niri's
+  `Layout::remove_output`, which hands a removed output's workspaces to
+  `Monitor::append_workspaces` after the existing ones instead of merging
+  (src/layout/mod.rs). Test:
+  `ocean_reefs_never_overwrite_an_occupied_classic_workspace`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
