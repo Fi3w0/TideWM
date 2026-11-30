@@ -19,7 +19,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             pkg-config libwayland-dev libudev-dev libinput-dev \
-            libxkbcommon-dev libgbm-dev libegl1-mesa-dev libdrm-dev libseat-dev
+            libxkbcommon-dev libgbm-dev libegl1-mesa-dev libdrm-dev libpixman-1-dev libseat-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable

@@ -7,20 +7,23 @@ mod protocols;
 mod accessibility;
 mod backend;
 mod capture;
+mod color_pick;
 mod cursor;
 mod frame_clock;
 mod grabs;
 #[cfg(feature = "screencast")]
 mod screencast;
+mod session_defaults;
 mod session_env;
 mod tide_core;
 mod visual;
 mod x11_overlay;
 mod xwayland;
+mod xwayland_settings;
 
 pub(crate) use tide_core::{
-    classic_depth, config, ebb, ipc, layout, ocean, output_layout, placement, redraw, scroll, snap,
-    state, wave, waves, window_size,
+    classic_depth, config, ebb, ipc, layout, media_activity, ocean, output_defaults, output_layout,
+    placement, redraw, scroll, snap, state, tools, wave, waves, window_size,
 };
 #[cfg(feature = "screencast")]
 pub(crate) use visual::source_picker;
@@ -52,7 +55,7 @@ use smithay::reexports::{
     },
     wayland_server::Display,
 };
-pub use tide_core::state::Smallvil;
+pub use tide_core::state::Tide;
 
 /// Children started by TideWM and not synchronously waited by their call
 /// site. Keeping the `Child` handles lets the SIGCHLD event source below reap
@@ -70,7 +73,8 @@ pub(crate) fn track_child(child: Child) {
 /// would inherit blocked SIGINT/SIGTERM/SIGHUP and ignore normal shutdown.
 pub(crate) fn child_command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
-    // `env { }` changes made by a config reload after startup.
+    // `env { }` changes made by a config reload after startup, plus
+    // `DISPLAY` and `TIDEWM_SOCKET`, which TideWM learns after threads exist.
     session_env::apply_to(&mut command);
     // Safety: after fork and before exec this hook calls only libc signal-mask
     // functions over stack-owned plain data. It captures nothing and performs
@@ -100,7 +104,7 @@ fn clear_child_signal_mask() -> std::io::Result<()> {
     }
 }
 
-fn reap_spawned_children(state: &mut Smallvil) {
+fn reap_spawned_children(state: &mut Tide) {
     SPAWNED_CHILDREN
         .lock()
         .unwrap()
@@ -114,9 +118,9 @@ fn reap_spawned_children(state: &mut Smallvil) {
                 if satellite_exited {
                     state.xwayland_satellite_pid = None;
                     if state.xwayland_display.as_deref().is_some_and(|display| {
-                        std::env::var("DISPLAY").ok().as_deref() == Some(display)
+                        session_env::get("DISPLAY").as_deref() == Some(display)
                     }) {
-                        std::env::remove_var("DISPLAY");
+                        session_env::clear_runtime("DISPLAY");
                     }
                     state.xwayland_display = None;
                     tracing::warn!(
@@ -222,7 +226,7 @@ fn split_command(cmd: &str) -> Option<Vec<String>> {
 /// `WAYLAND_DISPLAY` the backend sets up and so can only run afterward.
 /// Reload-time changes go through `session_env::update` instead.
 fn apply_user_env(env: &std::collections::HashMap<String, String>) {
-    session_env::apply_startup(env);
+    session_env::apply_startup(env, session_defaults::startup_defaults());
 }
 
 /// Publishes a reload's `env { }` changes to the systemd user manager and
@@ -376,12 +380,14 @@ fn start_session_environment_worker(
 ) -> std::io::Result<(JoinHandle<()>, mpsc::Receiver<()>)> {
     start_session_environment_worker_with_runner(
         validated_session_environment_keys(env),
+        session_env::active_defaults(),
         ProcessSessionEnvironmentRunner,
     )
 }
 
 fn start_session_environment_worker_with_runner<R>(
     env_keys: Vec<String>,
+    defaults: Vec<(String, String)>,
     runner: R,
 ) -> std::io::Result<(JoinHandle<()>, mpsc::Receiver<()>)>
 where
@@ -390,15 +396,19 @@ where
     let (ready, exported) = mpsc::channel();
     let worker = thread::Builder::new()
         .name("tidewm-session-environment".to_string())
-        .spawn(move || run_session_environment_tasks(&env_keys, &runner, ready))?;
+        .spawn(move || run_session_environment_tasks(&env_keys, &defaults, &runner, ready))?;
     Ok((worker, exported))
 }
 
-fn run_session_environment_tasks<R>(env_keys: &[String], runner: &R, exported: mpsc::Sender<()>)
-where
+fn run_session_environment_tasks<R>(
+    env_keys: &[String],
+    defaults: &[(String, String)],
+    runner: &R,
+    exported: mpsc::Sender<()>,
+) where
     R: SessionEnvironmentRunner,
 {
-    export_session_environment(env_keys, runner);
+    export_session_environment(env_keys, defaults, runner);
     let recovery = restart_stale_portal_frontend(runner);
 
     // Readiness is signalled only after portal recovery: a client that reads
@@ -420,7 +430,7 @@ where
     }
 }
 
-fn export_session_environment<R>(env_keys: &[String], runner: &R)
+fn export_session_environment<R>(env_keys: &[String], defaults: &[(String, String)], runner: &R)
 where
     R: SessionEnvironmentRunner,
 {
@@ -449,6 +459,22 @@ where
             ),
             Err(err) => {
                 tracing::debug!(%err, program, "Session environment export command not available")
+            }
+        }
+    }
+
+    // TideWM's own defaults (cursor theme and size, toolkit fallbacks) are
+    // not in the process environment, so they go by value. `--systemd`
+    // updates the systemd user manager too.
+    if !defaults.is_empty() {
+        let args: Vec<String> = std::iter::once("--systemd".to_string())
+            .chain(defaults.iter().map(|(key, value)| format!("{key}={value}")))
+            .collect();
+        match runner.status("dbus-update-activation-environment", &args) {
+            Ok(status) if status.success() => {}
+            Ok(status) => tracing::debug!(?status, "Default environment export exited non-zero"),
+            Err(err) => {
+                tracing::debug!(%err, "Default environment export command not available")
             }
         }
     }
@@ -748,7 +774,7 @@ struct Args {
     spawn: Option<String>,
 }
 
-/// Must run before `Smallvil::new` (which calls `Config::load`) -- setting
+/// Must run before `Tide::new` (which calls `Config::load`) -- setting
 /// `--config`'s override any later wouldn't affect the load that already
 /// happened. Exits the process directly for `--version`/`--help` or a bad
 /// invocation, rather than threading an exit code back through `main`.
@@ -815,6 +841,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(x11_overlay::OBSERVER_FLAG)) {
         return x11_overlay::run_observer().map_err(Into::into);
     }
+    // Same shape for the X11 apps scale helper (`xwayland_settings`).
+    if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(xwayland_settings::HELPER_FLAG)) {
+        std::process::exit(xwayland_settings::run_helper());
+    }
     let args = parse_args();
 
     // Log to stderr, not fmt()'s default stdout: a display-manager session
@@ -832,7 +862,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .init();
     }
 
-    let mut event_loop: EventLoop<'static, Smallvil> = EventLoop::try_new()?;
+    let mut event_loop: EventLoop<'static, Tide> = EventLoop::try_new()?;
 
     // Create this before backend/optional-service initialization spawns any
     // threads. Threads inherit the signal mask, ensuring process-lifecycle
@@ -847,7 +877,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Signal::SIGHUP,
         ])?,
         |event, _, state| match event.signal() {
-            Signal::SIGCHLD => reap_spawned_children(state),
+            Signal::SIGCHLD => {
+                reap_spawned_children(state);
+                state.reap_x11_settings();
+            }
             signal => {
                 tracing::info!(?signal, "Stopping after process signal");
                 state.loop_signal.stop();
@@ -855,8 +888,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )?;
 
-    let display: Display<Smallvil> = Display::new()?;
-    let mut state = Smallvil::new(&mut event_loop, display);
+    let display: Display<Tide> = Display::new()?;
+    let mut state = Tide::new(&mut event_loop, display);
 
     // Nested (WAYLAND_DISPLAY or DISPLAY set: there's a host compositor/X
     // server to open a window in) vs standalone TTY session, same
@@ -905,7 +938,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Bound so it stays alive for the process lifetime; the config watcher
-    // below is instead owned by `Smallvil` because reloads update its graph.
+    // below is instead owned by `Tide` because reloads update its graph.
     let _satellite = if state.config.xwayland.enabled {
         crate::xwayland::setup(&state.config.xwayland.path)
     } else {
@@ -920,7 +953,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             crate::x11_overlay::start(&event_loop.handle(), &satellite.display_name);
     }
 
-    // After backend init, not inside `Smallvil::new`: the DBus service
+    // After backend init, not inside `Tide::new`: the DBus service
     // thread needs a real initial output list (for `RecordMonitor`'s
     // connector validation) and there are no outputs yet before
     // `init_winit`/`init_udev` runs.
@@ -931,7 +964,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // No output/backend dependency (unlike screencast above), but grouped
     // here with the other optional-subsystem init rather than inside
-    // `Smallvil::new` for the same reason: keep `new` itself free of
+    // `Tide::new` for the same reason: keep `new` itself free of
     // feature-gated DBus-thread spawning.
     #[cfg(feature = "accessibility")]
     {
@@ -939,7 +972,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.sync_accessibility_tree();
     }
 
-    // Owned by `Smallvil` so a successful reload can replace the include
+    // Here rather than in `Tide::new` so test fixtures keep sampling
+    // inline and record each sample before `ebb_tick` returns.
+    state.ebb_start_probe();
+
+    // Owned by `Tide` so a successful reload can replace the include
     // graph and its directory registrations transactionally.
     state.config_watcher = match config::spawn_watcher(&state.config.source_paths) {
         Ok((watcher, changes)) => {
@@ -999,7 +1036,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // `-s`/`--spawn` spawns something specific on launch (a smallvil
+    // `-s`/`--spawn` spawns something specific on launch (a Smithay smallvil
     // scaffold leftover, kept as an explicit opt-in). Auto-spawning
     // `config.terminal` on every ordinary launch was the same scaffold's
     // default -- dropped now that the welcome hint below teaches
@@ -1028,6 +1065,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the near-frozen redraw rate on an all-tiled udev-backend desktop.
     let result = event_loop.run(None, &mut state, move |state| {
         state.emit_state_change_events();
+        state.sync_x11_settings();
         let _ = state.display_handle.flush_clients();
     });
 
@@ -1179,10 +1217,40 @@ mod session_environment_tests {
     }
 
     #[test]
+    fn session_defaults_are_exported_by_value_after_the_session_keys() {
+        let runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=tidewm\0");
+        let (exported, _waiting) = mpsc::channel();
+        let defaults = [
+            ("XCURSOR_SIZE".to_string(), "24".to_string()),
+            ("QT_QPA_PLATFORM".to_string(), "wayland;xcb".to_string()),
+        ];
+        run_session_environment_tasks(&[], &defaults, &runner, exported);
+        let calls = runner.calls();
+        assert!(
+            matches!(&calls[1], Call::Status(program, _) if program == "systemctl"),
+            "{calls:?}"
+        );
+        assert_eq!(
+            calls[2],
+            Call::Status(
+                "dbus-update-activation-environment".to_string(),
+                [
+                    "--systemd",
+                    "XCURSOR_SIZE=24",
+                    "QT_QPA_PLATFORM=wayland;xcb"
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            )
+        );
+    }
+
+    #[test]
     fn session_environment_tasks_keep_order_and_restart_only_stale_portal() {
         let runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=Hyprland\0");
         let (exported, _waiting) = mpsc::channel();
-        run_session_environment_tasks(&["CUSTOM_SESSION_KEY".to_string()], &runner, exported);
+        run_session_environment_tasks(&["CUSTOM_SESSION_KEY".to_string()], &[], &runner, exported);
 
         let calls = runner.calls();
         assert_eq!(calls.len(), 10);
@@ -1270,7 +1338,7 @@ mod session_environment_tests {
 
         let fresh_runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=tidewm\0");
         let (exported, _waiting) = mpsc::channel();
-        run_session_environment_tasks(&[], &fresh_runner, exported);
+        run_session_environment_tasks(&[], &[], &fresh_runner, exported);
         assert_eq!(fresh_runner.calls().len(), 8);
         assert!(!fresh_runner.calls().iter().any(|call| {
             matches!(call, Call::Status(program, args) if program == "systemctl" && args.iter().any(|arg| arg == "restart"))
@@ -1283,7 +1351,7 @@ mod session_environment_tests {
         runner.status_error = true;
 
         let (exported, _waiting) = mpsc::channel();
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         let calls = runner.calls();
         assert_eq!(calls.len(), 8);
@@ -1345,7 +1413,7 @@ mod session_environment_tests {
         };
 
         let (worker, _exported) =
-            start_session_environment_worker_with_runner(Vec::new(), runner).unwrap();
+            start_session_environment_worker_with_runner(Vec::new(), Vec::new(), runner).unwrap();
         entered.wait();
         assert_eq!(
             worker_name.lock().unwrap().as_deref(),
@@ -1401,7 +1469,7 @@ mod session_environment_tests {
         runner.frontend_pid = 0;
         let (exported, waiting) = mpsc::channel();
         drop(waiting);
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         let calls = runner.calls();
         assert_eq!(calls.len(), 5); // four env exports + the MainPID query
@@ -1414,7 +1482,7 @@ mod session_environment_tests {
         let mut runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=tidewm\0");
         runner.frontend_start = 100; // started before this compositor (200)
         let (exported, waiting) = mpsc::channel();
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         assert!(
             waiting.try_recv().is_ok(),
@@ -1433,7 +1501,7 @@ mod session_environment_tests {
         let runner = RecordingRunner::new(b"XDG_CURRENT_DESKTOP=tidewm\0");
         let (exported, waiting) = mpsc::channel();
         drop(waiting); // startup stopped waiting for the export
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         let calls = runner.calls();
         assert_eq!(calls.len(), 9);
@@ -1450,7 +1518,7 @@ mod session_environment_tests {
         runner.frontend_start = 100;
         runner.restart_error = true; // queued with --no-block, not healthy yet
         let (exported, waiting) = mpsc::channel();
-        run_session_environment_tasks(&[], &runner, exported);
+        run_session_environment_tasks(&[], &[], &runner, exported);
 
         assert!(waiting.try_recv().is_ok());
         assert!(runner.calls().iter().any(|call| matches!(call,

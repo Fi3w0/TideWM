@@ -33,9 +33,9 @@ use spatial::{
 };
 pub use spatial::{
     BuoyancyConfig, ClassicDepthConfig, CompassConfig, CurrentsConfig, DepthBackgroundFit,
-    DepthConfig, FloatPhysicsConfig, FloatPhysicsTier, LayoutAlgorithm, MasterOrientation,
-    MinimapConfig, OceanConfig, SnapConfig, SpatialEngine, SpatialOwnership, SplitBias, SwayConfig,
-    SwimConfig, VesselsConfig, WorkspaceProjection,
+    DepthConfig, DepthLook, DepthWake, FloatPhysicsConfig, FloatPhysicsTier, LayoutAlgorithm,
+    MasterOrientation, MinimapConfig, OceanConfig, SnapConfig, SpatialEngine, SpatialOwnership,
+    SplitBias, SwayConfig, SwimConfig, VesselsConfig, WorkspaceProjection,
 };
 #[cfg(test)]
 pub use spatial::{OceanBookmarkConfig, OceanPanButton, OceanReefConfig};
@@ -74,7 +74,7 @@ pub use decoration::{
 mod rules;
 pub(crate) use rules::WindowMatchFacts;
 use rules::{lower_layer_rule_block, lower_window_rule_block, lower_workspace_rule_block};
-pub use rules::{GlassMode, LayerRule, WindowOpacity, WindowRule, WorkspaceRule};
+pub use rules::{GlassMode, LayerRule, TearingPolicy, WindowOpacity, WindowRule, WorkspaceRule};
 
 mod devices;
 #[cfg(test)]
@@ -140,6 +140,8 @@ pub struct Config {
     /// The hot-reload watcher follows this exact graph instead of assuming
     /// every include lives below the main config directory.
     pub(crate) source_paths: Vec<PathBuf>,
+    /// What `spawn-terminal` runs: the `terminal` key, or the first
+    /// installed program from `tools::TERMINALS` when it is unset.
     pub terminal: String,
     /// Startup-only spatial ownership model. Hot reload keeps the old value
     /// until the next TideWM launch so live windows never change owners.
@@ -285,7 +287,7 @@ pub struct Config {
     /// overrides a *client's* hide request, this is a separate
     /// compositor-driven timer, and the two can be combined (e.g. always
     /// override a client hiding it, but still auto-hide after idling).
-    /// See `Smallvil::note_pointer_motion`.
+    /// See `Tide::note_pointer_motion`.
     pub cursor_hide_after_ms: i32,
     /// niri's `workspace-auto-back-and-forth`: re-selecting the
     /// already-active workspace jumps back to whichever one was active
@@ -294,7 +296,7 @@ pub struct Config {
     pub workspace_auto_back_and_forth: bool,
     /// When set, `1..=N` are advertised as existing on every output even
     /// while empty -- by the IPC `workspaces` query and the
-    /// `ext-workspace-v1` protocol (`Smallvil::advertised_workspaces`,
+    /// `ext-workspace-v1` protocol (`Tide::advertised_workspaces`,
     /// the shared definition both use). `None` (the default) keeps the
     /// original behavior: only a workspace with a window, or the one
     /// currently active, is reported. Workspaces themselves stay lazily
@@ -304,7 +306,7 @@ pub struct Config {
     pub workspace_count: Option<u32>,
     /// Persistent `name -> workspace number` aliases, from repeatable
     /// `workspace_name = <N> <name>` config lines (see `WorkspaceRef`,
-    /// `Smallvil::resolve_workspace_ref`). A workspace's real identity
+    /// `Tide::resolve_workspace_ref`). A workspace's real identity
     /// stays its number -- this is purely an addressing convenience, not a
     /// second identity, so nothing but action-string resolution reads it.
     pub workspace_names: HashMap<String, u32>,
@@ -318,7 +320,7 @@ pub struct Config {
     /// Starting tiling algorithm for a workspace with no runtime override
     /// (see `"layout:bsp"`/`"layout:master"` keybind actions,
     /// `layout::Layouts::set_default_algorithm`). Read fresh on every
-    /// config reload (`Smallvil::reload_config`), same as `gaps`.
+    /// config reload (`Tide::reload_config`), same as `gaps`.
     pub default_layout: LayoutAlgorithm,
     /// Which side the master pane sits on under `LayoutAlgorithm::Master`
     /// (see `layout::Layouts::set_master_orientation`). One global value,
@@ -345,6 +347,14 @@ pub struct Config {
     /// beats it, same override shape `gaps`/`scale`/etc. already use. See
     /// `AdaptiveSync`'s own doc for what actually happens with this today.
     pub adaptive_sync: AdaptiveSync,
+    /// Global opt-in for fullscreen direct-scanout async page flips (tearing).
+    /// Off by default; per-output `output { allow_tearing = ... }` and per-app
+    /// `rule { allow_tearing = true|false|force }` can refine it.
+    pub allow_tearing: bool,
+    /// While tearing, move a hardware cursor that only changed position with
+    /// the legacy DRM cursor ioctl instead of leaving async flips for a
+    /// synchronous frame. On by default; a switch for drivers that misbehave.
+    pub async_cursor_move: bool,
     pub outputs: Vec<OutputConfig>,
     /// `virtual_output` blocks: compositor-only outputs created at startup
     /// and reconciled on reload.
@@ -722,7 +732,13 @@ impl Config {
         let config = Self {
             loaded_entries: Vec::new(),
             source_paths: Vec::new(),
-            terminal: raw.terminal,
+            // Unset or blank: the first installed terminal, so `$mod+Return`
+            // (`spawn-terminal`) works on any machine.
+            terminal: if raw.terminal.trim().is_empty() {
+                crate::tools::detect_terminal()
+            } else {
+                raw.terminal
+            },
             spatial_engine,
             ocean: raw.ocean,
             scroll: raw.scroll,
@@ -770,6 +786,8 @@ impl Config {
             gaps: raw.gaps,
             default_layout,
             adaptive_sync,
+            allow_tearing: raw.allow_tearing,
+            async_cursor_move: raw.async_cursor_move,
             master_orientation,
             bsp_split_bias,
             pseudo_tile_scale: raw.pseudo_tile_scale.clamp(0.05, 1.0),
@@ -962,6 +980,9 @@ impl Config {
             if rule.snap.is_some() {
                 effective.snap = rule.snap;
             }
+            if rule.allow_tearing.is_some() {
+                effective.allow_tearing = rule.allow_tearing;
+            }
             if let Some(rule_frost) = &rule.frost {
                 effective.frost = Some(match effective.frost.take() {
                     Some(existing) => existing.merge_over(rule_frost),
@@ -1104,7 +1125,7 @@ impl Config {
 
     /// The `layout` field of every `workspace_rule { }` that set one,
     /// keyed by workspace number -- feeds `Layouts::set_workspace_algorithm_overrides`
-    /// directly from `Smallvil::new`/`reload_config`, the same "resolve
+    /// directly from `Tide::new`/`reload_config`, the same "resolve
     /// once here, not per `retile()`" shape `default_layout` already uses.
     pub(crate) fn workspace_algorithm_overrides(&self) -> HashMap<u32, LayoutAlgorithm> {
         let mut map = HashMap::new();
@@ -1253,6 +1274,8 @@ struct RawConfig {
     /// `"off"`/`"on"`/`"on-demand"`, resolved via `parse_adaptive_sync` --
     /// same raw-string-then-resolve shape as `default_layout` above.
     adaptive_sync: String,
+    allow_tearing: bool,
+    async_cursor_move: bool,
     /// `"left"`/`"right"`/`"top"`/`"bottom"`, resolved via
     /// `parse_master_orientation` -- same raw-string-then-resolve shape as
     /// `default_layout` just above, for the same reason.
@@ -1289,7 +1312,7 @@ struct RawConfig {
 impl Default for RawConfig {
     fn default() -> Self {
         let mut keybinds = HashMap::new();
-        keybinds.insert("Super+Return".to_string(), "spawn:kitty".to_string());
+        keybinds.insert("Super+Return".to_string(), "spawn-terminal".to_string());
         keybinds.insert("Super+Q".to_string(), "close-window".to_string());
         keybinds.insert("Super+V".to_string(), "toggle-floating".to_string());
         keybinds.insert("Super+F".to_string(), "toggle-fullscreen".to_string());
@@ -1366,7 +1389,7 @@ impl Default for RawConfig {
         modes.insert("nav".to_string(), nav_mode);
 
         Self {
-            terminal: "kitty".to_string(),
+            terminal: String::new(),
             spatial_engine: "classic".to_string(),
             ocean: OceanConfig::default(),
             scroll: crate::scroll::ScrollConfig::default(),
@@ -1420,6 +1443,8 @@ impl Default for RawConfig {
             gaps: 8,
             default_layout: String::new(),
             adaptive_sync: String::new(),
+            allow_tearing: false,
+            async_cursor_move: true,
             master_orientation: String::new(),
             bsp_split_bias: String::new(),
             workspace_names: Vec::new(),
@@ -1499,6 +1524,8 @@ fn is_known_top_level_key(key: &str) -> bool {
             | "workspace_gaps"
             | "layout"
             | "adaptive_sync"
+            | "allow_tearing"
+            | "async_cursor_move"
             | "master_side"
             | "split_bias"
             | "pseudo_tile_scale"
@@ -1546,6 +1573,8 @@ fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
         "gaps" => set_i32(&mut raw.gaps, key, value),
         "layout" => raw.default_layout = value.to_string(),
         "adaptive_sync" | "vrr" | "variable_refresh_rate" => raw.adaptive_sync = value.to_string(),
+        "allow_tearing" => set_bool(&mut raw.allow_tearing, key, value),
+        "async_cursor_move" => set_bool(&mut raw.async_cursor_move, key, value),
         "master_side" => raw.master_orientation = value.to_string(),
         "split_bias" => raw.bsp_split_bias = value.to_string(),
         "workspace_name" => raw.workspace_names.push(value.to_string()),

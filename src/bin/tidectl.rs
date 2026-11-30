@@ -157,10 +157,11 @@ fn main() {
         cmd_subscribe(&socket, socket_override.is_none(), &args[1..]);
     }
 
-    if args[0] == "ebb" {
+    if args[0] == "ebb" || args[0] == "pick-color" {
         json_output |= args[1..].iter().any(|arg| arg == "--json" || arg == "-j");
         args.retain(|arg| arg != "--json" && arg != "-j");
     }
+    json_output |= take_trailing_json_flag(&mut args);
     let request = build_request(&args).unwrap_or_else(|msg| fail(&msg));
     let mut response = match send_request(&socket, &request) {
         Ok(r) => r,
@@ -542,14 +543,42 @@ fn print_perf_summary(snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
             let scale = o.get("scale").and_then(Value::as_f64).unwrap_or(0.0);
             let w = o.get("logical_width").and_then(Value::as_i64).unwrap_or(0);
             let h = o.get("logical_height").and_then(Value::as_i64).unwrap_or(0);
+            let native_count = |key: &str| {
+                o.get("native_render")
+                    .and_then(|r| r.get(key))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            };
+            let async_flips = native_count("async_flip");
+            let async_failed = native_count("async_flip_failed");
+            let async_note = if async_flips > 0 || async_failed > 0 {
+                let cursor_move_max_ms = o
+                    .get("native_render")
+                    .and_then(|r| r.get("cursor_move_ioctl"))
+                    .and_then(|t| t.get("max_ns"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as f64
+                    / 1_000_000.0;
+                format!(
+                    "  async_flips={async_flips} (rejected={async_failed}, exits: cursor_moved={} cursor_image={} other={}; cursor_moves={} failed={} max={cursor_move_max_ms:.2}ms)",
+                    native_count("async_exit_cursor_moved"),
+                    native_count("async_exit_cursor_image"),
+                    native_count("async_exit_other"),
+                    native_count("cursor_move"),
+                    native_count("cursor_move_failed"),
+                )
+            } else {
+                String::new()
+            };
             println!(
-                "  output {}: {}x{} @ {:.1} Hz  scale {:.2}  {}",
+                "  output {}: {}x{} @ {:.1} Hz  scale {:.2}  {}{}",
                 o.get("name").and_then(Value::as_str).unwrap_or("?"),
                 w,
                 h,
                 hz,
                 scale,
                 o.get("transform").and_then(Value::as_str).unwrap_or("?"),
+                async_note,
             );
         }
     }
@@ -710,30 +739,28 @@ fn depth_request(args: &[String]) -> Result<Value, String> {
     if args.is_empty() {
         return Ok(json!({"request": "depth"}));
     }
-    if args[0] != "set" || args.len() < 3 || args.len() % 2 == 0 {
-        return Err("usage: tidectl depth [set --enabled on|off --background PATH|none --fit cover|contain --title on|off --sink-after-ms N --tier-interval-ms N --max-tier N]".into());
+    if args[0] != "set" || args.len() < 3 || args.len().is_multiple_of(2) {
+        return Err("usage: tidectl depth [set --enabled on|off --after-ms N --look dim|desaturate|last-frame|color|image --wake click|hover --color HEX|none --image PATH|none --fit cover|contain]".into());
     }
     let mut request = json!({"request": "set-depth"});
-    for pair in args[1..].chunks_exact(2) {
+    for pair in args[1..].as_chunks::<2>().0 {
         let value = &pair[1];
         let (key, parsed) = match pair[0].as_str() {
-            "--enabled" | "--title" => {
-                let flag = match value.as_str() {
-                    "on" | "true" => true,
-                    "off" | "false" => false,
-                    _ => return Err(format!("{} expects on or off", pair[0])),
-                };
-                (
-                    if pair[0] == "--enabled" {
-                        "enabled"
-                    } else {
-                        "show_title"
-                    },
-                    json!(flag),
-                )
-            }
+            "--enabled" => match value.as_str() {
+                "on" | "true" => ("enabled", json!(true)),
+                "off" | "false" => ("enabled", json!(false)),
+                _ => return Err("--enabled expects on or off".into()),
+            },
             "--fit" if value == "cover" || value == "contain" => ("background_fit", json!(value)),
-            "--background" => {
+            "--wake" if value == "click" || value == "hover" => ("wake", json!(value)),
+            "--look"
+                if ["dim", "desaturate", "last-frame", "color", "image"]
+                    .contains(&value.as_str()) =>
+            {
+                ("look", json!(value))
+            }
+            "--color" => ("color", json!(value)),
+            "--image" | "--background" => {
                 let path = if value == "none"
                     || value.is_empty()
                     || value.starts_with("~/")
@@ -749,16 +776,11 @@ fn depth_request(args: &[String]) -> Result<Value, String> {
                 };
                 ("background", json!(path))
             }
-            "--sink-after-ms" | "--tier-interval-ms" | "--max-tier" => {
+            "--after-ms" | "--sink-after-ms" => {
                 let number = value
                     .parse::<u32>()
                     .map_err(|_| format!("{} expects an integer", pair[0]))?;
-                let key = match pair[0].as_str() {
-                    "--sink-after-ms" => "sink_after_ms",
-                    "--tier-interval-ms" => "tier_interval_ms",
-                    _ => "max_tier",
-                };
-                (key, json!(number))
+                ("sink_after_ms", json!(number))
             }
             other => return Err(format!("invalid depth option/value: {other} {value}")),
         };
@@ -768,6 +790,44 @@ fn depth_request(args: &[String]) -> Result<Value, String> {
         request[key] = parsed;
     }
     Ok(request)
+}
+
+/// Commands that only read state. They take `--json` after the command as
+/// well as before it; actions, `spawn` and `batch` never do, because their
+/// trailing arguments belong to the command (`tidectl spawn make -j`).
+const QUERIES: &[&str] = &[
+    "outputs",
+    "workspaces",
+    "windows",
+    "focused-window",
+    "focused",
+    "focused-output",
+    "pointer-output",
+    "layers",
+    "active-mode",
+    "keyboard-layouts",
+    "layout",
+    "diagnostics",
+    "depth",
+    "eval",
+    "pick-window",
+    "resolve-window",
+];
+
+/// Removes a trailing `--json`/`-j` from a query and reports whether it was
+/// there.
+fn take_trailing_json_flag(args: &mut Vec<String>) -> bool {
+    let is_query = args
+        .first()
+        .is_some_and(|cmd| QUERIES.contains(&cmd.as_str()));
+    if is_query
+        && args.len() > 1
+        && matches!(args.last().map(String::as_str), Some("--json" | "-j"))
+    {
+        args.pop();
+        return true;
+    }
+    false
 }
 
 fn build_request(args: &[String]) -> Result<Value, String> {
@@ -796,13 +856,13 @@ fn build_request(args: &[String]) -> Result<Value, String> {
             Ok(json!({ "request": "focus-app", "app_id": rest[0] }))
         }
         "resolve-window" => {
-            if rest.is_empty() || rest.len() % 2 != 0 {
+            if rest.is_empty() || !rest.len().is_multiple_of(2) {
                 return Err(
                     "resolve-window requires --pid PID, --app-id ID, or --window-id ID".into(),
                 );
             }
             let mut request = json!({ "request": "resolve-window" });
-            for pair in rest.chunks_exact(2) {
+            for pair in rest.as_chunks::<2>().0 {
                 let (key, value) = match pair[0].as_str() {
                     "--pid" => (
                         "pid",
@@ -849,21 +909,26 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "workspaces" => Ok(json!({ "request": "workspaces" })),
         "windows" => Ok(json!({ "request": "windows" })),
         "focused-window" | "focused" => Ok(json!({ "request": "focused-window" })),
-        "pick-window" => match rest {
-            [] => Ok(json!({ "request": "pick-window" })),
-            [flag, seconds] if flag == "--timeout" => seconds
-                .parse::<u64>()
-                .ok()
-                .filter(|seconds| (1..=120).contains(seconds))
-                .map(|seconds| json!({ "request": "pick-window", "timeout_ms": seconds * 1000 }))
-                .ok_or_else(|| "pick-window --timeout takes 1 to 120 seconds".to_string()),
-            _ => Err("usage: tidectl pick-window [--timeout <seconds>]".into()),
-        },
+        "pick-window" | "pick-color" => {
+            let command = args[0].as_str();
+            match rest {
+                [] => Ok(json!({ "request": command })),
+                [flag, seconds] if flag == "--timeout" => seconds
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|seconds| (1..=120).contains(seconds))
+                    .map(|seconds| json!({ "request": command, "timeout_ms": seconds * 1000 }))
+                    .ok_or_else(|| format!("{command} --timeout takes 1 to 120 seconds")),
+                _ => Err(format!("usage: tidectl {command} [--timeout <seconds>]")),
+            }
+        }
         "active-mode" => Ok(json!({ "request": "active-mode" })),
         "focused-output" => Ok(json!({ "request": "focused-output" })),
         "pointer-output" => Ok(json!({ "request": "pointer-output" })),
         "layers" => Ok(json!({ "request": "layers" })),
         "keyboard-layouts" | "layout" => Ok(json!({ "request": "keyboard-layouts" })),
+        "diagnostics" if rest.is_empty() => Ok(json!({ "request": "diagnostics" })),
+        "diagnostics" => Err("usage: tidectl diagnostics [--json]".into()),
         "eval" if !rest.is_empty() => Ok(json!({
             "request": "eval",
             "expression": rest.join(" ")
@@ -987,9 +1052,10 @@ fn connect_with_timeout(socket_path: &Path) -> std::io::Result<UnixStream> {
 
 fn send_request(socket_path: &Path, request: &Value) -> std::io::Result<Value> {
     let mut stream = connect_with_timeout(socket_path)?;
-    // `pick-window` answers when the user clicks, so wait as long as the
-    // compositor will (its default is 30 s) plus a margin.
-    let read_timeout = if request["request"] == "pick-window" {
+    // `pick-window` and `pick-color` answer when the user clicks, so wait as
+    // long as the compositor will (its default is 30 s) plus a margin.
+    let read_timeout = if request["request"] == "pick-window" || request["request"] == "pick-color"
+    {
         Duration::from_millis(request["timeout_ms"].as_u64().unwrap_or(30_000)) + IPC_IO_TIMEOUT
     } else {
         IPC_IO_TIMEOUT
@@ -1124,6 +1190,7 @@ fn print_response(command: &str, data: &Value) {
         "focused-window" | "focused" => print_window(data),
         "pick-window" if data.is_null() => println!("(no window there)"),
         "pick-window" => print_window(data),
+        "pick-color" => println!("{}", picked_color_line(data)),
         "active-mode" => match data.as_str() {
             Some(name) => println!("{name}"),
             None => println!("(none, base keybinds active)"),
@@ -1138,7 +1205,9 @@ fn print_response(command: &str, data: &Value) {
         "layers" => print_layers(data),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
         "ebb" => print_ebb_stats(data),
-        "eval" | "depth" => println!("{}", serde_json::to_string_pretty(data).unwrap_or_default()),
+        "eval" | "depth" | "diagnostics" => {
+            println!("{}", serde_json::to_string_pretty(data).unwrap_or_default())
+        }
         _ => println!("ok"),
     }
 }
@@ -1241,6 +1310,26 @@ fn print_windows(data: &Value) {
     }
 }
 
+/// `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`: hex, the channels,
+/// and the output with the physical pixel that was read.
+fn picked_color_line(data: &Value) -> String {
+    if data.is_null() {
+        return "(no color picked)".into();
+    }
+    let channel = |name: &str| data[name].as_u64().unwrap_or(0);
+    format!(
+        "{}  rgba({}, {}, {}, {})  {} @ {},{}",
+        data["hex"].as_str().unwrap_or("?"),
+        channel("r"),
+        channel("g"),
+        channel("b"),
+        channel("a"),
+        data["output"].as_str().unwrap_or("?"),
+        data["physical_x"],
+        data["physical_y"],
+    )
+}
+
 fn print_window(w: &Value) {
     if w.is_null() {
         println!("(none)");
@@ -1312,13 +1401,14 @@ QUERIES:
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
     keyboard-layouts     current XKB layout (`--json`: current_idx, names, codes)
-    depth                depth settings and shared-artwork resource state
+    diagnostics         build, backend, engine and config state of the running compositor
+    depth                Depth settings, sleeping windows and artwork state
 
 DEPTH (live overrides; edit depth {{}} in config.wave to persist):
-    tidectl depth set --enabled on --background "/path/to/art.gif"
-    tidectl depth set --fit cover|contain --title on|off
-    tidectl depth set --background none
-    tidectl depth set --sink-after-ms 30000 --tier-interval-ms 30000 --max-tier 2
+    tidectl depth set --enabled on --after-ms 300000 --wake click|hover
+    tidectl depth set --look dim|desaturate|last-frame|color|image
+    tidectl depth set --color 1A2B3C|none --image "/path/to/art.png" --fit cover|contain
+    tidectl depth set --image none
 
 STREAMING:
     subscribe [event...]   long-lived: print one JSON line per event
@@ -1332,6 +1422,8 @@ DIAGNOSTICS:
     doctor              run quick health checks (PASS/WARN/FAIL/SKIP)
     doctor --json       same checks as machine-readable JSON
     pick-window [--timeout <s>]  click a window to print it; Escape cancels
+    pick-color [--timeout <s>]   click to print the on-screen pixel color;
+                        Escape cancels
     ebb stats [--json]     show Ebb resource history and warnings
     ebb run [--deep]       queue a safe cache pass
     ebb init [--config <path>] create ebb.wave and add its include
@@ -1345,6 +1437,7 @@ DIAGNOSTICS:
 
 ACTIONS:
     Any action a `bind` accepts in config.wave works here too, e.g.:
+        spawn:<command>, spawn-terminal,
         close-window, toggle-floating, toggle-fullscreen, toggle-pin,
         toggle-scratchpad, move-to-scratchpad, toggle-pseudo-tile,
         toggle-float-ambient, toggle-float-anchor,
@@ -1376,7 +1469,8 @@ ACTIONS:
         tidectl batch <action>...          validate then execute up to 128 actions
 
 FLAGS:
-    --json, -j        print the raw JSON response instead of a formatted view
+    --json, -j        print the raw JSON response instead of a formatted view;
+                      before any command, or after a query (tidectl outputs --json)
     --socket <path>   connect to this socket instead of auto-discovering one
     -h, --help        show this help
 
@@ -1388,6 +1482,28 @@ tidewm-*.sock under $XDG_RUNTIME_DIR."#
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queries_take_a_trailing_json_flag_but_commands_keep_theirs() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut outputs = args(&["outputs", "--json"]);
+        assert!(take_trailing_json_flag(&mut outputs));
+        assert_eq!(outputs, args(&["outputs"]));
+        let mut picked = args(&["pick-window", "--timeout", "5", "-j"]);
+        assert!(take_trailing_json_flag(&mut picked));
+        assert_eq!(picked, args(&["pick-window", "--timeout", "5"]));
+        // An action's trailing words belong to it.
+        let mut spawn = args(&["spawn", "make", "-j"]);
+        assert!(!take_trailing_json_flag(&mut spawn));
+        assert_eq!(spawn, args(&["spawn", "make", "-j"]));
+        let mut plain = args(&["windows"]);
+        assert!(!take_trailing_json_flag(&mut plain));
+        assert_eq!(
+            build_request(&args(&["diagnostics"])).unwrap(),
+            json!({"request":"diagnostics"})
+        );
+        assert!(build_request(&args(&["diagnostics", "now"])).is_err());
+    }
 
     #[test]
     fn pick_window_takes_an_optional_bounded_timeout() {
@@ -1403,6 +1519,35 @@ mod tests {
         assert!(build_request(&args(&["pick-window", "--timeout", "0"])).is_err());
         assert!(build_request(&args(&["pick-window", "--timeout", "999"])).is_err());
         assert!(build_request(&args(&["pick-window", "now"])).is_err());
+    }
+
+    #[test]
+    fn pick_color_takes_an_optional_bounded_timeout_and_prints_one_line() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            build_request(&args(&["pick-color"])).unwrap(),
+            json!({"request":"pick-color"})
+        );
+        assert_eq!(
+            build_request(&args(&["pick-color", "--timeout", "120"])).unwrap(),
+            json!({"request":"pick-color","timeout_ms":120000})
+        );
+        assert!(build_request(&args(&["pick-color", "--timeout", "0"])).is_err());
+        assert!(build_request(&args(&["pick-color", "--timeout", "121"])).is_err());
+        assert!(build_request(&args(&["pick-color", "--timeout", "-3"])).is_err());
+        assert!(build_request(&args(&["pick-color", "--timeout"])).is_err());
+        assert!(build_request(&args(&["pick-color", "red"])).is_err());
+
+        let picked = json!({
+            "output": "HDMI-A-2", "x": 987.2, "y": 453.6,
+            "physical_x": 1234, "physical_y": 567,
+            "r": 30, "g": 32, "b": 48, "a": 255, "hex": "#1e2030",
+        });
+        assert_eq!(
+            picked_color_line(&picked),
+            "#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567"
+        );
+        assert_eq!(picked_color_line(&Value::Null), "(no color picked)");
     }
 
     #[test]
@@ -1437,20 +1582,24 @@ mod tests {
             "on",
             "--fit",
             "contain",
-            "--title",
-            "off",
+            "--look",
+            "image",
+            "--wake",
+            "hover",
         ])
         .unwrap();
         assert_eq!(
             update,
             json!({"request":"set-depth", "background":"/tmp/art with spaces.gif",
-            "enabled":true, "background_fit":"contain", "show_title":false})
+            "enabled":true, "background_fit":"contain", "look":"image", "wake":"hover"})
         );
         for args in [
             &["depth", "set"][..],
             &["depth", "set", "--enabled", "maybe"],
             &["depth", "set", "--fit", "stretch"],
-            &["depth", "set", "--title", "on", "--title", "off"],
+            &["depth", "set", "--look", "dim", "--look", "color"],
+            &["depth", "set", "--look", "blur"],
+            &["depth", "set", "--wake", "never"],
             &["depth", "set", "--background"],
             &["depth", "typo"],
         ] {

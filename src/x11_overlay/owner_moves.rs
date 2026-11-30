@@ -139,7 +139,7 @@ fn decode(data: &[u8], swapped: bool, owner: u32, resource_mask: u32) -> Vec<Own
         {
             continue;
         }
-        let mut values = request[12..].chunks_exact(4);
+        let mut values = request[12..].as_chunks::<4>().0.iter();
         let x = (mask & u16::from(xproto::ConfigWindow::X) != 0)
             .then(|| u32_at(values.next().unwrap()) as i32);
         let y = (mask & u16::from(xproto::ConfigWindow::Y) != 0)

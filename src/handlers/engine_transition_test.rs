@@ -2,7 +2,7 @@
 //! simulated outputs; no native seat. Pins the transition invariants in
 //! `.hermes/worklogs/spatial-invariants.md`.
 use super::floating_placement_test::{string, Fixture};
-use crate::{config::SpatialEngine, state::ClientState, Smallvil};
+use crate::{config::SpatialEngine, state::ClientState, Tide};
 use smithay::{
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
@@ -45,7 +45,7 @@ struct Membership {
     group: Option<Vec<String>>,
 }
 
-fn owners(state: &Smallvil, surface: &WlSurface) -> Vec<Owner> {
+fn owners(state: &Tide, surface: &WlSurface) -> Vec<Owner> {
     let mut found = Vec::new();
     if state.spatial.workspaces.layout.contains(surface) {
         found.push(Owner::Tiled {
@@ -87,7 +87,7 @@ fn owners(state: &Smallvil, surface: &WlSurface) -> Vec<Owner> {
     found
 }
 
-fn snapshot(state: &Smallvil, windows: &[(&str, WlSurface)]) -> BTreeMap<String, Membership> {
+fn snapshot(state: &Tide, windows: &[(&str, WlSurface)]) -> BTreeMap<String, Membership> {
     windows
         .iter()
         .map(|(name, surface)| {
@@ -129,6 +129,12 @@ fn snapshot(state: &Smallvil, windows: &[(&str, WlSurface)]) -> BTreeMap<String,
 /// `config`, so no test touches the real session. Returns true in the
 /// parent, after the child passed and printed `marker`.
 fn run_isolated(test: &str, config: &str, marker: &str) -> bool {
+    run_isolated_in(module_path!(), test, config, marker)
+}
+
+/// `run_isolated` for a test in another module; `module` is that module's
+/// `module_path!()`.
+pub(super) fn run_isolated_in(module: &str, test: &str, config: &str, marker: &str) -> bool {
     const CHILD: &str = "TIDEWM_ENGINE_TRANSITION_TEST_CHILD";
     if std::env::var_os(CHILD).is_some() {
         return false;
@@ -144,7 +150,7 @@ fn run_isolated(test: &str, config: &str, marker: &str) -> bool {
     std::fs::set_permissions(root.join("runtime"), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(root.join("config/tidewm/config.wave"), config).unwrap();
     let log = std::fs::File::create(root.join("child.log")).unwrap();
-    let test_name = format!("{}::{test}", module_path!());
+    let test_name = format!("{module}::{test}");
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -184,9 +190,9 @@ fn run_isolated(test: &str, config: &str, marker: &str) -> bool {
 
 /// A compositor with outputs A and B (1200x900, side by side) and one bound
 /// client.
-fn two_output_fixture() -> Fixture {
+pub(super) fn two_output_fixture() -> Fixture {
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -227,7 +233,7 @@ fn two_output_fixture() -> Fixture {
             Some(Scale::Integer(1)),
             None,
         );
-        o.create_global::<Smallvil>(&f.state.display_handle);
+        o.create_global::<Tide>(&f.state.display_handle);
         f.state.space.map_output(&o, (i as i32 * 1200, 0));
     }
     f.state.retile();
@@ -457,6 +463,106 @@ rule {
 }
 "#;
 
+/// A swallowed parent is hidden outside every engine. Entering Ocean, which
+/// has no swallowing, must bring it back beside its child instead of leaving
+/// it in a Classic tree Ocean never draws, and the way back must keep it.
+#[test]
+fn swallowed_parent_survives_the_ocean_round_trip() {
+    if run_isolated(
+        "swallowed_parent_survives_the_ocean_round_trip",
+        ROUND_TRIP_CONFIG,
+        "swallow transitions checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let parent = map(&mut f, "a");
+    let child = map(&mut f, "a");
+    // Hide the parent exactly as a `swallow = true` rule does.
+    let hidden = f.state.detach_mapped_toplevel(&parent).unwrap();
+    f.state.swallowed.insert(
+        child.clone(),
+        crate::state::SwallowedWindow {
+            surface: parent.clone(),
+            window: hidden,
+            output: "A".into(),
+            workspace: 1,
+        },
+    );
+    f.state.retile();
+    f.dispatch();
+    let windows = vec![("parent", parent.clone()), ("child", child.clone())];
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Ocean));
+    f.dispatch();
+    assert!(f.state.swallowed.is_empty(), "Ocean keeps no swallow");
+    let ocean = snapshot(&f.state, &windows);
+    assert_eq!(ocean["parent"].owner, Owner::OceanTiled);
+    assert_eq!(ocean["child"].owner, Owner::OceanTiled);
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+    let classic = snapshot(&f.state, &windows);
+    assert!(
+        matches!(classic["parent"].owner, Owner::Tiled { .. }),
+        "{:?}",
+        classic["parent"].owner
+    );
+    println!("swallow transitions checked");
+}
+
+#[test]
+fn ocean_reefs_never_overwrite_an_occupied_classic_workspace() {
+    if run_isolated(
+        "ocean_reefs_never_overwrite_an_occupied_classic_workspace",
+        ROUND_TRIP_CONFIG,
+        "occupied workspace kept",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let first = map(&mut f, "a");
+    let second = map(&mut f, "a");
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Ocean));
+    f.dispatch();
+
+    // Something put a window in Classic's A/1 while Ocean was active (the
+    // old swallow restore did exactly this). Ocean's first reef on A is
+    // also numbered 1 on the way back.
+    let stray = map(&mut f, "a");
+    let window = f.state.detach_mapped_toplevel(&stray).unwrap();
+    f.state
+        .spatial
+        .workspaces
+        .layout
+        .insert("A", 1, window, None);
+    let windows = vec![
+        ("first", first.clone()),
+        ("second", second.clone()),
+        ("stray", stray.clone()),
+    ];
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+    let classic = snapshot(&f.state, &windows);
+    assert_eq!(
+        classic["stray"].owner,
+        Owner::Tiled {
+            output: "A".into(),
+            workspace: 1
+        }
+    );
+    for name in ["first", "second"] {
+        assert!(
+            matches!(&classic[name].owner, Owner::Tiled { output, workspace }
+                if output == "A" && *workspace > 1),
+            "{name}: {:?}",
+            classic[name].owner
+        );
+    }
+    println!("occupied workspace kept");
+}
+
 #[test]
 fn scratchpads_and_floating_stacking_survive_engine_changes() {
     if run_isolated(
@@ -569,8 +675,8 @@ fn refused_engine_switch_keeps_the_request_and_retries_on_reload() {
     ) {
         return;
     }
-    let mut event_loop: EventLoop<'static, Smallvil> = EventLoop::try_new().unwrap();
-    let mut state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let mut event_loop: EventLoop<'static, Tide> = EventLoop::try_new().unwrap();
+    let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
     let config = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap())
         .join("tidewm/config.wave");
     std::fs::write(
@@ -675,6 +781,52 @@ fn ebb_reports_dead_handles_but_accepts_hidden_live_windows() {
 }
 
 #[test]
+fn ebb_worker_reads_finish_the_sample_on_the_event_loop() {
+    if run_isolated(
+        "ebb_worker_reads_finish_the_sample_on_the_event_loop",
+        ROUND_TRIP_CONFIG,
+        "ebb worker sample checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    map(&mut f, "a");
+    f.state.ebb_tick(false);
+    let inline = f.state.ebb.recent.back().unwrap().clone();
+    assert_eq!(f.state.ebb.recent.len(), 1);
+
+    f.state.ebb_start_probe();
+    assert!(f.state.ebb.probe.is_some());
+    f.state.ebb.last_sample_secs = None;
+    f.state.ebb_tick(false);
+    // The main-loop half is done; the sample waits for its kernel reading
+    // and a second tick does not start another one.
+    assert!(f.state.ebb.pending.is_some());
+    assert_eq!(f.state.ebb.recent.len(), 1);
+    f.state.ebb.last_sample_secs = None;
+    f.state.ebb_tick(false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while f.state.ebb.pending.is_some() && std::time::Instant::now() < deadline {
+        f.event_loop
+            .dispatch(Some(Duration::from_millis(50)), &mut f.state)
+            .unwrap();
+    }
+    assert!(f.state.ebb.pending.is_none());
+    assert_eq!(f.state.ebb.recent.len(), 2);
+    let worker = f.state.ebb.recent.back().unwrap();
+    // Same fields, filled from the same /proc files as the inline sample.
+    assert!(worker.pss_bytes.is_some() && inline.pss_bytes.is_some());
+    assert!(worker.fd_count.is_some() && inline.fd_count.is_some());
+    assert_eq!(worker.windows, inline.windows);
+    assert_eq!(worker.texture_bytes, inline.texture_bytes);
+    assert_eq!(
+        f.state.ebb.stats(&f.state.config.ebb)["kernel_reads"]["thread"],
+        "worker"
+    );
+    println!("ebb worker sample checked");
+}
+
+#[test]
 fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
     if run_isolated(
         "pick_window_answers_the_next_click_and_never_outlives_its_client",
@@ -698,8 +850,12 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
     };
     let begin = |f: &mut Fixture| -> Socket {
         let (server, client) = Socket::pair().unwrap();
-        f.state
-            .begin_window_pick(server, crate::ipc::ConnectionLease::for_test(), None);
+        f.state.begin_pick(
+            crate::ipc::PickKind::Window,
+            server,
+            crate::ipc::ConnectionLease::for_test(),
+            None,
+        );
         client
     };
     let inside = {
@@ -717,8 +873,8 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
 
     // Left click on a window: its `windows` entry.
     let client = begin(&mut f);
-    assert!(f.state.window_pick_waiting());
-    f.state.answer_window_pick(0x110, inside);
+    assert!(f.state.pick_waiting());
+    f.state.answer_pick(0x110, inside);
     assert!(f.state.ipc.pick.is_none());
     let picked = reply(client);
     assert_eq!(picked["ok"], true);
@@ -727,23 +883,23 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
     // Empty space answers null; another button cancels.
     let client = begin(&mut f);
     f.state
-        .answer_window_pick(0x110, smithay::utils::Point::from((-5000.0, -5000.0)));
+        .answer_pick(0x110, smithay::utils::Point::from((-5000.0, -5000.0)));
     let empty = reply(client);
     assert_eq!(empty["ok"], true);
     assert!(empty["data"].is_null());
     let client = begin(&mut f);
-    f.state.answer_window_pick(0x111, inside);
+    f.state.answer_pick(0x111, inside);
     assert_eq!(reply(client)["error"], "cancelled");
 
     // A newer request replaces the waiting one, which is told so.
     let first = begin(&mut f);
     let second = begin(&mut f);
     assert_eq!(reply(first)["ok"], false);
-    assert!(f.state.window_pick_waiting());
+    assert!(f.state.pick_waiting());
 
     // A client that went away must not keep the next click.
     drop(second);
-    assert!(!f.state.window_pick_waiting());
+    assert!(!f.state.pick_waiting());
     assert!(f.state.ipc.pick.is_none());
     println!("pick-window checked");
 }
@@ -1198,4 +1354,96 @@ fn map_focus_reveals_a_new_ocean_window_after_camera_travel() {
         "a visible new window moved the camera anyway"
     );
     println!("ocean map reveal checked");
+}
+
+const FRAME_SCENE_CONFIG: &str = r#"engine = classic
+welcome_hint = false
+water_effects = false
+gaps = 8
+animations {
+ enabled = false
+}
+ocean {
+ camera_animation_ms = 0
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+
+/// The backends build an output's scene once per frame and hand that list
+/// to presentation feedback, frame callbacks and the animation check. Pins
+/// that those consumers do not rebuild it, in every engine, and that the
+/// shared scene still reaches every visible window's frame callback.
+#[test]
+fn one_frame_scene_serves_feedback_and_frame_callbacks_in_every_engine() {
+    if run_isolated(
+        "one_frame_scene_serves_feedback_and_frame_callbacks_in_every_engine",
+        FRAME_SCENE_CONFIG,
+        "frame scene checked",
+    ) {
+        return;
+    }
+    use crate::state::RENDER_PLACEMENTS_CALLS;
+    let calls = || RENDER_PLACEMENTS_CALLS.with(|calls| calls.get());
+
+    let mut f = two_output_fixture();
+    let windows = [map(&mut f, "a"), map(&mut f, "a")];
+    let a = f.state.output_by_name("A").unwrap();
+    for engine in [
+        SpatialEngine::Classic,
+        SpatialEngine::Scroll,
+        SpatialEngine::Ocean,
+    ] {
+        if f.state.spatial.engine != engine {
+            assert!(f.state.migrate_spatial_engine(engine));
+        }
+        f.dispatch();
+        f.state.refresh_space();
+
+        // Each window asks for a frame callback, as a client does after
+        // drawing.
+        let mut callbacks = Vec::new();
+        for surface in &windows {
+            let callback = f.next_id;
+            f.next_id += 1;
+            let id = surface.id().protocol_id();
+            f.request(id, 3, &[callback], &[]); // wl_surface.frame
+            f.request(id, 6, &[], &[]); // wl_surface.commit
+            callbacks.push(callback);
+        }
+        f.dispatch();
+
+        let before = calls();
+        let scene = f.state.render_placements(&a).unwrap();
+        for surface in &windows {
+            assert!(
+                scene.iter().any(|p| p.surface() == Some(surface)),
+                "{engine:?} scene is missing a visible window"
+            );
+        }
+        let states = smithay::backend::renderer::element::RenderElementStates::default();
+        drop(f.state.take_presentation_feedback(&a, &states, &scene));
+        f.state
+            .send_window_frames(&a, f.state.start_time.elapsed(), &scene);
+        f.state.output_has_active_animation(&a, &scene);
+        assert_eq!(
+            calls() - before,
+            1,
+            "{engine:?} frame consumers rebuilt the scene"
+        );
+        assert!(f.state.render.presentation_visited.is_empty());
+
+        let events = f.dispatch();
+        for callback in callbacks {
+            assert!(
+                events
+                    .iter()
+                    .any(|(object, op, _)| (*object, *op) == (callback, 0)),
+                "{engine:?} frame callback {callback} was not sent"
+            );
+        }
+    }
+    println!("frame scene checked");
 }

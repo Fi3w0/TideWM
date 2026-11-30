@@ -23,7 +23,7 @@ When launched inside an existing desktop session, the nested output follows the 
 
 ## Config file
 
-`$XDG_CONFIG_HOME/tidewm/config.wave`, or `~/.config/tidewm/config.wave` if `XDG_CONFIG_HOME` isn't set (or the path given to `--config`, see above). Written out with working defaults on first run. Almost every change hot-reloads on save — no restart needed — and a bad edit is shown in a persistent compositor-owned panel that reserves space above tiled windows (with file/line detail) while the previous config keeps running. Fixing the file clears the panel; the existing short reload/debug toast remains separate. `engine` is hot-reloadable too: a change migrates every live window between the Classic and Ocean models in place instead of requiring a restart (workspace stacks become reefs laid out on the lateral line, and back; see the Ocean section below for the mapping). Startup-owned exceptions are `xwayland { enabled }` and Ocean reef/bookmark declarations; changing one shows a restart-required warning. Ocean's `camera_step` remains hot-reloadable. Keyboard layout and already-connected touchpads also apply immediately.
+`$XDG_CONFIG_HOME/tidewm/config.wave`, or `~/.config/tidewm/config.wave` if `XDG_CONFIG_HOME` isn't set (or the path given to `--config`, see above). Written out on first run as a short starter file, together with `keybinds.wave` and `ebb.wave`: it only holds what people usually change, with a note on each section and a link to this reference, and everything it leaves out keeps the default listed here. TideWM never rewrites an existing file, so a config from an older version keeps its own lines. Almost every change hot-reloads on save — no restart needed — and a bad edit is shown in a persistent compositor-owned panel that reserves space above tiled windows (with file/line detail) while the previous config keeps running. Fixing the file clears the panel; the existing short reload/debug toast remains separate. `engine` is hot-reloadable too: a change migrates every live window between the Classic and Ocean models in place instead of requiring a restart (workspace stacks become reefs laid out on the lateral line, and back; see the Ocean section below for the mapping). Startup-owned exceptions are `xwayland { enabled }` and Ocean reef/bookmark declarations; changing one shows a restart-required warning. Ocean's `camera_step` remains hot-reloadable. Keyboard layout and already-connected touchpads also apply immediately.
 
 ### Wave format
 
@@ -35,13 +35,13 @@ A line is one of three things:
 - **`name { ... }`**, a block, always real multi-line (an empty one-liner, `vessels { }`, is allowed and means "all defaults"). `output eDP-1 { ... }` and `rule { ... }` are blocks; a block's keyword becomes a Lua table you can reference (`theme.primary`), and inside a block, sibling fields resolve: `deep = primary.darken(0.35)` reads the `primary` leaf above it.
 - **A statement**: `@name = value` defines a variable, `include "path.wave"` includes, `bind`, `if`, `for`, `fn`, `script`, `on`.
 
-**`@` defines, `$` references.** `@mod = SUPER` defines a variable (the only place `@` appears); `$mod` in a bare string references it (the only place `$` appears); expressions use the plain name (`pointer_modifier = mod`). Quoted strings are literal: `"$HOME"` in a spawn command is verbatim text. An undefined `$name` is a compile error with the fix in the message. `$wave(a, b, c, ...)` in a bare string is the portable-candidate builtin: it resolves to the first candidate that is a real executable (directly or via `$PATH`), falling back to the last candidate untried — `terminal = wave(kitty, alacritty, foot)` is the expression form of the same thing.
+**`@` defines, `$` references.** `@mod = SUPER` defines a variable (the only place `@` appears); `$mod` in a bare string references it (the only place `$` appears); expressions use the plain name (`pointer_modifier = mod`). Quoted strings are literal: `"$HOME"` in a spawn command is verbatim text. An undefined `$name` is a compile error with the fix in the message. `$wave(a, b, c, ...)` in a bare string is the portable-candidate builtin: it resolves to the first candidate that is a real executable (directly or via `$PATH`), falling back to the last candidate untried — `terminal = wave(kitty, alacritty, foot)` is the expression form of the same thing. A candidate can be a whole command (`wave("wofi --show drun", "rofi -show drun")`): its first word is the program that has to be installed. When no candidate is installed and a bind spawns the fallback anyway, the press does nothing and logs once at debug level instead of showing an error card. A bare `--` starts a comment, so quote candidates that contain one.
 
 ```wave
 @mod = SUPER
 terminal = wave(kitty, alacritty, foot)
 
-bind $mod+Return { spawn:kitty }
+bind $mod+Return { spawn-terminal }
 bind $mod+Q      { close-window }
 bind $mod+D      { "spawn:rofi -show drun" }
 ```
@@ -99,10 +99,10 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `terminal` | string | `"kitty"` | Spawned by the shipped `$mod+Return` bind (`@mod = SUPER` in the generated file). The terminal fallback is `wave(kitty, alacritty, foot, xterm)` — see the Wave format section above. |
+| `terminal` | string | unset | What `spawn-terminal` (the shipped `$mod+Return` bind) opens. Unset, TideWM uses the first installed of `kitty`, `alacritty`, `foot`, `wezterm`, `ghostty`, `konsole`, `gnome-terminal`, `xterm`, checked when the config loads. Set it to a program or command to override that, for example `terminal = foot` or `terminal = wave(foot, kitty)`. Also shown on the welcome card. |
 | `engine` | `classic` \| `ocean` \| `scroll` | `classic` | Selects one of TideWM's three spatial engines (see [SPATIAL_MODEL.md](SPATIAL_MODEL.md)). Classic keeps numbered workspaces. Ocean has no workspaces: outputs are cameras into one continuous 2D world. Scroll gives each output a scrolling strip. Hot-reloadable: a change migrates every live window in place. Classic→Ocean turns each output's populated workspace trees into reefs on the lateral line at `X = (N-1) * (output width + 128)` with the camera at the previously-active workspace; depth-deck windows are recalled to their tiles, floating windows translate to world coordinates around their workspace's reef, and pinned windows become Ocean screen pins. Ocean→Classic turns reefs sorted left-to-right into workspaces `1..N` on the output whose camera is nearest, selects the active workspace from each camera, clamps floating windows into the visible area, and restores pins. Tab groups and fullscreen/maximized entries carry across both directions; Ocean bookmarks and camera history are dropped (no Classic counterpart). |
 | `drag_modifier` | modifier or `+`-joined modifiers | `super` | Modifier physically held for compositor mouse actions: left-drag moves floating windows or drags tiles (cross-monitor drops insert into the destination active layout in Classic/Ocean; cancellation restores the source); right-drag resizes floating or tiled windows; also anchors Ocean's pointer zoom and pan. Accepts `super`/`logo`/`mod4`, `alt`/`mod1`, `ctrl`/`control`, and `shift`, joined with `+`. Independent of `@mod`: the shipped config sets `drag_modifier = mod` so it follows `@mod`, but a config without the key keeps Super. |
-| `welcome_hint` | bool | `true` | Shows a persistent empty-desktop card listing your live terminal/close/quit binds and the config file path. Disappears when a real window maps; delete this key (or set it `false`) to stop it returning. |
+| `welcome_hint` | bool | `true` | Shows a persistent empty-desktop card: your live keys for a terminal and the app launcher (with the tool TideWM found, or what to install when none is), the main window and workspace keys, screenshot/volume/brightness keys whose tools are installed, the docs link and a four-step first config edit. Every key is read from your binds. The card shrinks or drops its key lists to fit small outputs. Disappears when a real window maps; delete this key (or set it `false`) to stop it returning. |
 | `reload_toast` | bool | `true` | Shows the short compositor card after a successful hot reload. `false` hides that confirmation only; parse errors and configuration warnings remain visible so a bad config cannot silently lock itself in. |
 | `water_effects` | bool | `true` | Master toggle for TideWM's water/aqua render identity. Disables water-glass, frost, glass backdrop capture (custom shaders keep theirs under `shaders { enabled }`), impulse ripples, wave workspace transitions, Cascade pour/drain, automatic depth/buoyancy, interactive viscosity, connected-vessel resize, and floating sway when `false`. |
 | `builtin_wallpaper` | bool | `true` | Whether the embedded 4K aqua fallback wallpaper is decoded and drawn. A layer-shell wallpaper (swaybg/swww/hyprpaper) renders above it regardless, so set this `false` to skip the decode and its GPU texture entirely and reclaim the CPU and VRAM it would otherwise cost — useful on low-RAM machines or when an external wallpaper daemon is always present. Live-reloadable: a running session stops drawing it the moment this becomes `false`. |
@@ -121,6 +121,8 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 | `split_bias` | `auto` \| `horizontal` \| `vertical` | `auto` | Manual override for `layout = bsp`'s per-split axis choice. `auto` is the existing aspect-ratio-driven behavior, unchanged. `horizontal`/`vertical` force every split one way regardless of window/output shape (Hyprland dwindle's `force_split` idea). One global setting, not per-workspace. |
 | `pseudo_tile_scale` | float, `0.05`–`1.0` | `0.7` | Fraction of its tile a pseudo-tiled window keeps, centered within it. Out-of-range values are clamped, not rejected. |
 | `adaptive_sync` (aliases `vrr`, `variable_refresh_rate`) | `off` \| `on` \| `on-demand` | `off` | Global adaptive-sync (VRR) preference; a `[[output]]`'s own `adaptive_sync` beats it. The udev backend applies the resolved value through DRM; `on-demand` enables VRR only while an unlocked fullscreen window owns the output. The nested winit backend has no DRM surface, so this setting is inert there. |
+| `allow_tearing` | bool | `false` | Global opt-in for asynchronous (tearing) page flips on fullscreen direct-scanout windows on native DRM atomic outputs when the client requests async presentation via `wp_tearing_control_v1`. Per-output `output { allow_tearing = true\|false }` overrides it (setting `false` on an output also blocks tearing rules on that monitor), and `rule { allow_tearing = true\|false\|force }` overrides it per app. VRR stays as configured; if DRM rejects an async flip, TideWM falls back to vsync cleanly. Inert on nested winit. |
+| `async_cursor_move` | bool | `true` | While a fullscreen window tears, a hardware cursor that only moved (same image) is moved with the legacy DRM cursor ioctl so the game keeps tearing. A cursor image change still takes one vsync frame. Applies to outputs with `transform = normal` and a single cursor plane; other outputs keep the vsync frame. Set `false` if the cursor stutters, lags or jumps on your GPU while tearing. Inert unless tearing is active. |
 | `spawn` | list | none | Commands launched once at startup, as a real list: `spawn = [waybar, "swaybg -i ~/wallpaper.png -m fill"]`. Args split on whitespace, with quoting for arguments that contain spaces: `'...'` is literal, `"..."` honors `\"` and `\\`, and `\` escapes the next character outside quotes. No shell is involved, so `$VARS`, globs and pipes stay literal; use `sh -c '...'` when you need those, e.g. `spawn = ["kitty sh -c 'fastfetch; exec fish'"]`. An unterminated quote falls back to a plain whitespace split. |
 
 ### Classic edge and corner snap
@@ -891,72 +893,78 @@ bind $mod+Ctrl+D  { dive }
 
 ### `depth { }`
 
-Configures automatic attention depth and buoyancy. A mapped window starts at the surface. A window that currently holds keyboard focus always stays at tier 0 and keeps refreshing its inactivity clock; it never sinks merely because the user held focus for longer than `sink_after_ms`. After `sink_after_ms` without focus or keyboard input an unfocused window moves to tier 1, keeping its live content with reduced opacity and a cool-water wash. Each additional `tier_interval_ms` moves it one tier deeper, capped by `max_tier`; tier 2 and below use a cached box-and-title schematic instead of live client pixels. Focusing, clicking, or typing into the window returns it to tier 0 immediately. Urgent windows retain a bright bioluminescent border at every tier.
+Depth is a screensaver for windows left in the background, such as a chat or music app you keep open all day. A window that goes `after` without keyboard focus or input falls asleep: TideWM draws it with the chosen `look` and the app stops spending CPU and GPU on drawing, while it keeps running underneath. Music keeps playing, downloads keep loading, notifications and calls keep arriving. A window that holds keyboard focus never falls asleep.
 
-Depth state is bounded to one small record per mapped toplevel. Schematic buffers are evicted when a window resurfaces, unmaps, or is destroyed. The inactivity scan reuses the backend’s bounded timer and is throttled to 10Hz. `water_effects = false` disables the model regardless of this block.
+What a sleeping app is told:
 
-`background` replaces the deep schematic with a user image (PNG, JPEG, static WebP) or looping GIF. Every window crops the same shared source independently. Static artwork is decoded once per selection/reload and imported once per renderer context; GIF uses one shared timeline/current CPU frame and updates each context only when the frame changes. The optional title is a short, cached strip instead of a window-sized image. Normal and urgent borders remain above the artwork. Replacements occupy their window's real stacking position; output capture includes them, while per-window capture for task switchers keeps real client pixels.
+- Its frame callbacks stop. Rendering no longer answers `wl_surface.frame` for it; instead TideWM sends at most one callback per second, the way niri serves windows it cannot see, so an app blocked waiting for one (an OpenGL or Vulkan swap) keeps moving instead of hanging. Apps that draw on frame callbacks (GTK, Qt, Chromium and Electron, Firefox, mpv, most games) drop to about one frame per second.
+- Under the deep looks (`last-frame`, `color`, `image`) the window is also marked `suspended` (xdg-shell version 6 or newer). Chromium and Electron treat it as hidden and free their GPU tiles, Firefox as occluded, Qt, mpv and SDL stop drawing. `dim` and `desaturate` are the light sleep: no `suspended`, so the live content stays on screen and refreshes about once a second.
 
-Reading and decoding happen off the compositor thread. GIF streams frames rather than retaining the full decoded animation, loops on reaching the end, and respects frame delays with a 20ms minimum (at most 50fps). It pauses when no eligible deep window intersects a powered-on output in the current workspace, or the session is locked; resuming starts from the retained frame without catching up hidden time. Windows fully covered by other surfaces are not individually occlusion-tested for this pause. A frame already being decoded may finish after hiding. A single-frame GIF settles to static rendering after its first cycle.
+Both are cleared the moment the window wakes. Depth never pauses, freezes or signals the process, and does not reduce the app's memory.
 
-The file is limited to 64 MiB, either dimension to 8192px, and one RGBA frame to 64 MiB. Decoder scratch, encoded GIF data, the current CPU frame and one texture per GLES context are separate costs; none scales with the number of windows. Import/decode failure falls back to the schematic without retrying every frame. Reselect the background or reload the config to retry. Configured paths join the file watch set; relative paths resolve against the main config's directory and `~/` expands to the home directory.
+Busy windows never fall asleep:
 
-This replaces compositor rendering, not process execution. It neither suspends clients nor changes their frame callbacks. Client RAM/CPU and unrelated animated wallpapers may remain unchanged; GIF adds ongoing work compared with static artwork. Measure the workload instead of assuming a fixed GPU/CPU/RAM saving.
+- the client holds an idle inhibitor (video players, a playing video in a browser);
+- the window is being captured or screencast (a capture in the last two seconds);
+- the window is fullscreen;
+- the app is playing or recording audio, or using a camera, according to PipeWire. TideWM watches PipeWire's stream nodes (`Stream/Output/Audio`, `Stream/Input/Audio`, `Stream/Input/Video` in the running state) on a small background thread and matches each stream's `application.process.id` and its PipeWire client's `pipewire.sec.pid` (for sandboxed apps), or the nearest parent process with a window, to the window's client. This also covers the app sharing your screen, since it reads the screencast as a video stream. It needs a build with the `screencast` feature (which already links PipeWire) and runs only while Depth is enabled. Without PipeWire, Depth logs one warning, retries every 30 seconds and relies on the other signals. Cameras opened directly through V4L2 instead of PipeWire are not seen.
 
-A matching `rule { depth = false }` pins that window buoyant: it stays at tier 0 forever, regardless of inactivity, useful for a widget or player you always want live. `rule { depth = true }` affirms the normal automatic behavior (mainly useful to override an earlier matching rule's `false`). Last matching rule wins, same as `sway`/`viscosity`/`glass`.
+A busy window that is already asleep wakes within a second. A matching `rule { depth = false }` keeps a window awake forever; `rule { depth = true }` restores the normal behavior over an earlier `false`. Last matching rule wins, same as `sway`/`viscosity`/`glass`. X11 apps all share xwayland-satellite's process, so audio cannot be matched to one of them, and satellite ignores `suspended`; they still get the cover and the slower callbacks.
+
+Waking:
+
+- `wake = click` (default): the first click on a sleeping window wakes and focuses it and is not delivered to the app. Hovering or scrolling over a sleeping window does not send pointer events or focus-follows-mouse to it.
+- `wake = hover`: moving the pointer onto a sleeping window wakes it.
+- Giving the window keyboard focus (alt-tab, a keybind, `tidectl`, IPC) always wakes it.
+
+Looks. Every look follows the window's own rounded corners and sits inside its normal border (same rounded path, `radius_offset`, antialiasing and border gradient), so a sleeping window keeps its shape.
+
+| `look` | Shows | Sleep |
+| --- | --- | --- |
+| `dim` (default) | The live window under a dark wash. | Light |
+| `desaturate` | The live window in grey. | Light |
+| `last-frame` | The app's last frame under the same dark wash. | Deep |
+| `color` | A solid cover in `color`, or the window's inactive border gradient when `color` is unset. | Deep |
+| `image` | The shared `image` cropped to the window, with the cover color behind letterboxing. | Deep |
+
+The image is a PNG, JPEG, static WebP or looping GIF, shared by every sleeping window: it is decoded once off the compositor thread, imported once per GPU and never copied per window. A GIF keeps one decoder timer alive while a sleeping window is on a powered-on, unlocked output, so a still image is the cheaper choice. The file is limited to 64 MiB, 8192px per side and one 64 MiB frame; a file that fails to load falls back to the cover color without retrying every frame (reload the config to retry). Relative paths resolve against the main config's directory, `~/` expands to the home directory, and the file joins the config watch set. `water_effects = false` turns Depth off.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Opt-in. Enables only automatic depth/buoyancy; other water effects are unaffected. |
-| `background` | path or `none` | `none` | Shared image/GIF for tier 2 and deeper. `none` restores the original schematic. |
-| `background_fit` | `cover` \| `contain` | `cover` | Preserve aspect ratio: centered crop, or centered whole image with `schematic_color` behind letterboxing/transparency. |
-| `show_title` | bool | `true` | Show the title. Artwork uses a dark strip at the top left; also controls fallback schematic titles. |
-| `sink_after_ms` | integer, `0`–`86400000` | `30000` | Inactivity before entering tier 1. `delay_ms` is an alias. |
-| `tier_interval_ms` | integer, `1`–`86400000` | `30000` | Additional inactivity per deeper tier. `interval_ms` is an alias. |
-| `max_tier` | integer, `1`–`8` | `2` | Deepest tier a window may reach. `tiers` is an alias. |
-| `tier_one_alpha` | float, `0`–`1` | `0.78` | Live client-content opacity at tier 1. `live_alpha` is an alias. |
-| `cool_color` | color | `2D7096` | Tier-1 water wash. Uses the transition/ripple color formats. |
-| `cool_alpha` | float, `0`–`1` | `0.24` | Tier-1 wash opacity. |
-| `schematic_color` | color | `102330` | Background color for tier-2-and-deeper title cards. |
-| `schematic_alpha` | float, `0`–`1` | `0.9` | Title-card background opacity. |
-| `border_color` | color | `52A6C6` | Normal title-card border. |
-| `urgent_color` | color | `76F1FF` | Bioluminescent urgent border color at any tier. |
-| `urgent_alpha` | float, `0`–`1` | `0.95` | Bioluminescent border opacity. |
+| `enabled` | bool | `false` | Opt-in. |
+| `after` | duration (`ms`, `s`, `m`), up to `1440m` | `30s` | Inactivity before a window falls asleep. `sink_after_ms` and `delay_ms` are aliases. |
+| `wake` | `click` \| `hover` | `click` | How the pointer wakes a sleeping window. |
+| `look` | `dim` \| `desaturate` \| `last-frame` \| `color` \| `image` | `dim` | How a sleeping window is drawn. Unset with an `image` set means `image`. |
+| `color` | color or `none` | `none` | Cover color for `color` and behind `image`. `none` follows the window's inactive border gradient. `schematic_color` is an alias. |
+| `image` | path or `none` | `none` | Artwork for `look = image`. `background` is an alias. |
+
+`fit = cover | contain` (alias `background_fit`, default `cover`) chooses between a centered crop and the whole image letterboxed. Keys from the older tiered model still parse so no config breaks: `show_title`, `tier_interval_ms`, `max_tier`, `tier_one_alpha`, `cool_color`, `cool_alpha`, `schematic_alpha`, `border_color`, `urgent_color` and `urgent_alpha` (and the aliases `interval_ms`, `tiers`, `live_alpha`) are ignored with one warning. An old block that only set `background` now gets `look = image`.
 
 ```wave
 depth {
     enabled = true
-    background = "~/Pictures/depth.gif"
-    background_fit = cover
-    show_title = true
-    sink_after_ms = 30000
-    tier_interval_ms = 30000
-    max_tier = 2
-    tier_one_alpha = 0.78
-    cool_color = 2D7096
-    cool_alpha = 0.24
-    schematic_color = 102330
-    schematic_alpha = 0.9
-    border_color = 52A6C6
-    urgent_color = 76F1FF
-    urgent_alpha = 0.95
+    after = 10m
+    look = image
+    image = "~/Pictures/depth.png"
 }
+rule { app_id = "steam_app_.*"; depth = false }
 ```
 
 Live controls (no file rewrite; a config reload restores the file's values):
 
 ```sh
 tidectl depth
-tidectl depth set --enabled on --background "$HOME/Pictures/depth.gif" --fit cover --title on
-tidectl depth set --fit contain --title off
-tidectl depth set --sink-after-ms 30000 --tier-interval-ms 30000 --max-tier 2
-tidectl depth set --background none
+tidectl depth set --enabled on --after-ms 600000 --wake click
+tidectl depth set --look color --color 102330
+tidectl depth set --look image --image "$HOME/Pictures/depth.png" --fit contain
+tidectl depth set --image none
 tidectl depth set --enabled off
 ```
 
-`tidectl depth` returns settings plus artwork readiness/error, current-frame bytes, imported renderer-context count and presented-frame count. These describe shared artwork, not total process memory. CLI relative paths resolve from the caller's working directory; raw IPC relative paths use the main config directory. Passing `--background` again explicitly reloads that file, even with the same path. Changing only fit/title preserves the shared source. IPC-selected files are snapshots until reselected or a config reload; only paths from the on-disk config join its watcher.
+`tidectl depth` returns the settings (with the effective `look`), how many windows are asleep, how many running PipeWire streams Depth sees, and the artwork's readiness, error, current-frame bytes, imported renderer-context count and presented-frame count. CLI relative paths resolve from the caller's working directory; raw IPC relative paths use the main config directory. Passing `--image` again reloads that file, even with the same path. IPC-selected files are snapshots until reselected or a config reload; only paths from the on-disk config join its watcher.
 
-For a settings UI, `{"request":"depth"}` reads state and `{"request":"set-depth","enabled":true,"background":"/path/art.gif","background_fit":"contain","show_title":false}` changes supplied fields atomically. Optional `sink_after_ms`, `tier_interval_ms` and `max_tier` accept the same ranges as config. Invalid types, fit modes or ranges reject the entire request. Loading is asynchronous: selection can succeed before decoding fails; inspect `artwork.error` or subscribe to `depth`. `depth-settings-changed` reports an IPC update; `depth-background-changed` reports readiness, failure, animation/static or visibility transitions, never every GIF frame. Both carry the `depth` query shape. Config reloads keep `config-reloaded`. `diagnostics` and `perf` also include depth state; `perf.tide_texture_estimate.depth_background_bytes` counts shared imported artwork payload.
+For a settings UI, `{"request":"depth"}` reads state and `{"request":"set-depth","enabled":true,"look":"image","image":"/path/art.png","fit":"contain","wake":"hover","color":"102330","sink_after_ms":600000}` changes the supplied fields atomically (`after_ms`, `background` and `background_fit` are accepted aliases). Invalid types, looks, fits, colors or ranges reject the entire request. Loading is asynchronous: selection can succeed before decoding fails; inspect `artwork.error` or subscribe to `depth`. `depth-changed` carries `tier` `1` when a window falls asleep and `0` when it wakes. `depth-settings-changed` reports an IPC update; `depth-background-changed` reports artwork readiness, failure, animation/static or visibility transitions, never every GIF frame. Both carry the `depth` query shape. Config reloads keep `config-reloaded`. `diagnostics` and `perf` also include depth state; `perf.tide_texture_estimate.depth_background_bytes` counts the shared imported artwork.
+
 
 ### `frost { }`
 
@@ -1116,7 +1124,7 @@ Draws a fixed-cost rounded border immediately above its window. Equal start/end 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | Master switch for this scope. |
-| `width` | float, `0`–`64` | `2` | Logical-pixel thickness. `size` and `border_size` are aliases. |
+| `width` | float, `0`–`64` | `2` | Logical-pixel thickness, rounded to whole physical pixels (at least one) on scaled outputs. `size` and `border_size` are aliases. |
 | `placement` | `outside`, `center`, `inside` | `outside` | Chooses how much border overlaps client geometry. |
 | `active_from`, `active_to` | RGBA colors | aqua gradient | Focused gradient. `color`/`active_color` alias the start color. |
 | `inactive_from`, `inactive_to` | RGBA colors | dark aqua gradient | Unfocused gradient. |
@@ -1494,6 +1502,10 @@ env {
 }
 ```
 
+**Cursor theme and size.** When neither the login environment nor `env { }` sets `XCURSOR_THEME` or `XCURSOR_SIZE`, TideWM reads them at startup from `$XDG_CONFIG_HOME/gtk-3.0/settings.ini` (`gtk-cursor-theme-name`, `gtk-cursor-theme-size`), then KDE's `kcminputrc` (`[Mouse]`: `cursorTheme`, `cursorSize`), field by field, and otherwise uses the `default` theme at size 24. That is the cursor TideWM draws, and programs it starts (X11 apps through xwayland-satellite included) get `XCURSOR_SIZE` and, when a settings file names a theme, `XCURSOR_THEME`. Standalone sessions also publish them to systemd/D-Bus. Setting either key in `env { }` overrides the discovered value.
+
+**Toolkit fallbacks.** Programs TideWM starts also get `_JAVA_AWT_WM_NONREPARENTING=1` (Java apps otherwise open blank windows) and `QT_QPA_PLATFORM=wayland;xcb` (Qt apps use Wayland, or X11 when the Qt Wayland plugin is missing), but only when your login environment and `env { }` leave them unset. TideWM does not set `GDK_BACKEND`, `MOZ_ENABLE_WAYLAND` or `ELECTRON_OZONE_PLATFORM_HINT`. To keep one of the two unset, give it an empty value: `env { QT_QPA_PLATFORM = "" }`.
+
 ### `input { }`
 
 | Key | Type | Default | Notes |
@@ -1534,14 +1546,14 @@ An unmatched device takes the exact input path it used before these blocks exist
 
 ### `input { touchpad { } }`
 
-udev backend only — winit's nested host input never reaches a real libinput device, so these sit unused there. Every key is opt-in: omit it and that setting is left at whatever your driver already defaults to. Applied per touchpad-capable device (libinput's tap-finger-count check) at startup/hotplug and re-applied to already-connected touchpads on config reload.
+udev backend only — winit's nested host input never reaches a real libinput device, so these sit unused there. `tap_to_click`, `tap_and_drag` and `disable_while_typing` are on unless you set them `false`, as in KDE, GNOME, niri and Hyprland (libinput alone leaves tapping off). Every other key is opt-in: omit it and that setting is left at whatever your driver already defaults to, so natural scrolling stays off unless you turn it on. Applied per touchpad-capable device (libinput's tap-finger-count check) at startup/hotplug and re-applied to already-connected touchpads on config reload.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `tap_to_click` | bool | Tap the touchpad to click. |
-| `tap_and_drag` | bool | Tap-then-drag to move a dragged item without holding a button. |
+| `tap_to_click` | bool | Tap the touchpad to click. On by default. |
+| `tap_and_drag` | bool | Tap-then-drag to move a dragged item without holding a button. On by default. |
 | `drag_lock` | bool | Keep dragging after a brief tap-and-drag release. |
-| `disable_while_typing` | bool | Ignore the touchpad while the keyboard is in use. |
+| `disable_while_typing` | bool | Ignore the touchpad while the keyboard is in use. On by default. |
 | `natural_scroll` | bool | Reverse scroll direction (touch-surface convention). |
 | `left_handed` | bool | Swap left/right buttons. |
 | `middle_emulation` | bool | Emulate a middle-click from simultaneous left+right press. |
@@ -1578,6 +1590,15 @@ input {
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | Whether `xwayland-satellite` is spawned at startup. Takes effect on next launch — not hot-reloaded. |
 | `path` | string | `xwayland-satellite` | Path to the `xwayland-satellite` binary. |
+| `pin_x11_scale` | bool | `true` | Tell X11 apps the largest monitor scale (see below). Rarely needed: set `false` only to go back to satellite's own value, for example when a mixed-scale desk makes X11 apps too large on the lower-scale monitor. Hot-reloaded. |
+
+**X11 app scale.** X11 apps get one UI scale for every monitor: satellite draws X11 windows at native pixels and the app decides how big to draw from `Xft.dpi` and XSETTINGS. Satellite on its own publishes the smallest monitor scale, so on a 1.0 plus 1.25 desk X11 apps look 20% smaller than Wayland apps on the 1.25 monitor. TideWM publishes the largest scale of the connected monitors instead (the value KWin uses) and follows scale changes and hotplug live. With a 1.25 monitor that is `Xft.dpi` 120, XSETTINGS `Xft/DPI` 122880, `Gdk/WindowScalingFactor` 1 and `Gdk/UnscaledDPI` 122880. An internal helper child owns the XSETTINGS selection on satellite's display and keeps the `Xft.dpi` line of the X resource database, writing it back after satellite rewrites it. Other resource lines are left alone. When the helper stops (`pin_x11_scale = false`, or satellite exits), satellite takes XSETTINGS back and the helper restores the `Xft.dpi` it replaced. Any X error is logged once and leaves X11 apps on satellite's values.
+
+- Follows it: Steam client, Chromium, Electron and CEF apps, Qt 6 apps (whole UI, fractional), GTK 3 and GTK 2 text, Xft-based Xlib apps.
+- Does not follow it: Qt 5 widgets unless the app opts into high DPI (`QT_SCALE_FACTOR=1.25` per app), Java (`-Dsun.java2d.uiScale`), Wine and Proton (the prefix's DPI in `winecfg`), and GTK 3 widgets at fractional values (GTK scales widgets by integers only, so 1.25 scales its text but not its widgets). Fullscreen games render at the window's pixel size and are not affected; use the game's own UI scale.
+- The value is global. On a mixed-scale desk X11 apps on the lower-scale monitor draw larger than Wayland apps there (25% larger on a 1.0 monitor next to a 1.25 one), still crisp.
+- Many apps read the DPI only at startup. After a monitor scale change, restart them. Qt 6 and Chromium-based apps usually follow XSETTINGS changes live.
+- A user `xsettingsd` started later takes XSETTINGS over and the helper leaves it alone, but `Xft.dpi` stays pinned. Run `xrdb -merge` changes to `Xft.dpi` with `pin_x11_scale = false`. If Steam's own UI Scale (Settings, Accessibility) was raised to make up for small X11 apps, set it back to 100%.
 
 X11 override-redirect windows that satellite exposes as ordinary toplevels (such as unparented notification overlays) can keep the position the X11 client chose by the time it mapped: floating, without taking focus on map and without compositor borders, shadows, rounding, glass or depth. This needs no `rule { }`. An internal read-only observer child snapshots the ordered X11 creation/configuration events at mapping and matches the record to satellite's Wayland toplevel by identity and size. Unmapping clears the record and permits reuse of the same X11 window. `xwayland { enabled = false }` disables the observer along with satellite.
 
@@ -1585,18 +1606,19 @@ This is a first-map compatibility path: satellite does not expose the X11 window
 
 ### `output <name> { }`
 
-Per-connector overrides, **udev backend only** — winit's single simulated output has no real mode list or transform-as-monitor-orientation meaning. Purely opt-in: an output with no matching block auto-configures (preferred mode, auto-positioned to the right of whatever's already mapped, scale 1, no rotation). One block per connector; repeat the block (in the same or another included file) for a second monitor. Position validation uses the selected output's live logical size after mode, transform, and scale: TideWM does not assume a resolution, refresh rate, or maximum monitor count. A configured position whose rectangle or complete desktop span cannot be represented warns and uses automatic placement instead.
+Per-connector overrides, **udev backend only** — winit's single simulated output has no real mode list or transform-as-monitor-orientation meaning. Purely opt-in: an output with no matching block auto-configures (native size at its highest refresh rate, auto-positioned to the right of whatever's already mapped, a scale from its physical size, no rotation; see the `mode` and `scale` rows). One block per connector; repeat the block (in the same or another included file) for a second monitor. Position validation uses the selected output's live logical size after mode, transform, and scale: TideWM does not assume a resolution, refresh rate, or maximum monitor count. A configured position whose rectangle or complete desktop span cannot be represented warns and uses automatic placement instead.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | header | string | — | Connector name, e.g. `eDP-1`, `DP-2`. Check your logs or the `outputs` IPC query for what TideWM detected. |
-| `enabled` | bool | `true` | Set `false` to leave a connected output unused. |
-| `mode` | string, optional | connector's preferred mode | `1920x1080` or `1920x1080@60`. Falls back to the connector's own preferred mode if unset or unmatched. |
+| `enabled` | bool | `true` | Set `false` to leave a connected output unused. It stays listed as a disabled head in wlr-output-management, so `wlr-randr --output <name> --on` can bring it up. |
+| `mode` | string, optional | automatic | `1920x1080` or `1920x1080@60`. Unset or unmatched, TideWM takes the native size (the biggest mode the connector flags as preferred) at the highest refresh rate it offers there, as long as that is at least 50 Hz, since many high refresh monitors flag a 60 Hz mode as preferred. A native size below 50 Hz gives way to the biggest mode of at least 50 Hz. 32:9 monitors take their biggest, fastest 32:9 mode. Interlaced modes are only used when the preferred mode is interlaced, and VGA connectors skip the refresh step. If the automatic mode fails to light up, TideWM retries with the connector's preferred mode. Clients still see the connector's own preferred mode flagged as preferred. |
 | `position` | `WxH`, optional | auto-layout | e.g. `1920x0`. Falls back to the live layout's right edge if unset or outside the logical coordinate domain; if no adjacent position fits at that edge, the output safely overlaps the live minimum corner. |
-| `scale` | float | `1.0` | |
+| `scale` | float, optional | automatic | Unset, the scale follows the monitor's physical size and mode: its density over a target of 135 dpi under 20 inches and 110 dpi from 20 inches, then 1.0 below 1.20, an integer when within 0.06 of one, and the nearest quarter step from 1 to 4 that leaves at least 800x480 logical pixels. Common 24 inch 1080p and 27 inch 1440p monitors get 1.0, a 32 inch 4K monitor 1.25, a 14 inch 2880x1800 laptop 1.75. A monitor that reports no size, or an aspect ratio instead of one, gets 1.0. The startup log shows each choice (`Output scale`). |
 | `transform` | string | `normal` | One of `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flipped-180`, `flipped-270`. |
 | `gaps` | integer, optional | global `gaps` | Per-output gap override for every workspace shown on this connector. A `workspace_gaps` entry beats it. |
 | `adaptive_sync` (aliases `vrr`, `variable_refresh_rate`) | `off` \| `on` \| `on-demand`, optional | global `adaptive_sync` | Per-output override; see the global key above for DRM and `on-demand` behavior. |
+| `allow_tearing` | bool, optional | global `allow_tearing` | Per-output tearing override. Setting `false` disables tearing on this monitor even when a matching window rule sets `allow_tearing = true` or `force`. |
 
 ```
 output eDP-1 {
@@ -1607,6 +1629,8 @@ output eDP-1 {
     transform = normal
 }
 ```
+
+On config reload, every connected output that has a block gets its `enabled`, `mode`, `position`, `scale` and `transform` applied live as one transaction, the same one wlr-output-management uses (see the protocol matrix). If the current mode already matches `mode`, it stays. A `mode` the monitor does not offer keeps the current mode and shows a notice. If any part of the transaction fails, every output goes back to where it was and a notice says why. Outputs without a block keep their state. A block without `scale` returns the output to its automatic scale; a block without `mode` keeps the current mode.
 
 ### `virtual_output <name> { }`
 
@@ -1692,7 +1716,9 @@ switch_events {
 
 Per-app placement applied the moment a window first maps, before it's ever tiled/rendered at a default spot (i3/sway's `for_window`, Hyprland's `windowrule`). One block per rule; repeat for more.
 
-New windows floated by `float`, `pin`, parent/dialog size hints, or `layout = floating` open centered in the chosen output's visible tiling work area, respecting layer-shell reservations and workspace gaps. Explicit position/size overrides centering wherever it fits; oversized windows shrink as far as client/rule minima allow. Dialogs without an explicit output follow their parent's output. This is a first-map policy: interactive `toggle-floating` keeps a visible window's geometry and only rescues coordinates outside the work area. Ocean placement uses its camera's world-coordinate work area; a new window that takes focus is revealed by its output camera when the place it opened is off-camera (for example after a pan or minimap travel), while an already-visible map leaves the camera still.
+New windows floated by `float`, `pin`, parent/dialog size hints, or `layout = floating` open centered in the chosen output's visible tiling work area, respecting layer-shell reservations and workspace gaps. Explicit position/size overrides centering wherever it fits; oversized windows shrink as far as client/rule minima allow. Dialogs without an explicit output follow their parent's output.
+
+Dialogs float by themselves, with no rule. A window is a dialog when it names a parent window: directly (`xdg_toplevel.set_parent`, used by in-app GTK and Qt dialogs) or through `xdg-foreign-v2`, which is how a portal file chooser (`xdg-desktop-portal-gtk`, `-kde`, `-gnome`) attaches itself to the app that asked for it. A window marked modal through `xdg-dialog-v1` floats too, even without a parent. A dialog opens centered over its parent and kept inside the work area; when the parent is on another output or out of view (scrolled off the Scroll strip, outside the Ocean camera), it opens centered on the output instead. This applies in Classic, Scroll and Ocean. Firefox and Chromium Picture-in-Picture players (Firefox titles it `Picture-in-Picture`, Chromium `Picture in picture`) float by default as well; pinning them stays up to a rule such as the example below. `rule { tile = true }` keeps any of these tiled. Ordinary windows are unaffected. A parent that disappears before the dialog maps (a revoked export, a destroyed window) is ignored. This is a first-map policy: interactive `toggle-floating` keeps a visible window's geometry and only rescues coordinates outside the work area. Ocean placement uses its camera's world-coordinate work area; a new window that takes focus is revealed by its output camera when the place it opened is off-camera (for example after a pan or minimap travel), while an already-visible map leaves the camera still.
 
 | Key | Type | Notes |
 | --- | --- | --- |
@@ -1716,12 +1742,13 @@ New windows floated by `float`, `pin`, parent/dialog size hints, or `layout = fl
 | `float` | bool | Default `false`. |
 | `pseudo_tile` | bool | Default `false`. No-op unless the window ends up tiled; ignored if `float`/`pin` also apply. |
 | `pin` | bool | Default `false`. Implies `float`. |
-| `tile` | bool | Default `false`. Forces tiled even if the auto-float heuristic (a window with a parent, e.g. a dialog, or one whose min/max size are equal, e.g. a splash screen) would otherwise float it. No effect if `float`/`pin` also match. |
+| `tile` | bool | Default `false`. Forces tiled even if the auto-float heuristic (a window with a parent, e.g. a dialog or a portal file chooser, an `xdg-dialog-v1` modal, a browser Picture-in-Picture player, or one whose min/max size are equal, e.g. a splash screen) would otherwise float it. No effect if `float`/`pin` also match. |
 | `snap` | bool, optional | Live Classic snap opt-in/out for matching floating windows. A window rule wins over its `workspace_rule`; the global `snap.enabled` switch remains the master. For a cross-output pointer target, a window-rule decision wins first, otherwise the destination active workspace's rule is used. |
 | `no_focus` | bool | Default `false`. Maps without stealing focus — whatever was focused before stays focused. |
 | `maximize` | bool | Default `false`. Opens maximized and implies floating placement. |
 | `fullscreen` | bool | Default `false`. Opens fullscreen on its selected output. |
 | `block_capture` | bool | Default `false`. A per-window capture/screencast source renders black instead of exposing the window. |
+| `allow_tearing` | `true` \| `false` \| `force` | Per-app fullscreen tearing policy on native DRM atomic outputs. `true` (`on`/`allow`) honors `wp_tearing_control_v1` async hints even when global `allow_tearing` is off; `false` (`off`/`deny`) blocks tearing for matching windows; `force` (`always`) allows fullscreen direct-scanout tearing even without a client async hint. An explicit per-output `allow_tearing = false` still blocks tearing on that monitor. |
 | `swallow` | bool | Default `false`. Marks matching windows as swallowers (Hyprland's `misc:enable_swallow`): when a tiled match spawns a process that opens its own window, the match is hidden and the new window takes over its exact tile; closing that window puts it back in the same slot. Detection is PID ancestry via `/proc`, so any terminal works without shell integration. Tiled matches only — a floating terminal keeps both windows visible. |
 | `opacity` | float | Base per-window alpha multiplier, clamped to `0.0`–`1.0`. Applies to the whole window surface tree. |
 | `active_opacity` | float | Extra multiplier while the window is focused. `focused_opacity` is an alias. |
@@ -1732,7 +1759,7 @@ New windows floated by `float`, `pin`, parent/dialog size hints, or `layout = fl
 | `viscosity` | float, `0`–`4` | Per-app interactive move/resize damping. Last matching rule wins; `0` disables it for the matched app. |
 | `sway` | bool | Per-app opt-in/out for floating sway. Last matching rule wins; unset falls back to `sway.enabled`. |
 | `weight` | float, `0`–`1` | Per-app apparent weight for `buoyancy { }`. Last matching rule wins; unset falls back to `buoyancy.default_weight`; `0` opts the matched floater out. |
-| `depth` | bool | Per-app buoyancy override for the automatic depth/attention system. `false` pins the window at tier 0 forever (never dims/sinks); `true` affirms the normal automatic behavior. Last matching rule wins; unset falls back to `depth.enabled`. |
+| `depth` | bool | Per-app Depth exception. `false` keeps the window awake forever (never covered or slowed); `true` affirms the normal behavior. Last matching rule wins; unset falls back to `depth.enabled`. |
 | `ebb` | `off`, `low`, `balanced`, `aggressive` | Per-app cache-maintenance mode for this window’s rebuildable caches. `off` keeps them out of every Ebb pass; the other values change when its hidden caches become eligible. Last matching rule wins; unset falls back to `ebb.mode`. |
 | `frost { }` | sub-block | Per-app overrides for every global frost field. Unspecified fields inherit the global block; multiple matching rules merge field by field. |
 | `shadow` | bool / `on`, `off`, `none` | Shorthand to enable or disable compositor shadows for matching windows. |
@@ -1960,6 +1987,10 @@ Query which mode (if any) is active via `tidectl active-mode` or the IPC `active
 
 The same set of strings works after `bind ... { }` at the top level or inside a `mode { }`, in `switch_events { }`, and as `tidectl`'s action argument / the IPC `action` request — one dispatch mechanism, not four.
 
+**Programs**
+- `spawn:<command>`: see below
+- `spawn-terminal`: open the `terminal` key's program, or the first installed terminal when it is unset (see [Top-level keys](#top-level-keys))
+
 **Windows**
 - `close-window`
 - `toggle-floating`
@@ -2082,12 +2113,14 @@ rewriting a line removes or changes it completely.
 
 ## IPC and `tidectl`
 
-`$XDG_RUNTIME_DIR/tidewm-<pid>.sock`: one JSON request line in, one JSON response line out, per connection. Read queries return structured data; `{"request": "action", "action": "<any string above>"}` runs any action string. `{"request":"batch","actions":["workspace:2","spawn:kitty"]}` validates the complete list first, then executes up to 128 actions in order, so an invalid later item cannot leave a half-run batch. This is genuinely the same path a keybind press uses (`config::parse_action` → `Smallvil::run_action`).
+`$XDG_RUNTIME_DIR/tidewm-<pid>.sock`: one JSON request line in, one JSON response line out, per connection. Read queries return structured data; `{"request": "action", "action": "<any string above>"}` runs any action string. `{"request":"batch","actions":["workspace:2","spawn:kitty"]}` validates the complete list first, then executes up to 128 actions in order, so an invalid later item cannot leave a half-run batch. This is genuinely the same path a keybind press uses (`config::parse_action` → `Tide::run_action`).
 Normal process termination through SIGINT, SIGTERM, or SIGHUP exits through the compositor event loop and removes this socket. SIGKILL and machine/process failure cannot run cleanup; PID-scoped discovery and stale-socket handling cover that unavoidable case.
 
 Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`, `pointer-output`, `layers`, `active-mode`, `keyboard-layouts`, `diagnostics`, `depth`. Each `windows` entry carries `pid`, `geometry` (`x`/`y`/`width`/`height` in global logical pixels, `null` while unmapped) and, in Scroll, a `scroll` object with `column`, `row`, `column_width` and `row_weight`. `focused-output` returns the output keybinds land on, in the same shape as one `outputs` entry. `pointer-output` returns the output under the mouse in the same shape, regardless of keyboard focus or where windows are open (`null` without a pointer), for launchers and shell popups that should open on the monitor the user is looking at. `layers` lists every mapped layer-shell surface with `namespace`, `layer` (`background`/`bottom`/`top`/`overlay`), `output`, `geometry` and `pid`. `keyboard-layouts` returns `{"current_idx": N, "names": [...], "codes": [...]}` — the zero-based active layout, every keymap layout name, and the configured `xkb_layout` codes positionally (the same `current_idx`/`names` pair niri's `keyboard-layouts` request reports, so a client written for one needs no new parsing for the other). `{"request": "eval", "expression": "<wave expression>"}` evaluates on the live session Lua (config variables, section tables, and the refreshed `tide` table) and returns the value as JSON.
 
 `pick-window` (`tidectl pick-window [--timeout <seconds>]`, IPC `{"request":"pick-window","timeout_ms":30000}`) waits for the next left click and answers with that window's `windows` entry, or `null` over empty space. Escape or another mouse button answers `{"ok":false,"error":"cancelled"}`; the default timeout is 30 seconds (1–120). The click is consumed, one pick waits at a time (a newer one replaces it), and it is refused while the session is locked.
+
+`pick-color` (`tidectl pick-color [--timeout <seconds>]`, IPC `{"request":"pick-color","timeout_ms":30000}`) waits for the next left click the same way and answers with the pixel on screen under the pointer: `{"output":"HDMI-A-2","x":987.2,"y":453.6,"physical_x":1234,"physical_y":567,"r":30,"g":32,"b":48,"a":255,"hex":"#1e2030"}`. `x`/`y` are the global logical pointer position; `physical_x`/`physical_y` are the pixel on that output at its real (possibly fractional) scale, upright as a screenshot of the output shows it on a rotated monitor. The color is read from the same composited frame a screenshot renders (effects included, the cursor left out), and only that one pixel is read back from the GPU. A window or layer surface with `block_capture` reads as opaque black, as it does in captures. Escape, another mouse button or the timeout answer `null`, as does a click off every output. Same timeout range, lock refusal and one-pick-at-a-time rule as `pick-window`. `tidectl pick-color` prints `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`; `--json`, before the command or after it, prints the reply.
 The `windows` query describes every protocol-mapped toplevel, including clients on inactive Classic workspaces, parked group tabs, and Depth Deck entries; visibility in the current output scene is not treated as mapping state.
 `tidectl` gives connection, request-write, one-shot-response, and subscription-handshake I/O 10 seconds to complete. One-shot replies are limited to 16 MiB and each newline-delimited subscription record to 256 KiB. After the subscribe acknowledgement, the read deadline is removed: an event stream may correctly remain quiet for any length of time, but no single peer-controlled record can grow memory without bound.
 In Ocean, `outputs` reports `active_workspace: null`, the current two-axis
@@ -2110,6 +2143,8 @@ tidectl outputs
 tidectl workspaces
 tidectl windows
 tidectl focused-window
+tidectl pick-window             # click a window to print it
+tidectl pick-color --json       # click to print the pixel color under it
 tidectl workspace 3            # shorthand for action workspace:3
 tidectl move-to-workspace 2
 tidectl spawn kitty
@@ -2118,23 +2153,34 @@ tidectl action toggle-floating  # explicit passthrough, works for any action str
 tidectl batch workspace:2 spawn:kitty
 tidectl active-mode
 tidectl keyboard-layouts                   # current_idx / names / codes (--json for scripting)
+tidectl diagnostics                        # build, backend, engine and config state
 tidectl eval "theme.primary"               # evaluate on the live session Lua
 tidectl eval "tide.workspace"              # the tide table is refreshed first
 tidectl subscribe focus workspace window   # long-lived event stream, one JSON line per event
---json                          # on any query, for scripting
+--json                          # before any command, or after a query (tidectl outputs --json)
 ```
 
 `tidectl subscribe [event...]` is the one long-lived CLI command: it opens the subscribe mode above and prints each `{"event": "<kind>", "data": ...}` line verbatim until TideWM exits (socket EOF ends the process cleanly, so a supervisor can restart it). With no event names every channel is subscribed. A bar or panel runs it as a persistent process and parses stdout — instant, event-driven updates with no polling; the QuickShell Tide rice uses exactly this instead of its old fixed-rate `tidectl` polls.
 
 `tidectl perf [--window <secs>] [--json]` takes two IPC `perf` snapshots spaced by the window (default 3s) and prints a compact PSS/RSS/thread-count/render-state summary. CPU% comes from the delta of the compositor's own `getrusage` microsecond counters between the two snapshots, so it's always about the right process and needs no `CLK_TCK` constant. It also reports the ARGB pixel payload of TideWM-owned backdrop, custom shader stage, built-in-wallpaper, caustics, and active workspace-transition textures, derived from their live allocations, plus a `custom_shaders` summary while that feature is on. That estimate excludes client buffers and driver metadata, while GPU-busy% still requires a vendor-specific tool.
 
-On the native DRM backend, each entry in `outputs` also includes `native_render`: cumulative submitted/empty/failed frames, primary scanout and cursor-plane counts, synchronization/fence counts, backdrop renders/skips and shader-chain updates. Its `scene`, `backdrops`, `render`, `queue`, `fence_wait` and `total` objects contain `samples`, `total_ns` and `max_ns`. Subtract counters from two snapshots for a window; `max_ns` is the maximum since that output connected. These durations measure CPU-side preparation/submission and actual blocking waits, not GPU execution. A required-sync frame with no actual fence is not counted as a GPU wait. Counters reset when an output disconnects; nested outputs report `null`.
+On the native DRM backend, each entry in `outputs` also includes `native_render`: cumulative submitted/empty/failed frames, primary scanout and cursor-plane counts, synchronization/fence counts, backdrop renders/skips and shader-chain updates. Its `scene`, `backdrops`, `render`, `queue`, `fence_wait` and `total` objects contain `samples`, `total_ns` and `max_ns`. Subtract counters from two snapshots for a window; `max_ns` is the maximum since that output connected. These durations measure CPU-side preparation/submission and actual blocking waits, not GPU execution. A required-sync frame with no actual fence is not counted as a GPU wait. After an empty frame the output waits one estimated refresh before it may render again; `estimated_vblank_idle` counts those waits that ended with nothing to draw, so the output went idle instead of rendering another empty frame. Counters reset when an output disconnects; nested outputs report `null`.
 
 The top-level `native_drm` object reports `atomic_modesetting` and the driver's
 `legacy_async_page_flip` and `atomic_async_page_flip` capabilities. A failed
 capability query reports `null` for that flag. Nested sessions report
-`native_drm: null`. The fullscreen blocker counters skip the cursor that
-Smithay assigned to the cursor plane and count any composited cursors.
+`native_drm: null`. Each output's `native_render` also counts `async_flip`
+frames submitted with `DRM_MODE_PAGE_FLIP_ASYNC` and `async_flip_failed`
+rejections that fell back to vsync. When an armed tearing session falls back
+to a vsync frame for another reason, it counts why: `async_exit_cursor_moved`
+(same cursor image at a new position, and the cursor could not be moved
+beside the flip), `async_exit_cursor_image` (cursor image, size or visibility
+changed) and `async_exit_other` (scene, window, buffer or policy changes).
+`cursor_move` and `cursor_move_failed` count legacy cursor moves made to keep
+tearing (`async_cursor_move`), and `cursor_move_ioctl` holds the time spent in
+that ioctl as `samples`, `total_ns` and `max_ns`. The fullscreen blocker
+counters skip the cursor that Smithay assigned to the cursor plane and count
+any composited cursors.
 
 **Diagnostics.** Two host-side commands run entirely outside the socket, so they work even when TideWM won't start:
 
@@ -2153,6 +2199,8 @@ Native DRM sessions advertise `linux-drm-syncobj-v1` when the selected device su
 | `wlr-layer-shell-unstable-v1` | Bars, launchers, lock screens | Done — verified live with `rofi`, `hyprlock` |
 | `xdg-decoration` + `org_kde_kwin_server_decoration` | Server-side decoration negotiation | Done — both resolve to server-side, advertised once per request at most |
 | `xdg-activation-v1` | Focus-stealing prevention / requested activation | Done |
+| `xdg-foreign-unstable-v2` | One client parents its window to another client's window (portal file choosers over the app that opened them) | Done. Exporter and importer (Smithay); an imported parent counts as a dialog parent for first-map floating and centering. Unknown or revoked handles import as inert objects, a parent whose window was destroyed is ignored, and parent cycles are a protocol error |
+| `xdg-dialog-v1` | Dialog and modal hints on toplevels | Done. A modal toplevel floats at first map, centered over its parent when it has one |
 | `wp-fractional-scale-v1` | Non-integer output scaling | Done |
 | `wp-viewporter` | Surface scaling/cropping (needed by `xwayland-satellite`) | Done |
 | `wp-presentation-time` | Frame timing feedback to clients | Done |
@@ -2175,7 +2223,7 @@ Native DRM sessions advertise `linux-drm-syncobj-v1` when the selected device su
 | `zwp-text-input-v3` + `zwp-input-method-v2` + `zwp-virtual-keyboard-v1` | IME support | Done — app-side activation verified live; see CHANGELOG for the exact verification bar per sub-protocol. A virtual keyboard (wtype, on-screen keyboards) is an input device: its keys trigger binds like a real keyboard's, with its own keymap swapped in while it types |
 | `wp-cursor-shape-v1` | Named-cursor requests (Qt6/GTK4, QuickShell) | Done |
 | `zwp-tablet-v2` | Drawing tablet/pen support (tools, pressure, tilt, proximity) | Done via Smithay's convenience module — global, per-device hotplug advertisement, and full axis/proximity/tip/button forwarding live in `tide_core/input.rs`. Verified live nested that the global advertises and a real client's `get_tablet_seat` request completes cleanly with no crash; real tablet hardware to exercise actual `DeviceAdded`/axis/pressure/tilt events has not been available to test |
-| `wlr-output-management-unstable-v1` | Runtime output reconfiguration (`wlr-randr`, `kanshi`, `wdisplays`) | Done — position/transform/scale apply live; complete layouts outside Smithay's logical coordinate domain fail atomically; disabling an output or changing resolution needs real hardware to verify a live modeset |
+| `wlr-output-management-unstable-v1` | Runtime output reconfiguration (`wlr-randr`, `kanshi`, `wdisplays`) | Done. Every connected monitor is a head, disabled ones included, and lists every mode its connector reports, with the current and preferred mode marked. The nested window and virtual outputs list their one current mode. `set_mode`, `set_custom_mode`, position, transform, scale, enable and disable apply as one transaction: `test` checks everything without changing anything, and a failed `apply` puts every output back and replies `failed`. On DRM a custom mode must match a mode the connector reports (size, and refresh within 0.5 Hz, or any refresh for `0`); virtual outputs take any size up to 16384 per edge; the nested window keeps its mode. At least one monitor must stay enabled, virtual outputs are removed with `remove-virtual-output` rather than disabled, and a configuration made before a hotplug or other output change is `cancelled`. Real modesets and hotplug while switching modes are verified on hardware separately |
 | `wlr-output-power-management-unstable-v1` | Display on/off (DPMS) | Protocol + render-loop logic done; real CRTC power toggle unverified on hardware |
 | `zwlr-gamma-control-manager-v1` | Night-light tools (`wlsunset`, `gammastep`) | Protocol + DRM gamma ioctls done; real color-change unverified on hardware |
 | `org.freedesktop.a11y.KeyboardMonitor` (DBus, not a Wayland protocol) | Screen reader (Orca) grabbing/watching keys system-wide | Done, behind the `accessibility` Cargo feature (off by default, `cargo build --features accessibility`) — see CHANGELOG for the verification bar |
@@ -2350,8 +2398,13 @@ in stats. Neither the estimate nor PSS is a hard process-memory limit.
 
 Checks prefer quiet moments. Continuous decorative animation may defer one
 check interval, then sampling proceeds outside rendering. An active grab still
-postpones it. A sample taking over 2 ms is reported for investigation. No
-telemetry thread or systemd service is required.
+postpones it. The two costly reads of a sample, PSS from
+`/proc/self/smaps_rollup` and the open-file count, run on one small thread
+that sleeps between samples and hands the numbers back to the main loop; if
+that thread cannot start, they run inline as before. A sample that keeps the
+main loop busy for over 2 ms is reported for investigation. No systemd service
+is required, and `tidectl ebb stats --json` shows where the reads ran and how
+long they took under `kernel_reads`.
 
 Steady-growth findings need at least six samples across `leak_window`, at least
 80% nondecreasing steps and an hourly increase of at least 8 MiB (PSS/textures)

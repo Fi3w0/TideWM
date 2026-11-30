@@ -4,7 +4,7 @@
 //! name comes back to a visible monitor when it is removed, and config
 //! reload removes a block's output.
 
-use crate::{config::parse_action, state::ClientState, Smallvil};
+use crate::{config::parse_action, state::ClientState, Tide};
 use smithay::{
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{calloop::EventLoop, wayland_server::Display},
@@ -22,15 +22,15 @@ fn string(value: &str) -> Vec<u8> {
     let mut bytes = ((value.len() + 1) as u32).to_ne_bytes().to_vec();
     bytes.extend_from_slice(value.as_bytes());
     bytes.push(0);
-    while bytes.len() % 4 != 0 {
+    while !bytes.len().is_multiple_of(4) {
         bytes.push(0);
     }
     bytes
 }
 
 struct Fixture {
-    event_loop: EventLoop<'static, Smallvil>,
-    state: Smallvil,
+    event_loop: EventLoop<'static, Tide>,
+    state: Tide,
     peer: UnixStream,
 }
 
@@ -133,7 +133,7 @@ fn virtual_outputs_join_and_leave_the_desktop() {
     let config_dir = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap());
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -174,7 +174,7 @@ fn virtual_outputs_join_and_leave_the_desktop() {
         Some(Scale::Integer(1)),
         Some((0, 0).into()),
     );
-    real.create_global::<Smallvil>(&fixture.state.display_handle);
+    real.create_global::<Tide>(&fixture.state.display_handle);
     fixture.state.space.map_output(&real, (0, 0));
 
     fixture.request(1, 1, &[2], &[]); // get_registry
@@ -193,6 +193,21 @@ fn virtual_outputs_join_and_leave_the_desktop() {
         (mode.size.w, mode.size.h, mode.refresh),
         (1280, 720, 30_000)
     );
+    // A reload asking for an impossible mode keeps the running one instead
+    // of handing Smithay an oversized size or a wrapped refresh.
+    let saved = fixture.state.config.virtual_outputs.clone();
+    for entry in &mut fixture.state.config.virtual_outputs {
+        entry.width = 100_000;
+        entry.height = 100_000;
+        entry.refresh = Some(3_000_000.0);
+    }
+    fixture.state.reconcile_config_virtual_outputs();
+    let kept = tv.current_mode().unwrap();
+    assert_eq!(
+        (kept.size.w, kept.size.h, kept.refresh),
+        (1280, 720, 30_000)
+    );
+    fixture.state.config.virtual_outputs = saved;
     let tv_geometry = fixture.state.space.output_geometry(&tv).unwrap();
     assert!(
         !tv_geometry.overlaps(fixture.state.space.output_geometry(&real).unwrap()),

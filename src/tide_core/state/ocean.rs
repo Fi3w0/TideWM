@@ -12,10 +12,10 @@ use crate::config::Direction;
 
 use super::{
     classic_rect_to_ocean, directional_score, is_scratchpad_workspace, ocean_classic_slot,
-    ocean_island_origins, ocean_rect_to_classic, ocean_reef_x, FloatingTag, SessionLock, Smallvil,
+    ocean_island_origins, ocean_rect_to_classic, ocean_reef_x, FloatingTag, SessionLock, Tide,
 };
 
-impl Smallvil {
+impl Tide {
     /// Reattaches an Ocean floater when its final world rectangle is close to
     /// an existing reef tile. The pointer position is supplied by the grab's
     /// last motion event so release handling never re-enters the pointer
@@ -730,6 +730,9 @@ impl Smallvil {
         }
         self.depth_deck_overlay = None;
         self.spatial.workspaces.classic_depth.close();
+        // Swallowed parents have no Ocean counterpart either: put them back
+        // beside their children so the tree move carries them.
+        self.release_swallowed_windows();
 
         let output_viewports: Vec<(String, Rectangle<i32, Logical>)> = self
             .space
@@ -978,10 +981,12 @@ impl Smallvil {
                 .flatten()
                 .unwrap_or_else(|| nearest_output(&rect));
             let ws = ws_counters.entry(target_output.clone()).or_insert(1);
-            self.spatial
-                .workspaces
-                .layout
-                .insert_migrated_tree(target_output.clone(), *ws, tree);
+            // Skips past any Classic workspace that already holds windows.
+            *ws = self.spatial.workspaces.layout.insert_migrated_tree(
+                target_output.clone(),
+                *ws,
+                tree,
+            );
             let center_x = rect.loc.x as f64 + rect.size.w as f64 / 2.0;
             let center_y = rect.loc.y as f64 + rect.size.h as f64 / 2.0;
             let camera = camera_center(&target_output);

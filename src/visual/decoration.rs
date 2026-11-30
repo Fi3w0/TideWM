@@ -58,6 +58,7 @@ uniform float u_cascade_active;
 uniform float u_cascade_progress;
 uniform float u_cascade_direction;
 uniform float u_cascade_preset;
+uniform float u_saturation;
 "#;
 
 const ROUNDED_SURFACE_FRAGMENT_SHADER_BODY: &str = r#"
@@ -187,6 +188,9 @@ void main() {
             color = water + color * (1.0 - water.a);
         }
     }
+    // Depth `desaturate`: 1.0 leaves the color untouched.
+    float luma = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+    color.rgb = mix(vec3(luma), color.rgb, u_saturation);
     color *= alpha;
 #if defined(DEBUG_FLAGS)
     if (tint == 1.0)
@@ -295,6 +299,7 @@ pub fn rounded_surface_program(
         UniformName::new("u_cascade_progress", UniformType::_1f),
         UniformName::new("u_cascade_direction", UniformType::_1f),
         UniformName::new("u_cascade_preset", UniformType::_1f),
+        UniformName::new("u_saturation", UniformType::_1f),
     ];
     let shader = rounded_surface_fragment_shader();
     match renderer.compile_custom_texture_shader(&shader, &uniforms) {
@@ -381,8 +386,11 @@ pub(crate) fn surface_input_to_geometry(
     let transform_matrix = Mat3::from_translation(Vec2::splat(0.5))
         * Mat3::from(transform.matrix())
         * Mat3::from_translation(Vec2::splat(-0.5));
+    // Smithay samples a y-inverted texture at `v -> 1 - v` (upstream
+    // f581531d); this matrix is its own inverse, so applying it here maps the
+    // sampled coordinate back to the upright buffer coordinate.
     let y_invert = if buffer_y_inverted(inner.buffer()).unwrap_or(false) {
-        Mat3::from_scale(Vec2::new(1.0, -1.0))
+        Mat3::from_cols_array(&[1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0])
     } else {
         Mat3::IDENTITY
     };
@@ -405,6 +413,7 @@ pub(crate) fn window_surface_uniforms(
     antialias: f32,
     input_to_geometry: Mat3,
     cascade: Option<CascadeSample>,
+    saturation: f32,
 ) -> Vec<Uniform<'static>> {
     let geo_size = [geometry_size.w.max(1) as f32, geometry_size.h.max(1) as f32];
     vec![
@@ -429,6 +438,7 @@ pub(crate) fn window_surface_uniforms(
             "u_cascade_preset",
             cascade.map(CascadeSample::preset_uniform).unwrap_or(0.0),
         ),
+        Uniform::new("u_saturation", saturation),
     ]
 }
 
@@ -444,6 +454,7 @@ pub struct RoundedSurfaceElement {
     antialias: f32,
     scale: Scale<f64>,
     cascade: Option<CascadeSample>,
+    saturation: f32,
 }
 
 impl RoundedSurfaceElement {
@@ -482,7 +493,17 @@ impl RoundedSurfaceElement {
             antialias,
             scale,
             cascade,
+            saturation: 1.0,
         }
+    }
+
+    /// Greys the surface for Depth `look = desaturate`; `1.0` is unchanged.
+    pub fn with_saturation(mut self, saturation: f32) -> Self {
+        if saturation != self.saturation {
+            self.id = self.id.namespaced(saturation.to_bits() as usize);
+            self.saturation = saturation;
+        }
+        self
     }
 
     fn uniforms(&self) -> Vec<Uniform<'static>> {
@@ -494,6 +515,7 @@ impl RoundedSurfaceElement {
             self.antialias,
             matrix,
             self.cascade,
+            self.saturation,
         )
     }
 }
@@ -654,10 +676,13 @@ impl BorderElement {
         elapsed_secs: f32,
     ) -> Self {
         let px = scale as f32;
-        let width = border.width * px;
+        // Whole physical pixels, like niri's `round_logical_in_physical_max1`.
+        // The straight edges are hard, so a fractional width (2 at 1.25)
+        // puts an edge on a pixel centre and each damage quad decides it.
+        let width = (border.width * px).round().max(1.0);
         let (outside, inside) = match border.placement {
             BorderPlacement::Outside => (width, 0.0),
-            BorderPlacement::Center => (width * 0.5, width * 0.5),
+            BorderPlacement::Center => ((width * 0.5).floor(), width - (width * 0.5).floor()),
             BorderPlacement::Inside => (0.0, width),
         };
         let padding = (outside + border.antialias * px + 2.0).ceil();
@@ -885,6 +910,91 @@ mod tests {
                 .skip(index + 1)
                 .all(|other| rect.intersection(*other).is_none()));
         }
+    }
+
+    /// Draws one element-local border with the given damage split.
+    fn draw_border(
+        renderer: &mut GlesRenderer,
+        border: &BorderElement,
+        damage: &[Rectangle<i32, Physical>],
+    ) -> Vec<u8> {
+        use smithay::backend::{
+            allocator::Fourcc,
+            renderer::{gles::GlesTexture, Bind, ExportMem, Frame, Offscreen, Renderer},
+        };
+        let size = border.area.size;
+        let buffer = Size::<i32, Buffer>::from((size.w, size.h));
+        let mut texture: GlesTexture = renderer
+            .create_buffer(Fourcc::Abgr8888, buffer)
+            .expect("allocate target");
+        let mut target = renderer.bind(&mut texture).expect("bind target");
+        let mut frame = renderer
+            .render(&mut target, size, Transform::Normal)
+            .expect("frame");
+        frame
+            .clear([0.0; 4].into(), &[Rectangle::from_size(size)])
+            .expect("clear");
+        let dst = Rectangle::from_size(size);
+        RenderElement::<GlesRenderer>::draw(
+            border,
+            &mut frame,
+            border.src(),
+            dst,
+            damage,
+            &[],
+            None,
+        )
+        .expect("draw");
+        let _ = frame.finish().expect("finish");
+        let mapping = renderer
+            .copy_framebuffer(&target, Rectangle::from_size(buffer), Fourcc::Abgr8888)
+            .expect("read back");
+        drop(target);
+        renderer.map_texture(&mapping).expect("map").to_vec()
+    }
+
+    #[test]
+    fn fractional_scale_border_pixels_do_not_depend_on_the_damage_split() {
+        let Some(mut renderer) = crate::shader_effect::software_renderer() else {
+            return;
+        };
+        let program = border_program(&mut None, &mut renderer).expect("compile border");
+        let border_config = BorderConfig::default();
+        let rounding = RoundingConfig::default();
+        // A 2px border at 1.25 is 2.5 physical pixels: a hard straight edge
+        // that lands on a pixel centre and is decided by each damage quad.
+        let window = Rectangle::new((51, 10).into(), (300, 120).into());
+        let border = BorderElement::new(
+            &Id::new(),
+            window,
+            1.25,
+            program,
+            &rounding,
+            &border_config,
+            true,
+            false,
+            0.0,
+        );
+        let size = border.area.size;
+        let full = draw_border(&mut renderer, &border, &[Rectangle::from_size(size)]);
+        // The damage tracker hands the element row bands of varying height
+        // (kitty's text line plus the border ring) on partial redraws.
+        let strips = [
+            Rectangle::new((0, 0).into(), (size.w, 3).into()),
+            Rectangle::new((0, 3).into(), (size.w, 2).into()),
+            Rectangle::new((0, 5).into(), (size.w, size.h - 5).into()),
+        ];
+        let split = draw_border(&mut renderer, &border, &strips);
+        // Interpolation may move a gradient channel by one level; a pixel
+        // that flips in or out of the border moves its alpha by far more.
+        let differing = full
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(split.as_chunks::<4>().0)
+            .filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 2))
+            .count();
+        assert_eq!(differing, 0, "border pixels changed with the damage split");
     }
 
     #[test]

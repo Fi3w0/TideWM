@@ -105,12 +105,40 @@ pub(crate) fn set_handler_active(lua: &Lua, active: bool) -> mlua::Result<()> {
     lua.set_named_registry_value(HANDLER_ACTIVE_REGISTRY_KEY, active)
 }
 
+/// Lua 5.4 runs precompiled bytecode without verifying it, so a crafted
+/// chunk can corrupt the compositor's memory. Every loader accepts source
+/// text only, and `string.dump` (the usual way to obtain bytecode) is gone.
+/// The wrappers keep each function's arity, because `load` treats an
+/// explicit `nil` environment differently from a missing one.
+const TEXT_ONLY_LOADERS: &str = r##"
+local raw_load, raw_loadfile = load, loadfile
+load = function(chunk, name, _, ...)
+    if select("#", ...) > 0 then return raw_load(chunk, name, "t", ...) end
+    return raw_load(chunk, name, "t")
+end
+loadfile = function(path, _, ...)
+    if select("#", ...) > 0 then return raw_loadfile(path, "t", ...) end
+    return raw_loadfile(path, "t")
+end
+dofile = function(path)
+    local chunk, err = raw_loadfile(path, "t")
+    if not chunk then error(err, 2) end
+    return chunk()
+end
+string.dump = nil
+"##;
+
 pub(crate) fn new_lua() -> Result<Lua, String> {
-    Lua::new_with(
+    let lua = Lua::new_with(
         StdLib::MATH | StdLib::STRING | StdLib::TABLE,
         mlua::LuaOptions::default(),
     )
-    .map_err(|e| format!("failed to create config Lua state: {e}"))
+    .map_err(|e| format!("failed to create config Lua state: {e}"))?;
+    lua.load(TEXT_ONLY_LOADERS)
+        .set_name("tidewm-loaders")
+        .exec()
+        .map_err(|e| format!("failed to restrict config Lua loaders: {e}"))?;
+    Ok(lua)
 }
 
 // ---------------------------------------------------------------------------
@@ -1427,7 +1455,16 @@ fn emit_on(
 // Evaluate: run the compiled chunk against the registration environment
 // ---------------------------------------------------------------------------
 
+/// Deepest list nesting a config value may have. A self-referencing table
+/// reaches it too, so this also stops cycles: the recursion runs in Rust,
+/// where Lua's instruction budget cannot interrupt it.
+const MAX_VALUE_DEPTH: usize = 64;
+
 fn serialize_value(value: Value) -> Result<String, String> {
+    serialize_value_at(value, 0)
+}
+
+fn serialize_value_at(value: Value, depth: usize) -> Result<String, String> {
     match value {
         Value::String(s) => Ok(s.to_string_lossy()),
         Value::Integer(i) => Ok(i.to_string()),
@@ -1451,12 +1488,17 @@ fn serialize_value(value: Value) -> Result<String, String> {
             ))
         }
         Value::Table(t) => {
+            if depth >= MAX_VALUE_DEPTH {
+                return Err(format!(
+                    "config value nests deeper than {MAX_VALUE_DEPTH} levels or refers to itself"
+                ));
+            }
             let mut items = Vec::new();
             for v in t.sequence_values() {
                 let v = v.map_err(|e| e.to_string())?;
                 items.push(match &v {
                     Value::String(s) => lua_quote(&s.to_string_lossy()),
-                    _ => serialize_value(v)?,
+                    _ => serialize_value_at(v, depth + 1)?,
                 });
             }
             Ok(format!("[{}]", items.join(", ")))
@@ -1720,25 +1762,6 @@ impl mlua::UserData for ColorValue {
     }
 }
 
-/// Does `candidate` resolve to an executable file, directly or via `$PATH`?
-fn path_has_exec(candidate: &str) -> bool {
-    let check = |p: &Path| {
-        p.is_file() && {
-            use std::os::unix::fs::PermissionsExt;
-            p.metadata()
-                .map(|m| m.permissions().mode() & 0o111 != 0)
-                .unwrap_or(false)
-        }
-    };
-    if candidate.contains('/') {
-        return check(Path::new(candidate));
-    }
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&paths).any(|dir| check(&dir.join(candidate)))
-}
-
 /// One capture sink holds the entries produced while a `_block` builder
 /// runs; the stack holds one sink per open block.
 type EntrySink = Rc<RefCell<Vec<Entry>>>;
@@ -1981,14 +2004,11 @@ fn install_env(
                         "wave(...) needs at least one candidate",
                     ));
                 }
-                let mut found = None;
-                for c in candidates.iter() {
-                    if path_has_exec(c) {
-                        found = Some(c.clone());
-                        break;
-                    }
-                }
-                Ok(found.unwrap_or_else(|| candidates.last().cloned().unwrap()))
+                // A candidate may be a whole command (`wofi --show drun`):
+                // its program decides. Nothing installed falls back to the
+                // last candidate, which `tools` remembers so a bind using it
+                // stays quiet when pressed.
+                Ok(crate::tools::first_installed(&candidates[..]).unwrap_or_default())
             })
             .map_err(|e| e.to_string())?,
         )
@@ -2333,16 +2353,7 @@ pub(crate) fn lua_value_to_json(value: Value) -> Result<serde_json::Value, Strin
 pub(crate) fn evaluate(source: &str, path: &Path) -> Result<Vec<Entry>, String> {
     let lua_source = compile(source, path)?;
     // Sandboxed from creation: only math/string/table, no io/os/package.
-    let lua = Lua::new_with(
-        StdLib::MATH | StdLib::STRING | StdLib::TABLE,
-        mlua::LuaOptions::default(),
-    )
-    .map_err(|e| {
-        format!(
-            "in file {}: failed to create Lua state: {e}",
-            path.display()
-        )
-    })?;
+    let lua = new_lua().map_err(|e| format!("in file {}: {e}", path.display()))?;
 
     let stack: EntryStack = Rc::new(RefCell::new(vec![Rc::new(RefCell::new(Vec::new()))]));
     let collect = Rc::new(Cell::new(false));
@@ -2483,20 +2494,11 @@ fn resolve_uncycled(
 /// merges per-file entry lists in include order.
 #[cfg(test)]
 pub(crate) fn resolve(path: &Path) -> Result<ResolveResult, String> {
-    let lua = Lua::new_with(
-        StdLib::MATH | StdLib::STRING | StdLib::TABLE,
-        mlua::LuaOptions::default(),
-    )
-    .map_err(|e| {
-        format!(
-            "in file {}: failed to create Lua state: {e}",
-            path.display()
-        )
-    })?;
+    let lua = new_lua().map_err(|e| format!("in file {}: {e}", path.display()))?;
     resolve_with_lua(&lua, &TideInfo::default(), path)
 }
 
-/// `resolve` on a caller-owned Lua state: the runtime path (Smallvil's
+/// `resolve` on a caller-owned Lua state: the runtime path (Tide's
 /// session Lua) so `@name` globals and section tables persist after the
 /// load and stay queryable through `tidectl eval` and `on` handlers.
 /// The environment is re-installed on each call (fresh `tide`, fresh
@@ -2817,6 +2819,50 @@ mod tests {
         assert!(lua.contains("if tide.backend == \"udev\" then"));
         assert!(lua.contains("_block(\"udev\", \"\", function()"));
         assert!(lua.contains("_leaf(\"disable_overlay_planes\", true)"));
+    }
+
+    #[test]
+    fn self_referencing_config_value_is_an_error_not_a_crash() {
+        let err = evaluate(
+            "script {\n    local t = {}\n    t[1] = t\n    _vardef(\"loop\", t)\n}\n",
+            Path::new("cycle.wave"),
+        )
+        .unwrap_err();
+        assert!(err.contains("refers to itself"), "{err}");
+        let deep = evaluate(
+            "script {\n    local t = {}\n    for _ = 1, 10000 do t = { t } end\n    _vardef(\"deep\", t)\n}\n",
+            Path::new("deep.wave"),
+        )
+        .unwrap_err();
+        assert!(deep.contains("64 levels"), "{deep}");
+    }
+
+    #[test]
+    fn config_lua_loads_source_text_only() {
+        let lua = new_lua().unwrap();
+        assert!(lua
+            .load("return string.dump == nil")
+            .eval::<bool>()
+            .unwrap());
+        // Binary chunks are refused even when asked for explicitly.
+        let refused: bool = lua
+            .load(r#"return load("\27Lua", nil, "b") == nil"#)
+            .eval()
+            .unwrap();
+        assert!(refused);
+        // Source text still loads, with and without an environment.
+        assert_eq!(
+            lua.load(r#"return load("return 7")()"#)
+                .eval::<i64>()
+                .unwrap(),
+            7
+        );
+        assert_eq!(
+            lua.load(r#"return load("return x", "c", "t", { x = 9 })()"#)
+                .eval::<i64>()
+                .unwrap(),
+            9
+        );
     }
 
     #[test]

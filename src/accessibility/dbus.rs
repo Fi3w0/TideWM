@@ -12,7 +12,7 @@
 //! forever -- here, draining `KeyEventMsg`s and emitting them, rather than
 //! `screencast/dbus.rs`'s idle `thread::park()`, since this thread
 //! actually has ongoing work once the compositor starts sending it
-//! anything. Never touches `Smallvil`.
+//! anything. Never touches `Tide`.
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};

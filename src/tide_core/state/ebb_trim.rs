@@ -1,12 +1,12 @@
 //! Cache maintenance on backend ticks. Resource owners still clean up on close.
-use super::{render::RenderGpuState, Smallvil};
+use super::{render::RenderGpuState, Tide};
 use crate::{
     config::EbbMode,
     ebb::{
         pressure::PressureWatch,
         trim::{self, PassKind, PassReport},
     },
-    ipc::{read_self_proc, tide_texture_estimate},
+    ipc::tide_texture_estimate,
 };
 use smithay::{
     desktop::layer_map_for_output,
@@ -23,7 +23,7 @@ use std::{
 impl RenderGpuState {
     /// Only rebuildable caches. Frame/close snapshots and client buffers are
     /// intentionally absent. Smithay queues GPU deletion on handle drop.
-    fn trim_surface_cache(&mut self, surface: &WlSurface, dead: bool) -> (usize, u64) {
+    pub(super) fn trim_surface_cache(&mut self, surface: &WlSurface, dead: bool) -> (usize, u64) {
         let mut entries = 0;
         let mut bytes = 0_u64;
         if let Some(cache) = self.backdrop_textures.remove(surface) {
@@ -33,9 +33,6 @@ impl RenderGpuState {
         if let Some(cache) = self.layer_alpha_masks.remove(surface) {
             entries += 1;
             bytes = bytes.saturating_add(cache.estimated_texture_bytes());
-        }
-        if self.depth_schematics.remove(surface).is_some() {
-            entries += 1;
         }
         if dead {
             if let Some(instance) = self.custom_shader_instances.remove(surface) {
@@ -54,7 +51,7 @@ impl RenderGpuState {
     }
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn queue_ebb_pass(&mut self, deep: bool) -> Result<(), &'static str> {
         if self.config.ebb.mode == EbbMode::Off {
             return Err("Ebb is off; monitoring remains active but trimming is disabled");
@@ -135,7 +132,6 @@ impl Smallvil {
             .backdrop_textures
             .keys()
             .chain(self.render.gpu.layer_alpha_masks.keys())
-            .chain(self.render.gpu.depth_schematics.keys())
             .chain(
                 self.render
                     .gpu
@@ -206,7 +202,11 @@ impl Smallvil {
             candidates.rotate_left(rotate);
         }
         let textures = tide_texture_estimate(self).tide_texture_estimate_bytes;
-        let pss = read_self_proc().map(|(pss, _, _)| pss.saturating_mul(1024));
+        // PSS only feeds the `ram_cap` gate, which ignores it when unset.
+        // Skipping the page-table walk then leaves the gate's answer unchanged.
+        let pss = config
+            .ram_cap
+            .and_then(|_| crate::ebb::probe::read_self_pss_bytes());
         let audit_only = self.ebb.trim.requested.is_none()
             && kind == PassKind::Light
             && self.input.last_activity.elapsed().as_millis() < u128::from(config.light_after_ms)
@@ -265,7 +265,7 @@ impl Smallvil {
             }
             shrink!(self.render.gpu.backdrop_textures);
             shrink!(self.render.gpu.layer_alpha_masks);
-            shrink!(self.render.gpu.depth_schematics);
+            shrink!(self.render.windows.depth_captured);
             shrink!(self.render.gpu.custom_shader_instances);
             shrink!(self.render.gpu.window_frame_snapshots);
             shrink!(self.render.windows.window_opacity);

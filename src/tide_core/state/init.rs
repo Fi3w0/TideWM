@@ -37,7 +37,7 @@ use smithay::{
         shell::{
             kde::decoration::KdeDecorationState,
             wlr_layer::WlrLayerShellState,
-            xdg::{decoration::XdgDecorationState, XdgShellState},
+            xdg::{decoration::XdgDecorationState, dialog::XdgDialogState, XdgShellState},
         },
         shm::ShmState,
         single_pixel_buffer::SinglePixelBufferState,
@@ -46,6 +46,7 @@ use smithay::{
         viewporter::ViewporterState,
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
+        xdg_foreign::XdgForeignState,
         xdg_toplevel_icon::XdgToplevelIconManager,
     },
 };
@@ -62,7 +63,7 @@ use super::{
     render::{RenderGpuState, RenderMotionState, RenderState, RenderWindowsState},
     trusted_client,
     workspace::WorkspaceState,
-    ClientState, KeyboardFocusTarget, SessionLock, Smallvil, SpatialState,
+    ClientState, KeyboardFocusTarget, SessionLock, SpatialState, Tide,
 };
 
 use smithay::{
@@ -74,8 +75,8 @@ use smithay::{
     wayland::socket::ListeningSocketSource,
 };
 
-impl Smallvil {
-    pub fn new(event_loop: &mut EventLoop<'static, Smallvil>, display: Display<Self>) -> Self {
+impl Tide {
+    pub fn new(event_loop: &mut EventLoop<'static, Tide>, display: Display<Self>) -> Self {
         let start_time = std::time::Instant::now();
         let config_lua =
             crate::wave::new_lua().expect("creating the config Lua state must not fail");
@@ -120,6 +121,8 @@ impl Smallvil {
             DataControlState::new::<Self, _>(&dh, Some(&primary_selection_state), trusted_client);
         let session_lock_state = SessionLockManagerState::new::<Self, _>(&dh, trusted_client);
         let xdg_activation_state = XdgActivationState::new::<Self>(&dh);
+        let xdg_foreign_state = XdgForeignState::new::<Self>(&dh);
+        let xdg_dialog_state = XdgDialogState::new::<Self>(&dh);
         let mut xdg_toplevel_icon_manager = XdgToplevelIconManager::new::<Self>(&dh);
         // Advertise the sizes TideWM-owned consumers are most likely to use.
         // Clients remain free to submit other sizes as required by the
@@ -231,7 +234,7 @@ impl Smallvil {
         let (depth_wake, depth_source) =
             smithay::reexports::calloop::ping::make_ping().expect("creating depth artwork wakeup");
         loop_handle
-            .insert_source(depth_source, |(), _, state: &mut Smallvil| {
+            .insert_source(depth_source, |(), _, state: &mut Tide| {
                 state.poll_depth_background();
             })
             .expect("registering depth artwork wakeup");
@@ -242,6 +245,7 @@ impl Smallvil {
             xwayland_satellite_pid: None,
             xwayland_display: None,
             x11_overlay: crate::x11_overlay::X11OverlayState::default(),
+            x11_settings: crate::xwayland_settings::X11SettingsState::default(),
             backend_name: "unknown",
             input: InputState {
                 window_focus: None,
@@ -265,7 +269,7 @@ impl Smallvil {
                 last_pointer_motion: Instant::now(),
                 cursor_idle_timer_armed: false,
                 last_activity: Instant::now(),
-                scroll_refresh_sent: None,
+                pointer_contents: None,
                 cursor_status: CursorImageStatus::default_named(),
                 dnd_icon: None,
                 cursor_theme: None,
@@ -352,7 +356,6 @@ impl Smallvil {
                     rounded_surface_program: None,
                     border_program: None,
                     ripple_program: None,
-                    depth_overlay_program: None,
                     workspace_transition_program: None,
                     depth_transition_program: None,
                     ocean_canvas_program: None,
@@ -367,7 +370,6 @@ impl Smallvil {
                     layer_alpha_masks: HashMap::new(),
                     layer_dim_buffers: HashMap::new(),
                     window_frame_snapshots: HashMap::new(),
-                    depth_schematics: HashMap::new(),
                 },
                 windows: RenderWindowsState {
                     window_opacity: HashMap::new(),
@@ -377,7 +379,10 @@ impl Smallvil {
                     glass_anim: HashMap::new(),
                     window_depths: HashMap::new(),
                     depth_last_tick: Instant::now(),
+                    depth_captured: HashMap::new(),
+                    depth_media: Default::default(),
                 },
+                presentation_visited: HashSet::new(),
                 motion: RenderMotionState {
                     ripples: Vec::new(),
                     window_open_animations: HashMap::new(),
@@ -444,6 +449,8 @@ impl Smallvil {
             locked_outputs: HashSet::new(),
             lock_blank: HashMap::new(),
             xdg_activation_state,
+            xdg_foreign_state,
+            xdg_dialog_state,
             xdg_toplevel_icon_manager,
             single_pixel_buffer_state,
             presentation_state,
@@ -456,6 +463,7 @@ impl Smallvil {
             wlr_foreign_toplevel_state: Some(wlr_foreign_toplevel_state),
             ext_workspace_state,
             wlr_output_management_state,
+            output_heads: Default::default(),
             wlr_output_power_management_state,
             set_output_power: None,
             wlr_gamma_control_state,
@@ -519,10 +527,7 @@ impl Smallvil {
         }
     }
 
-    fn init_wayland_listener(
-        display: Display<Smallvil>,
-        event_loop: &mut EventLoop<Smallvil>,
-    ) -> OsString {
+    fn init_wayland_listener(display: Display<Tide>, event_loop: &mut EventLoop<Tide>) -> OsString {
         // Creates a new listening socket, automatically choosing the next available `wayland` socket name.
         let listening_socket = ListeningSocketSource::new_auto().unwrap();
 
@@ -535,7 +540,7 @@ impl Smallvil {
         let (disconnect_sender, disconnect_source) =
             smithay::reexports::calloop::channel::channel();
         loop_handle
-            .insert_source(disconnect_source, |event, _, state: &mut Smallvil| {
+            .insert_source(disconnect_source, |event, _, state: &mut Tide| {
                 if let smithay::reexports::calloop::channel::Event::Msg(client_id) = event {
                     state.handle_client_disconnect(client_id);
                 }

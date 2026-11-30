@@ -22,7 +22,7 @@ use smithay::{
 
 use smithay::reexports::winit::{dpi::LogicalSize, window::WindowAttributes};
 
-use crate::{state::SessionLock, Smallvil};
+use crate::{state::SessionLock, Tide};
 
 /// Unknown monitor data must not overwrite a previously known rate. The
 /// initial fallback is used only until the host identifies the monitor.
@@ -70,7 +70,7 @@ struct WinitOutput {
     backend: WinitGraphicsBackend<GlesRenderer>,
     winit_evt: WinitEventLoop,
     damage_tracker: OutputDamageTracker,
-    /// Set whenever `Smallvil::take_redraw_requests()` includes this output
+    /// Set whenever `Tide::take_redraw_requests()` includes this output
     /// (see the shared `Timer` below) and cleared once this output actually
     /// renders. Per-output so N independent windows sharing one global
     /// dirty flag don't race each other -- without this, only whichever
@@ -81,8 +81,8 @@ struct WinitOutput {
 }
 
 pub fn init_winit(
-    event_loop: &mut EventLoop<Smallvil>,
-    state: &mut Smallvil,
+    event_loop: &mut EventLoop<Tide>,
+    state: &mut Tide,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Nested multi-monitor testing (multiple simulated outputs, each its
     // own winit window) was tried and reverted: winit 0.30 enforces a
@@ -134,7 +134,7 @@ pub fn init_winit(
         // individually disconnected -- there is no runtime removal path to
         // retract it from, only process exit tearing down the display
         // (and every global on it) as a whole.
-        let _global = output.create_global::<Smallvil>(&state.display_handle);
+        let _global = output.create_global::<Tide>(&state.display_handle);
         // Forwarding the host's real scale factor (fractional included)
         // means nested clients get told the truth about pixel density via
         // wl_output/fractional-scale instead of a hardcoded 1 -- a 125%
@@ -150,7 +150,7 @@ pub fn init_winit(
         output.set_preferred(mode);
 
         state.space.map_output(&output, (x_offset, 0));
-        state.wlr_output_management_state.refresh(&state.space);
+        state.refresh_output_heads();
         state.refresh_ext_workspaces();
         x_offset += mode.size.w;
 
@@ -169,12 +169,12 @@ pub fn init_winit(
     // WAYLAND_DISPLAY to find the *host* compositor to connect to, so
     // overwriting it any earlier makes winit try to connect to TideWM's own
     // (not yet running) socket instead and hang forever. Confirmed by
-    // hitting exactly that hang after moving this into `Smallvil::new()`.
+    // hitting exactly that hang after moving this into `Tide::new()`.
     std::env::set_var("WAYLAND_DISPLAY", &state.socket_name);
 
     // A bounded host-cadence calloop Timer drives the loop, not
     // WinitEvent::Redraw/backend.window().request_redraw() (the pattern
-    // smallvil used): nothing throttles how fast request_redraw() re-fires
+    // Smithay's smallvil used): nothing throttles how fast request_redraw() re-fires
     // on its own, and it was spinning the CPU at 100% even fully idle.
     // Absolute deadlines on a fixed epoch skip missed frames without
     // catch-up bursts or adding rendering time to the frame period. One
@@ -229,7 +229,7 @@ pub fn init_winit(
                         if let Some(screencast) = &state.screencast {
                             screencast.refresh_outputs(state.space.outputs());
                         }
-                        state.wlr_output_management_state.refresh(&state.space);
+                        state.refresh_output_heads();
                         state.retile();
                     }
                     WinitEvent::Input(event) => state.process_input_event(event),
@@ -249,7 +249,7 @@ pub fn init_winit(
                     if let Some(screencast) = &state.screencast {
                         screencast.refresh_outputs(state.space.outputs());
                     }
-                    state.wlr_output_management_state.refresh(&state.space);
+                    state.refresh_output_heads();
                 }
             }
 
@@ -288,18 +288,20 @@ pub fn init_winit(
                 let size = entry.backend.window_size();
 
                 let locked = !matches!(state.session_lock, SessionLock::Unlocked);
-                let placements = if locked {
-                    Vec::new()
-                } else {
-                    match state.render_placements(&entry.output) {
-                        Some(placements) => placements,
-                        None => {
-                            tracing::warn!("Failed to gather nested output placements");
-                            entry.dirty = true;
-                            continue;
-                        }
+                // Built once for this frame and shared through presentation
+                // feedback. A locked frame draws no windows, but feedback
+                // still needs the scene to clear their scanout state.
+                let scene = match state.render_placements(&entry.output) {
+                    Some(scene) => scene,
+                    None if locked => Vec::new(),
+                    None => {
+                        tracing::warn!("Failed to gather nested output placements");
+                        entry.dirty = true;
+                        continue;
                     }
                 };
+                let placements: &[crate::placement::PlacedWindow] =
+                    if locked { &[] } else { &scene };
 
                 // Backdrop capture is FBO-only and must happen outside the
                 // visible bind/submit lifetime. Running it immediately
@@ -308,8 +310,8 @@ pub fn init_winit(
                 // behind. Same-sized recaptures reuse their window texture.
                 if !locked {
                     let renderer = entry.backend.renderer();
-                    state.capture_window_backdrops(renderer, &entry.output, &placements);
-                    state.capture_layer_backdrops(renderer, &entry.output, &placements);
+                    state.capture_window_backdrops(renderer, &entry.output, placements);
+                    state.capture_layer_backdrops(renderer, &entry.output, placements);
                 }
 
                 let render_result = {
@@ -355,7 +357,13 @@ pub fn init_winit(
                             .should_show_welcome_hint()
                             .then_some(state.welcome_hint.as_ref())
                             .flatten()
-                            .and_then(|hint| hint.render_element(renderer, size));
+                            .and_then(|hint| {
+                                hint.render_element(
+                                    renderer,
+                                    size,
+                                    entry.output.current_scale().fractional_scale(),
+                                )
+                            });
                         let wallpaper_element = state.wallpaper_element(&entry.output, renderer);
                         // Pulled out of their normal z-slot (skip) and
                         // rebuilt as their own element plus a selected glass
@@ -363,17 +371,17 @@ pub fn init_winit(
                         // space_elements -- see glass_frame_elements'
                         // own doc comment for why this means "topmost
                         // among windows," not real multi-window z-order.
-                        let glass_surfaces = state.glass_eligible_surfaces(&placements);
+                        let glass_surfaces = state.glass_eligible_surfaces(placements);
                         #[allow(clippy::mutable_key_type)]
                         let mut glass_layers = state.glass_layer_elements(
                             renderer,
                             &entry.output,
-                            &placements,
+                            placements,
                             &glass_surfaces,
                         );
                         glass_layers.extend(state.layer_glass_elements(renderer, &entry.output));
                         let (mut depth_elements, depth_surfaces) =
-                            state.depth_frame_elements(renderer, &entry.output, &placements);
+                            state.depth_frame_elements(renderer, &entry.output, placements);
                         // Only skip from the normal walk what actually got a
                         // replacement element built -- a shader-compile
                         // failure or missing output geometry makes
@@ -414,7 +422,7 @@ pub fn init_winit(
                         let space_elements = match state.desktop_render_elements(
                             renderer,
                             &entry.output,
-                            &placements,
+                            placements,
                             &skip,
                             &mut depth_elements,
                             &mut glass_layers,
@@ -547,7 +555,7 @@ pub fn init_winit(
                 // here, which discards the callbacks (see
                 // `take_presentation_feedback`).
                 let mut feedback =
-                    state.take_presentation_feedback(&entry.output, &render_result.states);
+                    state.take_presentation_feedback(&entry.output, &render_result.states, &scene);
                 if submitted {
                     feedback.presented(
                         state.clock.now(),
@@ -576,6 +584,14 @@ pub fn init_winit(
                 // pointer on screen is the host compositor's, never part
                 // of TideWM's own frame.
                 let renderer = entry.backend.renderer();
+                // A queued workspace switch is applied just below, after this
+                // frame was drawn. Frame callbacks then follow the new scene,
+                // so only that case builds it again.
+                let switch_queued = state
+                    .render
+                    .motion
+                    .pending_workspace_transitions
+                    .contains_key(&entry.output.name());
                 state.render_pending_captures(renderer, &entry.output, false);
                 state.capture_pending_workspace_transition(renderer, &entry.output);
                 let output = &entry.output;
@@ -583,14 +599,17 @@ pub fn init_winit(
                     state.send_lock_frames(output, state.start_time.elapsed());
                     state.send_dnd_icon_frames(output, state.start_time.elapsed());
                 } else {
-                    state.send_window_frames(output, state.start_time.elapsed());
+                    let switched_scene =
+                        switch_queued.then(|| state.render_placements(output).unwrap_or_default());
+                    let frame_scene = switched_scene.as_deref().unwrap_or(placements);
+                    state.send_window_frames(output, state.start_time.elapsed(), frame_scene);
                     state.send_layer_frames(
                         output,
                         state.start_time.elapsed(),
                         &render_result.states,
                     );
                 }
-                entry.dirty = state.output_has_active_animation(output, &placements);
+                entry.dirty = state.output_has_active_animation(output, placements);
             }
             // Virtual outputs have no window of their own; drain their
             // captures every tick, whether or not the host window redrew.

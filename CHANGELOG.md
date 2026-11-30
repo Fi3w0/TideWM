@@ -2,6 +2,112 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- Monitors without an `output` block now come up at their highest refresh
+  rate at native size, instead of the 60 Hz mode many high refresh monitors
+  flag as preferred. On laptops this can use a bit more power; set `mode`
+  to choose.
+- Monitors without a `scale` now get one from their physical size: HiDPI
+  laptops and 4K monitors scale up (a 14 inch 2880x1800 laptop gets 1.75, a
+  32 inch 4K monitor 1.25), while common 1080p and 1440p desktop monitors
+  stay at 1. A `scale` in your config still wins.
+- On monitors with fractional scaling, a window's border no longer looks
+  thicker along one edge or flickers while a terminal keeps updating its
+  text. The border width is rounded to whole screen pixels.
+- File pickers and dialogs now float over their window without rules,
+  including portal file choosers that open from another process. Firefox
+  and Chromium Picture-in-Picture players float by default too.
+  `rule { tile = true }` keeps a window tiled.
+- The welcome card is new: a wide card with a greeting, your keys for a
+  terminal and an app launcher (with the tool it found, or what to install
+  when there is none), the main window and workspace keys, where the docs
+  are, and a four-step first config edit. It always shows your own keys
+  and stays sharp on scaled monitors.
+- New configs are much shorter. `config.wave` now holds only what people
+  usually change, each part with a short note and a link to the full docs.
+  Lines that only repeated a default are gone. Your existing config is
+  never rewritten.
+- Java apps no longer open as blank windows, and Qt apps run as Wayland
+  apps (falling back to X11), without any `env { }` lines. TideWM only sets
+  these when you have not; an empty value in `env { }` turns one off.
+- Touchpads now have tap to click, tap and drag, and disable while typing
+  turned on out of the box. Set any of them to `false` in
+  `input { touchpad { } }` to turn it off. Natural scrolling is unchanged.
+- TideWM now uses the cursor theme and size from your GTK or KDE settings
+  when you have not set `XCURSOR_THEME`/`XCURSOR_SIZE`, and passes them on
+  to the apps it starts, X11 apps included. `env { }` still wins.
+- New configs come with working keys for a terminal (`Super+Return`), an app
+  launcher (`Super+D`), volume, screen brightness and screenshots (`Print`
+  saves the screen, `Shift+Print` copies an area). Each one uses the first
+  matching tool you have installed and does nothing if you have none. The
+  `terminal` setting now really picks what `Super+Return` opens; leave it out
+  and TideWM finds a terminal for you.
+- Depth is now a screensaver for apps you leave in the background, like a
+  chat or music app. After `after` without focus the window falls asleep:
+  it is drawn dimmed, grey, as its last frame, or covered with a color or
+  image, and the app stops spending CPU and GPU on drawing while music,
+  calls, downloads and notifications keep going. Apps playing or recording
+  audio, using the camera, sharing or being shared, fullscreen, or keeping
+  the screen awake never fall asleep. The first click wakes a window without
+  reaching the app (`wake = hover` wakes on hover instead), and keyboard
+  focus always wakes it. Sleeping windows keep their rounded corners and
+  border. The config is now `enabled`, `after`, `wake`, `look`, `color` and
+  `image`; old keys still load (an old `background` becomes `look = image`)
+  and the retired tier keys are ignored with one warning.
+- `wlr-randr`, `kanshi` and `wdisplays` can now list every mode a monitor
+  offers, switch modes, and turn monitors off and on. A change that fails
+  puts every monitor back the way it was. Reloading the config applies
+  `output { mode, enabled }` live too.
+- Ebb's periodic memory check no longer holds up the compositor for about a
+  millisecond each time: its slowest reads now happen on a small background
+  thread. NVIDIA setups that saw the "sample-cost" finding should no longer
+  get it.
+- X11 apps (Steam, Chromium and Electron apps, Qt 6) now draw at the largest
+  monitor scale, so on a 1.25 monitor they match Wayland apps instead of
+  looking 20% smaller. Apps that read the scale at startup need a restart
+  after a scale change. `xwayland { pin_x11_scale = false }` turns it off.
+- Fullscreen windows scanning out directly on native DRM atomic outputs can
+  now present with tearing (async page flips). Opt in globally with
+  `allow_tearing = true`, per monitor in `output { allow_tearing = ... }`, or
+  per app in `rule { allow_tearing = true | false | force }`.
+- While a fullscreen game tears, moving the mouse no longer drops it back to
+  vsync. Only cursor image changes still cost one vsync frame. Turn this off
+  with `async_cursor_move = false` if the cursor misbehaves on your GPU.
+- Mouse-wheel scrolling in X11 apps built on Chromium (the Steam client,
+  Electron apps) no longer loses steps after the mouse moves. It had felt
+  slow and jerky in every engine.
+- On fractional-scale monitors the mouse cursor now uses the GPU's hardware
+  cursor plane, as it already did at whole-number scales. A visible cursor no
+  longer stops fullscreen games from scanning out directly or tearing.
+- Updated Smithay to its latest upstream version. Building TideWM now needs
+  Rust 1.88 or newer.
+- New `tidectl pick-color [--timeout <seconds>]` (IPC
+  `{"request":"pick-color"}`): your next left click prints the color on
+  screen under the pointer, like `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @
+  1234,567`, read at the monitor's real scale. Escape, another button or the
+  timeout print nothing. Windows and layers with `block_capture` read as
+  black.
+- A config or `tidectl eval` value that refers to itself, or nests very
+  deeply, is now an error instead of crashing TideWM. Config Lua only loads
+  source text, never precompiled bytecode.
+- A terminal hidden by window swallowing no longer disappears when you
+  switch to Ocean: it comes back beside the app it launched, since Ocean has
+  no swallowing.
+- `tidectl outputs --json` and every other query now print JSON when
+  `--json` comes after the command, as the docs said. New
+  `tidectl diagnostics` shows the running build, backend, engine and config.
+- X11 apps and games on a fractional-scale monitor receive clicks where the
+  cursor is. They could get coordinates at another scale (clicks missing
+  buttons) until the window was re-entered, for example by toggling
+  fullscreen.
+- X11 games that still clicked off-target on a fractional-scale monitor
+  (Dota 2 in fullscreen) now get the right scale on their own, without a
+  windowed and fullscreen toggle.
+- Switching from Ocean back to Classic can no longer make windows vanish
+  when a Classic workspace already held windows. Ocean's windows now move to
+  the next empty workspace on that monitor instead.
+
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 
 - In Scroll, pointer coordinates stay aligned with a resizing window while its

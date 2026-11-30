@@ -22,7 +22,7 @@ Current version: **0.91.42**, beta. 1.0 waits for a wider real-hardware pass (In
 - **Monitor navigation:** directional or named `focus-monitor` actions restore recent window focus; `move-window-to-monitor` actions transfer the focused window to the destination active workspace, and Scroll adds whole-column transfers with `move-column-to-monitor`. Classic/Scroll also support whole-workspace transfers, keeping the number when free or selecting the first free slot. Focus and pointer follow using live logical output geometry. Multi-output protocol tests cover all three engines, groups, floating/pinned and fullscreen/maximized windows; the actions were also checked natively on two monitors (2026-11-02).
 - **Config:** [Wave](WAVE.md), data on the surface and Lua underneath. It's hot-reloaded, and a broken edit never half-applies.
 - **Memory:** about 50 MB PSS for plain tiling and 60–70 MB with the full water stack on AMD. About 100 MB on NVIDIA, a third of which is the driver's own mappings. 2 GB is a hard ceiling for feature growth, not a target.
-- **Attention-depth artwork:** shared PNG/JPEG/static WebP or looping GIF in place of deep windows' live pixels. One source/current frame, per-context GPU imports, optional title strips and one GIF clock; decoding stays off the compositor thread. Config and typed live IPC share the same settings. Hidden-workspace/locked/powered-off views pause animation. This does not suspend clients or their callbacks; GPU/CPU/RAM savings depend on the workload. See [`depth { }`](DOCUMENTATION.md#depth--).
+- **Depth (background-window screensaver):** after `depth.after` without focus a window falls asleep. Rendering stops answering its frame callbacks and the Depth tick trickles one per second (niri's offscreen throttle), and the deep looks also set `xdg_toplevel.suspended`; waking clears both. Busy clients (idle inhibitor, capture target, fullscreen, a running PipeWire audio or video stream matched by pid) never sleep. Looks (`dim`, `desaturate`, `last-frame`, `color`, `image`) reuse the border shader, the rounded-surface shader and the shared artwork loader. It does not pause processes or reduce app memory. See [`depth { }`](DOCUMENTATION.md#depth--).
 
 ## Scroll engine
 
@@ -151,19 +151,19 @@ For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orient
 
 | Area | Status |
 | --- | --- |
-| Tiling: BSP, master/stack, cascade, floating layout, snapping | Done; first-map floats center within usable output bounds, dialogs follow parent output; `output = focused` resolves retained focus independently of the pointer. |
+| Tiling: BSP, master/stack, cascade, floating layout, snapping | Done; first-map floats center within usable output bounds, dialogs (parented directly or through `xdg-foreign-v2`, or `xdg-dialog-v1` modal) float on their own and center over the parent on its output in every engine, browser Picture-in-Picture floats; `output = focused` resolves retained focus independently of the pointer. |
 | Workspaces, scratchpads, pinning, window groups (tabs), fullscreen, maximize | Done |
 | Classic, Ocean and Scroll engines, live switching | Done |
 | Multi-monitor, hotplug, mixed scale, dragging tiles between monitors | Done |
 | Layer shell (bars, launchers, wallpapers, lock screens) | Done |
-| XWayland | Via xwayland-satellite. Native 0.91.32 retest exposed client moves after mapping; 0.91.33 follows owner moves through optional RECORD support. Native acceptance, late-record association and Ocean/Scroll anchoring remain follow-ups. |
+| XWayland | Via xwayland-satellite. Native 0.91.32 retest exposed client moves after mapping; 0.91.33 follows owner moves through optional RECORD support. Native acceptance, late-record association and Ocean/Scroll anchoring remain follow-ups. X11 apps get the largest output scale through a helper that owns XSETTINGS and pins `Xft.dpi` (`pin_x11_scale`, default on; nested readback verified, native retest pending). |
 | Screenshots, per-window capture, clipboard, session lock | Done; per-window capture canvas and rendering use the same source-output scale, preserving client subsurfaces/popups. |
 | Screen sharing (OBS, Discord) through TideWM's own portal | Done with `--features screencast` |
 | IPC and `tidectl`: windows with geometry and Scroll position, outputs, layers, an event stream for windows, workspaces, focus, monitors, modes, engine and Scroll, plus `doctor`, `report`, `perf` | Done |
 | Water stack: ripples, wave transitions, water/frost glass, shadows, gradient borders, viscosity, sway, buoyancy, caustics, currents | Done |
 | Custom GLSL shaders (up to four chained passes) | Done |
 | Floating-window ocean physics, Ocean compass and minimap | Done; tested nested only |
-| Hardware cursors, explicit sync, direct scanout, VRR | Direct scanout verified natively on fractional-scale fullscreen (2,094/2,094 clear frames); `tidectl perf` reports DRM async flip capabilities and composited cursor blockers. Actual async flips are next. |
+| Hardware cursors, explicit sync, direct scanout, tearing, VRR | Direct scanout verified natively on fractional-scale fullscreen (2,094/2,094 clear frames); atomic async page flips (tearing) implemented behind opt-in `allow_tearing` via a raw `drm-rs` `FB_ID`-only commit beside `DrmCompositor` (native retest pending). `tidectl perf` reports DRM async flip capabilities, submitted async flips, and fallback counts by reason. Position-only hardware cursor changes keep tearing through the legacy cursor move ioctl (`async_cursor_move`, default on, `Transform::Normal` outputs with one cursor plane); ioctl time is counted (native retest pending). |
 | Multi-GPU client offload | Done; not yet tested on a hybrid laptop |
 | AUR package | Not yet |
 
@@ -179,7 +179,10 @@ heap trimming, per-app `rule { ebb = ... }`, generated `ebb.wave` with
 PSI pressure triggers. Phase 3 (0.91.24) adds a per-app "who holds what" list
 to `tidectl ebb stats`, an `ebb-pressure` event shells can react to, and two
 report-only findings (constant redraws with nothing to draw, costly pointer
-motion). It adds no dependency or telemetry thread. Multi-day soak evidence
+motion). It adds no dependency. Since then, a sample's PSS and open-file
+reads run on one idle worker thread that returns plain numbers through a
+calloop channel (nested NVIDIA: main-loop sample cost fell from a median
+1.5 ms to under 0.1 ms). Multi-day soak evidence
 remains planned. Phase 2 passes were exercised on a native session (manual
 light/deep runs); pressure delivery was fixed in 0.91.24 and checked with real
 kernel pressure in a nested session, while real eviction of a surviving cache,
@@ -207,7 +210,7 @@ universal or long-session guarantee. See [profile setup and rollback](packaging/
 
 ## Building
 
-**Rust:** stable, 1.86 or newer.
+**Rust:** stable, 1.88 or newer.
 
 | Library | Notes |
 | --- | --- |
@@ -216,32 +219,33 @@ universal or long-session guarantee. See [profile setup and rollback](packaging/
 | `libudev` | `systemd-libs` on systemd distros, `eudev` or `libudev-zero` elsewhere |
 | `libinput`, `libxkbcommon`, `libdrm` | |
 | `mesa` | `libEGL`, `libgbm` |
+| `pixman` | Scales the hardware cursor on fractional-scale outputs |
 | `libseat` | `seatd`, or systemd-logind |
 | `clang` / `libclang` | Build only, and only with `--features screencast` (`install.sh` always enables it) |
 
 ```bash
 # Arch (add clang for screencast)
-sudo pacman -S pkg-config wayland systemd-libs libinput libxkbcommon mesa libdrm seatd
+sudo pacman -S pkg-config wayland systemd-libs libinput libxkbcommon mesa libdrm pixman seatd
 
 # Gentoo, systemd or OpenRC (skip sys-fs/eudev if systemd is installed; add llvm-core/clang for screencast)
 sudo emerge --ask dev-util/pkgconf dev-libs/wayland dev-libs/libinput \
-    x11-libs/libxkbcommon media-libs/mesa x11-libs/libdrm sys-auth/seatd sys-fs/eudev
+    x11-libs/libxkbcommon media-libs/mesa x11-libs/libdrm x11-libs/pixman sys-auth/seatd sys-fs/eudev
 
 # Fedora (add clang for screencast)
 sudo dnf install pkgconf-pkg-config wayland-devel systemd-devel libinput-devel \
-    libxkbcommon-devel mesa-libEGL-devel mesa-libgbm-devel libdrm-devel libseat-devel
+    libxkbcommon-devel mesa-libEGL-devel mesa-libgbm-devel libdrm-devel pixman-devel libseat-devel
 
 # Debian / Ubuntu (add libclang-dev for screencast)
 sudo apt install pkg-config libwayland-dev libudev-dev libinput-dev \
-    libxkbcommon-dev libegl1-mesa-dev libgbm-dev libdrm-dev libseat-dev
+    libxkbcommon-dev libegl1-mesa-dev libgbm-dev libdrm-dev libpixman-1-dev libseat-dev
 
 # openSUSE (add clang for screencast)
 sudo zypper install pkgconf-pkg-config wayland-devel libudev-devel libinput-devel \
-    libxkbcommon-devel Mesa-libEGL-devel Mesa-libgbm-devel libdrm-devel libseat-devel
+    libxkbcommon-devel Mesa-libEGL-devel Mesa-libgbm-devel libdrm-devel libpixman-1-0-devel libseat-devel
 
 # Void (add clang and pipewire-devel for screencast)
 sudo xbps-install -S pkg-config wayland-devel eudev-libudev-devel libinput-devel \
-    libxkbcommon-devel MesaLib-devel libdrm-devel libseat-devel seatd
+    libxkbcommon-devel MesaLib-devel libdrm-devel pixman-devel libseat-devel seatd
 ```
 
 If a package name is wrong on your distro, the library list above is what matters, and an [issue](https://github.com/Fi3w0/TideWM/issues/new/choose) helps everyone.

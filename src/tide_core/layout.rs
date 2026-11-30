@@ -7,7 +7,7 @@
 //! the tree. Removing a window collapses its sibling back up.
 //!
 //! This module only computes geometry; applying it (sending configures,
-//! moving elements in `Space`) is the caller's job (see `Smallvil::retile`).
+//! moving elements in `Space`) is the caller's job (see `Tide::retile`).
 //!
 //! Each output gets its own independent `BspLayout` tree (see `Layouts`):
 //! monitors don't share a tiling space, matching every other tiling WM's
@@ -159,7 +159,7 @@ impl BspLayout {
     }
 
     /// Every window in the tree, in tree order. Used to find which windows
-    /// need hiding/showing on a workspace switch (`Smallvil::switch_workspace`),
+    /// need hiding/showing on a workspace switch (`Tide::switch_workspace`),
     /// where only the `Window`s themselves matter, not their geometry.
     pub fn windows(&self) -> Vec<Window> {
         let mut out = Vec::new();
@@ -184,7 +184,7 @@ impl BspLayout {
     /// without otherwise touching tree structure -- unlike `swap`, the
     /// replacement doesn't need to already be tiled anywhere itself. Used to
     /// swap which tab of a window group is visible in its shared slot (see
-    /// `Smallvil::cycle_tab`/`ungroup`). No-op if `old` isn't tiled here.
+    /// `Tide::cycle_tab`/`ungroup`). No-op if `old` isn't tiled here.
     pub fn replace_leaf(&mut self, old: &WlSurface, new_window: &Window) -> bool {
         self.root
             .as_mut()
@@ -355,7 +355,7 @@ pub struct Layouts {
     active: HashMap<String, u32>,
     /// Per-(output, workspace) tiling algorithm override; a workspace not
     /// in this map uses `default_algorithm` (seeded from the `default_layout`
-    /// config key, see `Smallvil::new`/`reload_config`). Pruned alongside
+    /// config key, see `Tide::new`/`reload_config`). Pruned alongside
     /// `trees` in `remove()` for the same reason `trees` itself is pruned
     /// (see that method's comment): switching algorithms is an IPC-reachable
     /// action, so an unbounded map keyed by arbitrary workspace numbers is
@@ -371,7 +371,7 @@ pub struct Layouts {
     /// action on this specific (output, workspace) is the user actively
     /// choosing something right now, so it should keep winning) but one
     /// level stronger than the global `default_algorithm`. Set wholesale
-    /// from `Smallvil::new`/`reload_config`, same as `default_algorithm`
+    /// from `Tide::new`/`reload_config`, same as `default_algorithm`
     /// itself -- not pruned per-entry, since it mirrors config state
     /// rather than runtime state.
     workspace_algorithm_overrides: HashMap<u32, LayoutAlgorithm>,
@@ -440,10 +440,10 @@ impl Layouts {
     }
 
     /// The `Window` handle backing `surface`, wherever it's tiled. Unlike
-    /// looking it up through `Smallvil::space`, this finds it even while
+    /// looking it up through `Tide::space`, this finds it even while
     /// hidden on a non-active workspace -- a hidden tiled window is still
     /// held by its tree, just not mapped, so `space.elements()` won't have
-    /// it anymore (see `Smallvil::switch_workspace`'s own note on this).
+    /// it anymore (see `Tide::switch_workspace`'s own note on this).
     pub fn window_of(&self, surface: &WlSurface) -> Option<Window> {
         self.trees.get(self.owners.get(surface)?)?.window(surface)
     }
@@ -459,7 +459,7 @@ impl Layouts {
     }
 
     /// Marks `workspace` as the visible one on `output`. Purely bookkeeping
-    /// -- callers (see `Smallvil::switch_workspace`) are responsible for
+    /// -- callers (see `Tide::switch_workspace`) are responsible for
     /// actually hiding/showing the right windows around this call.
     pub fn set_active_workspace(&mut self, output: &str, workspace: u32) {
         if self.scroll.config.is_some() && self.scroll_key(workspace) == 0 {
@@ -506,7 +506,7 @@ impl Layouts {
     }
 
     /// Every window tiled on `output`'s `workspace` tree. Used by
-    /// `Smallvil::switch_workspace` to find what needs hiding/showing.
+    /// `Tide::switch_workspace` to find what needs hiding/showing.
     pub fn windows_in(&self, output: &str, workspace: u32) -> Vec<Window> {
         self.trees
             .get(&(output.to_string(), workspace))
@@ -537,7 +537,7 @@ impl Layouts {
     /// `active`, since neither output's active workspace *number*
     /// changes, just what's in it. Floating windows aren't tracked here
     /// at all (see `WorkspaceState::floating_workspace`) -- the caller
-    /// (`Smallvil::swap_workspaces`) retags and repositions those itself.
+    /// (`Tide::swap_workspaces`) retags and repositions those itself.
     pub fn swap_active(&mut self, output_a: &str, output_b: &str) {
         let ws_a = self.active_workspace(output_a);
         let ws_b = self.active_workspace(output_b);
@@ -675,7 +675,7 @@ impl Layouts {
 
     /// Sets the fallback `algorithm` uses for any (output, workspace)
     /// without its own override. Called once at startup and again on every
-    /// config reload (`Smallvil::new`/`reload_config`) -- not cached inside
+    /// config reload (`Tide::new`/`reload_config`) -- not cached inside
     /// `Config` and read fresh each `retile()`, since `Layouts` (not
     /// `Config`) is what actually needs it at layout time.
     pub fn set_default_algorithm(&mut self, algorithm: LayoutAlgorithm) {
@@ -913,7 +913,25 @@ impl Layouts {
     /// Ocean where a reef's tree moves whole into a workspace slot. Does
     /// not set an algorithm -- the caller should follow up with
     /// `set_algorithm` or rely on `default_algorithm`.
-    pub(crate) fn insert_migrated_tree(&mut self, output: String, workspace: u32, tree: BspLayout) {
+    ///
+    /// A workspace that already holds windows is never replaced: the tree
+    /// goes to the next workspace number on that output without any, the
+    /// way niri's `Monitor::append_workspaces` adds a removed output's
+    /// workspaces after the existing ones. Returns the number used.
+    pub(crate) fn insert_migrated_tree(
+        &mut self,
+        output: String,
+        workspace: u32,
+        tree: BspLayout,
+    ) -> u32 {
+        let mut workspace = workspace;
+        while self
+            .trees
+            .get(&(output.clone(), workspace))
+            .is_some_and(|existing| !existing.windows().is_empty())
+        {
+            workspace += 1;
+        }
         let key = (output, workspace);
         if let Some(old) = self.trees.remove(&key) {
             unindex_tree_owners(&mut self.owners, &old);
@@ -921,6 +939,7 @@ impl Layouts {
         index_tree_owners(&mut self.owners, &key.0, key.1, &tree);
         self.trees.insert(key, tree);
         self.bump_topology_revision();
+        workspace
     }
 
     /// Finds the cascade grid boundary nearest `point`, mirroring
@@ -1991,7 +2010,7 @@ pub(crate) fn inset(rect: Rectangle<i32, Logical>, gap: i32) -> Rectangle<i32, L
 
 /// Shrinks `rect` to `scale` of its own size on both axes, keeping it
 /// centered within its original bounds -- pseudo-tiling's rect override
-/// in `Smallvil::retile`, the same shape `inset` provides for gaps.
+/// in `Tide::retile`, the same shape `inset` provides for gaps.
 pub(crate) fn scale_centered(rect: Rectangle<i32, Logical>, scale: f64) -> Rectangle<i32, Logical> {
     let new_w = ((rect.size.w as f64 * scale).round() as i32).max(1);
     let new_h = ((rect.size.h as f64 * scale).round() as i32).max(1);

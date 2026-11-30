@@ -1,6 +1,6 @@
 use std::{cell::Cell, rc::Rc};
 
-use crate::{grabs::resize_grab, state::ClientState, Smallvil};
+use crate::{grabs::resize_grab, state::ClientState, Tide};
 use smithay::{
     backend::renderer::utils::on_commit_buffer_handler,
     reexports::{
@@ -32,7 +32,7 @@ fn dmabuf_blocker_admitted(per_client: usize, total: usize) -> bool {
     per_client < MAX_PENDING_DMABUF_BLOCKERS_PER_CLIENT && total < MAX_PENDING_DMABUF_BLOCKERS_TOTAL
 }
 
-fn reject_buffer_commit(state: &Smallvil, surface: &WlSurface, message: &str) {
+fn reject_buffer_commit(state: &Tide, surface: &WlSurface, message: &str) {
     if let Some(client) = surface.client() {
         client.kill(
             &state.display_handle,
@@ -46,7 +46,7 @@ fn reject_buffer_commit(state: &Smallvil, surface: &WlSurface, message: &str) {
     }
 }
 
-fn register_buffer_readiness<S, B>(state: &mut Smallvil, surface: &WlSurface, blocker: B, source: S)
+fn register_buffer_readiness<S, B>(state: &mut Tide, surface: &WlSurface, blocker: B, source: S)
 where
     S: EventSource<Event = (), Ret = Result<(), std::io::Error>> + 'static,
     B: smithay::wayland::compositor::Blocker + Send + 'static,
@@ -68,7 +68,7 @@ where
     let callback_client_id = client_id.clone();
     match state
         .loop_handle
-        .insert_source(source, move |_, _, state: &mut Smallvil| {
+        .insert_source(source, move |_, _, state: &mut Tide| {
             if let Some(token) = callback_token.get() {
                 state.untrack_dmabuf_blocker_source(&callback_client_id, token);
             }
@@ -87,7 +87,7 @@ where
     }
 }
 
-impl CompositorHandler for Smallvil {
+impl CompositorHandler for Tide {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
     }
@@ -101,7 +101,7 @@ impl CompositorHandler for Smallvil {
         // readiness blocker before Smithay merges pending surface state; the
         // regular `commit` callback is too late because the transaction has
         // already been applied by then.
-        add_pre_commit_hook::<Smallvil, _>(surface, |state, _dh, surface| {
+        add_pre_commit_hook::<Tide, _>(surface, |state, _dh, surface| {
             let (maybe_dmabuf, acquire_point) = with_states(surface, |surface_data| {
                 let acquire = surface_data
                     .cached_state
@@ -210,6 +210,7 @@ impl CompositorHandler for Smallvil {
                 // geometry. Recompute only on root commits so ordinary
                 // subsurface damage cannot create configure churn.
                 self.update_reactive_popups(&window);
+                self.queue_pointer_reenter_on_toplevel_change(surface);
             }
         }
         resize_grab::handle_commit(&mut self.space, surface);
@@ -250,11 +251,11 @@ impl CompositorHandler for Smallvil {
     }
 }
 
-impl BufferHandler for Smallvil {
+impl BufferHandler for Tide {
     fn buffer_destroyed(&mut self, _buffer: &wl_buffer::WlBuffer) {}
 }
 
-impl ShmHandler for Smallvil {
+impl ShmHandler for Tide {
     fn shm_state(&self) -> &ShmState {
         &self.shm_state
     }

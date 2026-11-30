@@ -5,9 +5,9 @@ use smithay::reexports::calloop::{
     RegistrationToken,
 };
 
-use super::{engine_name, IpcSeenState, Smallvil};
+use super::{engine_name, IpcSeenState, Tide};
 
-/// IPC subscriber bookkeeping, grouped out of `Smallvil` (plan step 8a).
+/// IPC subscriber bookkeeping, grouped out of `Tide` (plan step 8a).
 pub(crate) struct IpcState {
     /// Long-lived IPC subscribe connections, keyed by a process-unique id
     /// assigned at subscribe time. Empty in the steady state where no
@@ -22,7 +22,7 @@ pub(crate) struct IpcState {
     /// kernel socket buffer. `None` during the normal fully-drained state, so
     /// IPC adds no periodic wakeup to an idle compositor.
     pub(crate) flush_token: Option<RegistrationToken>,
-    /// A `pick-window` request waiting for the next click.
+    /// A `pick-window` or `pick-color` request waiting for the next click.
     pub(crate) pick: Option<crate::ipc::WindowPick>,
     /// Next subscriber id. Monotonic across the process lifetime rather
     /// than recycled, so a stale reference inside an in-flight calloop
@@ -31,7 +31,7 @@ pub(crate) struct IpcState {
     pub(crate) next_subscriber_id: usize,
 }
 
-impl Smallvil {
+impl Tide {
     /// Broadcasts one state-change event to every matching IPC subscriber.
     /// The fast path (no subscribers connected) is a single `is_empty`
     /// check and return -- this is called from focus/workspace/map/unmap
@@ -269,7 +269,7 @@ impl Smallvil {
         let loop_handle = self.loop_handle.clone();
         match loop_handle.insert_source(
             Timer::from_duration(crate::ipc::FLUSH_INTERVAL),
-            |_, _, state: &mut Smallvil| {
+            |_, _, state: &mut Tide| {
                 state.flush_ipc_subscribers();
                 if state
                     .ipc
@@ -289,22 +289,25 @@ impl Smallvil {
         }
     }
 
-    /// Starts waiting for the click that answers a `pick-window` request.
-    pub(crate) fn begin_window_pick(
+    /// Starts waiting for the click that answers a `pick-window` or
+    /// `pick-color` request.
+    pub(crate) fn begin_pick(
         &mut self,
+        kind: crate::ipc::PickKind,
         stream: std::os::unix::net::UnixStream,
         lease: crate::ipc::ConnectionLease,
         timeout: Option<std::time::Duration>,
     ) {
         // A newer request wins; the older one is told why.
-        self.finish_window_pick(Err("replaced by a newer pick-window request"));
+        self.finish_pick(Err("replaced by a newer pick request"));
         self.ipc.pick = Some(crate::ipc::WindowPick {
+            kind,
             stream,
             _connection_lease: lease,
             timer: None,
         });
         if !matches!(self.session_lock, super::SessionLock::Unlocked) {
-            self.finish_window_pick(Err("the session is locked"));
+            self.finish_pick(Err("the session is locked"));
             return;
         }
         let timeout = timeout.unwrap_or(crate::ipc::PICK_DEFAULT_TIMEOUT).clamp(
@@ -313,24 +316,24 @@ impl Smallvil {
         );
         let timer = self.loop_handle.insert_source(
             Timer::from_duration(timeout),
-            |_, _, state: &mut Smallvil| {
+            |_, _, state: &mut Tide| {
                 if let Some(pick) = state.ipc.pick.as_mut() {
                     pick.timer = None;
                 }
-                state.finish_window_pick(Err("timed out waiting for a click"));
+                state.cancel_pick("timed out waiting for a click");
                 TimeoutAction::Drop
             },
         );
         match (timer, self.ipc.pick.as_mut()) {
             (Ok(token), Some(pick)) => pick.timer = Some(token),
-            _ => self.finish_window_pick(Err("could not start the pick timer")),
+            _ => self.finish_pick(Err("could not start the pick timer")),
         }
         self.request_redraw();
     }
 
     /// Whether a pick is waiting and its client is still connected. A client
     /// that went away must not swallow the user's next click.
-    pub(crate) fn window_pick_waiting(&mut self) -> bool {
+    pub(crate) fn pick_waiting(&mut self) -> bool {
         use std::os::fd::AsRawFd;
         let Some(pick) = self.ipc.pick.as_ref() else {
             return false;
@@ -344,51 +347,66 @@ impl Smallvil {
         let gone = unsafe { libc::poll(&mut poll, 1, 0) } < 0
             || poll.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0;
         if gone {
-            self.finish_window_pick(Err("client disconnected"));
+            self.finish_pick(Err("client disconnected"));
         }
         !gone
     }
 
-    /// The press that ends a pick: the left button answers with the window
-    /// at `position` (null over empty space), any other button cancels.
-    pub(crate) fn answer_window_pick(
+    /// The press that ends a pick. The left button answers at `position`:
+    /// `pick-window` with the window there (null over empty space),
+    /// `pick-color` with the pixel there. Any other button cancels.
+    pub(crate) fn answer_pick(
         &mut self,
         button: u32,
         position: smithay::utils::Point<f64, smithay::utils::Logical>,
     ) {
         const BTN_LEFT: u32 = 0x110;
         if button != BTN_LEFT {
-            self.finish_window_pick(Err("cancelled"));
+            self.cancel_pick("cancelled");
             return;
         }
-        let picked = self
-            .window_under(position)
-            .and_then(|(window, _)| crate::ipc::window_entry(self, &window));
-        self.finish_window_pick(Ok(picked.unwrap_or(serde_json::Value::Null)));
+        match self.ipc.pick.as_ref().map(|pick| pick.kind) {
+            Some(crate::ipc::PickKind::Window) => {
+                let picked = self
+                    .window_under(position)
+                    .and_then(|(window, _)| crate::ipc::window_entry(self, &window));
+                self.finish_pick(Ok(picked.unwrap_or(serde_json::Value::Null)));
+            }
+            Some(crate::ipc::PickKind::Color) => {
+                if let Some(pick) = self.take_pick() {
+                    self.answer_color_pick(pick, position);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Ends the waiting pick without an answer: `pick-window` reports
+    /// `reason` as its error, `pick-color` answers null.
+    pub(crate) fn cancel_pick(&mut self, reason: &str) {
+        match self.ipc.pick.as_ref().map(|pick| pick.kind) {
+            Some(crate::ipc::PickKind::Color) => self.finish_pick(Ok(serde_json::Value::Null)),
+            Some(crate::ipc::PickKind::Window) => self.finish_pick(Err(reason)),
+            None => {}
+        }
     }
 
     /// Answers the waiting pick, if any, and ends it.
-    pub(crate) fn finish_window_pick(&mut self, result: Result<serde_json::Value, &str>) {
-        use std::io::Write;
-        let Some(mut pick) = self.ipc.pick.take() else {
-            return;
-        };
+    pub(crate) fn finish_pick(&mut self, result: Result<serde_json::Value, &str>) {
+        if let Some(pick) = self.take_pick() {
+            pick.reply(result);
+        }
+    }
+
+    /// Ends the waiting pick, if any, and hands it over to be answered.
+    fn take_pick(&mut self) -> Option<crate::ipc::WindowPick> {
+        let mut pick = self.ipc.pick.take()?;
         if let Some(token) = pick.timer.take() {
             self.loop_handle.remove(token);
         }
-        let reply = match result {
-            Ok(data) => serde_json::json!({ "ok": true, "data": data }),
-            Err(error) => serde_json::json!({ "ok": false, "error": error }),
-        };
-        let mut line = serde_json::to_vec(&reply).unwrap_or_default();
-        line.push(b'\n');
-        // One short line into an empty socket buffer; a client that cannot
-        // take it has gone, and there is nobody to retry for.
-        let _ = pick.stream.set_nonblocking(true);
-        if let Err(error) = pick.stream.write_all(&line) {
-            tracing::debug!(%error, "pick-window reply not delivered");
-        }
+        // The pick cursor goes back to normal on the next frame.
         self.request_redraw();
+        Some(pick)
     }
 
     /// Tears down a subscriber: removes its entry from `ipc.subscribers`

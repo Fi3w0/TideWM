@@ -13,7 +13,7 @@
 //! moves to the corner just before mapping). A small observer child selects
 //! `SubstructureNotify` on the root window and records that rect plus the
 //! window's title and `WM_CLASS`; this is read-only and does not manage or
-//! move any X11 window. `Smallvil` matches a record to the X11-origin Wayland
+//! move any X11 window. `Tide` matches a record to the X11-origin Wayland
 //! toplevel by title, WM_CLASS and initial size, then treats it as an
 //! overlay: float it at the recorded position, do not focus it, and skip
 //! compositor decorations/depth. When RECORD is available, the observer also
@@ -48,7 +48,7 @@ use x11rb::{
     },
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Internal argv marker used to re-exec TideWM as the X11 observer child.
 pub(crate) const OBSERVER_FLAG: &str = "--x11-overlay-observer";
@@ -433,10 +433,25 @@ fn output_for_record<'a>(
     })
 }
 
+/// Makes a TideWM X11 helper child die with the compositor even on SIGKILL:
+/// without this, a child blocked on its X connection could outlive an
+/// abruptly killed parent. Shared by the overlay observer and the X11
+/// settings helper.
+pub(crate) fn die_with_parent(command: &mut std::process::Command) {
+    // Safety: after fork and before exec this calls only `prctl` with plain
+    // integer arguments; it captures nothing.
+    unsafe {
+        command.pre_exec(|| {
+            let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+}
+
 /// Starts the observer child and registers its stdout with the compositor
 /// loop. Failures are soft: the returned state simply has no records, so OR
 /// windows keep TideWM's ordinary placement.
-pub(crate) fn start(handle: &LoopHandle<'static, Smallvil>, display: &str) -> X11OverlayState {
+pub(crate) fn start(handle: &LoopHandle<'static, Tide>, display: &str) -> X11OverlayState {
     let mut state = X11OverlayState::default();
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
@@ -447,16 +462,7 @@ pub(crate) fn start(handle: &LoopHandle<'static, Smallvil>, display: &str) -> X1
     };
 
     let mut command = crate::child_command(exe);
-    // Die with the compositor even on SIGKILL: without this, an observer
-    // waiting for an OR window could outlive an abruptly killed parent.
-    // Safety: after fork and before exec this calls only `prctl` with plain
-    // integer arguments; it captures nothing.
-    unsafe {
-        command.pre_exec(|| {
-            let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            Ok(())
-        });
-    }
+    die_with_parent(&mut command);
     command
         .arg(OBSERVER_FLAG)
         .env("DISPLAY", display)
@@ -502,7 +508,7 @@ pub(crate) fn start(handle: &LoopHandle<'static, Smallvil>, display: &str) -> X1
     state
 }
 
-impl Smallvil {
+impl Tide {
     /// True for a surface the observer classified as an X11
     /// override-redirect overlay. Decoration/depth code asks this rather than
     /// re-deriving OR status from config.
@@ -903,7 +909,7 @@ fn protocol_error(err: impl std::fmt::Display) -> io::Error {
     io::Error::other(err.to_string())
 }
 
-fn connect_with_retry() -> io::Result<(x11rb::rust_connection::RustConnection, usize)> {
+pub(crate) fn connect_with_retry() -> io::Result<(x11rb::rust_connection::RustConnection, usize)> {
     let mut last = None;
     for _ in 0..20 {
         match x11rb::connect(None) {

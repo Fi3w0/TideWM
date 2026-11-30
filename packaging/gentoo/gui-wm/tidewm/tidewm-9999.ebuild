@@ -3,7 +3,7 @@
 
 EAPI=8
 
-# Cargo.lock currently includes mlua 0.12, whose MSRV is Rust 1.88.
+# Cargo.lock includes Smithay and mlua 0.12, both with an MSRV of Rust 1.88.
 RUST_MIN_VER="1.88.0"
 
 inherit cargo git-r3 xdg
@@ -29,6 +29,7 @@ DEPEND="
 	virtual/libudev:=
 	x11-libs/libdrm
 	x11-libs/libxkbcommon
+	x11-libs/pixman
 	screencast? ( media-video/pipewire:= )
 "
 RDEPEND="${DEPEND}
@@ -51,7 +52,7 @@ src_unpack() {
 		einfo "Building from local checkout ${TIDEWM_SRC}"
 		mkdir -p "${S}" || die
 		# .hermes holds private, owner-only worklogs; userpriv cannot read them.
-		tar -C "${TIDEWM_SRC}" --exclude=./target --exclude=./.git \
+		tar -C "${TIDEWM_SRC}" --exclude=./target --exclude=./.claude --exclude=./.git \
 			--exclude=./.hermes --exclude=./.idea -cf - . |
 			tar -C "${S}" -xf - || die
 	else

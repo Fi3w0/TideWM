@@ -4,7 +4,7 @@
 //! `mode` event must not be answered with another `mode`, or the negotiation
 //! becomes the CPU feedback loop from the audit.
 
-use crate::{state::ClientState, Smallvil};
+use crate::{state::ClientState, Tide};
 use smithay::{
     reexports::{calloop::EventLoop, wayland_server::Display},
     wayland::compositor::CompositorClientState,
@@ -20,15 +20,15 @@ fn string(value: &str) -> Vec<u8> {
     let mut bytes = ((value.len() + 1) as u32).to_ne_bytes().to_vec();
     bytes.extend_from_slice(value.as_bytes());
     bytes.push(0);
-    while bytes.len() % 4 != 0 {
+    while !bytes.len().is_multiple_of(4) {
         bytes.push(0);
     }
     bytes
 }
 
 struct Fixture {
-    event_loop: EventLoop<'static, Smallvil>,
-    state: Smallvil,
+    event_loop: EventLoop<'static, Tide>,
+    state: Tide,
     peer: UnixStream,
 }
 
@@ -77,7 +77,7 @@ impl Fixture {
 
 #[test]
 fn kde_decoration_announces_server_side_once() {
-    // Smallvil loads config and creates a Wayland listener. Run the fixture
+    // Tide loads config and creates a Wayland listener. Run the fixture
     // in a child with private XDG directories rather than mutate process-wide
     // environment or read/write the developer's live configuration.
     const CHILD: &str = "TIDEWM_KDE_DECORATION_TEST_CHILD";
@@ -123,7 +123,7 @@ fn kde_decoration_announces_server_side_once() {
     }
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle

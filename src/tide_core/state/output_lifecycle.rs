@@ -23,7 +23,7 @@ use smithay::{
     utils::Transform,
 };
 
-use super::Smallvil;
+use super::Tide;
 use crate::output_layout::{logical_output_size, resolve_output_position};
 
 /// How long a removed output's disabled `wl_output` global stays bindable,
@@ -38,6 +38,26 @@ const VIRTUAL_MAX_EDGE: i32 = 16384;
 
 /// Default virtual refresh, in millihertz.
 const VIRTUAL_DEFAULT_REFRESH_MHZ: u32 = 60_000;
+
+/// A virtual output's mode, checked the same way on creation and on a
+/// config reload: each edge within `1..=VIRTUAL_MAX_EDGE` and a refresh that
+/// fits `Mode`'s `i32` millihertz.
+pub(super) fn virtual_mode(
+    width: i32,
+    height: i32,
+    refresh_mhz: Option<u32>,
+) -> Result<Mode, String> {
+    if !(1..=VIRTUAL_MAX_EDGE).contains(&width) || !(1..=VIRTUAL_MAX_EDGE).contains(&height) {
+        return Err(format!(
+            "mode {width}x{height} is outside 1..={VIRTUAL_MAX_EDGE} pixels per edge"
+        ));
+    }
+    let refresh = refresh_mhz.unwrap_or(VIRTUAL_DEFAULT_REFRESH_MHZ);
+    Ok(Mode {
+        size: (width, height).into(),
+        refresh: i32::try_from(refresh).map_err(|_| "refresh out of range".to_string())?,
+    })
+}
 
 /// Who owns a virtual output's lifetime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +77,7 @@ pub(crate) struct VirtualOutput {
     last_frames: Option<Instant>,
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn is_virtual_output(&self, output: &Output) -> bool {
         self.virtual_outputs
             .get(&output.name())
@@ -92,23 +112,14 @@ impl Smallvil {
         if self.space.outputs().any(|output| output.name() == name) {
             return Err(format!("an output named {name} already exists"));
         }
-        if !(1..=VIRTUAL_MAX_EDGE).contains(&width) || !(1..=VIRTUAL_MAX_EDGE).contains(&height) {
-            return Err(format!(
-                "mode {width}x{height} is outside 1..={VIRTUAL_MAX_EDGE} pixels per edge"
-            ));
-        }
-        let refresh = refresh_mhz.unwrap_or(VIRTUAL_DEFAULT_REFRESH_MHZ);
-        let mode = Mode {
-            size: (width, height).into(),
-            refresh: i32::try_from(refresh).map_err(|_| "refresh out of range".to_string())?,
-        };
+        let mode = virtual_mode(width, height, refresh_mhz)?;
         let output_config = self
             .config
             .outputs
             .iter()
             .find(|config| config.name == name)
             .cloned();
-        let scale = output_config.as_ref().map(|c| c.scale).unwrap_or(1.0);
+        let scale = output_config.as_ref().and_then(|c| c.scale).unwrap_or(1.0);
         let transform: Transform = output_config
             .as_ref()
             .map(|c| c.transform)
@@ -146,7 +157,7 @@ impl Smallvil {
             Some(position),
         );
         output.set_preferred(mode);
-        let global = output.create_global::<Smallvil>(&self.display_handle);
+        let global = output.create_global::<Tide>(&self.display_handle);
         self.space.map_output(&output, position);
 
         let timer_name = name.clone();
@@ -176,7 +187,7 @@ impl Smallvil {
             name,
             width,
             height,
-            refresh_mhz = refresh,
+            refresh_mhz = mode.refresh,
             scale,
             ?origin,
             "Virtual output created"
@@ -222,9 +233,24 @@ impl Smallvil {
             if let Some(existing) = self.virtual_outputs.get_mut(&config.name) {
                 existing.origin = VirtualOutputOrigin::Config;
                 let output = existing.output.clone();
-                let mode = Mode {
-                    size: (config.width, config.height).into(),
-                    refresh: refresh_mhz.unwrap_or(VIRTUAL_DEFAULT_REFRESH_MHZ) as i32,
+                // A reload gets the same checks as creation; a bad mode keeps
+                // the running one.
+                let mode =
+                    virtual_mode(config.width, config.height, refresh_mhz).and_then(|mode| {
+                        logical_output_size(
+                            mode.size,
+                            output.current_transform(),
+                            output.current_scale().fractional_scale(),
+                        )
+                        .map(|_| mode)
+                        .ok_or_else(|| "mode and scale do not fit the logical desktop".to_string())
+                    });
+                let mode = match mode {
+                    Ok(mode) => mode,
+                    Err(err) => {
+                        tracing::warn!(name = %config.name, %err, "Keeping the virtual output's current mode");
+                        continue;
+                    }
                 };
                 if output.current_mode() != Some(mode) {
                     output.change_current_state(Some(mode), None, None, None);
@@ -255,13 +281,13 @@ impl Smallvil {
     }
 
     /// Publish an output set change to every consumer that lists outputs.
-    fn output_layout_changed(&mut self) {
+    pub(super) fn output_layout_changed(&mut self) {
         self.refresh_input_device_outputs();
         #[cfg(feature = "screencast")]
         if let Some(screencast) = &self.screencast {
             screencast.refresh_outputs(self.space.outputs());
         }
-        self.wlr_output_management_state.refresh(&self.space);
+        self.refresh_output_heads();
         self.refresh_ext_workspaces();
         self.retile();
     }
@@ -309,7 +335,10 @@ impl Smallvil {
     fn send_virtual_output_frames(&mut self, output: &Output) {
         let time = self.start_time.elapsed();
         if matches!(self.session_lock, super::SessionLock::Unlocked) {
-            self.send_window_frames(output, time);
+            // Virtual outputs have no backend frame to share a scene from.
+            if let Some(placements) = self.render_placements(output) {
+                self.send_window_frames(output, time, &placements);
+            }
             for layer in layer_map_for_output(output).layers() {
                 if self.unmapped_layer_surfaces.contains(layer.wl_surface()) {
                     continue;
@@ -324,6 +353,30 @@ impl Smallvil {
         if let Some(virtual_output) = self.virtual_outputs.get_mut(&output.name()) {
             virtual_output.last_frames = Some(Instant::now());
         }
+    }
+
+    /// Everything that must happen when a DRM monitor joins the desktop,
+    /// from hotplug and from enabling a head alike: a `wl_output` global, a
+    /// place in the space, and the windows that were waiting for it.
+    /// Returns the global for the caller to retract on disconnect. The
+    /// caller retiles once its own setup is done.
+    pub(crate) fn connect_output(
+        &mut self,
+        output: &Output,
+        position: smithay::utils::Point<i32, smithay::utils::Logical>,
+    ) -> GlobalId {
+        let global = output.create_global::<Tide>(&self.display_handle);
+        self.space.map_output(output, position);
+        self.refresh_input_device_outputs();
+        self.adopt_orphaned_output_windows(&output.name());
+        self.recall_pinned_windows_to(&output.name());
+        #[cfg(feature = "screencast")]
+        if let Some(screencast) = &self.screencast {
+            screencast.refresh_outputs(self.space.outputs());
+        }
+        self.refresh_output_heads();
+        self.refresh_ext_workspaces();
+        global
     }
 
     /// Everything that must happen when an output leaves the desktop, for a
@@ -366,7 +419,7 @@ impl Smallvil {
         if let Some(screencast) = &self.screencast {
             screencast.refresh_outputs(self.space.outputs());
         }
-        self.wlr_output_management_state.refresh(&self.space);
+        self.refresh_output_heads();
         self.refresh_ext_workspaces();
         self.wlr_output_power_management_state
             .output_removed(output);
@@ -385,20 +438,19 @@ impl Smallvil {
     /// the client as a null object (kitty/glfw segfaults on that). Disabling
     /// stops new binds and tells clients now; removal follows after a delay.
     pub(crate) fn retract_output_global(&mut self, global: GlobalId) {
-        self.display_handle
-            .disable_global::<Smallvil>(global.clone());
+        self.display_handle.disable_global::<Tide>(global.clone());
         let remover = self.display_handle.clone();
         let delayed = global.clone();
         let scheduled = self.loop_handle.insert_source(
             Timer::from_duration(OUTPUT_GLOBAL_REMOVE_DELAY),
             move |_, _, _| {
-                remover.remove_global::<Smallvil>(delayed.clone());
+                remover.remove_global::<Tide>(delayed.clone());
                 TimeoutAction::Drop
             },
         );
         if let Err(err) = scheduled {
             tracing::warn!(%err, "Failed to schedule wl_output global removal; removing now");
-            self.display_handle.remove_global::<Smallvil>(global);
+            self.display_handle.remove_global::<Tide>(global);
         }
     }
 }

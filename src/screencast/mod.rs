@@ -7,10 +7,10 @@
 //! `dbus` owns the Mutter-compatible object model while `pipewire_thread`
 //! owns one PipeWire main loop per active monitor stream. PipeWire process
 //! callbacks ask the compositor thread for a frame through the calloop
-//! channel below; only the compositor thread ever touches `Smallvil` or GL.
+//! channel below; only the compositor thread ever touches `Tide` or GL.
 //!
-//! The DBus service thread never touches `Smallvil` directly -- every
-//! existing `Smallvil` field assumes single-threaded access. It only
+//! The DBus service thread never touches `Tide` directly -- every
+//! existing `Tide` field assumes single-threaded access. It only
 //! reads a shared, read-only output snapshot (`outputs` below, refreshed
 //! by the main thread on hotplug) and sends `ScreencastEvent`s back over
 //! the calloop channel set up
@@ -32,12 +32,12 @@ use smithay::output::Output;
 use smithay::reexports::calloop::{channel, LoopHandle};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
-use crate::state::Smallvil;
+use crate::state::Tide;
 
 /// A cheap, DBus-thread-readable copy of the bits of `Output` that
 /// `RecordMonitor`'s connector validation and `Stream::Parameters` need.
 /// Never carries the real `Output` handle across the thread boundary --
-/// `Output` is `Smallvil`-adjacent state, not `Send`-safe to treat as
+/// `Output` is `Tide`-adjacent state, not `Send`-safe to treat as
 /// shared-ownership from another thread the way this plain data is.
 #[derive(Clone)]
 pub(crate) struct OutputSnapshot {
@@ -215,7 +215,7 @@ impl ScreencastState {
     }
 }
 
-impl Smallvil {
+impl Tide {
     /// Rebuilds the cross-thread window list used by Mutter `RecordWindow`.
     /// Called from the xdg commit lifecycle so map, unmap, and resize all
     /// become visible before a portal starts a stream.
@@ -278,11 +278,11 @@ impl Smallvil {
 /// there is no reason to hold a PipeWire connection open with zero
 /// active casts.
 pub fn init<'a>(
-    loop_handle: &LoopHandle<'static, Smallvil>,
+    loop_handle: &LoopHandle<'static, Tide>,
     outputs: impl IntoIterator<Item = &'a Output>,
 ) -> Option<ScreencastState> {
     let (sender, source) = channel::channel();
-    if let Err(err) = loop_handle.insert_source(source, |event, _, state: &mut Smallvil| {
+    if let Err(err) = loop_handle.insert_source(source, |event, _, state: &mut Tide| {
         let channel::Event::Msg(event) = event else {
             return;
         };

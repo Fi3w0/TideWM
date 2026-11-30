@@ -1133,7 +1133,12 @@ mod tests {
         .unwrap();
         assert!(width >= MIN_WIDTH);
         assert_eq!(height, CARD_HEIGHT + CARD_INSET * 2);
-        let visible = pixels.chunks_exact(4).filter(|pixel| pixel[3] > 0).count();
+        let visible = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[3] > 0)
+            .count();
         assert!(visible > (width * CARD_HEIGHT / 2) as usize);
     }
 
@@ -1206,7 +1211,9 @@ mod tests {
         assert!(matches!(raster.progress, Some(Progress::Line(_))));
         let visible = raster
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|pixel| pixel[3] > 0)
             .count();
         assert!(visible > 0);

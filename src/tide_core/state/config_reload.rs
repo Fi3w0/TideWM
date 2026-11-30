@@ -1,11 +1,8 @@
 use std::time::{Duration, Instant};
 
-use smithay::{
-    output::Output,
-    reexports::{
-        calloop::timer::{TimeoutAction, Timer},
-        wayland_server::protocol::wl_surface::WlSurface,
-    },
+use smithay::reexports::{
+    calloop::timer::{TimeoutAction, Timer},
+    wayland_server::protocol::wl_surface::WlSurface,
 };
 
 use crate::{
@@ -13,9 +10,9 @@ use crate::{
     toast::{Toast, ToastKind},
 };
 
-use super::{tide_workspace_value, Smallvil};
+use super::{tide_workspace_value, Tide};
 
-impl Smallvil {
+impl Tide {
     pub(super) fn has_lua_handler(&self, name: &str) -> bool {
         self.config_lua
             .globals()
@@ -38,7 +35,7 @@ impl Smallvil {
         self.config_reload_timer_armed = true;
         let result = self.loop_handle.insert_source(
             Timer::from_duration(QUIET),
-            move |_, _, state: &mut Smallvil| {
+            move |_, _, state: &mut Tide| {
                 let elapsed = state.last_config_event.elapsed();
                 if elapsed >= QUIET {
                     state.config_reload_timer_armed = false;
@@ -206,63 +203,96 @@ impl Smallvil {
     /// Re-reads the config file and applies what can be applied live
     /// (keybinds, input repeat rate). Shows a toast either way so a reload
     /// is never silent, success or failure.
-    /// Re-applies `output <name> { }` blocks to connected outputs after a
-    /// reload: transform, scale and position go through the same validated
-    /// transaction as wlr-output-management. Outputs without a block keep
-    /// their current state. A different `mode` or `enabled = false` needs a
-    /// DRM modeset, which only happens at output setup, so those produce a
-    /// notice instead of being ignored silently.
+    /// Re-applies `output <name> { }` blocks after a reload as one output
+    /// transaction, the same one wlr-output-management uses: mode, enabled,
+    /// transform, scale and position. Heads without a block keep their
+    /// state. A mode the monitor does not offer keeps the current one with
+    /// a notice; a transaction that cannot apply leaves every output as it
+    /// was and says why.
     fn apply_output_blocks_live(&mut self) -> Vec<String> {
-        use crate::handlers::wlr_output_management::{apply_output_changes, OutputChange};
+        use super::output_heads::{default_head_mode, match_mode};
+        use super::{EnableRequest, HeadRequest, ModeRequest};
         let mut notices = Vec::new();
-        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-        let changes: Vec<(Output, OutputChange)> = outputs
+        let can_disable = self.has_output_backend();
+        let requests: Vec<HeadRequest> = self
+            .output_head_states()
             .into_iter()
-            .map(|output| {
-                let name = output.name();
-                let change = match self.config.outputs.iter().find(|cfg| cfg.name == name) {
-                    None => OutputChange::default(),
-                    Some(cfg) => {
-                        if !cfg.enabled {
-                            notices.push(format!(
-                                "output {name}: enabled = false applies after restarting TideWM"
-                            ));
-                        }
-                        if let (Some(requested), Some(current)) =
-                            (cfg.mode.as_deref(), output.current_mode())
-                        {
-                            let differs = match crate::config::parse_mode_str(requested) {
-                                Some((w, h, refresh)) => {
-                                    w != current.size.w
-                                        || h != current.size.h
-                                        || refresh.is_some_and(|r| {
-                                            (f64::from(current.refresh) / 1000.0 - r).abs() >= 0.5
-                                        })
-                                }
-                                None => false,
-                            };
-                            if differs {
-                                notices.push(format!(
-                                    "output {name}: mode {requested} applies after restarting TideWM"
-                                ));
-                            }
-                        }
-                        OutputChange {
-                            position: cfg.position.map(Into::into),
-                            transform: Some(cfg.transform.to_transform()),
-                            scale: Some(cfg.scale),
-                            custom_mode: None,
-                        }
+            .filter_map(|head| {
+                let cfg = self
+                    .config
+                    .outputs
+                    .iter()
+                    .find(|cfg| cfg.name == head.name)?;
+                let name = head.name.clone();
+                let is_virtual = self
+                    .output_by_name(&name)
+                    .is_some_and(|output| self.is_virtual_output(&output));
+                if !cfg.enabled {
+                    if can_disable && !is_virtual {
+                        return Some(HeadRequest { name, enable: None });
                     }
+                    notices.push(format!(
+                        "output {name}: enabled = false is not supported for this output"
+                    ));
+                }
+                let mut mode = ModeRequest::Keep;
+                if let (Some(requested), false) = (cfg.mode.as_deref(), is_virtual) {
+                    // A current mode that already satisfies the block wins,
+                    // so a reload never modesets to an equivalent mode.
+                    let current: Vec<_> = head
+                        .enabled
+                        .and_then(|enabled| enabled.current_mode)
+                        .and_then(|index| head.modes.get(index))
+                        .copied()
+                        .into_iter()
+                        .collect();
+                    let found = crate::config::parse_mode_str(requested).and_then(|(w, h, hz)| {
+                        let refresh_mhz = hz.map_or(0, |hz| (hz * 1000.0).round() as i32);
+                        match_mode(&current, w, h, refresh_mhz)
+                            .or_else(|| match_mode(&head.modes, w, h, refresh_mhz))
+                    });
+                    match found {
+                        Some(found) => mode = ModeRequest::Exact(found),
+                        None => notices.push(format!(
+                            "output {name}: mode {requested} is not offered; kept the current mode"
+                        )),
+                    }
+                }
+                // A block without `scale` goes back to the automatic scale
+                // for the mode the head ends up in.
+                let target_mode = match mode {
+                    ModeRequest::Exact(found) => Some(found),
+                    _ => head
+                        .enabled
+                        .and_then(|enabled| enabled.current_mode)
+                        .and_then(|index| head.modes.get(index))
+                        .map(|entry| entry.mode)
+                        .or_else(|| default_head_mode(&head.name, &head.modes)),
                 };
-                (output, change)
+                let scale = cfg.scale.or_else(|| {
+                    target_mode.map(|mode| {
+                        crate::output_defaults::auto_scale(
+                            head.physical_size,
+                            (mode.size.w, mode.size.h),
+                        )
+                    })
+                });
+                Some(HeadRequest {
+                    name,
+                    enable: Some(EnableRequest {
+                        mode,
+                        position: cfg.position.map(Into::into),
+                        transform: Some(cfg.transform.to_transform()),
+                        scale,
+                    }),
+                })
             })
             .collect();
-        if !apply_output_changes(self, &changes) {
-            notices.push(
-                "output blocks: the new layout is invalid (overlap or out of range); kept the current one"
-                    .to_string(),
-            );
+        if requests.is_empty() {
+            return notices;
+        }
+        if let Err(error) = self.apply_output_configuration(&requests) {
+            notices.push(format!("output blocks: {error}; kept the current outputs"));
         }
         notices
     }
@@ -342,7 +372,7 @@ impl Smallvil {
                         new_config.input.repeat_delay,
                     );
                     // Same bad-config-must-not-break-things guarantee as
-                    // the startup path in `Smallvil::new`: on failure this
+                    // the startup path in `Tide::new`: on failure this
                     // just logs and leaves the previously-loaded keymap in
                     // place, it doesn't touch `inner.keyboard` at all.
                     if let Err(e) = keyboard.set_xkb_config(self, new_config.input.xkb_config()) {
@@ -510,14 +540,11 @@ impl Smallvil {
                     if !ordinary_close && !cascade_close {
                         self.render.gpu.window_frame_snapshots.clear();
                     }
-                    self.render.gpu.depth_schematics.clear();
                     self.render.motion.depth_background.reset();
                     for depth in self.render.windows.window_depths.values_mut() {
                         depth.artwork_id = smithay::backend::renderer::element::Id::new();
                     }
-                    self.render.windows.depth_last_tick =
-                        Instant::now() - Duration::from_millis(100);
-                    self.update_window_depths();
+                    self.refresh_depth_after_settings();
                     let any_workspace_animation = (self.config.water_effects
                         && self.config.workspace_transition.enabled)
                         || (self.config.animations.enabled

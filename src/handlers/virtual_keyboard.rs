@@ -30,7 +30,7 @@ use smithay::{
     },
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Keyboard state that a keymap swap resets, saved to restore afterwards.
 #[derive(Debug, Clone, Copy)]
@@ -48,7 +48,7 @@ pub(crate) struct VirtualKeyboardKeymap {
     saved: SavedKeyboardState,
 }
 
-impl VirtualKeyboardHandler for Smallvil {
+impl VirtualKeyboardHandler for Tide {
     fn process_virtual_keyboard_event(&mut self, event: InputEvent<VirtualKeyboardBackend>) {
         match event {
             InputEvent::Keyboard { event } => {
@@ -99,7 +99,7 @@ impl VirtualKeyboardHandler for Smallvil {
     }
 }
 
-impl Smallvil {
+impl Tide {
     /// Whether the device belongs to the input method holding the keyboard grab.
     fn is_input_method_virtual_keyboard(&self, device: &VirtualKeyboardDevice) -> bool {
         let grab_client = self.seat.input_method().keyboard_grab_client();

@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use glam::{Mat3, Vec2};
 use image::{AnimationDecoder, ImageDecoder};
 use smithay::{
     backend::{
@@ -24,7 +25,7 @@ use smithay::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 Element, Id, Kind, RenderElement,
             },
-            gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture},
+            gles::{GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform},
             utils::{CommitCounter, DamageSet, OpaqueRegions},
             ContextId, Renderer,
         },
@@ -315,7 +316,12 @@ impl DepthBackground {
         ) {
             Ok(inner) => {
                 self.imported_contexts.insert(context);
-                Some(DepthImageElement { inner, id })
+                Some(DepthImageElement {
+                    inner,
+                    id,
+                    buffer_size: self.size,
+                    clip: None,
+                })
             }
             Err(error) => {
                 tracing::warn!(%error, "Depth artwork import failed for renderer context");
@@ -448,12 +454,16 @@ fn gif_frames(bytes: Arc<[u8]>) -> Result<image::Frames<'static>, String> {
 fn convert(image: image::RgbaImage, delay: Option<Duration>) -> DecodedFrame {
     let size = (image.width() as i32, image.height() as i32);
     let mut pixels = image.into_raw();
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
         let premultiply = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
         pixel.copy_from_slice(&[premultiply(b), premultiply(g), premultiply(r), a]);
     }
-    let opaque = pixels.chunks_exact(4).all(|pixel| pixel[3] == 255);
+    let opaque = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| pixel[3] == 255);
     DecodedFrame {
         size,
         pixels,
@@ -502,6 +512,59 @@ fn fit_rect(
 pub struct DepthImageElement {
     inner: MemoryRenderBufferRenderElement<GlesRenderer>,
     id: Id,
+    buffer_size: (i32, i32),
+    clip: Option<(GlesTexProgram, Vec<Uniform<'static>>)>,
+}
+
+impl DepthImageElement {
+    /// Clips the artwork to the window's rounded shape with the same
+    /// rounded-surface shader that clips client windows. `window` and the
+    /// radii are physical pixels in the same space as this element.
+    pub fn clipped(
+        mut self,
+        program: GlesTexProgram,
+        window: Rectangle<i32, Physical>,
+        radii: [f32; 4],
+        power: f32,
+        antialias: f32,
+        scale: f64,
+    ) -> Self {
+        let elem = self.inner.geometry(Scale::from(scale));
+        let src = self.inner.src();
+        let elem_size = Vec2::new(elem.size.w.max(1) as f32, elem.size.h.max(1) as f32);
+        let geo_size = Vec2::new(window.size.w.max(1) as f32, window.size.h.max(1) as f32);
+        let buffer = Vec2::new(
+            self.buffer_size.0.max(1) as f32,
+            self.buffer_size.1.max(1) as f32,
+        );
+        let src_size = Vec2::new(
+            src.size.w.max(f64::EPSILON) as f32,
+            src.size.h.max(f64::EPSILON) as f32,
+        );
+        let src_loc = Vec2::new(src.loc.x as f32, src.loc.y as f32);
+        let offset = Vec2::new(
+            (elem.loc.x - window.loc.x) as f32,
+            (elem.loc.y - window.loc.y) as f32,
+        );
+        // Texture coordinates to the window's normalized geometry; the same
+        // chain as `decoration::surface_input_to_geometry` without the
+        // client buffer transform (the artwork is always upright).
+        let input_to_geometry = Mat3::from_scale(elem_size / geo_size)
+            * Mat3::from_translation(offset / elem_size)
+            * Mat3::from_scale(buffer / src_size)
+            * Mat3::from_translation(-src_loc / buffer);
+        let uniforms = crate::decoration::window_surface_uniforms(
+            window.size,
+            radii,
+            power,
+            antialias,
+            input_to_geometry,
+            None,
+            1.0,
+        );
+        self.clip = Some((program, uniforms));
+        self
+    }
 }
 
 impl Element for DepthImageElement {
@@ -531,6 +594,9 @@ impl Element for DepthImageElement {
         self.inner.damage_since(scale, commit)
     }
     fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        if self.clip.is_some() {
+            return OpaqueRegions::default();
+        }
         self.inner.opaque_regions(scale)
     }
     fn alpha(&self) -> f32 {
@@ -551,7 +617,13 @@ impl RenderElement<GlesRenderer> for DepthImageElement {
         opaque: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        self.inner.draw(frame, src, dst, damage, opaque, cache)
+        let Some((program, uniforms)) = &self.clip else {
+            return self.inner.draw(frame, src, dst, damage, opaque, cache);
+        };
+        frame.override_default_tex_program(program.clone(), uniforms.clone());
+        let result = self.inner.draw(frame, src, dst, damage, opaque, cache);
+        frame.clear_tex_program_override();
+        result
     }
 }
 

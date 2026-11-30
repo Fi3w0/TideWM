@@ -1,21 +1,26 @@
-//! Hand-rolled wlr-output-management-unstable-v1 support for runtime output
-//! inspection and layout changes. Position, transform, and scale apply to an
-//! enabled head through `Output` and `Space` state.
+//! Hand-rolled wlr-output-management-unstable-v1: every connected head,
+//! enabled or disabled, with every mode its backend can drive, and
+//! transactional configuration of mode, position, transform, scale and
+//! enabled state.
 //!
-//! Mode changes and disabling heads are rejected because they require DRM
-//! modeset negotiation that this protocol layer does not own. Each head
-//! therefore advertises only its current mode, marked preferred.
+//! Heads come from `Tide::output_head_states` snapshots, keyed by name
+//! with a fresh id each time a head appears, and are diffed against what
+//! clients last saw (niri's `OutputManagementManagerState::notify_changes`
+//! works the same way). Requests only record what a client asked for;
+//! `test` and `apply` hand the complete set to the shared output
+//! transaction in `tide_core/state/output_config.rs`, which validates
+//! everything first and rolls every output back when an apply fails.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use smithay::output::{Output, Scale};
+use smithay::output::Mode;
 use smithay::reexports::wayland_server::{
     backend::{ClientId, GlobalId},
     protocol::wl_output::Transform as WlTransform,
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
-use smithay::utils::{Logical, Point, Rectangle, Transform};
+use smithay::utils::Transform;
 use wayland_protocols_wlr::output_management::v1::server::{
     zwlr_output_configuration_head_v1::{self, ZwlrOutputConfigurationHeadV1},
     zwlr_output_configuration_v1::{self, ZwlrOutputConfigurationV1},
@@ -25,8 +30,11 @@ use wayland_protocols_wlr::output_management::v1::server::{
 };
 
 use crate::{
-    output_layout::{checked_output_delta, logical_output_size, validate_desktop_layout},
-    Smallvil,
+    state::{
+        output_heads::{HeadMode, HeadState},
+        EnableRequest, HeadRequest, ModeRequest,
+    },
+    Tide,
 };
 
 /// Highest version this hand-rolled implementation advertises. v4 only adds
@@ -48,172 +56,250 @@ fn wl_transform_to_smithay(t: WlTransform) -> Transform {
     }
 }
 
-struct HeadResources {
-    manager: ZwlrOutputManagerV1,
-    head: ZwlrOutputHeadV1,
-    mode: ZwlrOutputModeV1,
+/// Identity of one appearance of a head. A head that disappears and comes
+/// back gets a new id, so objects from before can never configure it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HeadId(u64);
+
+/// A mode object's head and value.
+#[derive(Debug, Clone, Copy)]
+pub struct ModeData {
+    head: HeadId,
+    mode: Mode,
 }
 
 struct TrackedHead {
-    output: Output,
-    resources: Vec<HeadResources>,
+    id: HeadId,
+    state: HeadState,
 }
 
-/// Global state: every bound `zwlr_output_manager_v1` instance and every
-/// live head's per-client resources, so a hotplug or a live property change
-/// can be replayed/broadcast to all of them.
+/// One head as one manager instance knows it.
+struct ClientHead {
+    id: HeadId,
+    head: ZwlrOutputHeadV1,
+    modes: Vec<(HeadMode, ZwlrOutputModeV1)>,
+}
+
+struct ManagerEntry {
+    manager: ZwlrOutputManagerV1,
+    heads: Vec<ClientHead>,
+}
+
+/// Global state: every bound manager with the head and mode objects it
+/// was given, and the head snapshot clients last saw.
 pub struct WlrOutputManagementState {
     #[allow(dead_code)]
     global: GlobalId,
     dh: DisplayHandle,
-    instances: Vec<ZwlrOutputManagerV1>,
+    managers: Vec<ManagerEntry>,
     heads: Vec<TrackedHead>,
+    next_head_id: u64,
     current_serial: u32,
 }
 
 impl WlrOutputManagementState {
     pub fn new(dh: &DisplayHandle) -> Self {
-        let global = dh.create_global::<Smallvil, ZwlrOutputManagerV1, ()>(VERSION, ());
+        let global = dh.create_global::<Tide, ZwlrOutputManagerV1, ()>(VERSION, ());
         Self {
             global,
             dh: dh.clone(),
-            instances: Vec::new(),
+            managers: Vec::new(),
             heads: Vec::new(),
+            next_head_id: 1,
             current_serial: 0,
         }
     }
 
-    /// Reconciles tracked heads against `space`'s live outputs, creates
-    /// resources for any head a bound manager hasn't seen yet, resends
-    /// every live head's current dynamic properties (enabled/current_mode/
-    /// position/transform/scale -- never the static ones, which don't
-    /// change over a head's lifetime and are only sent once, at creation),
-    /// sends `finished` for heads that disappeared, and finally broadcasts
-    /// a fresh `done` serial. Call after any hotplug (map_output/
-    /// unmap_output) or after a live output-management apply.
-    pub fn refresh(&mut self, space: &crate::tide_core::window_space::WindowSpace) {
-        let outputs: Vec<Output> = space.outputs().cloned().collect();
+    /// Diffs `new` against the last snapshot: heads that went away get
+    /// `finished`, new heads are introduced, changed heads get their new
+    /// modes and dynamic properties, and a fresh `done` serial follows when
+    /// anything changed.
+    pub(crate) fn update(&mut self, new: Vec<HeadState>) {
+        let Self {
+            dh,
+            managers,
+            heads,
+            next_head_id,
+            current_serial,
+            ..
+        } = self;
+        let mut changed = false;
 
-        for output in &outputs {
-            if !self.heads.iter().any(|h| &h.output == output) {
-                self.heads.push(TrackedHead {
-                    output: output.clone(),
-                    resources: Vec::new(),
+        heads.retain(|tracked| {
+            if new.iter().any(|head| head.name == tracked.state.name) {
+                return true;
+            }
+            changed = true;
+            for entry in managers.iter_mut() {
+                entry.heads.retain(|client_head| {
+                    if client_head.id != tracked.id {
+                        return true;
+                    }
+                    for (_, mode) in &client_head.modes {
+                        mode.finished();
+                    }
+                    client_head.head.finished();
+                    false
                 });
             }
-        }
-
-        self.heads.retain(|h| {
-            let live = outputs.contains(&h.output);
-            if !live {
-                for r in &h.resources {
-                    r.head.finished();
-                }
-            }
-            live
+            false
         });
 
-        for head in &mut self.heads {
-            for manager in &self.instances {
-                if !head.resources.iter().any(|r| &r.manager == manager) {
-                    if let Some(r) = create_head_resources(&self.dh, manager, &head.output) {
-                        send_static_head_properties(&r, &head.output);
-                        head.resources.push(r);
+        for head in new {
+            if let Some(tracked) = heads.iter_mut().find(|t| t.state.name == head.name) {
+                if tracked.state == head {
+                    continue;
+                }
+                changed = true;
+                for entry in managers.iter_mut() {
+                    if let Some(client_head) =
+                        entry.heads.iter_mut().find(|known| known.id == tracked.id)
+                    {
+                        update_client_head(dh, client_head, &tracked.state, &head);
                     }
+                }
+                tracked.state = head;
+            } else {
+                changed = true;
+                let id = HeadId(*next_head_id);
+                *next_head_id += 1;
+                for entry in managers.iter_mut() {
+                    if let Some(client_head) = create_client_head(dh, &entry.manager, id, &head) {
+                        entry.heads.push(client_head);
+                    }
+                }
+                heads.push(TrackedHead { id, state: head });
+            }
+        }
+
+        if changed {
+            *current_serial = current_serial.wrapping_add(1);
+            for entry in managers.iter() {
+                entry.manager.done(*current_serial);
+            }
+        }
+    }
+
+    fn forget_manager(&mut self, manager: &ZwlrOutputManagerV1) {
+        self.managers.retain(|entry| &entry.manager != manager);
+    }
+}
+
+/// Introduces a head and all of its properties to one manager.
+fn create_client_head(
+    dh: &DisplayHandle,
+    manager: &ZwlrOutputManagerV1,
+    id: HeadId,
+    state: &HeadState,
+) -> Option<ClientHead> {
+    let client = dh.get_client(manager.id()).ok()?;
+    let head = client
+        .create_resource::<ZwlrOutputHeadV1, HeadId, Tide>(dh, manager.version(), id)
+        .ok()?;
+    manager.head(&head);
+    head.name(state.name.clone());
+    head.description(state.description.clone());
+    if state.physical_size.0 > 0 && state.physical_size.1 > 0 {
+        head.physical_size(state.physical_size.0, state.physical_size.1);
+    }
+    let mut client_head = ClientHead {
+        id,
+        head,
+        modes: Vec::with_capacity(state.modes.len()),
+    };
+    for mode in &state.modes {
+        add_mode(dh, &client, &mut client_head, *mode);
+    }
+    send_dynamic_properties(&client_head, state);
+    if client_head.head.version() >= 2 {
+        client_head.head.make(state.make.clone());
+        client_head.head.model(state.model.clone());
+        client_head.head.serial_number(state.serial_number.clone());
+    }
+    Some(client_head)
+}
+
+fn add_mode(dh: &DisplayHandle, client: &Client, client_head: &mut ClientHead, mode: HeadMode) {
+    let Ok(resource) = client.create_resource::<ZwlrOutputModeV1, ModeData, Tide>(
+        dh,
+        client_head.head.version(),
+        ModeData {
+            head: client_head.id,
+            mode: mode.mode,
+        },
+    ) else {
+        return;
+    };
+    client_head.head.mode(&resource);
+    resource.size(mode.mode.size.w, mode.mode.size.h);
+    if mode.mode.refresh > 0 {
+        resource.refresh(mode.mode.refresh);
+    }
+    if mode.preferred {
+        resource.preferred();
+    }
+    client_head.modes.push((mode, resource));
+}
+
+/// Sends what changed between `old` and `new` for one client's head.
+/// Name, description, physical size, make, model and serial never change
+/// over a head's lifetime.
+fn update_client_head(
+    dh: &DisplayHandle,
+    client_head: &mut ClientHead,
+    old: &HeadState,
+    new: &HeadState,
+) {
+    if old.modes != new.modes {
+        client_head.modes.retain(|(mode, resource)| {
+            let keep = new.modes.contains(mode);
+            if !keep {
+                resource.finished();
+            }
+            keep
+        });
+        if let Ok(client) = dh.get_client(client_head.head.id()) {
+            for mode in &new.modes {
+                if !client_head.modes.iter().any(|(known, _)| known == mode) {
+                    add_mode(dh, &client, client_head, *mode);
                 }
             }
         }
-
-        for head in &self.heads {
-            let geo = space.output_geometry(&head.output);
-            for r in &head.resources {
-                send_dynamic_head_properties(r, &head.output, geo);
-            }
-        }
-
-        self.current_serial = self.current_serial.wrapping_add(1);
-        for manager in &self.instances {
-            manager.done(self.current_serial);
-        }
+    }
+    if old.enabled != new.enabled || old.modes != new.modes {
+        send_dynamic_properties(client_head, new);
     }
 }
 
-/// Creates the per-client head+mode resource pair for `output` and sends
-/// the `head`/`mode` introduction events. Property events are the caller's
-/// job (see `send_static_head_properties`/`send_dynamic_head_properties`).
-fn create_head_resources(
-    dh: &DisplayHandle,
-    manager: &ZwlrOutputManagerV1,
-    output: &Output,
-) -> Option<HeadResources> {
-    let client = dh.get_client(manager.id()).ok()?;
-    let head = client
-        .create_resource::<ZwlrOutputHeadV1, Output, Smallvil>(
-            dh,
-            manager.version(),
-            output.clone(),
-        )
-        .ok()?;
-    manager.head(&head);
-    let mode = client
-        .create_resource::<ZwlrOutputModeV1, Output, Smallvil>(
-            dh,
-            manager.version(),
-            output.clone(),
-        )
-        .ok()?;
-    head.mode(&mode);
-    Some(HeadResources {
-        manager: manager.clone(),
-        head,
-        mode,
-    })
+/// enabled, and for an enabled head its current mode, position, transform
+/// and scale.
+fn send_dynamic_properties(client_head: &ClientHead, state: &HeadState) {
+    let Some(enabled) = state.enabled else {
+        client_head.head.enabled(0);
+        return;
+    };
+    client_head.head.enabled(1);
+    let current = enabled
+        .current_mode
+        .and_then(|index| state.modes.get(index))
+        .and_then(|mode| {
+            client_head
+                .modes
+                .iter()
+                .find(|(known, _)| known == mode)
+                .map(|(_, resource)| resource)
+        });
+    if let Some(resource) = current {
+        client_head.head.current_mode(resource);
+    }
+    client_head
+        .head
+        .position(enabled.position.x, enabled.position.y);
+    client_head.head.transform(enabled.transform.into());
+    client_head.head.scale(enabled.scale);
 }
 
-/// Name/description/physical_size/make/model/serial_number (and the one
-/// mode's size/refresh/preferred) -- sent once, right after creation. Per
-/// spec these never change over a head's lifetime.
-fn send_static_head_properties(r: &HeadResources, output: &Output) {
-    r.head.name(output.name());
-    r.head.description(output.description());
-    let props = output.physical_properties();
-    if props.size.w > 0 && props.size.h > 0 {
-        r.head.physical_size(props.size.w, props.size.h);
-    }
-    if r.head.version() >= 2 {
-        r.head.make(props.make.clone());
-        r.head.model(props.model.clone());
-        r.head.serial_number(props.serial_number.clone());
-    }
-    if let Some(mode) = output.current_mode() {
-        r.mode.size(mode.size.w, mode.size.h);
-        r.mode.refresh(mode.refresh);
-        r.mode.preferred();
-    }
-}
-
-/// enabled/current_mode/position/transform/scale -- resent on every
-/// `refresh()`, since these are exactly the properties output-management
-/// apply can change live.
-fn send_dynamic_head_properties(
-    r: &HeadResources,
-    output: &Output,
-    geo: Option<Rectangle<i32, Logical>>,
-) {
-    // TideWM never tracks a head that isn't currently mapped (see the
-    // module doc comment), so this is always enabled.
-    r.head.enabled(1);
-    if output.current_mode().is_some() {
-        r.head.current_mode(&r.mode);
-    }
-    if let Some(geo) = geo {
-        r.head.position(geo.loc.x, geo.loc.y);
-    }
-    r.head.transform(output.current_transform().into());
-    r.head.scale(output.current_scale().fractional_scale());
-}
-
-impl GlobalDispatch<ZwlrOutputManagerV1, ()> for Smallvil {
+impl GlobalDispatch<ZwlrOutputManagerV1, ()> for Tide {
     fn can_view(client: Client, _data: &()) -> bool {
         crate::state::trusted_client(&client)
     }
@@ -228,28 +314,17 @@ impl GlobalDispatch<ZwlrOutputManagerV1, ()> for Smallvil {
     ) {
         let manager = data_init.init(resource, ());
         let mgmt = &mut state.wlr_output_management_state;
-        for head in &mut mgmt.heads {
-            if let Some(r) = create_head_resources(dh, &manager, &head.output) {
-                send_static_head_properties(&r, &head.output);
-                head.resources.push(r);
-            }
-        }
-        // Dynamic properties for the freshly-created resources: needs
-        // `state.space` for position, which isn't reachable from `mgmt`
-        // alone, so this is a second pass over the same heads.
-        for head in &state.wlr_output_management_state.heads {
-            let geo = state.space.output_geometry(&head.output);
-            if let Some(r) = head.resources.last() {
-                send_dynamic_head_properties(r, &head.output, geo);
-            }
-        }
-        let mgmt = &mut state.wlr_output_management_state;
+        let heads = mgmt
+            .heads
+            .iter()
+            .filter_map(|tracked| create_client_head(dh, &manager, tracked.id, &tracked.state))
+            .collect();
         manager.done(mgmt.current_serial);
-        mgmt.instances.push(manager);
+        mgmt.managers.push(ManagerEntry { manager, heads });
     }
 }
 
-impl Dispatch<ZwlrOutputManagerV1, ()> for Smallvil {
+impl Dispatch<ZwlrOutputManagerV1, ()> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -272,34 +347,24 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for Smallvil {
             }
             zwlr_output_manager_v1::Request::Stop => {
                 manager.finished();
-                let mgmt = &mut state.wlr_output_management_state;
-                mgmt.instances.retain(|m| m != manager);
-                for head in &mut mgmt.heads {
-                    head.resources
-                        .retain(|resource| &resource.manager != manager);
-                }
+                state.wlr_output_management_state.forget_manager(manager);
             }
             _ => {}
         }
     }
 
     fn destroyed(state: &mut Self, _client: ClientId, resource: &ZwlrOutputManagerV1, _data: &()) {
-        let mgmt = &mut state.wlr_output_management_state;
-        mgmt.instances.retain(|m| m != resource);
-        for head in &mut mgmt.heads {
-            head.resources
-                .retain(|head_resource| &head_resource.manager != resource);
-        }
+        state.wlr_output_management_state.forget_manager(resource);
     }
 }
 
-impl Dispatch<ZwlrOutputHeadV1, Output> for Smallvil {
+impl Dispatch<ZwlrOutputHeadV1, HeadId> for Tide {
     fn request(
         _state: &mut Self,
         _client: &Client,
         _resource: &ZwlrOutputHeadV1,
         _request: zwlr_output_head_v1::Request,
-        _data: &Output,
+        _data: &HeadId,
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
@@ -307,30 +372,44 @@ impl Dispatch<ZwlrOutputHeadV1, Output> for Smallvil {
         // `destroyed` cleanup below.
     }
 
-    fn destroyed(state: &mut Self, _client: ClientId, resource: &ZwlrOutputHeadV1, _data: &Output) {
-        for head in &mut state.wlr_output_management_state.heads {
-            head.resources.retain(|r| &r.head != resource);
+    fn destroyed(state: &mut Self, _client: ClientId, resource: &ZwlrOutputHeadV1, _data: &HeadId) {
+        for entry in &mut state.wlr_output_management_state.managers {
+            entry
+                .heads
+                .retain(|client_head| &client_head.head != resource);
         }
     }
 }
 
-impl Dispatch<ZwlrOutputModeV1, Output> for Smallvil {
+impl Dispatch<ZwlrOutputModeV1, ModeData> for Tide {
     fn request(
         _state: &mut Self,
         _client: &Client,
         _resource: &ZwlrOutputModeV1,
         _request: zwlr_output_mode_v1::Request,
-        _data: &Output,
+        _data: &ModeData,
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
     }
+
+    fn destroyed(
+        state: &mut Self,
+        _client: ClientId,
+        resource: &ZwlrOutputModeV1,
+        data: &ModeData,
+    ) {
+        for entry in &mut state.wlr_output_management_state.managers {
+            for client_head in &mut entry.heads {
+                if client_head.id == data.head {
+                    client_head.modes.retain(|(_, mode)| mode != resource);
+                }
+            }
+        }
+    }
 }
 
-/// One requested change to a single head within an in-flight configuration
-/// transaction. `Disabled` is always unsupported for v1 (see module doc);
-/// kept as its own variant rather than folded into `Enabled` so
-/// `finish_configuration` can flag it without needing a sentinel value.
+/// One requested change to a single head within a configuration.
 enum HeadOp {
     Disabled,
     Enabled(EnabledHeadConfig),
@@ -338,45 +417,32 @@ enum HeadOp {
 
 #[derive(Default)]
 struct EnabledHeadConfig {
+    mode: Option<ModeRequest>,
     position: Option<(i32, i32)>,
     transform: Option<Transform>,
     scale: Option<f64>,
-    /// Set by `set_custom_mode`; `None` means "keep the current mode".
-    /// `set_mode` never populates this: the only mode we ever advertise
-    /// *is* the head's current one, so referencing it back is always a
-    /// no-op by construction (see module doc).
-    custom_mode: Option<(i32, i32, i32)>,
-    mode_assigned: bool,
-    position_set: bool,
-    transform_set: bool,
-    scale_set: bool,
 }
 
 struct ConfigurationInner {
-    /// The serial the client passed to `create_configuration`, compared
-    /// against `WlrOutputManagementState::current_serial` at apply/test
-    /// time. A mismatch means the output state changed after this
-    /// configuration was built -- the race-safety valve the protocol's own
-    /// `cancelled` event exists for, no other validation needed.
+    /// The serial the client passed to `create_configuration`. A mismatch
+    /// at apply/test time means the heads changed after the client built
+    /// this configuration, and the protocol answers `cancelled`.
     created_serial: u32,
     used: bool,
-    ops: HashMap<Output, HeadOp>,
+    /// Keyed by head id, never by `Output`: a configuration a client keeps
+    /// around must not keep a disconnected output alive.
+    ops: HashMap<HeadId, HeadOp>,
 }
 
 #[derive(Clone)]
-struct ConfigurationData(Arc<Mutex<ConfigurationInner>>);
+pub struct ConfigurationData(Arc<Mutex<ConfigurationInner>>);
 
-struct ConfigHeadData {
+pub struct ConfigHeadData {
     config: ConfigurationData,
-    /// `None` if the head vanished (disconnected) between the client
-    /// learning its id and this `enable_head` request arriving. Every
-    /// request on the resulting resource is then a harmless no-op; the
-    /// client sees the race play out as `cancelled` at apply/test time via
-    /// the stale-serial check, same as any other hotplug race.
-    output: Option<Output>,
+    head: HeadId,
 }
 
-impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Smallvil {
+impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -390,32 +456,31 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Smallvil {
 
         match request {
             Request::EnableHead { id, head } => {
-                let output = head.data::<Output>().cloned();
+                let Some(&head_id) = head.data::<HeadId>() else {
+                    return;
+                };
                 data_init.init(
                     id,
                     ConfigHeadData {
                         config: data.clone(),
-                        output: output.clone(),
+                        head: head_id,
                     },
                 );
-                let Some(output) = output else {
-                    return;
-                };
                 let mut inner = data.0.lock().unwrap();
                 if inner.used {
                     resource.post_error(Error::AlreadyUsed, "enable_head after apply/test");
                     return;
                 }
-                if inner.ops.contains_key(&output) {
+                if inner.ops.contains_key(&head_id) {
                     resource.post_error(Error::AlreadyConfiguredHead, "head already configured");
                     return;
                 }
                 inner
                     .ops
-                    .insert(output, HeadOp::Enabled(EnabledHeadConfig::default()));
+                    .insert(head_id, HeadOp::Enabled(EnabledHeadConfig::default()));
             }
             Request::DisableHead { head } => {
-                let Some(output) = head.data::<Output>().cloned() else {
+                let Some(&head_id) = head.data::<HeadId>() else {
                     return;
                 };
                 let mut inner = data.0.lock().unwrap();
@@ -423,11 +488,11 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Smallvil {
                     resource.post_error(Error::AlreadyUsed, "disable_head after apply/test");
                     return;
                 }
-                if inner.ops.contains_key(&output) {
+                if inner.ops.contains_key(&head_id) {
                     resource.post_error(Error::AlreadyConfiguredHead, "head already configured");
                     return;
                 }
-                inner.ops.insert(output, HeadOp::Disabled);
+                inner.ops.insert(head_id, HeadOp::Disabled);
             }
             Request::Apply => finish_configuration(state, resource, data, true),
             Request::Test => finish_configuration(state, resource, data, false),
@@ -437,7 +502,7 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Smallvil {
+impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Tide {
     fn request(
         _state: &mut Self,
         _client: &Client,
@@ -449,57 +514,65 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Smallvil {
     ) {
         use zwlr_output_configuration_head_v1::{Error, Request};
 
-        let Some(output) = &data.output else {
-            return;
-        };
         let mut inner = data.config.0.lock().unwrap();
-        let Some(HeadOp::Enabled(cfg)) = inner.ops.get_mut(output) else {
+        if inner.used {
+            // Requests after apply/test only change a finished object.
+            return;
+        }
+        let Some(HeadOp::Enabled(cfg)) = inner.ops.get_mut(&data.head) else {
             return;
         };
 
         match request {
             Request::SetMode { mode } => {
-                if cfg.mode_assigned {
+                if cfg.mode.is_some() {
                     resource.post_error(Error::AlreadySet, "mode already set");
                     return;
                 }
-                if mode.data::<Output>() != Some(output) {
+                let Some(mode_data) = mode
+                    .data::<ModeData>()
+                    .filter(|mode_data| mode_data.head == data.head)
+                else {
                     resource.post_error(Error::InvalidMode, "mode does not belong to this head");
                     return;
-                }
-                cfg.mode_assigned = true;
+                };
+                cfg.mode = Some(ModeRequest::Exact(mode_data.mode));
             }
             Request::SetCustomMode {
                 width,
                 height,
                 refresh,
             } => {
-                if cfg.mode_assigned {
+                if cfg.mode.is_some() {
                     resource.post_error(Error::AlreadySet, "mode already set");
                     return;
                 }
-                if width <= 0 || height <= 0 {
-                    resource.post_error(Error::InvalidCustomMode, "width/height must be positive");
+                if width <= 0 || height <= 0 || refresh < 0 {
+                    resource.post_error(
+                        Error::InvalidCustomMode,
+                        "width/height must be positive and refresh not negative",
+                    );
                     return;
                 }
-                cfg.mode_assigned = true;
-                cfg.custom_mode = Some((width, height, refresh));
+                cfg.mode = Some(ModeRequest::Custom {
+                    width,
+                    height,
+                    refresh_mhz: refresh,
+                });
             }
             Request::SetPosition { x, y } => {
-                if cfg.position_set {
+                if cfg.position.is_some() {
                     resource.post_error(Error::AlreadySet, "position already set");
                     return;
                 }
                 // The wire value is full-range i32 and there is no
-                // per-field invalid_position error. Keep it intact here;
-                // `finish_configuration` validates the complete proposed
-                // desktop and returns the configuration-level `failed`
-                // event when its edges or span do not fit logical i32.
-                cfg.position_set = true;
+                // per-field invalid_position error. The transaction
+                // validates the complete proposed desktop and answers
+                // `failed` when its edges or span do not fit logical i32.
                 cfg.position = Some((x, y));
             }
             Request::SetTransform { transform } => {
-                if cfg.transform_set {
+                if cfg.transform.is_some() {
                     resource.post_error(Error::AlreadySet, "transform already set");
                     return;
                 }
@@ -507,11 +580,10 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Smallvil {
                     resource.post_error(Error::InvalidTransform, "transform outside enum range");
                     return;
                 };
-                cfg.transform_set = true;
                 cfg.transform = Some(wl_transform_to_smithay(transform));
             }
             Request::SetScale { scale } => {
-                if cfg.scale_set {
+                if cfg.scale.is_some() {
                     resource.post_error(Error::AlreadySet, "scale already set");
                     return;
                 }
@@ -519,7 +591,6 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Smallvil {
                     resource.post_error(Error::InvalidScale, "scale must be finite and positive");
                     return;
                 }
-                cfg.scale_set = true;
                 cfg.scale = Some(scale);
             }
             _ => {}
@@ -527,188 +598,78 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Smallvil {
     }
 }
 
-/// Shared `apply`/`test` handling: validates the transaction (already-used,
-/// stale serial, every live head covered), decides whether the whole batch
-/// is within what this first pass supports, and -- only for `apply`, and
-/// only if supported -- actually mutates `Output`/`Space` state before
-/// replying. Never applies a partial batch: either everything requested is
-/// supported and all of it lands, or none of it does and the client gets
-/// `failed`.
-/// A live change to one output: `None` keeps the current value. Shared by
-/// the wlr-output-management protocol and config hot reload so both go
-/// through the same validation and apply path.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct OutputChange {
-    pub position: Option<Point<i32, Logical>>,
-    pub transform: Option<Transform>,
-    pub scale: Option<f64>,
-    /// Only the current mode can be kept; anything else is unsupported here.
-    pub custom_mode: Option<(i32, i32, i32)>,
-}
-
-/// Proposed logical rectangle of every changed output, or `None` when a
-/// change needs a modeset or leaves the logical desktop invalid.
-fn proposed_output_layout(
-    state: &Smallvil,
-    changes: &[(Output, OutputChange)],
-) -> Option<Vec<Rectangle<i32, Logical>>> {
-    changes
-        .iter()
-        .map(|(output, change)| {
-            let mode = output.current_mode()?;
-            if change.custom_mode.is_some_and(|(w, h, r)| {
-                mode.size.w != w || mode.size.h != h || (r != 0 && mode.refresh != r)
-            }) {
-                return None;
-            }
-            let transform = change
-                .transform
-                .unwrap_or_else(|| output.current_transform());
-            let scale = change
-                .scale
-                .unwrap_or_else(|| output.current_scale().fractional_scale());
-            let size = logical_output_size(mode.size, transform, scale)?;
-            let position = change
-                .position
-                .or_else(|| state.space.output_geometry(output).map(|geo| geo.loc))?;
-            let old_position = state.space.output_geometry(output)?.loc;
-            checked_output_delta(old_position, position)?;
-            Some(Rectangle::new(position, size))
-        })
-        .collect()
-}
-
-/// Whether `changes` (one entry per live output) would be applied.
-pub(crate) fn output_changes_supported(
-    state: &Smallvil,
-    changes: &[(Output, OutputChange)],
-) -> bool {
-    proposed_output_layout(state, changes)
-        .is_some_and(|rects| validate_desktop_layout(rects.iter().copied()).is_ok())
-}
-
-/// Validates `changes` as one transaction and applies them: transform,
-/// scale and position, floating windows follow their output, layer shells
-/// re-arrange, and the desktop retiles. Returns `false` (and changes
-/// nothing) when the result would need a modeset or an invalid layout.
-pub(crate) fn apply_output_changes(
-    state: &mut Smallvil,
-    changes: &[(Output, OutputChange)],
-) -> bool {
-    if !output_changes_supported(state, changes) {
-        return false;
-    }
-    for (output, change) in changes {
-        if change.transform.is_none() && change.scale.is_none() && change.position.is_none() {
-            continue;
-        }
-        let scale = change.scale.map(Scale::Fractional);
-        let old_position = state.space.output_geometry(output).map(|geo| geo.loc);
-        output.change_current_state(None, change.transform, scale, change.position);
-        if change.scale.is_some() {
-            state.refresh_layer_fractional_scales(output);
-        }
-        if change.scale.is_some() || change.transform.is_some() {
-            state.refresh_lock_surface_geometry(output);
-        }
-        // Transform/scale changes require fresh layer exclusive zones
-        // before the retile uses the new logical size.
-        smithay::desktop::layer_map_for_output(output).arrange();
-        if let Some(pos) = change.position {
-            state.space.map_output(output, pos);
-            // Tiling recomputes from the output area; floating geometry
-            // must be translated by the same output movement explicitly.
-            if let Some(old_position) = old_position {
-                // The transaction validator proved this exact translation
-                // fits the coordinate domain before any output state was
-                // mutated.
-                let delta =
-                    checked_output_delta(old_position, pos).expect("validated output translation");
-                if delta != (0, 0).into() {
-                    state.translate_floating_windows_on_output(&output.name(), delta);
-                }
-            }
-        }
-    }
-    // Applying a new live scale switches cursor asset/cache keys. Drop
-    // prepared buffers for scales no output advertises anymore so repeated
-    // output changes cannot accumulate CPU buffers or per-renderer textures.
-    // Connector removal performs the same reconciliation after unmapping
-    // its output in the udev backend.
-    let space = &state.space;
-    if let Some(theme) = state.input.cursor_theme.as_mut() {
-        theme.retain_scales(|scale| {
-            space
-                .outputs()
-                .any(|output| output.current_scale().integer_scale() == scale)
-        });
-    }
-    state.retile();
-    state.wlr_output_management_state.refresh(&state.space);
-    state.refresh_pointer_focus();
-    true
-}
-
+/// Shared `apply`/`test` handling: protocol checks (already used, stale
+/// serial, every head configured), then the output transaction. `apply`
+/// either lands completely or leaves every output as it was.
 fn finish_configuration(
-    state: &mut Smallvil,
+    state: &mut Tide,
     resource: &ZwlrOutputConfigurationV1,
     data: &ConfigurationData,
     is_apply: bool,
 ) {
     use zwlr_output_configuration_v1::Error;
 
-    let mut inner = data.0.lock().unwrap();
-    if inner.used {
-        resource.post_error(Error::AlreadyUsed, "apply/test already sent");
-        return;
-    }
-    inner.used = true;
+    let requests = {
+        let mut inner = data.0.lock().unwrap();
+        if inner.used {
+            resource.post_error(Error::AlreadyUsed, "apply/test already sent");
+            return;
+        }
+        inner.used = true;
 
-    if inner.created_serial != state.wlr_output_management_state.current_serial {
-        resource.cancelled();
-        return;
-    }
-
-    let live_heads: Vec<Output> = state.space.outputs().cloned().collect();
-    if live_heads.iter().any(|o| !inner.ops.contains_key(o)) {
-        resource.post_error(Error::UnconfiguredHead, "not every head was configured");
-        return;
-    }
-    if inner.ops.keys().any(|o| !live_heads.contains(o)) {
-        // A configured head disconnected mid-transaction.
-        resource.cancelled();
-        return;
-    }
-
-    let changes: Option<Vec<(Output, OutputChange)>> = inner
-        .ops
-        .iter()
-        .map(|(output, op)| match op {
-            HeadOp::Enabled(cfg) => Some((
-                output.clone(),
-                OutputChange {
-                    position: cfg.position.map(Into::into),
-                    transform: cfg.transform,
-                    scale: cfg.scale,
-                    custom_mode: cfg.custom_mode,
+        let mgmt = &state.wlr_output_management_state;
+        if inner.created_serial != mgmt.current_serial {
+            resource.cancelled();
+            return;
+        }
+        if inner
+            .ops
+            .keys()
+            .any(|id| !mgmt.heads.iter().any(|tracked| tracked.id == *id))
+        {
+            // A configured head went away mid-transaction.
+            resource.cancelled();
+            return;
+        }
+        if mgmt
+            .heads
+            .iter()
+            .any(|tracked| !inner.ops.contains_key(&tracked.id))
+        {
+            resource.post_error(Error::UnconfiguredHead, "not every head was configured");
+            return;
+        }
+        mgmt.heads
+            .iter()
+            .map(|tracked| HeadRequest {
+                name: tracked.state.name.clone(),
+                enable: match &inner.ops[&tracked.id] {
+                    HeadOp::Disabled => None,
+                    HeadOp::Enabled(cfg) => Some(EnableRequest {
+                        mode: cfg.mode.unwrap_or(ModeRequest::Keep),
+                        position: cfg.position.map(Into::into),
+                        transform: cfg.transform,
+                        scale: cfg.scale,
+                    }),
                 },
-            )),
-            // Disabling heads needs a DRM modeset this layer does not own.
-            HeadOp::Disabled => None,
-        })
-        .collect();
-    let supported = match changes {
-        Some(changes) if is_apply => apply_output_changes(state, &changes),
-        Some(changes) => output_changes_supported(state, &changes),
-        None => false,
+            })
+            .collect::<Vec<_>>()
     };
-    if !supported {
-        tracing::warn!(
-            "Rejected output configuration whose mode or complete logical desktop is unsupported"
-        );
-        resource.failed();
-        return;
-    }
 
-    resource.succeeded();
+    // Hold head updates until the reply is out: the protocol sends
+    // `succeeded` first, then the new state and its `done`.
+    state.begin_output_batch();
+    let result = if is_apply {
+        state.apply_output_configuration(&requests)
+    } else {
+        state.test_output_configuration(&requests)
+    };
+    match result {
+        Ok(()) => resource.succeeded(),
+        Err(error) => {
+            tracing::warn!(%error, apply = is_apply, "Rejected output configuration");
+            resource.failed();
+        }
+    }
+    state.end_output_batch();
 }

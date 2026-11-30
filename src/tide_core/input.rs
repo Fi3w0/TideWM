@@ -57,7 +57,7 @@ use crate::{
         resize_grab::ResizeEdge, CascadeResizeGrab, GrabCompletion, MoveSurfaceGrab, OceanPanGrab,
         OceanTileMoveGrab, ResizeSurfaceGrab, TileMoveGrab, TileResizeGrab, TileWindowResizeGrab,
     },
-    state::{CompositorGesture, SessionLock, Smallvil},
+    state::{CompositorGesture, SessionLock, Tide},
     toast::{Toast, ToastKind},
 };
 
@@ -212,7 +212,8 @@ fn modifier_move_completed(cancelled: bool, unlocked: bool) -> bool {
 /// (device-add at startup enumeration, or hotplug), if it's touchpad-class
 /// (`config_tap_finger_count() > 0` -- the same check sway/Hyprland use; a
 /// device with none, like a plain mouse, doesn't have most of these knobs
-/// to begin with). Every field is opt-in: unset means "don't touch this
+/// to begin with). Tapping, tap-and-drag and disable-while-typing default
+/// to on; every other field is opt-in: unset means "don't touch this
 /// setting." Only called from the udev backend (see `backend/udev.rs`) --
 /// winit's simulated devices never carry real libinput config.
 pub fn apply_touchpad_config(cfg: &TouchpadConfig, device: &mut InputDevice) {
@@ -220,12 +221,16 @@ pub fn apply_touchpad_config(cfg: &TouchpadConfig, device: &mut InputDevice) {
         return;
     }
 
-    if let Some(enabled) = cfg.tap_to_click {
-        warn_on_config_err(device.config_tap_set_enabled(enabled), "tap_to_click");
-    }
-    if let Some(enabled) = cfg.tap_and_drag {
-        warn_on_config_err(device.config_tap_set_drag_enabled(enabled), "tap_and_drag");
-    }
+    // On by default, like KWin, GNOME, niri and Hyprland (see
+    // `TouchpadConfig`); the config can still turn each off.
+    warn_on_config_err(
+        device.config_tap_set_enabled(cfg.tap_to_click()),
+        "tap_to_click",
+    );
+    warn_on_config_err(
+        device.config_tap_set_drag_enabled(cfg.tap_and_drag()),
+        "tap_and_drag",
+    );
     if let Some(enabled) = cfg.drag_lock {
         let state = if enabled {
             DragLockState::EnabledTimeout
@@ -234,9 +239,9 @@ pub fn apply_touchpad_config(cfg: &TouchpadConfig, device: &mut InputDevice) {
         };
         warn_on_config_err(device.config_tap_set_drag_lock_enabled(state), "drag_lock");
     }
-    if let Some(enabled) = cfg.disable_while_typing {
+    if device.config_dwt_is_available() {
         warn_on_config_err(
-            device.config_dwt_set_enabled(enabled),
+            device.config_dwt_set_enabled(cfg.disable_while_typing()),
             "disable_while_typing",
         );
     }
@@ -453,7 +458,7 @@ fn completed_swipe_direction(delta_x: f64, delta_y: f64, threshold: f64) -> Opti
     }
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn register_input_device(&mut self, device: &mut InputDevice) {
         apply_touchpad_config(&self.config.input.touchpad, device);
         if self.input.touchpads_disabled {
@@ -943,10 +948,6 @@ impl Smallvil {
             event,
             InputEvent::PointerMotion { .. } | InputEvent::PointerMotionAbsolute { .. }
         );
-        if motion {
-            // The client is about to hear the real position.
-            self.input.scroll_refresh_sent = None;
-        }
         self.dispatch_input_event(event);
         if motion {
             // `last_activity` was stamped as this event entered dispatch, so
@@ -1002,7 +1003,7 @@ impl Smallvil {
                 // modifier's first press must not touch XKB state (e.g. a
                 // Caps-Lock-shaped toggle), and `keyboard.input()` itself
                 // is what updates that state, before the closure ever
-                // runs. See `Smallvil::a11y_process_key`'s own doc for why
+                // runs. See `Tide::a11y_process_key`'s own doc for why
                 // this mirrors niri's own `KeyboardMonitor` positioning
                 // exactly. `a11y_block` (a plain `bool`, not the 3-way
                 // enum) is what the closure below actually branches on, so
@@ -1216,10 +1217,11 @@ impl Smallvil {
                             return FilterResult::Intercept(());
                         }
 
-                        // Escape ends a waiting `pick-window` and goes no
-                        // further, so it cannot also close the app in focus.
-                        if keysym == Keysym::Escape && data.window_pick_waiting() {
-                            data.finish_window_pick(Err("cancelled"));
+                        // Escape ends a waiting `pick-window` or
+                        // `pick-color` and goes no further, so it cannot
+                        // also close the app in focus.
+                        if keysym == Keysym::Escape && data.pick_waiting() {
+                            data.cancel_pick("cancelled");
                             return FilterResult::Intercept(());
                         }
 
@@ -1547,23 +1549,7 @@ impl Smallvil {
                     }
                 }
 
-                let serial = SERIAL_COUNTER.next_serial();
-                let focus_surface = new_under.as_ref().map(|(surface, _)| surface.clone());
-                let previous = focus_surface
-                    .as_ref()
-                    .and_then(|surface| self.apply_pointer_client_scale(surface));
-                pointer.motion(
-                    self,
-                    new_under.clone(),
-                    &MotionEvent {
-                        location: new_loc,
-                        serial,
-                        time: event.time(),
-                    },
-                );
-                if let (Some(surface), Some(previous)) = (focus_surface.as_ref(), previous) {
-                    self.restore_pointer_client_scale(surface, previous);
-                }
+                self.send_pointer_motion(&pointer, new_under.clone(), new_loc, event.time());
                 pointer.frame(self);
                 self.focus_follows_mouse(new_loc, new_under.as_ref().map(|(s, _)| s));
 
@@ -1633,28 +1619,11 @@ impl Smallvil {
                     return;
                 }
 
-                let serial = SERIAL_COUNTER.next_serial();
-
                 let pointer = self.seat.get_pointer().unwrap();
 
                 let under = self.surface_under(pos);
                 let hovered = under.as_ref().map(|(surface, _)| surface.clone());
-                let previous = hovered
-                    .as_ref()
-                    .and_then(|surface| self.apply_pointer_client_scale(surface));
-
-                pointer.motion(
-                    self,
-                    under,
-                    &MotionEvent {
-                        location: pos,
-                        serial,
-                        time: event.time(),
-                    },
-                );
-                if let (Some(surface), Some(previous)) = (hovered.as_ref(), previous) {
-                    self.restore_pointer_client_scale(surface, previous);
-                }
+                self.send_pointer_motion(&pointer, under, pos, event.time());
                 pointer.frame(self);
                 self.focus_follows_mouse(pos, hovered.as_ref());
 
@@ -1732,14 +1701,15 @@ impl Smallvil {
                     return;
                 }
 
-                // A waiting `pick-window` owns the next press: the left
-                // button answers with the window under the pointer (null
-                // over empty space), any other button cancels. The click is
-                // consumed here, never forwarded or turned into a grab, and
-                // the position was tracked by motion, not read from a grab.
-                if button_state == ButtonState::Pressed && self.window_pick_waiting() {
+                // A waiting `pick-window` or `pick-color` owns the next
+                // press: the left button answers with the window or the
+                // pixel under the pointer, any other button cancels. The
+                // click is consumed here, never forwarded or turned into a
+                // grab, and the position was tracked by motion, not read
+                // from a grab.
+                if button_state == ButtonState::Pressed && self.pick_waiting() {
                     self.input.suppressed_pointer_buttons.insert(button);
-                    self.answer_window_pick(button, pointer.current_location());
+                    self.answer_pick(button, pointer.current_location());
                     return;
                 }
 
@@ -1819,6 +1789,22 @@ impl Smallvil {
                     }
 
                     let under = self.window_under(pointer.current_location());
+
+                    // Depth `wake = click`: the first press on a sleeping
+                    // window wakes and focuses it and never reaches the app,
+                    // the same consumed-press pattern as `pick-window`.
+                    if let Some(surface) = under
+                        .as_ref()
+                        .and_then(|(window, _)| window.toplevel())
+                        .map(|toplevel| toplevel.wl_surface().clone())
+                    {
+                        if self.depth_wake_on_click(&surface) {
+                            self.input.suppressed_pointer_buttons.insert(button);
+                            self.focus_window_from_pointer(Some(surface), serial);
+                            self.refresh_pointer_focus();
+                            return;
+                        }
+                    }
 
                     // Modifier-drag moves/resizes floaters and drag-swaps tiles.
                     // Use physically held modifiers rather than XKB effective
@@ -2393,6 +2379,9 @@ impl Smallvil {
                         time: event.time(),
                     },
                 );
+                // Not recorded by `send_pointer_motion`; the next refresh
+                // must not trust an older record.
+                self.input.pointer_contents = None;
 
                 if let Some(tool) = tool {
                     tool.axis(self, tablet_axis_frame(&event));
@@ -2438,6 +2427,7 @@ impl Smallvil {
                     },
                 );
                 pointer.frame(self);
+                self.input.pointer_contents = None;
 
                 if let Some(tablet) = tablet {
                     match event.state() {
@@ -3148,8 +3138,19 @@ impl Smallvil {
 
     pub(crate) fn run_action(&mut self, action: Action) {
         match action {
+            Action::SpawnTerminal => {
+                let terminal = self.config.terminal.clone();
+                self.run_action(Action::Spawn(terminal));
+            }
             Action::Spawn(cmd) => {
                 if let Err(err) = crate::spawn(&cmd) {
+                    // A shipped bind whose whole tool list is missing (no
+                    // launcher, no brightnessctl on a desktop) does nothing.
+                    if err.kind() == std::io::ErrorKind::NotFound
+                        && crate::tools::quiet_missing(&cmd)
+                    {
+                        return;
+                    }
                     tracing::warn!(%err, cmd, "Failed to spawn command");
                     let message = crate::text::bounded_prefixed(
                         "Failed to spawn: ",

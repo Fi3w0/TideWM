@@ -778,8 +778,10 @@ mod tests {
         assert_eq!(alpha(10, 10), 255);
         assert_eq!(alpha(10, 49), 0);
         assert!(mask
-            .chunks_exact(4)
-            .zip(painted.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(painted.as_chunks::<4>().0)
             .all(|(coverage, tab)| coverage[3] == tab[3]));
     }
 }

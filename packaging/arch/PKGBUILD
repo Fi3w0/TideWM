@@ -17,6 +17,7 @@ depends=(
   'libxkbcommon'
   'mesa'
   'pipewire'
+  'pixman'
   'seatd'
   'systemd-libs'
   'wayland'

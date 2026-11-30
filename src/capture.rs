@@ -51,7 +51,7 @@ use smithay::{
 };
 use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
-use crate::{backend::udev::OutputRenderElements, state::SessionLock, Smallvil};
+use crate::{backend::udev::OutputRenderElements, state::SessionLock, Tide};
 
 /// A malicious or broken client must not be able to queue an unlimited
 /// number of full-output GL readbacks before the backend renders a frame.
@@ -205,6 +205,10 @@ pub enum CaptureCompletion {
     /// render/readback/privacy-exclusion path above the final copy.
     #[cfg(feature = "screencast")]
     Screencast(Vec<crate::screencast::FrameTarget>),
+    /// `pick-color`: a one-pixel region of a full output render, read back
+    /// on its own and answered over IPC. Shares the composition, lock and
+    /// `block_capture` handling of every other output capture.
+    ColorPick(crate::color_pick::ColorSample),
 }
 
 impl CaptureCompletion {
@@ -224,6 +228,7 @@ impl CaptureCompletion {
                     target.complete(None);
                 }
             }
+            Self::ColorPick(sample) => sample.fail(),
         }
     }
 
@@ -243,6 +248,7 @@ impl CaptureCompletion {
                     target.close();
                 }
             }
+            Self::ColorPick(sample) => sample.output_unavailable(),
         }
     }
 }
@@ -267,7 +273,7 @@ pub struct PendingCapture {
     pub completion: CaptureCompletion,
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn queue_capture(&mut self, capture: PendingCapture) {
         let per_client = capture.client_id.as_ref().map(|client_id| {
             self.pending_captures
@@ -299,6 +305,11 @@ impl Smallvil {
             return;
         }
         let output = capture.output.clone();
+        // A captured or screencast window must keep drawing: Depth treats
+        // it as busy while reads keep arriving.
+        if let Some(surface) = &capture.window {
+            self.note_depth_capture(surface);
+        }
         self.pending_captures.push(capture);
         self.request_output_redraw(&output);
     }
@@ -648,11 +659,13 @@ impl Smallvil {
                 elements.push(OutputRenderElements::Composited(error_element));
             }
             if self.should_show_welcome_hint() {
-                if let Some(welcome_element) = self
-                    .welcome_hint
-                    .as_ref()
-                    .and_then(|hint| hint.render_element(renderer, mode.size))
-                {
+                if let Some(welcome_element) = self.welcome_hint.as_ref().and_then(|hint| {
+                    hint.render_element(
+                        renderer,
+                        mode.size,
+                        output.current_scale().fractional_scale(),
+                    )
+                }) {
                     elements.push(OutputRenderElements::Composited(welcome_element));
                 }
             }
@@ -864,7 +877,7 @@ impl Smallvil {
                     let callback_cell = Rc::clone(&completion_cell);
                     let result = self.loop_handle.insert_source(
                         Generic::new(sync_fd, Interest::READ, Mode::OneShot),
-                        move |_, _, _state: &mut Smallvil| {
+                        move |_, _, _state: &mut Tide| {
                             if let Some(completion) = callback_cell.borrow_mut().take() {
                                 complete_dmabuf_capture(start_time, rect, completion);
                             }
@@ -1019,6 +1032,13 @@ impl Smallvil {
         excluded_rects: Vec<Rectangle<i32, BufferCoords>>,
         completion: CaptureCompletion,
     ) {
+        let completion = match completion {
+            CaptureCompletion::ColorPick(sample) => {
+                crate::color_pick::read_sample(renderer, target, rect, &excluded_rects, sample);
+                return;
+            }
+            completion => completion,
+        };
         let full_rect = Rectangle::from_size(size);
         let mapping = match renderer.copy_framebuffer(&target, full_rect, Fourcc::Argb8888) {
             Ok(mapping) => mapping,
@@ -1078,6 +1098,7 @@ impl Smallvil {
             CaptureCompletion::PipewireDmabuf { .. } => unreachable!(),
             #[cfg(feature = "screencast")]
             CaptureCompletion::Screencast(_) => unreachable!(),
+            CaptureCompletion::ColorPick(_) => unreachable!(),
         };
 
         // The client buffer was already validated against the advertised
@@ -1111,6 +1132,8 @@ impl Smallvil {
                 let image_row = rect.loc.y as usize + row;
                 let src_start = image_row * src_stride + rect.loc.x as usize * 4;
                 let src = &pixels[src_start..src_start + row_bytes];
+                // SAFETY: `shm_copy_end` checked that every destination row
+                // ends inside the pool (`len`); `src` is a checked slice.
                 unsafe {
                     std::ptr::copy_nonoverlapping(
                         src.as_ptr(),
@@ -1141,6 +1164,8 @@ impl Smallvil {
                         continue;
                     }
                     for pixel_start in (row_start..row_end).step_by(4) {
+                        // SAFETY: `row_end <= len` was checked above, so all
+                        // four bytes of this pixel are inside the pool.
                         unsafe {
                             std::ptr::write_bytes(ptr.add(pixel_start), 0, 3);
                             *ptr.add(pixel_start + 3) = 255;
@@ -1200,6 +1225,7 @@ impl Smallvil {
             #[cfg(feature = "screencast")]
             (_, CaptureCompletion::Screencast(_)) => unreachable!(),
             (_, CaptureCompletion::WlrDmabuf { .. }) => unreachable!(),
+            (_, CaptureCompletion::ColorPick(_)) => unreachable!(),
             #[cfg(feature = "screencast")]
             (_, CaptureCompletion::PipewireDmabuf { .. }) => unreachable!(),
             (Ok(false), completion) => completion.fail(CaptureFailureReason::BufferConstraints),
@@ -1290,7 +1316,7 @@ fn black_out_rects(
             if end > pixels.len() {
                 continue;
             }
-            for pixel in pixels[start..end].chunks_exact_mut(4) {
+            for pixel in pixels[start..end].as_chunks_mut::<4>().0 {
                 pixel.copy_from_slice(&[0, 0, 0, 255]);
             }
         }
@@ -1386,9 +1412,9 @@ mod tests {
                 .unwrap();
             drop(target);
             let pixels = renderer.map_texture(&mapping).unwrap();
-            for pixel in pixels.chunks_exact(4) {
+            for pixel in pixels.as_chunks::<4>().0 {
                 assert_eq!(
-                    pixel,
+                    *pixel,
                     [255, 0, 255, 255],
                     "unfilled capture at source scale {scale}"
                 );

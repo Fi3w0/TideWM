@@ -4,7 +4,7 @@
 //! module for it.
 //!
 //! Real DRM gamma-LUT access only exists on the udev backend
-//! (`Smallvil::gamma_size`/`set_gamma`, installed by
+//! (`Tide::gamma_size`/`set_gamma`, installed by
 //! `backend::udev::init_udev`, both `None` under winit). A nested winit
 //! output has no real color pipeline to adjust at all -- unlike DPMS,
 //! there's no meaningful "logical-only" fallback here, so a request under
@@ -24,7 +24,7 @@ use wayland_protocols_wlr::gamma_control::v1::server::{
     zwlr_gamma_control_v1::{self, ZwlrGammaControlV1},
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Weak output identity plus the gamma size while this control is valid.
 /// Invalidating takes the target out, making every later request and the
@@ -71,7 +71,7 @@ pub struct WlrGammaControlState {
 
 impl WlrGammaControlState {
     pub fn new(dh: &DisplayHandle) -> Self {
-        let global = dh.create_global::<Smallvil, ZwlrGammaControlManagerV1, ()>(1, ());
+        let global = dh.create_global::<Tide, ZwlrGammaControlManagerV1, ()>(1, ());
         Self {
             global,
             controls: HashMap::new(),
@@ -157,7 +157,7 @@ fn read_gamma_table(fd: impl AsFd, gamma_size: u32) -> Result<Vec<u8>, GammaTabl
     Ok(buf)
 }
 
-impl GlobalDispatch<ZwlrGammaControlManagerV1, ()> for Smallvil {
+impl GlobalDispatch<ZwlrGammaControlManagerV1, ()> for Tide {
     fn can_view(client: Client, _data: &()) -> bool {
         crate::state::trusted_client(&client)
     }
@@ -174,7 +174,7 @@ impl GlobalDispatch<ZwlrGammaControlManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrGammaControlManagerV1, ()> for Smallvil {
+impl Dispatch<ZwlrGammaControlManagerV1, ()> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -215,7 +215,7 @@ impl Dispatch<ZwlrGammaControlManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrGammaControlV1, ControlData> for Smallvil {
+impl Dispatch<ZwlrGammaControlV1, ControlData> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -262,7 +262,9 @@ impl Dispatch<ZwlrGammaControlV1, ControlData> for Smallvil {
 
         let channel = |bytes: &[u8]| -> Vec<u16> {
             bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| u16::from_ne_bytes([c[0], c[1]]))
                 .collect()
         };

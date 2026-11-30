@@ -33,7 +33,7 @@ use smithay::reexports::{
     wayland_server::protocol::wl_surface::WlSurface,
 };
 
-use crate::{config, state::Smallvil};
+use crate::{config, state::Tide};
 
 /// A client that never completes a request line within this many bytes
 /// gets disconnected rather than growing the per-connection buffer
@@ -51,11 +51,40 @@ impl ConnectionLease {
     }
 }
 
-/// A `pick-window` request waiting for its click. One at a time.
+/// What a waiting pick answers with when the click comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PickKind {
+    /// `pick-window`: the window under the click.
+    Window,
+    /// `pick-color`: the composited pixel under the click.
+    Color,
+}
+
+/// A `pick-window` or `pick-color` request waiting for its click. One at a
+/// time; a newer request of either kind replaces the waiting one.
 pub(crate) struct WindowPick {
+    pub(crate) kind: PickKind,
     pub(crate) stream: UnixStream,
     pub(crate) _connection_lease: ConnectionLease,
     pub(crate) timer: Option<RegistrationToken>,
+}
+
+impl WindowPick {
+    /// Writes the one reply line, which ends the request. A client that
+    /// cannot take one short line into an empty socket buffer has gone, and
+    /// there is nobody to retry for.
+    pub(crate) fn reply(mut self, result: Result<serde_json::Value, &str>) {
+        let reply = match result {
+            Ok(data) => json!({ "ok": true, "data": data }),
+            Err(error) => json!({ "ok": false, "error": error }),
+        };
+        let mut line = serde_json::to_vec(&reply).unwrap_or_default();
+        line.push(b'\n');
+        let _ = self.stream.set_nonblocking(true);
+        if let Err(error) = self.stream.write_all(&line) {
+            tracing::debug!(%error, "pick reply not delivered");
+        }
+    }
 }
 
 pub(crate) const PICK_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -63,7 +92,7 @@ pub(crate) const PICK_MAX_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The `windows` entry for one surface, for replies built outside this file.
 pub(crate) fn window_entry(
-    state: &Smallvil,
+    state: &Tide,
     window: &smithay::desktop::Window,
 ) -> Option<serde_json::Value> {
     window_json(state, window, state.focused_window_surface().as_ref())
@@ -133,6 +162,12 @@ enum Request {
     PickWindow {
         timeout_ms: Option<u64>,
     },
+    /// Answers with the composited pixel under the next left click, read at
+    /// the output's real scale. Same wait and cancel rules as `PickWindow`,
+    /// except that cancelling or timing out answers null.
+    PickColor {
+        timeout_ms: Option<u64>,
+    },
     EbbRun {
         #[serde(default)]
         deep: bool,
@@ -165,12 +200,15 @@ const MAX_BATCH_ACTIONS: usize = 128;
 #[derive(Deserialize, Debug, Default)]
 pub(crate) struct DepthUpdate {
     enabled: Option<bool>,
-    background: Option<String>,
-    background_fit: Option<config::DepthBackgroundFit>,
-    show_title: Option<bool>,
+    #[serde(alias = "after_ms")]
     sink_after_ms: Option<u32>,
-    tier_interval_ms: Option<u32>,
-    max_tier: Option<u8>,
+    wake: Option<config::DepthWake>,
+    look: Option<config::DepthLook>,
+    color: Option<String>,
+    #[serde(alias = "image")]
+    background: Option<String>,
+    #[serde(alias = "fit")]
+    background_fit: Option<config::DepthBackgroundFit>,
 }
 
 impl DepthUpdate {
@@ -179,20 +217,29 @@ impl DepthUpdate {
         current: &config::DepthConfig,
         base: &std::path::Path,
     ) -> Result<config::DepthConfig, String> {
-        if self.sink_after_ms.is_some_and(|v| v > 86_400_000)
-            || self
-                .tier_interval_ms
-                .is_some_and(|v| !(1..=86_400_000).contains(&v))
-            || self.max_tier.is_some_and(|v| !(1..=8).contains(&v))
-        {
-            return Err(
-                "depth timings must be within one day (interval >= 1ms), max_tier within 1..=8"
-                    .into(),
-            );
+        if self.sink_after_ms.is_some_and(|v| v > 86_400_000) {
+            return Err("depth after must be within one day".into());
         }
+        let color = match self.color.as_deref().map(config::DepthConfig::parse_color) {
+            Some(None) => return Err("depth color must be a hex color or none".into()),
+            Some(Some(color)) => Some(color),
+            None => None,
+        };
         let mut next = current.clone();
         if let Some(v) = self.enabled {
             next.enabled = v;
+        }
+        if let Some(v) = self.sink_after_ms {
+            next.sink_after_ms = v;
+        }
+        if let Some(v) = self.wake {
+            next.wake = v;
+        }
+        if let Some(v) = self.look {
+            next.look = Some(v);
+        }
+        if let Some(v) = color {
+            next.color = v;
         }
         if let Some(v) = self.background {
             next.background = if v.is_empty() || v == "none" {
@@ -203,18 +250,6 @@ impl DepthUpdate {
         }
         if let Some(v) = self.background_fit {
             next.background_fit = v;
-        }
-        if let Some(v) = self.show_title {
-            next.show_title = v;
-        }
-        if let Some(v) = self.sink_after_ms {
-            next.sink_after_ms = v;
-        }
-        if let Some(v) = self.tier_interval_ms {
-            next.tier_interval_ms = v;
-        }
-        if let Some(v) = self.max_tier {
-            next.max_tier = v;
         }
         Ok(next)
     }
@@ -293,21 +328,21 @@ impl EventKind {
 /// Subscriber-side delivery decision: an empty filter means "subscribe to
 /// everything", otherwise the event's top-level kind must be in the set.
 /// Extracted to a free function so the filter rule has a unit test without
-/// having to spin up a Smallvil.
+/// having to spin up a Tide.
 pub(crate) fn event_matches(filter: &HashSet<EventKind>, event: &IpcEvent) -> bool {
     filter.is_empty() || filter.contains(&event.kind())
 }
 
 /// One state change broadcast to matching subscribers. Constructed at the
 /// call site where the change actually happens (`state.rs`/`xdg_shell.rs`)
-/// and handed to `Smallvil::emit_ipc_event`, which snapshots the relevant
+/// and handed to `Tide::emit_ipc_event`, which snapshots the relevant
 /// window/workspace data and writes a JSON line per matching subscriber.
 ///
 /// The `WlSurface`-carrying variants are intentionally surface-driven
 /// rather than pre-snapshotting the JSON at the call site: the snapshot
-/// helpers in this file need `&Smallvil` (to look up the `Window` from the
+/// helpers in this file need `&Tide` (to look up the `Window` from the
 /// surface, plus focused/pinned/etc. flags), and the call site already
-/// holds `&mut Smallvil`. Carrying the surface into `emit_ipc_event` and
+/// holds `&mut Tide`. Carrying the surface into `emit_ipc_event` and
 /// letting it do the single shared-borrow snapshot avoids a clumsy
 /// split borrow at every call site.
 pub(crate) enum IpcEvent {
@@ -357,7 +392,7 @@ pub(crate) enum IpcEvent {
     ConfigReloaded,
     /// The active XKB layout group or the layout list changed. Carries the
     /// snapshot directly because it is read under the keyboard lock, where
-    /// `to_json_line`'s shared `&Smallvil` cannot call `with_xkb_state`.
+    /// `to_json_line`'s shared `&Tide` cannot call `with_xkb_state`.
     LayoutChanged {
         group: u32,
         names: Vec<String>,
@@ -433,7 +468,7 @@ impl IpcEvent {
 
     /// Build the complete JSON line for this event (including the trailing
     /// newline) using `state` for any window/workspace snapshotting.
-    pub(crate) fn to_json_line(&self, state: &Smallvil) -> Vec<u8> {
+    pub(crate) fn to_json_line(&self, state: &Tide) -> Vec<u8> {
         let data: serde_json::Value = match self {
             IpcEvent::WindowOpened { surface } | IpcEvent::WindowChanged { surface } => {
                 snapshot_window(state, surface).unwrap_or(serde_json::Value::Null)
@@ -519,14 +554,14 @@ impl IpcEvent {
 /// `UrgentChanged`/`DepthChanged`. Returns `None` if the surface is no
 /// longer mapped (race: closed between the emit call and the snapshot) --
 /// callers each have a sensible fallback for that case.
-fn snapshot_window(state: &Smallvil, surface: &WlSurface) -> Option<serde_json::Value> {
+fn snapshot_window(state: &Tide, surface: &WlSurface) -> Option<serde_json::Value> {
     let focused = state.focused_window_surface();
     let window = state.mapped_toplevel_window(surface)?;
     window_json(state, &window, focused.as_ref())
 }
 
 /// A long-lived subscribe connection. One per `subscribe` request, stored
-/// in `Smallvil::ipc.subscribers` keyed by a process-unique `usize` id.
+/// in `Tide::ipc.subscribers` keyed by a process-unique `usize` id.
 pub(crate) struct IpcSubscriber {
     /// Keeps this long-lived connection included in `MAX_CONNECTIONS`.
     /// The request-side lease is transferred here when a subscribe request
@@ -605,7 +640,7 @@ impl Drop for SocketGuard {
 /// and registers it with the event loop. Exports `TIDEWM_SOCKET` so
 /// spawned children (bar scripts, a future CLI) can find it without
 /// hardcoding the path.
-pub fn init(event_loop: &mut EventLoop<Smallvil>) -> std::io::Result<SocketGuard> {
+pub fn init(event_loop: &mut EventLoop<Tide>) -> std::io::Result<SocketGuard> {
     let loop_handle = event_loop.handle();
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -629,7 +664,7 @@ pub fn init(event_loop: &mut EventLoop<Smallvil>) -> std::io::Result<SocketGuard
     loop_handle
         .insert_source(
             Generic::new(listener, Interest::READ, Mode::Level),
-            move |_readiness, listener, _state: &mut Smallvil| {
+            move |_readiness, listener, _state: &mut Tide| {
                 // Level-triggered: a second pending connection left
                 // unaccepted here just fires again next iteration, so a
                 // single accept() per wakeup is enough, no drain loop.
@@ -660,18 +695,20 @@ pub fn init(event_loop: &mut EventLoop<Smallvil>) -> std::io::Result<SocketGuard
     // (write buffer not full at emit time) is already handled inline
     // inside `emit_ipc_event`/`register_subscriber`'s ack; those are also
     // where the retry timer gets armed on demand via
-    // `Smallvil::arm_ipc_flush_timer`, only when a subscriber's write
+    // `Tide::arm_ipc_flush_timer`, only when a subscriber's write
     // genuinely didn't fully drain. This timer used to re-arm itself
     // unconditionally forever once started, waking every frame interval
     // even with zero subscribers connected -- the common case for most
     // of a session.
-    std::env::set_var("TIDEWM_SOCKET", &path);
+    // Children only: helper threads already run here, so the process
+    // environment is left alone (see `session_env`).
+    crate::session_env::set_runtime("TIDEWM_SOCKET", &path);
     tracing::info!(path = %path.display(), "IPC socket listening");
     Ok(SocketGuard(path))
 }
 
 fn register_connection(
-    loop_handle: &LoopHandle<Smallvil>,
+    loop_handle: &LoopHandle<Tide>,
     stream: UnixStream,
     active_connections: Arc<AtomicUsize>,
 ) {
@@ -686,7 +723,7 @@ fn register_connection(
     let response_connections = active_connections.clone();
     let result = loop_handle.insert_source(
         Generic::new(stream, Interest::READ, Mode::Level),
-        move |_readiness, stream, state: &mut Smallvil| {
+        move |_readiness, stream, state: &mut Tide| {
             macro_rules! finish {
                 () => {{
                     if let Some(token) = timeout_for_connection.take() {
@@ -754,12 +791,20 @@ fn register_connection(
                             );
                             finish!();
                         }
-                        Ok(Request::PickWindow { timeout_ms }) => {
+                        Ok(
+                            request @ (Request::PickWindow { timeout_ms }
+                            | Request::PickColor { timeout_ms }),
+                        ) => {
+                            let kind = match request {
+                                Request::PickColor { .. } => PickKind::Color,
+                                _ => PickKind::Window,
+                            };
                             let pick_lease = lease
                                 .take()
                                 .expect("IPC request lease must exist until conversion");
                             match stream.try_clone() {
-                                Ok(stream) => state.begin_window_pick(
+                                Ok(stream) => state.begin_pick(
+                                    kind,
                                     stream,
                                     pick_lease,
                                     timeout_ms.map(Duration::from_millis),
@@ -836,11 +881,11 @@ fn register_connection(
 /// detect peer-side close (so a widget that disconnects is reaped even if
 /// no events would otherwise probe the connection).
 fn register_subscriber(
-    loop_handle: &LoopHandle<Smallvil>,
+    loop_handle: &LoopHandle<Tide>,
     stream: &UnixStream,
     filter: HashSet<EventKind>,
     connection_lease: ConnectionLease,
-    state: &mut Smallvil,
+    state: &mut Tide,
 ) {
     let write_stream = match stream.try_clone() {
         Ok(s) => s,
@@ -903,7 +948,7 @@ fn register_subscriber(
     // error tears down the subscriber.
     let result = loop_handle.insert_source(
         Generic::new(eof_stream, Interest::READ, Mode::Level),
-        move |_readiness, stream, state: &mut Smallvil| {
+        move |_readiness, stream, state: &mut Tide| {
             let mut buf = [0u8; 64];
             let mut reader: &UnixStream = stream;
             match reader.read(&mut buf) {
@@ -947,7 +992,7 @@ fn register_subscriber(
 }
 
 fn register_response(
-    loop_handle: &LoopHandle<Smallvil>,
+    loop_handle: &LoopHandle<Tide>,
     stream: UnixStream,
     payload: Vec<u8>,
     active_connections: Arc<AtomicUsize>,
@@ -962,7 +1007,7 @@ fn register_response(
     let response_handle = loop_handle.clone();
     let result = loop_handle.insert_source(
         Generic::new(stream, Interest::WRITE, Mode::Level),
-        move |_readiness, stream, _state: &mut Smallvil| {
+        move |_readiness, stream, _state: &mut Tide| {
             let _keep_lease_alive = &lease;
             loop {
                 let mut writer: &UnixStream = stream;
@@ -1025,7 +1070,7 @@ fn register_response(
     }
 }
 
-fn response_payload(line: &[u8], state: &mut Smallvil) -> Vec<u8> {
+fn response_payload(line: &[u8], state: &mut Tide) -> Vec<u8> {
     let response = match serde_json::from_slice::<Request>(line) {
         Ok(request) => handle_request(state, request),
         Err(err) => json!({ "ok": false, "error": format!("invalid request: {err}") }),
@@ -1036,7 +1081,7 @@ fn response_payload(line: &[u8], state: &mut Smallvil) -> Vec<u8> {
     payload
 }
 
-fn handle_request(state: &mut Smallvil, request: Request) -> serde_json::Value {
+fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
     match request {
         Request::Outputs => json!({ "ok": true, "data": outputs_json(state) }),
         Request::Workspaces => json!({ "ok": true, "data": workspaces_json(state) }),
@@ -1107,6 +1152,10 @@ fn handle_request(state: &mut Smallvil, request: Request) -> serde_json::Value {
             "ok": false,
             "error": "pick-window must be its own request",
         }),
+        Request::PickColor { .. } => json!({
+            "ok": false,
+            "error": "pick-color must be its own request",
+        }),
         Request::Subscribe { .. } => json!({
             "ok": false,
             "error": "subscribe must be the first and only request on a fresh connection"
@@ -1157,7 +1206,7 @@ fn handle_request(state: &mut Smallvil, request: Request) -> serde_json::Value {
 /// `quit` needs one event-loop turn of grace so the tiny success response
 /// registered by the connection callback can reach the client before the
 /// loop stops. Other actions remain synchronous, preserving batch order.
-fn run_ipc_action(state: &mut Smallvil, action: config::Action) -> Result<(), String> {
+fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String> {
     if let config::Action::SetEngine(target) = action {
         return state
             .migrate_spatial_engine(target)
@@ -1172,7 +1221,7 @@ fn run_ipc_action(state: &mut Smallvil, action: config::Action) -> Result<(), St
             .loop_handle
             .insert_source(
                 Timer::from_duration(Duration::from_millis(25)),
-                |_, _, state: &mut Smallvil| {
+                |_, _, state: &mut Tide| {
                     state.run_action(config::Action::Quit);
                     TimeoutAction::Drop
                 },
@@ -1186,7 +1235,7 @@ fn run_ipc_action(state: &mut Smallvil, action: config::Action) -> Result<(), St
 }
 
 fn activate_window_response(
-    state: &mut Smallvil,
+    state: &mut Tide,
     surface: Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
 ) -> serde_json::Value {
     if state.activation_blocked() {
@@ -1200,7 +1249,7 @@ fn activate_window_response(
 }
 
 fn resolve_window_response(
-    state: &Smallvil,
+    state: &Tide,
     window_id: Option<u64>,
     app_id: Option<&str>,
     pid: Option<i32>,
@@ -1248,7 +1297,7 @@ fn resolve_window_response(
     json!({ "ok": true, "data": { "window_id": id, "app_id": app_id, "title": title } })
 }
 
-pub(crate) fn outputs_json(state: &Smallvil) -> serde_json::Value {
+pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
     let ocean_engine = state.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean;
     let outputs: Vec<_> = state
         .space
@@ -1290,7 +1339,7 @@ pub(crate) fn outputs_json(state: &Smallvil) -> serde_json::Value {
 }
 
 /// One `outputs` entry by name, or `None` once the output is gone.
-fn output_json(state: &Smallvil, name: &str) -> Option<serde_json::Value> {
+fn output_json(state: &Tide, name: &str) -> Option<serde_json::Value> {
     outputs_json(state)
         .as_array()?
         .iter()
@@ -1299,7 +1348,7 @@ fn output_json(state: &Smallvil, name: &str) -> Option<serde_json::Value> {
 }
 
 /// A Scroll strip: position plus its columns as window ids and widths.
-fn scroll_json(state: &Smallvil, output: &str) -> serde_json::Value {
+fn scroll_json(state: &Tide, output: &str) -> serde_json::Value {
     let workspace = state.spatial.workspaces.layout.active_workspace(output);
     let columns: Vec<_> = state
         .spatial
@@ -1324,7 +1373,7 @@ fn scroll_json(state: &Smallvil, output: &str) -> serde_json::Value {
     })
 }
 
-fn layers_json(state: &Smallvil) -> serde_json::Value {
+fn layers_json(state: &Tide) -> serde_json::Value {
     let mut layers = Vec::new();
     for output in state.space.outputs() {
         let map = smithay::desktop::layer_map_for_output(output);
@@ -1344,13 +1393,13 @@ fn layers_json(state: &Smallvil) -> serde_json::Value {
     json!(layers)
 }
 
-fn workspaces_json(state: &Smallvil) -> serde_json::Value {
+fn workspaces_json(state: &Tide) -> serde_json::Value {
     if state.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
         return json!([]);
     }
     // `advertised_workspaces` is the shared populated-or-active(-or-`workspace_count`)
     // definition the `ext-workspace-v1` protocol also uses -- see its doc
-    // comment on `Smallvil` for why a manual switch past a configured
+    // comment on `Tide` for why a manual switch past a configured
     // `workspace_count` is still reported truthfully.
     let workspaces: Vec<_> = state
         .space
@@ -1397,7 +1446,7 @@ fn workspaces_json(state: &Smallvil) -> serde_json::Value {
 /// Every protocol-mapped toplevel, including windows absent from `Space`
 /// because their Classic workspace, group tab, or Depth Deck entry is hidden.
 /// Numeric foreign-toplevel ids provide deterministic mapping-order output.
-fn windows_json(state: &Smallvil) -> serde_json::Value {
+fn windows_json(state: &Tide) -> serde_json::Value {
     let focused = state.focused_window_surface();
     let mut mapped: Vec<_> = state
         .foreign_toplevel_numeric_ids
@@ -1416,7 +1465,7 @@ fn windows_json(state: &Smallvil) -> serde_json::Value {
     json!(windows)
 }
 
-fn focused_window_json(state: &Smallvil) -> serde_json::Value {
+fn focused_window_json(state: &Tide) -> serde_json::Value {
     let Some(focused) = state.focused_window_surface() else {
         return serde_json::Value::Null;
     };
@@ -1432,20 +1481,24 @@ fn focused_window_json(state: &Smallvil) -> serde_json::Value {
 /// checks (kernel, GPU, services) run in the CLI itself; this is the half
 /// only a running TideWM knows: what it is, how it was built, how long it's
 /// been up, what the config parser said, and what state it's in right now.
-pub(crate) fn depth_json(state: &Smallvil) -> serde_json::Value {
+pub(crate) fn depth_json(state: &Tide) -> serde_json::Value {
     let cfg = &state.config.depth;
     json!({
         "enabled": cfg.enabled,
         "effective_enabled": cfg.enabled && state.config.water_effects,
+        "sink_after_ms": cfg.sink_after_ms, "wake": cfg.wake,
+        "look": cfg.effective_look(), "look_set": cfg.look.is_some(),
+        "color": cfg.color.map(|[r, g, b]| format!("{:02X}{:02X}{:02X}",
+            (r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8)),
         "background": cfg.background, "background_fit": cfg.background_fit,
-        "show_title": cfg.show_title, "sink_after_ms": cfg.sink_after_ms,
-        "tier_interval_ms": cfg.tier_interval_ms, "max_tier": cfg.max_tier,
+        "asleep": state.render.windows.window_depths.values().filter(|depth| depth.asleep()).count(),
+        "media_streams": state.render.windows.depth_media.stream_count(),
         "artwork": state.render.motion.depth_background.diagnostics(),
         "persistence": "live overrides last until config reload; edit depth {} to persist"
     })
 }
 
-fn diagnostics_json(state: &Smallvil) -> serde_json::Value {
+fn diagnostics_json(state: &Tide) -> serde_json::Value {
     let layer_surfaces: usize = state
         .space
         .outputs()
@@ -1517,7 +1570,7 @@ pub(crate) struct TextureEstimate {
     pub tide_texture_estimate_bytes: u64,
 }
 
-pub(crate) fn tide_texture_estimate(state: &Smallvil) -> TextureEstimate {
+pub(crate) fn tide_texture_estimate(state: &Tide) -> TextureEstimate {
     let backdrop_texture_bytes = state
         .render
         .gpu
@@ -1602,7 +1655,7 @@ pub(crate) fn tide_texture_estimate(state: &Smallvil) -> TextureEstimate {
 /// everything else. No GPU-busy%: that needs a vendor-specific source
 /// this process can't read portably (see AGENT.md's perf notes), so the
 /// compositor's own animation/output state is the proxy for render load.
-fn perf_snapshot_json(state: &mut Smallvil) -> serde_json::Value {
+fn perf_snapshot_json(state: &mut Tide) -> serde_json::Value {
     let outputs: Vec<serde_json::Value> = state
         .space
         .outputs()
@@ -1761,7 +1814,7 @@ fn read_self_cpu_us() -> Option<(u64, u64)> {
 }
 
 fn window_json(
-    state: &Smallvil,
+    state: &Tide,
     window: &smithay::desktop::Window,
     focused: Option<&smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
 ) -> Option<serde_json::Value> {
@@ -1862,7 +1915,7 @@ fn window_json(
 
 #[cfg(test)]
 pub(crate) fn navigation_regression(
-    state: &mut Smallvil,
+    state: &mut Tide,
     windows: &[smithay::desktop::Window],
     output: &smithay::output::Output,
 ) {
@@ -2000,26 +2053,29 @@ mod tests {
     fn depth_updates_are_atomic_and_validate_types_ranges_and_path_expansion() {
         let original = config::DepthConfig::default();
         let update: DepthUpdate = serde_json::from_value(json!({
-            "enabled": true, "background": "art with spaces.gif",
-            "background_fit": "contain", "show_title": false,
-            "sink_after_ms": 100, "tier_interval_ms": 200, "max_tier": 3
+            "enabled": true, "image": "art with spaces.gif",
+            "fit": "contain", "look": "last-frame", "wake": "hover",
+            "color": "102030", "after_ms": 100,
+            // Old tier fields are accepted and ignored.
+            "show_title": false, "tier_interval_ms": 200, "max_tier": 3
         }))
         .unwrap();
         let next = update
             .apply(&original, std::path::Path::new("/tmp/config"))
             .unwrap();
         assert!(next.enabled);
-        assert!(!next.show_title);
+        assert_eq!(next.sink_after_ms, 100);
+        assert_eq!(next.look, Some(config::DepthLook::LastFrame));
+        assert_eq!(next.wake, config::DepthWake::Hover);
+        assert_eq!(next.color, Some([16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0]));
         assert_eq!(
             next.background,
             Some(PathBuf::from("/tmp/config/art with spaces.gif"))
         );
         assert_eq!(next.background_fit, config::DepthBackgroundFit::Contain);
-        assert_eq!(next.max_tier, 3);
         assert!(!original.enabled);
         for value in [
-            json!({"enabled":true,"max_tier":0}),
-            json!({"tier_interval_ms":0}),
+            json!({"enabled":true,"color":"not a color"}),
             json!({"sink_after_ms":86400001}),
         ] {
             let update: DepthUpdate = serde_json::from_value(value).unwrap();
@@ -2028,10 +2084,13 @@ mod tests {
                 .is_err());
             assert!(!original.enabled);
         }
-        assert!(serde_json::from_value::<Request>(
-            json!({"request":"set-depth","background_fit":"stretch"})
-        )
-        .is_err());
+        for bad in [
+            json!({"request":"set-depth","background_fit":"stretch"}),
+            json!({"request":"set-depth","look":"blur"}),
+            json!({"request":"set-depth","wake":"never"}),
+        ] {
+            assert!(serde_json::from_value::<Request>(bad).is_err());
+        }
         let clear: DepthUpdate = serde_json::from_value(json!({"background":"none"})).unwrap();
         assert!(clear
             .apply(&next, std::path::Path::new("/tmp"))
@@ -2064,7 +2123,7 @@ mod tests {
         }
     }
 
-    /// Surface stand-in for tests that don't touch Smallvil. `kind`/
+    /// Surface stand-in for tests that don't touch Tide. `kind`/
     /// `event_name`/`event_matches` only read the variant discriminant, not
     /// the surface's content, but wayland-server has no "unbound" resource
     /// constructor -- a `WlSurface` is only ever produced by creating a real
@@ -2135,6 +2194,29 @@ mod tests {
         match parsed {
             Request::Subscribe { events: None } => {}
             other => panic!("expected Subscribe with no events, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pick_color_parses_with_an_optional_timeout_and_rejects_bad_ones() {
+        match serde_json::from_str(r#"{"request":"pick-color"}"#).unwrap() {
+            Request::PickColor { timeout_ms: None } => {}
+            other => panic!("expected PickColor, got {other:?}"),
+        }
+        match serde_json::from_str(r#"{"request":"pick-color","timeout_ms":5000}"#).unwrap() {
+            Request::PickColor {
+                timeout_ms: Some(5000),
+            } => {}
+            other => panic!("expected PickColor with a timeout, got {other:?}"),
+        }
+        // Out-of-range numbers are clamped to 1..=120 s by `begin_pick`;
+        // anything that is not an unsigned integer never parses.
+        for bad in [
+            r#"{"request":"pick-color","timeout_ms":-1}"#,
+            r#"{"request":"pick-color","timeout_ms":"5"}"#,
+            r#"{"request":"pick-color","timeout_ms":1e99}"#,
+        ] {
+            assert!(serde_json::from_str::<Request>(bad).is_err(), "{bad}");
         }
     }
 

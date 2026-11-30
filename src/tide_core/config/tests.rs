@@ -532,7 +532,7 @@ fn window_rule_matches_by_pid_and_xwayland_alone() {
 fn window_rule_matches_by_urgent_alone_and_re_resolves_live() {
     // `rule { urgent = true }` is a complete, standalone identifying
     // criterion, same as `pid`/`xwayland` above -- and unlike those,
-    // it's meant to flip after map time (see `Smallvil::mark_urgent`
+    // it's meant to flip after map time (see `Tide::mark_urgent`
     // and `reconcile_keyboard_focus`), so this only tests the pure
     // matching logic itself, not the live re-apply plumbing.
     let urgent_only =
@@ -703,6 +703,72 @@ fn adaptive_sync_parses_global_and_per_output_with_aliases() {
 }
 
 #[test]
+fn async_cursor_move_defaults_on_and_can_be_switched_off() {
+    assert!(parse_default_config().async_cursor_move);
+    let off = Config::from_raw(lower_entries(&wave_entries(
+        r#"
+        allow_tearing = true
+        async_cursor_move = false
+        "#,
+    )))
+    .0;
+    assert!(off.allow_tearing);
+    assert!(!off.async_cursor_move);
+    let malformed = Config::from_raw(lower_entries(&wave_entries("async_cursor_move = maybe"))).0;
+    assert!(malformed.async_cursor_move);
+}
+
+#[test]
+fn allow_tearing_parses_global_output_and_rule_policies() {
+    let default = parse_default_config();
+    assert!(!default.allow_tearing);
+
+    let entries = wave_entries(
+        r#"
+        allow_tearing = true
+        output HDMI-A-2 {
+            allow_tearing = false
+        }
+        rule {
+            app_id = cs2
+            allow_tearing = force
+        }
+        rule {
+            app_id = mpv
+            allow_tearing = false
+        }
+        rule {
+            app_id = glxgears
+            allow_tearing = true
+        }
+        "#,
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert!(config.allow_tearing);
+    assert_eq!(config.outputs[0].allow_tearing, Some(false));
+    assert_eq!(
+        config.resolve_window_rules(facts_for("cs2")).allow_tearing,
+        Some(TearingPolicy::Force)
+    );
+    assert_eq!(
+        config.resolve_window_rules(facts_for("mpv")).allow_tearing,
+        Some(TearingPolicy::Deny)
+    );
+    assert_eq!(
+        config
+            .resolve_window_rules(facts_for("glxgears"))
+            .allow_tearing,
+        Some(TearingPolicy::Allow)
+    );
+    assert_eq!(
+        config
+            .resolve_window_rules(facts_for("other"))
+            .allow_tearing,
+        None
+    );
+}
+
+#[test]
 fn shared_numeric_lowering_rejects_non_finite_values() {
     let mut required = 0.75;
     set_f64(&mut required, "scale", "NaN");
@@ -717,6 +783,17 @@ fn shared_numeric_lowering_rejects_non_finite_values() {
         &[waves::Entry::Assign("scale".into(), "NaN".into())],
     );
     assert_eq!(output.scale, OutputConfig::default().scale);
+}
+
+#[test]
+fn output_scale_is_automatic_unless_the_block_sets_one() {
+    let output = lower_output_block("HDMI-A-2", &[]);
+    assert_eq!(output.scale, None);
+    let output = lower_output_block(
+        "HDMI-A-2",
+        &[waves::Entry::Assign("scale".into(), "1.25".into())],
+    );
+    assert_eq!(output.scale, Some(1.25));
 }
 
 #[test]
@@ -745,6 +822,28 @@ fn hardware_numeric_config_rejects_invalid_ranges_without_guessing() {
     );
     assert!(touchpad.accel_speed.is_none());
     assert!(touchpad.workspace_swipe_distance.is_none());
+}
+
+#[test]
+fn touchpad_tapping_and_typing_guard_default_on_and_stay_overridable() {
+    let defaults = lower_entries(&wave_entries("input {\n  touchpad {\n  }\n}\n"))
+        .input
+        .touchpad;
+    assert!(defaults.tap_to_click());
+    assert!(defaults.tap_and_drag());
+    assert!(defaults.disable_while_typing());
+    // Natural scroll is left to libinput.
+    assert_eq!(defaults.natural_scroll, None);
+
+    let set = lower_entries(&wave_entries(
+        "input {\n  touchpad {\n    tap_to_click = false\n    tap_and_drag = false\n    \
+         disable_while_typing = false\n  }\n}\n",
+    ))
+    .input
+    .touchpad;
+    assert!(!set.tap_to_click());
+    assert!(!set.tap_and_drag());
+    assert!(!set.disable_while_typing());
 }
 
 #[test]
@@ -1126,6 +1225,8 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         gaps: 0,
         default_layout: LayoutAlgorithm::Bsp,
         adaptive_sync: AdaptiveSync::Off,
+        allow_tearing: false,
+        async_cursor_move: true,
         master_orientation: MasterOrientation::Left,
         bsp_split_bias: SplitBias::Auto,
         pseudo_tile_scale: 0.7,
@@ -2044,7 +2145,7 @@ fn window_rule_add_tag_accumulates_and_tag_match_is_live_only() {
     // app_id/title criterion at all) never applies from app_id alone --
     // `resolve_window_rules` itself is a single pass and never
     // retroactively satisfies `tag` from its own `add_tag` output.
-    // `Smallvil::map_toplevel` is what re-resolves a second time after
+    // `Tide::map_toplevel` is what re-resolves a second time after
     // writing `window_tags`, so a `tag`-keyed rule actually does see a
     // same-map `add_tag`; that chaining lives one level up from this
     // pure fold, not here.
@@ -3679,7 +3780,7 @@ fn depth_artwork_paths_are_watched_and_relative_to_main_config() {
     let path = main.parent().unwrap().join("art with spaces.gif");
     assert_eq!(config.depth.background, Some(path.clone()));
     assert_eq!(config.depth.background_fit, DepthBackgroundFit::Contain);
-    assert!(!config.depth.show_title);
+    assert_eq!(config.depth.effective_look(), DepthLook::Image);
     assert!(config.source_paths.contains(&path));
     let entries = wave_entries("depth {\n background = none\n}\n");
     assert!(Config::from_raw(lower_entries(&entries))
@@ -3690,13 +3791,57 @@ fn depth_artwork_paths_are_watched_and_relative_to_main_config() {
 }
 
 #[test]
-fn depth_block_parses_every_tuning_knob() {
+fn depth_block_parses_the_simple_keys() {
     let entries = wave_entries(
         "depth {\n\
-             enabled = false\n\
-             sink_after_ms = 1200\n\
-             tier_interval_ms = 800\n\
-             max_tier = 4\n\
+             enabled = true\n\
+             after = 5m\n\
+             wake = hover\n\
+             look = last-frame\n\
+             color = 102030\n\
+             image = \"/tmp/art.png\"\n\
+             fit = contain\n\
+             }\n",
+    );
+    let depth = Config::from_raw(lower_entries(&entries)).0.depth;
+    assert!(depth.enabled);
+    assert_eq!(depth.sink_after_ms, 300_000);
+    assert_eq!(depth.wake, DepthWake::Hover);
+    assert_eq!(depth.look, Some(DepthLook::LastFrame));
+    assert_eq!(depth.effective_look(), DepthLook::LastFrame);
+    assert_eq!(
+        depth.color,
+        Some([16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0])
+    );
+    assert_eq!(depth.background, Some(PathBuf::from("/tmp/art.png")));
+    assert_eq!(depth.background_fit, DepthBackgroundFit::Contain);
+    for (value, look) in [
+        ("dim", DepthLook::Dim),
+        ("desaturate", DepthLook::Desaturate),
+        ("last_frame", DepthLook::LastFrame),
+        ("color", DepthLook::Color),
+        ("image", DepthLook::Image),
+    ] {
+        let entries = wave_entries(&format!("depth {{\n look = {value}\n}}\n"));
+        let depth = Config::from_raw(lower_entries(&entries)).0.depth;
+        assert_eq!(depth.look, Some(look), "{value}");
+    }
+}
+
+/// The owner's block from before the screensaver model, verbatim: it must
+/// keep parsing, its artwork must become the `image` look, and the old
+/// tier keys must not leak into the new model.
+#[test]
+fn old_tiered_depth_block_still_parses_into_the_new_model() {
+    let entries = wave_entries(
+        "depth {\n\
+             enabled = true\n\
+             background = \"/home/user/Downloads/art.jpg\"\n\
+             background_fit = contain\n\
+             sink_after_ms = 10000ms\n\
+             show_title = false\n\
+             max_tier = 2\n\
+             tier_interval_ms = 1ms\n\
              tier_one_alpha = 0.61\n\
              cool_color = 123456\n\
              cool_alpha = 0.33\n\
@@ -3708,24 +3853,21 @@ fn depth_block_parses_every_tuning_knob() {
              }\n",
     );
     let depth = Config::from_raw(lower_entries(&entries)).0.depth;
-    assert!(!depth.enabled);
-    assert_eq!(depth.sink_after_ms, 1200);
-    assert_eq!(depth.tier_interval_ms, 800);
-    assert_eq!(depth.max_tier, 4);
-    assert_eq!(depth.tier_one_alpha, 0.61);
-    assert_eq!(depth.cool_color, [18.0 / 255.0, 52.0 / 255.0, 86.0 / 255.0]);
-    assert_eq!(depth.cool_alpha, 0.33);
+    assert!(depth.enabled);
+    assert_eq!(depth.sink_after_ms, 10_000);
+    assert_eq!(depth.look, None);
+    assert_eq!(depth.effective_look(), DepthLook::Image);
     assert_eq!(
-        depth.schematic_color,
-        [16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0]
+        depth.background,
+        Some(PathBuf::from("/home/user/Downloads/art.jpg"))
     );
-    assert_eq!(depth.schematic_alpha, 0.75);
+    assert_eq!(depth.background_fit, DepthBackgroundFit::Contain);
+    // `schematic_color` was the card color; it is now the cover color.
     assert_eq!(
-        depth.border_color,
-        [170.0 / 255.0, 187.0 / 255.0, 204.0 / 255.0]
+        depth.color,
+        Some([16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0])
     );
-    assert_eq!(depth.urgent_color, [1.0, 238.0 / 255.0, 221.0 / 255.0]);
-    assert_eq!(depth.urgent_alpha, 0.84);
+    assert_eq!(depth.wake, DepthWake::Click);
 }
 
 #[test]
@@ -3749,12 +3891,9 @@ fn depth_defaults_match_generated_config() {
         let depth = config.depth;
         assert!(!depth.enabled);
         assert_eq!(depth.sink_after_ms, 30_000);
-        assert_eq!(depth.tier_interval_ms, 30_000);
-        assert_eq!(depth.max_tier, 2);
-        assert_eq!(depth.tier_one_alpha, 0.78);
-        assert_eq!(depth.cool_alpha, 0.24);
-        assert_eq!(depth.schematic_alpha, 0.9);
-        assert_eq!(depth.urgent_alpha, 0.95);
+        assert_eq!(depth.wake, DepthWake::Click);
+        assert_eq!(depth.effective_look(), DepthLook::Dim);
+        assert_eq!(depth.color, None);
     }
 }
 
@@ -3906,6 +4045,115 @@ fn default_layout_keybinds_parse_from_both_the_in_memory_and_written_defaults() 
             Some(Action::GrowMaster)
         ));
     }
+}
+
+#[test]
+fn generated_config_is_short_and_only_sets_what_differs() {
+    let active: Vec<&str> = DEFAULT_CONFIG_WAVE
+        .lines()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    for restated in [
+        "engine",
+        "gaps",
+        "layout",
+        "repeat_",
+        "focus_follows_mouse",
+        "viscosity",
+        "xwayland",
+        "terminal",
+        "water_effects",
+        "snap",
+        "depth",
+        "gpu",
+    ] {
+        assert!(
+            active.iter().all(|line| !line.starts_with(restated)),
+            "{restated} restates a default: {active:?}"
+        );
+    }
+    assert!(DEFAULT_CONFIG_WAVE
+        .contains("https://github.com/Fi3w0/TideWM/blob/master/DOCUMENTATION.md"));
+    assert!(DEFAULT_CONFIG_WAVE.lines().count() <= 90);
+    // The keys it does keep are the ones whose defaults differ.
+    let config = parse_default_config();
+    assert!(config.show_welcome_hint);
+}
+
+#[test]
+fn shipped_keybinds_open_installed_tools() {
+    let config = parse_default_config();
+    let find = |key: &str, mods: Mods| {
+        config
+            .keybinds
+            .iter()
+            .find(|b| {
+                b.keysym == xkb::keysym_from_name(key, xkb::KEYSYM_CASE_INSENSITIVE)
+                    && b.mods == mods
+            })
+            .map(|b| &b.action)
+    };
+    let logo = Mods {
+        logo: true,
+        ..Default::default()
+    };
+    assert!(matches!(find("Return", logo), Some(Action::SpawnTerminal)));
+    assert!(crate::tools::TERMINALS
+        .iter()
+        .any(|t| config.terminal == *t));
+
+    let spawned = |key: &str, mods: Mods| match find(key, mods) {
+        Some(Action::Spawn(cmd)) => cmd.clone(),
+        other => panic!("{key} should spawn a tool, got {other:?}"),
+    };
+    let launcher = spawned("d", logo);
+    assert!(
+        [
+            "fuzzel",
+            "wofi --show drun",
+            "rofi -show drun",
+            "tofi-drun --drun-launch=true",
+            "bemenu-run",
+            "wmenu-run"
+        ]
+        .contains(&launcher.as_str()),
+        "{launcher}"
+    );
+    let none = Mods::default();
+    let raise = spawned("XF86AudioRaiseVolume", none);
+    assert!(
+        raise == "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"
+            || raise == "pactl set-sink-volume @DEFAULT_SINK@ +5%",
+        "{raise}"
+    );
+    assert!(spawned("XF86AudioMute", none).ends_with("toggle"));
+    assert_eq!(
+        spawned("XF86MonBrightnessDown", none),
+        "brightnessctl set 5%-"
+    );
+    assert_eq!(spawned("Print", none), "grim");
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        spawned("Print", shift),
+        "sh -c 'grim -g \"$(slurp)\" - | wl-copy'"
+    );
+    // The rescue table opens a terminal the same way.
+    assert!(config
+        .rescue_keybinds
+        .iter()
+        .any(|b| matches!(b.action, Action::SpawnTerminal)));
+}
+
+#[test]
+fn terminal_key_overrides_the_detected_terminal() {
+    let entries = wave_entries("terminal = foot\n");
+    assert_eq!(Config::from_raw(lower_entries(&entries)).0.terminal, "foot");
+    let detected = Config::from_raw(RawConfig::default()).0.terminal;
+    assert!(crate::tools::TERMINALS.contains(&detected.as_str()));
 }
 
 #[test]
@@ -4509,4 +4757,20 @@ fn session_config_path_keeps_symlinks() {
         None
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn xwayland_pins_the_x11_scale_unless_turned_off() {
+    let mut xwayland = XwaylandConfig::default();
+    assert!(xwayland.pin_x11_scale);
+    apply_xwayland_block(
+        &mut xwayland,
+        &[waves::Entry::Assign("pin_x11_scale".into(), "false".into())],
+    );
+    assert!(!xwayland.pin_x11_scale);
+    apply_xwayland_block(
+        &mut xwayland,
+        &[waves::Entry::Assign("pin_x11_scale".into(), "maybe".into())],
+    );
+    assert!(!xwayland.pin_x11_scale);
 }

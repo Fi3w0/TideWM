@@ -193,7 +193,7 @@ This section is the exact surface-to-Lua mapping. The rule of thumb: the surface
 | `name { }` (block) | `_block("name", "header", function() ... end)` | Runs the builder, captures produced entries into the block body |
 | `bind X { a b }` | `bind("X", {"a", "b"})` | One binding entry per action |
 | `include "path"` | `include("path")` | Records an include entry, resolved later by the existing include machinery |
-| `$wave(a, b)` in a string | `.. wave("a", "b")` spliced | First installed candidate, last-candidate fallback, unchanged from today |
+| `$wave(a, b)` in a string | `.. wave("a", "b")` spliced | First installed candidate, last-candidate fallback. A candidate may be a command with arguments; its first word is the program checked |
 | `wave(a, b)` in an expression | `wave("a", "b")` | Same function, now callable anywhere |
 | `if` / `for` / `while` / `do` / `end` / `else` / `elseif` / `local` / `function` / `return` | passed through verbatim | Lua statements; surface lines inside their bodies are still transpiled |
 | `fn name(args) { }` | `local function name(args) ... end` | Macro sugar; params are in scope for `$param` concatenation |

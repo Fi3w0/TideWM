@@ -26,10 +26,10 @@ use super::{
     clamp_rect_visible, direction_delta, fit_floating_rect_visible, initial_floating_rect,
     is_window, keyboard_resized_size, monitor_resized_rect, nearest_point_in_output_rects,
     saturating_translate, stable_output_by_name, CompositorGesture, FloatBodyContext, FloatingTag,
-    SessionLock, Smallvil, SnapPreview,
+    SessionLock, SnapPreview, Tide,
 };
 
-impl Smallvil {
+impl Tide {
     /// Gathers every fact `WindowRule::matches`/`matches_initial` need for
     /// one surface (identity, PID, XWayland-ness, current urgency, spawn-time
     /// identity, startup-window-ness) and folds the matching
@@ -997,9 +997,14 @@ impl Smallvil {
             }
         }
         let mut main = Vec::with_capacity(raw_main.len());
+        let saturation = self.depth_saturation(surface);
+        let desaturate = saturation < 1.0;
         for element in raw_main {
             let surface_id = smithay::backend::renderer::element::Element::id(&element).clone();
-            if let (true, Some(program)) = (clip || cascade.is_some(), rounded_program.clone()) {
+            if let (true, Some(program)) = (
+                clip || cascade.is_some() || desaturate,
+                rounded_program.clone(),
+            ) {
                 let rounded = crate::decoration::RoundedSurfaceElement::new(
                     element,
                     program,
@@ -1009,7 +1014,8 @@ impl Smallvil {
                     rounding.antialias * output_scale as f32,
                     scale,
                     cascade,
-                );
+                )
+                .with_saturation(saturation);
                 if resize_active {
                     main.push(
                         crate::backend::udev::OutputRenderElements::AnimatedRoundedSurface(
@@ -2793,8 +2799,9 @@ impl Smallvil {
     }
 
     /// New floats are placed in visible output coordinates, never at their
-    /// transient tile/Scroll-strip location. Interactive toggles do not use
-    /// this centering policy.
+    /// transient tile/Scroll-strip location. A dialog centers over its
+    /// parent, anything else over the work area. Interactive toggles do not
+    /// use this centering policy.
     pub(crate) fn place_initial_floating(
         &mut self,
         surface: &WlSurface,
@@ -2817,9 +2824,33 @@ impl Smallvil {
         } else {
             crate::layout::inset(bounds, self.gaps_for(&output.name(), workspace))
         };
+        // A dialog opens over its parent when the parent is on screen here.
+        // A parent on another output or scrolled out of view leaves the
+        // usual output centering, so the dialog never hugs a screen edge.
+        // Ocean reports the parent in canvas coordinates, Classic and Scroll
+        // in the Space geometry they project (a Scroll tile's strip position).
+        let anchor = rule
+            .position
+            .is_none()
+            .then(|| self.dialog_parent(surface))
+            .flatten()
+            .and_then(|parent| {
+                if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+                    self.spatial.ocean.world_rect(
+                        &parent,
+                        self.config.gaps,
+                        self.config.bsp_split_bias,
+                    )
+                } else {
+                    self.mapped_toplevel_window(&parent)
+                        .and_then(|window| self.space.element_geometry(&window))
+                }
+            })
+            .filter(|parent| parent.overlaps(area));
         let rect = initial_floating_rect(
             area,
             rule.position.map(Point::from),
+            anchor,
             size.map(Size::from).unwrap_or(window.geometry().size),
             constraints,
         );
@@ -3011,7 +3042,6 @@ impl Smallvil {
     /// toplevel's title. Called only when the authoritative xdg-shell title
     /// differs from the value already announced to foreign-toplevel clients.
     pub(crate) fn invalidate_window_title_ui(&mut self, surface: &WlSurface) {
-        self.render.gpu.depth_schematics.remove(surface);
         for group in &mut self.groups {
             if group
                 .members

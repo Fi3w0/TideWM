@@ -5,7 +5,7 @@ pub(crate) mod ext_workspace;
 mod hyprland_toplevel_export;
 mod layer_shell;
 mod screencopy;
-mod tearing_control;
+pub(crate) mod tearing_control;
 pub(crate) mod virtual_keyboard;
 pub(crate) mod wlr_foreign_toplevel;
 pub(crate) mod wlr_gamma_control;
@@ -14,7 +14,7 @@ pub(crate) mod wlr_output_power_management;
 mod xdg_shell;
 pub(crate) use xdg_shell::ancestor_pids;
 
-use crate::Smallvil;
+use crate::Tide;
 
 //
 // Wl Seat
@@ -67,7 +67,7 @@ use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
 use smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler;
-smithay::delegate_dispatch2!(Smallvil);
+smithay::delegate_dispatch2!(Tide);
 
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
 use smithay::reexports::wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration::{
@@ -75,12 +75,12 @@ use smithay::reexports::wayland_protocols_misc::server_decoration::server::org_k
 };
 use smithay::reexports::wayland_server::WEnum;
 
-impl SeatHandler for Smallvil {
+impl SeatHandler for Tide {
     type KeyboardFocus = WlSurface;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
-    fn seat_state(&mut self) -> &mut SeatState<Smallvil> {
+    fn seat_state(&mut self) -> &mut SeatState<Tide> {
         &mut self.seat_state
     }
 
@@ -110,7 +110,7 @@ impl SeatHandler for Smallvil {
 // the mouse pointer uses -- matches anvil's own precedent (single on-screen
 // cursor, one `TODO: tablet tools should have their own cursors` note left
 // for whenever that's worth the complexity; not scoped here).
-impl smithay::input::tablet::TabletSeatHandler for Smallvil {
+impl smithay::input::tablet::TabletSeatHandler for Tide {
     type ToolFocus = WlSurface;
 
     fn tablet_tool_image(
@@ -127,11 +127,11 @@ impl smithay::input::tablet::TabletSeatHandler for Smallvil {
 // Wl Data Device
 //
 
-impl SelectionHandler for Smallvil {
+impl SelectionHandler for Tide {
     type SelectionUserData = ();
 }
 
-impl DataDeviceHandler for Smallvil {
+impl DataDeviceHandler for Tide {
     fn data_device_state(&mut self) -> &mut DataDeviceState {
         &mut self.data_device_state
     }
@@ -140,7 +140,7 @@ impl DataDeviceHandler for Smallvil {
 // Client-initiated drag'n'drop (files out of Dolphin, Firefox tabs, text).
 // Smithay's default `dnd_requested` cancels the source immediately, which is
 // why every drag used to die on the spot and Firefox detached dragged tabs.
-impl WaylandDndGrabHandler for Smallvil {
+impl WaylandDndGrabHandler for Tide {
     fn dnd_requested<S: Source>(
         &mut self,
         source: S,
@@ -180,7 +180,7 @@ impl WaylandDndGrabHandler for Smallvil {
     }
 }
 
-impl DndGrabHandler for Smallvil {
+impl DndGrabHandler for Tide {
     fn dropped(
         &mut self,
         _target: Option<DndTarget<'_, Self>>,
@@ -200,7 +200,7 @@ impl DndGrabHandler for Smallvil {
 // wp-primary-selection-unstable-v1 (select-to-copy / middle-click paste)
 //
 
-impl PrimarySelectionHandler for Smallvil {
+impl PrimarySelectionHandler for Tide {
     fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
         &mut self.primary_selection_state
     }
@@ -217,7 +217,7 @@ impl PrimarySelectionHandler for Smallvil {
 // rest.
 //
 
-impl DataControlHandler for Smallvil {
+impl DataControlHandler for Tide {
     fn data_control_state(&mut self) -> &mut DataControlState {
         &mut self.data_control_state
     }
@@ -227,7 +227,7 @@ impl DataControlHandler for Smallvil {
 // Wl Output & Xdg Output
 //
 
-impl OutputHandler for Smallvil {}
+impl OutputHandler for Tide {}
 
 //
 // Linux DMA-BUF
@@ -237,7 +237,7 @@ impl OutputHandler for Smallvil {}
 // no client ever binds it, so `dmabuf_imported` never fires under winit.
 //
 
-impl DmabufHandler for Smallvil {
+impl DmabufHandler for Tide {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
         &mut self.dmabuf_state
     }
@@ -253,7 +253,7 @@ impl DmabufHandler for Smallvil {
             return;
         };
         if gpu.import_dmabuf(&dmabuf) {
-            let _ = notifier.successful::<Smallvil>();
+            let _ = notifier.successful::<Tide>();
         } else {
             notifier.failed();
         }
@@ -282,7 +282,7 @@ impl DmabufHandler for Smallvil {
 // event in `input.rs`.
 //
 
-impl IdleInhibitHandler for Smallvil {
+impl IdleInhibitHandler for Tide {
     fn inhibit(&mut self, surface: WlSurface) {
         let was_empty = self.idle_inhibitors.is_empty();
         *self.idle_inhibitors.entry(surface).or_insert(0) += 1;
@@ -304,7 +304,7 @@ impl IdleInhibitHandler for Smallvil {
     }
 }
 
-impl IdleNotifierHandler for Smallvil {
+impl IdleNotifierHandler for Tide {
     fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
         &mut self.idle_notifier_state
     }
@@ -316,7 +316,7 @@ impl IdleNotifierHandler for Smallvil {
 // Lets a privileged client (swaylock, a hyprlock-style daemon) take over
 // every output and gate all window/layer input until it decides to unlock.
 // The actual state machine (grab/focus teardown, per-output locked-frame
-// confirmation, render substitution) lives on `Smallvil` in state.rs
+// confirmation, render substitution) lives on `Tide` in state.rs
 // (`lock_session`/`unlock_session`/`register_lock_surface`/
 // `mark_output_locked_frame`) -- this impl just adapts Smithay's handler
 // shape to it.
@@ -327,7 +327,7 @@ impl IdleNotifierHandler for Smallvil {
 // and therefore killing the locker cannot reveal the protected desktop.
 //
 
-impl SessionLockHandler for Smallvil {
+impl SessionLockHandler for Tide {
     fn lock_state(&mut self) -> &mut SessionLockManagerState {
         &mut self.session_lock_state
     }
@@ -352,7 +352,7 @@ impl SessionLockHandler for Smallvil {
 // ToplevelIconCachedState. TideWM does not draw a dock, but publishing the
 // protocol lets launchers, overview/task-switcher work, and future internal
 // consumers obtain the client-provided icon without another protocol change.
-impl XdgToplevelIconHandler for Smallvil {
+impl XdgToplevelIconHandler for Tide {
     fn set_icon(
         &mut self,
         _toplevel: smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::XdgToplevel,
@@ -404,7 +404,7 @@ fn decoration_configure_needed(advertised: Option<zxdg_toplevel_decoration_v1::M
     advertised != Some(zxdg_toplevel_decoration_v1::Mode::ServerSide)
 }
 
-impl XdgDecorationHandler for Smallvil {
+impl XdgDecorationHandler for Tide {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         // Advertisement path, and the only place that ever configures for
         // decoration: this object is new, so the client has to learn the
@@ -445,15 +445,52 @@ impl XdgDecorationHandler for Smallvil {
             state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
     }
+
+    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {
+        // The destroy has been committed and Smithay has already reset the
+        // toplevel's decoration mode to `None`: the client is back on its own
+        // decorations by protocol. TideWM keeps no per-window SSD state to
+        // update, and a later decoration object goes through `new_decoration`,
+        // which advertises server-side again because the mode is no longer
+        // server-side.
+    }
 }
+
+#[cfg(test)]
+#[path = "depth_sleep_test.rs"]
+mod depth_sleep_test;
+
+#[cfg(test)]
+#[path = "idle_redraw_test.rs"]
+mod idle_redraw_test;
 
 #[cfg(test)]
 #[path = "kde_decoration_test.rs"]
 mod kde_decoration_test;
 
 #[cfg(test)]
+#[path = "pick_color_test.rs"]
+mod pick_color_test;
+
+#[cfg(test)]
+#[path = "output_management_test.rs"]
+mod output_management_test;
+
+#[cfg(test)]
+#[path = "pointer_fixture.rs"]
+mod pointer_fixture;
+
+#[cfg(test)]
 #[path = "pointer_lock_test.rs"]
 mod pointer_lock_test;
+
+#[cfg(test)]
+#[path = "pointer_wheel_test.rs"]
+mod pointer_wheel_test;
+
+#[cfg(test)]
+#[path = "pointer_scale_test.rs"]
+mod pointer_scale_test;
 
 #[cfg(test)]
 #[path = "virtual_output_test.rs"]
@@ -476,7 +513,7 @@ mod decoration_tests {
     }
 }
 
-impl KdeDecorationHandler for Smallvil {
+impl KdeDecorationHandler for Tide {
     fn kde_decoration_state(&self) -> &KdeDecorationState {
         &self.kde_decoration_state
     }
@@ -544,7 +581,7 @@ fn activation_disposition(
     }
 }
 
-impl XdgActivationHandler for Smallvil {
+impl XdgActivationHandler for Tide {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.xdg_activation_state
     }
@@ -633,7 +670,7 @@ mod activation_tests {
 // No handler trait here either: the global dispatch is fully covered by
 // Smithay's PresentationState. The compositor-side work is collecting and
 // presenting feedback per frame, which lives in
-// `Smallvil::take_presentation_feedback` and each backend's render loop.
+// `Tide::take_presentation_feedback` and each backend's render loop.
 //
 
 //
@@ -650,7 +687,7 @@ mod activation_tests {
 // layer map).
 //
 
-impl FractionalScaleHandler for Smallvil {
+impl FractionalScaleHandler for Tide {
     fn new_fractional_scale(&mut self, surface: WlSurface) {
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
@@ -668,6 +705,10 @@ impl FractionalScaleHandler for Smallvil {
                 self.mapped_toplevel_window(&root)
                     .and_then(|window| self.output_for_window(&window))
             })
+            // An unmapped window will map on the primary output (see the
+            // first-map path in xdg_shell). Guessing another output's scale
+            // here means a second preferred-scale event right after mapping.
+            .or_else(|| self.primary_output())
             .or_else(|| self.physical_outputs().next().cloned())
             .or_else(|| self.space.outputs().next().cloned());
         let Some(output) = output else {
@@ -680,6 +721,9 @@ impl FractionalScaleHandler for Smallvil {
                 fractional.set_preferred_scale(scale);
             });
         });
+        if self.is_xwayland_surface(&surface) {
+            self.fractional_scale_bound(&surface, &root);
+        }
     }
 }
 
@@ -691,13 +735,13 @@ impl FractionalScaleHandler for Smallvil {
 // handler itself is a bare getter: handle lifetime is driven from the
 // toplevel lifecycle in `handlers/xdg_shell.rs` (created in `map_toplevel`,
 // closed in `detach_mapped_toplevel`, title/app_id refreshed in
-// `handle_commit`), tracked in `Smallvil::foreign_toplevels`. Read-only by
+// `handle_commit`), tracked in `Tide::foreign_toplevels`. Read-only by
 // design -- this protocol has no activate/close requests, so a bar that
 // wants click-to-focus builds that on xdg-activation (already implemented),
 // not here.
 //
 
-impl ForeignToplevelListHandler for Smallvil {
+impl ForeignToplevelListHandler for Tide {
     fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {
         &mut self.foreign_toplevel_list_state
     }
@@ -712,7 +756,7 @@ impl ForeignToplevelListHandler for Smallvil {
 // to gesture objects belonging to the pointer-focused client.
 //
 
-impl KeyboardShortcutsInhibitHandler for Smallvil {
+impl KeyboardShortcutsInhibitHandler for Tide {
     fn keyboard_shortcuts_inhibit_state(&mut self) -> &mut KeyboardShortcutsInhibitState {
         &mut self.keyboard_shortcuts_inhibit_state
     }
@@ -722,7 +766,7 @@ impl KeyboardShortcutsInhibitHandler for Smallvil {
     }
 }
 
-impl SecurityContextHandler for Smallvil {
+impl SecurityContextHandler for Tide {
     fn context_created(&mut self, source: SecurityContextListenerSource, context: SecurityContext) {
         let result = self
             .loop_handle
@@ -755,9 +799,9 @@ impl SecurityContextHandler for Smallvil {
 // security-context listeners, while ordinary text-input remains public.
 //
 
-impl smithay::wayland::text_input::TextInputActivation for Smallvil {}
+impl smithay::wayland::text_input::TextInputActivation for Tide {}
 
-impl InputMethodHandler for Smallvil {
+impl InputMethodHandler for Tide {
     fn new_popup(&mut self, surface: PopupSurface) {
         if let Err(err) = self.popups.track_popup(PopupKind::InputMethod(surface)) {
             tracing::warn!(%err, "Failed to track input-method popup");
@@ -807,7 +851,7 @@ impl InputMethodHandler for Smallvil {
 // gets the delta. Existing clients see no change.
 //
 
-impl PointerConstraintsHandler for Smallvil {
+impl PointerConstraintsHandler for Tide {
     fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
         let Some(focus) = pointer.current_focus() else {
             return;
@@ -848,7 +892,7 @@ impl PointerConstraintsHandler for Smallvil {
     }
 }
 
-impl smithay::wayland::drm_syncobj::DrmSyncobjHandler for Smallvil {
+impl smithay::wayland::drm_syncobj::DrmSyncobjHandler for Tide {
     fn drm_syncobj_state(&mut self) -> Option<&mut smithay::wayland::drm_syncobj::DrmSyncobjState> {
         self.drm_syncobj_state.as_mut()
     }

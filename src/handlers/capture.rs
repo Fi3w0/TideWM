@@ -26,14 +26,14 @@ use smithay::{
 
 use crate::{
     capture::{CaptureCompletion, PendingCapture},
-    Smallvil,
+    Tide,
 };
 
 /// Bounds compositor-owned session handles even if a client creates them
 /// faster than the normal protocol cleanup tick can prune dead sessions.
 const MAX_CAPTURE_SESSIONS: usize = 64;
 
-impl ImageCaptureSourceHandler for Smallvil {
+impl ImageCaptureSourceHandler for Tide {
     fn source_destroyed(&mut self, _source: ImageCaptureSource) {
         // Sources only carry a WeakOutput (see `output_source_created`), so
         // there is nothing to tear down: capture of a destroyed output
@@ -42,7 +42,7 @@ impl ImageCaptureSourceHandler for Smallvil {
     }
 }
 
-impl OutputCaptureSourceHandler for Smallvil {
+impl OutputCaptureSourceHandler for Tide {
     fn output_capture_source_state(&mut self) -> &mut OutputCaptureSourceState {
         &mut self.output_capture_source_state
     }
@@ -52,7 +52,7 @@ impl OutputCaptureSourceHandler for Smallvil {
     }
 }
 
-impl ToplevelCaptureSourceHandler for Smallvil {
+impl ToplevelCaptureSourceHandler for Tide {
     fn toplevel_capture_source_state(&mut self) -> &mut ToplevelCaptureSourceState {
         &mut self.toplevel_capture_source_state
     }
@@ -71,7 +71,7 @@ impl ToplevelCaptureSourceHandler for Smallvil {
     }
 }
 
-impl ImageCopyCaptureHandler for Smallvil {
+impl ImageCopyCaptureHandler for Tide {
     fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState {
         &mut self.image_copy_capture_state
     }
@@ -157,7 +157,7 @@ impl ImageCopyCaptureHandler for Smallvil {
     }
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn capture_output_for_screencast(
         &self,
         surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -177,10 +177,41 @@ impl Smallvil {
         let output = self.capture_output_for_screencast(surface)?;
         let scale = output.current_scale().fractional_scale();
         let geometry = window.bbox_with_popups();
-        let size = (
-            (geometry.size.w as f64 * scale).round().max(1.0) as i32,
-            (geometry.size.h as f64 * scale).round().max(1.0) as i32,
-        );
+        let size = window_capture_size(geometry.size.w, geometry.size.h, scale)?;
         Some((output, size.into()))
+    }
+}
+
+/// Largest window capture edge in buffer pixels. A client controls its own
+/// bounding box (viewport destinations, subsurface offsets), so the size is
+/// capped where `w * h * 4` still fits the `i32` sizes the capture protocols
+/// and PipeWire carry.
+const MAX_WINDOW_CAPTURE_EDGE: i32 = 16384;
+
+/// The buffer size of a window capture at `scale`, or `None` when the window
+/// is larger than any capture TideWM will allocate.
+fn window_capture_size(width: i32, height: i32, scale: f64) -> Option<(i32, i32)> {
+    let edge = |logical: i32| {
+        let pixels = (f64::from(logical) * scale).round().max(1.0);
+        (pixels <= f64::from(MAX_WINDOW_CAPTURE_EDGE)).then_some(pixels as i32)
+    };
+    Some((edge(width)?, edge(height)?))
+}
+
+#[cfg(test)]
+mod window_capture_size_tests {
+    use super::{window_capture_size, MAX_WINDOW_CAPTURE_EDGE};
+
+    #[test]
+    fn window_captures_are_scaled_and_bounded() {
+        assert_eq!(window_capture_size(800, 600, 1.25), Some((1000, 750)));
+        assert_eq!(window_capture_size(0, 0, 1.0), Some((1, 1)));
+        assert_eq!(
+            window_capture_size(MAX_WINDOW_CAPTURE_EDGE, 10, 1.0),
+            Some((MAX_WINDOW_CAPTURE_EDGE, 10))
+        );
+        assert_eq!(window_capture_size(1_000_000, 1_000_000, 1.0), None);
+        assert_eq!(window_capture_size(14_000, 100, 1.25), None);
+        assert_eq!(window_capture_size(i32::MAX, 1, 2.0), None);
     }
 }

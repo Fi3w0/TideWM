@@ -4,7 +4,7 @@
 //! `wlr_output_management.rs` -- no Smithay module for it.
 //!
 //! Real DRM CRTC power control only exists on the udev backend
-//! (`Smallvil::set_output_power`, installed by `backend::udev::init_udev`
+//! (`Tide::set_output_power`, installed by `backend::udev::init_udev`
 //! once its device `Rc` exists, `None` under winit). A nested winit output
 //! has no real display to power down, so a request there is tracked as
 //! logical bookkeeping only and always succeeds -- the `mode` event
@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use smithay::output::Output;
+use smithay::output::{Output, WeakOutput};
 use smithay::reexports::wayland_server::{
     backend::{ClientId, GlobalId},
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
@@ -24,13 +24,15 @@ use wayland_protocols_wlr::output_power_management::v1::server::{
     zwlr_output_power_v1::{self, Mode, ZwlrOutputPowerV1},
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Per-(output, client) control resource's user data. `None` means the
 /// `wl_output` passed to `get_output_power` didn't resolve to a live
 /// `Output` (a stale/foreign resource) -- the control was already sent
 /// `failed` at creation, so every request on it is a harmless no-op.
-struct ControlData(Option<Output>);
+/// Weak, so a client that keeps the object after `failed` does not keep a
+/// disconnected output alive.
+struct ControlData(Option<WeakOutput>);
 
 pub struct WlrOutputPowerManagementState {
     #[allow(dead_code)]
@@ -50,7 +52,7 @@ pub struct WlrOutputPowerManagementState {
 
 impl WlrOutputPowerManagementState {
     pub fn new(dh: &DisplayHandle) -> Self {
-        let global = dh.create_global::<Smallvil, ZwlrOutputPowerManagerV1, ()>(1, ());
+        let global = dh.create_global::<Tide, ZwlrOutputPowerManagerV1, ()>(1, ());
         Self {
             global,
             power: HashMap::new(),
@@ -64,7 +66,7 @@ impl WlrOutputPowerManagementState {
 
     /// Records `output`'s tracked power state and broadcasts it to every
     /// client watching that output -- the two steps `SetMode` below and
-    /// `Smallvil::toggle_dpms` (the bindable `toggle-dpms` action, Phase N
+    /// `Tide::toggle_dpms` (the bindable `toggle-dpms` action, Phase N
     /// tier 2) both need, factored out so there's one place that does them
     /// together rather than two copies drifting apart.
     pub fn set(&mut self, output: &Output, on: bool) {
@@ -114,7 +116,7 @@ impl WlrOutputPowerManagementState {
     }
 }
 
-impl GlobalDispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
+impl GlobalDispatch<ZwlrOutputPowerManagerV1, ()> for Tide {
     fn can_view(client: Client, _data: &()) -> bool {
         crate::state::trusted_client(&client)
     }
@@ -131,7 +133,7 @@ impl GlobalDispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
+impl Dispatch<ZwlrOutputPowerManagerV1, ()> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -144,7 +146,8 @@ impl Dispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
         match request {
             zwlr_output_power_manager_v1::Request::GetOutputPower { id, output } => {
                 let target = Output::from_resource(&output);
-                let control = data_init.init(id, ControlData(target.clone()));
+                let control =
+                    data_init.init(id, ControlData(target.as_ref().map(Output::downgrade)));
                 match target {
                     Some(output) => {
                         let on = state.wlr_output_power_management_state.is_on(&output);
@@ -167,7 +170,7 @@ impl Dispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputPowerV1, ControlData> for Smallvil {
+impl Dispatch<ZwlrOutputPowerV1, ControlData> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -177,7 +180,9 @@ impl Dispatch<ZwlrOutputPowerV1, ControlData> for Smallvil {
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
-        let Some(output) = &data.0 else { return };
+        let Some(output) = data.0.as_ref().and_then(WeakOutput::upgrade) else {
+            return;
+        };
 
         match request {
             zwlr_output_power_v1::Request::SetMode { mode } => {
@@ -190,12 +195,14 @@ impl Dispatch<ZwlrOutputPowerV1, ControlData> for Smallvil {
                 };
                 let want_on = matches!(mode, Mode::On);
                 let applied = match &mut state.set_output_power {
-                    Some(hook) => hook(output, want_on),
+                    Some(hook) => hook(&output, want_on),
                     // No backend hook (winit): logical-only, always succeeds.
                     None => true,
                 };
                 if applied {
-                    state.wlr_output_power_management_state.set(output, want_on);
+                    state
+                        .wlr_output_power_management_state
+                        .set(&output, want_on);
                 } else {
                     resource.failed();
                 }

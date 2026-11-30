@@ -1,5 +1,5 @@
 //! Real xdg-shell first-map placement on two simulated outputs; no native seat.
-use crate::{state::ClientState, Smallvil};
+use crate::{state::ClientState, Tide};
 use smithay::{
     input::pointer::MotionEvent,
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
@@ -21,15 +21,15 @@ pub(super) fn string(value: &str) -> Vec<u8> {
     let mut bytes = ((value.len() + 1) as u32).to_ne_bytes().to_vec();
     bytes.extend_from_slice(value.as_bytes());
     bytes.push(0);
-    while bytes.len() % 4 != 0 {
+    while !bytes.len().is_multiple_of(4) {
         bytes.push(0);
     }
     bytes
 }
 
 pub(super) struct Fixture {
-    pub(super) event_loop: EventLoop<'static, Smallvil>,
-    pub(super) state: Smallvil,
+    pub(super) event_loop: EventLoop<'static, Tide>,
+    pub(super) state: Tide,
     pub(super) peer: UnixStream,
     pub(super) next_id: u32,
 }
@@ -45,6 +45,15 @@ impl Fixture {
         self.peer.write_all(&bytes).unwrap();
     }
     pub(super) fn dispatch(&mut self) -> Vec<(u32, u16, Vec<u8>)> {
+        let events = self.dispatch_raw();
+        for (object, opcode, body) in &events {
+            assert_ne!((*object, *opcode), (1, 0), "protocol error: {body:?}");
+        }
+        events
+    }
+    /// Like `dispatch`, but returns a `wl_display.error` as an ordinary
+    /// event for tests that expect the client to be killed.
+    pub(super) fn dispatch_raw(&mut self) -> Vec<(u32, u16, Vec<u8>)> {
         self.event_loop
             .dispatch(Some(Duration::ZERO), &mut self.state)
             .unwrap();
@@ -54,6 +63,8 @@ impl Fixture {
         loop {
             match self.peer.read(&mut buffer) {
                 Ok(n) if n > 0 => bytes.extend_from_slice(&buffer[..n]),
+                // Closed after a protocol error, which `dispatch` reports.
+                Ok(0) => break,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 other => panic!("unexpected Wayland read: {other:?}"),
             }
@@ -66,15 +77,29 @@ impl Fixture {
             let size = (header >> 16) as usize;
             assert!(size >= 8 && offset + size <= bytes.len());
             let body = bytes[offset + 8..offset + size].to_vec();
-            assert_ne!((object, header as u16), (1, 0), "protocol error: {body:?}");
             events.push((object, header as u16, body));
             offset += size;
         }
         events
     }
     pub(super) fn window(&mut self, app: &str, parent: Option<u32>, natural: (i32, i32)) -> u32 {
+        self.window_with(app, parent, natural, |_, _| {})
+    }
+    /// `window`, with `before_commit(fixture, surface_id)` run after the
+    /// role exists and before the initial commit (the toplevel is
+    /// `surface_id + 2`), where a client sets dialog hints and parents.
+    /// Ids the hook allocates come before the viewport and buffer, because
+    /// Wayland new ids must be handed out in order; with no allocation the
+    /// viewport is `surface_id + 3` and the buffer `surface_id + 4`.
+    pub(super) fn window_with(
+        &mut self,
+        app: &str,
+        parent: Option<u32>,
+        natural: (i32, i32),
+        before_commit: impl FnOnce(&mut Self, u32),
+    ) -> u32 {
         let id = self.next_id;
-        self.next_id += 5;
+        self.next_id += 3;
         self.request(3, 0, &[id], &[]); // wl_surface
         self.request(4, 2, &[id + 1, id], &[]); // xdg_surface
         self.request(id + 1, 1, &[id + 2], &[]); // toplevel
@@ -82,8 +107,12 @@ impl Fixture {
         if let Some(parent) = parent {
             self.request(id + 2, 1, &[parent + 2], &[]);
         }
-        self.request(6, 1, &[id + 3, id], &[]); // viewport
-        self.request(id + 3, 2, &[natural.0 as u32, natural.1 as u32], &[]);
+        before_commit(self, id);
+        let viewport = self.next_id;
+        let buffer = viewport + 1;
+        self.next_id += 2;
+        self.request(6, 1, &[viewport, id], &[]); // viewport
+        self.request(viewport, 2, &[natural.0 as u32, natural.1 as u32], &[]);
         self.request(id + 1, 3, &[0, 0, natural.0 as u32, natural.1 as u32], &[]);
         self.request(id, 6, &[], &[]); // initial empty commit
         let serial = self
@@ -93,8 +122,8 @@ impl Fixture {
             .map(|(_, _, body)| u32::from_ne_bytes(body[..4].try_into().unwrap()))
             .unwrap();
         self.request(id + 1, 4, &[serial], &[]);
-        self.request(5, 1, &[id + 4, 0, 0, 0, u32::MAX], &[]); // single-pixel buffer
-        self.request(id, 1, &[id + 4, 0, 0], &[]);
+        self.request(5, 1, &[buffer, 0, 0, 0, u32::MAX], &[]); // single-pixel buffer
+        self.request(id, 1, &[buffer, 0, 0], &[]);
         self.request(id, 6, &[], &[]);
         let events = self.dispatch();
         // Settle the real client's configured geometry before checking IPC/Space.
@@ -114,7 +143,7 @@ impl Fixture {
         }
         if let Some(serial) = ack {
             self.request(id + 1, 4, &[serial], &[]);
-            self.request(id + 3, 2, &[size.0 as u32, size.1 as u32], &[]);
+            self.request(viewport, 2, &[size.0 as u32, size.1 as u32], &[]);
             self.request(id + 1, 3, &[0, 0, size.0 as u32, size.1 as u32], &[]);
             self.request(id, 6, &[], &[]);
             self.dispatch();
@@ -261,7 +290,7 @@ rule {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -305,7 +334,7 @@ rule {
                 Some(Scale::Integer(1)),
                 None,
             );
-            o.create_global::<Smallvil>(&f.state.display_handle);
+            o.create_global::<Tide>(&f.state.display_handle);
             f.state.space.map_output(&o, (i as i32 * 1200, 0));
             o
         })
@@ -412,10 +441,31 @@ rule {
         f.state.spatial.workspaces.floating_workspace[&f.surface(child)].output,
         "A"
     );
+    // The dialog centers over its tiled parent, not over the output.
+    let parent_tile = f
+        .state
+        .space
+        .element_geometry(
+            &f.state
+                .spatial
+                .workspaces
+                .layout
+                .window_of(&parent_surface)
+                .unwrap(),
+        )
+        .unwrap();
+    let dialog = f.state.spatial.workspaces.floating_workspace[&f.surface(child)].rect;
+    assert_eq!(dialog.size, (400, 300).into());
     assert_eq!(
-        f.state.spatial.workspaces.floating_workspace[&f.surface(child)].rect,
-        Rectangle::new((400, 300).into(), (400, 300).into())
+        dialog.loc,
+        (
+            parent_tile.loc.x + (parent_tile.size.w - 400) / 2,
+            parent_tile.loc.y + (parent_tile.size.h - 300) / 2
+        )
+            .into(),
+        "dialog {dialog:?} over parent {parent_tile:?}"
     );
+    assert_ne!(dialog.loc, (400, 300).into(), "still output-centered");
     // Interactive untile retains the tile rect instead of centering it.
     let current = f
         .state
@@ -522,7 +572,7 @@ fn tiled_fullscreen_round_trip_does_not_relock_surface_state() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -563,7 +613,7 @@ fn tiled_fullscreen_round_trip_does_not_relock_surface_state() {
         Some(Scale::Integer(1)),
         None,
     );
-    output.create_global::<Smallvil>(&f.state.display_handle);
+    output.create_global::<Tide>(&f.state.display_handle);
     f.state.space.map_output(&output, (0, 0));
     f.request(1, 1, &[2], &[]);
     let globals = f.dispatch();

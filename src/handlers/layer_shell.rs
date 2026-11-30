@@ -16,12 +16,12 @@ use smithay::{
     },
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Should be called on `WlSurface::commit`. Returns whether `surface`
 /// belongs to a layer-surface tree, so `compositor::commit` can skip its
 /// xdg-toplevel commit handling (a surface only ever has one role).
-pub fn handle_commit(state: &mut Smallvil, surface: &WlSurface) -> bool {
+pub fn handle_commit(state: &mut Tide, surface: &WlSurface) -> bool {
     let mut root = surface.clone();
     while let Some(parent) = get_parent(&root) {
         root = parent;
@@ -145,7 +145,7 @@ fn layer_lifecycle_transition(tracking: LayerTracking, has_buffer: bool) -> Laye
     }
 }
 
-impl WlrLayerShellHandler for Smallvil {
+impl WlrLayerShellHandler for Tide {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
         &mut self.layer_shell_state
     }
@@ -242,7 +242,7 @@ impl WlrLayerShellHandler for Smallvil {
 #[path = "layer_shell_test.rs"]
 mod commit_tests;
 
-impl Smallvil {
+impl Tide {
     /// The topmost mapped layer surface across all outputs that wants
     /// exclusive keyboard interactivity, respecting protocol/render layer
     /// priority before per-layer stacking order. `None` means normal window

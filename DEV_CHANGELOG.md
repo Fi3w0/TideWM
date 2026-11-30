@@ -2,6 +2,760 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
+  pure functions shared by the DRM backend, output transactions and
+  config reload. `pick_default_mode` follows KWin's
+  `OutputConfigurationStore::chooseMode` (`src/outputconfigurationstore.cpp`):
+  drop generated modes (TideWM makes up none, so DRM passes `false`), the
+  native size is the biggest preferred mode, keep modes matching its
+  interlacing, a 32:9 native (or no preferred mode) takes the biggest,
+  fastest 32:9 mode, else the fastest mode at native size if at least
+  50 Hz (skipped on VGA), else the biggest, fastest mode of at least
+  50 Hz, else the biggest, fastest mode. Ties keep the first mode, like
+  `std::max_element`. KWin's EDID native-size guess is left out because
+  TideWM does not parse the EDID. `auto_scale` follows niri's
+  `guess_monitor_scale` (`src/utils/scale.rs`, from Mutter's
+  `calculate_scale` in `src/backends/meta-monitor.c`): 135 dpi under
+  20 inches, 110 dpi from 20, quarter steps from 1 to 4 leaving at least
+  800x480 logical pixels. Before snapping, KWin's `chooseScale` clean-ups
+  apply to the ideal scale (below 1.20 is 1, within 0.06 of an integer
+  snaps to it); the result goes through niri's
+  `closest_representable_scale` (N/120). Unknown sizes, sizes under 3 mm
+  (KWin) and Mutter's `meta_monitor_has_aspect_as_size` list give 1.
+  niri's scale test table is ported as Rust tests, plus mode tests for a
+  60 Hz preferred mode beside 144/165/180 Hz, interlacing, sub-50 Hz
+  native modes, 32:9, VGA, generated modes and no preferred mode.
+- `OutputConfig::scale` is now `Option<f64>` so an unset scale means
+  automatic. The udev backend's `create_surface` uses `pick_mode` (config
+  `mode`, else `pick_default_mode`) and `auto_scale` from the connector's
+  physical size, logs the result (`Output scale`, `automatic`), and now
+  tries the connector's preferred mode once more when the automatic mode
+  fails to bring up scanout (`create_surface_in_mode`, nothing is
+  published before every step succeeds). `wl_output` keeps the
+  connector's preferred flag (`connector_preferred_mode`, also refreshed
+  on `DrmScanEvent::Changed`) instead of marking the driven mode, and a
+  DRM mode switch through an output transaction no longer moves it.
+- Output transactions enable a disabled head in `default_head_mode`, now
+  the same rule over the advertised list (VGA by connector name), and a
+  head enabled without a scale takes its block's scale or `auto_scale`
+  for its physical size. Config reload sends a block without `scale` back
+  to the automatic scale for the head's target mode instead of 1.0.
+  Virtual outputs have no physical size and stay at 1.
+- Fixed a `clippy::manual_is_multiple_of` lint in
+  `handlers::output_management_test` that failed the clippy gate.
+- Window borders are drawn on whole physical pixels. `BorderElement::new`
+  (`visual/decoration.rs`) scaled `border.width` by the output scale and
+  kept the fraction, so 2 logical px at 1.25 was 2.5 px and the outer
+  edge sat exactly on a pixel centre. The border shader's straight edges
+  are hard (`rounded_coverage` only antialiases the corners), so that row
+  was decided by float error in the interpolated `v_coords` of whichever
+  damage quad drew it: one full quad left it out, the ring bands
+  `border_damage` hands out on partial redraws (and the shapes the damage
+  tracker builds when kitty's commit damage joins them) put it in. A
+  terminal updating its text changed the quads every few frames, so the
+  edge row blinked and one side read a pixel thicker. The width is now
+  rounded with a minimum of one physical pixel, like niri's
+  `Tile::update_config` (`src/layout/tile.rs`) applying
+  `round_logical_in_physical_max1` (`src/utils/mod.rs`) to the border
+  width so `FocusRing::update_render_elements` (`src/layout/focus_ring.rs`)
+  only ever sees pixel-aligned edges. `center` placement splits the rounded
+  width into whole pixels too. At scale 1 nothing changes.
+  `fractional_scale_border_pixels_do_not_depend_on_the_damage_split` draws
+  one border at 1.25 with a full quad and with row bands on the software
+  renderer and requires the same pixels (282 differing before the fix).
+- Dialogs float without rules. TideWM now advertises
+  `zxdg_exporter_v2`/`zxdg_importer_v2` and `xdg_wm_dialog_v1` through
+  Smithay's `XdgForeignState` and `XdgDialogState`; the glue is the two
+  handler impls in `handlers/xdg_shell.rs`. Smithay's
+  `zxdg_imported_v2.set_parent_of` writes the imported parent into the
+  same `XdgToplevelSurfaceData::parent` that `xdg_toplevel.set_parent`
+  uses (after its `is_valid_parent` cycle check, which posts
+  `invalid_surface`), so the existing first-map auto-float in
+  `map_toplevel` covers portal file choosers. That check now goes through
+  `Smallvil::dialog_parent`, which ignores a parent whose surface is no
+  longer alive: Smithay keeps a client export alive after its toplevel is
+  destroyed, so such an import would otherwise parent to a dead surface.
+  Unknown handles get an immediate `destroyed` and revoked exports clear
+  the relationship in Smithay. Handle strings are compared, never parsed,
+  and the wire format bounds them at one message. An `xdg_dialog_v1`
+  modal (`ToplevelDialogHint::Modal`) floats even without a parent.
+  `dialog_hint_changed` keeps the trait default: like a late
+  `parent_changed`, a hint arriving after map does not re-place a window
+  (niri also leaves `parent_changed` to stacking only,
+  `src/handlers/xdg_shell.rs`).
+- A parented dialog centers over its parent, the KWin rule:
+  `Placement::placeOnMainWindow` (`src/placement.cpp`) moves the dialog's
+  center onto the main window's frame center and then `keepInArea`, and
+  falls back to `placeCentered` when the main window is not on the
+  current desktop. `place_initial_floating` (`state/spatial.rs`) passes
+  the parent rect as the new `anchor` of `initial_floating_rect`, which
+  centers on it (signed, so a dialog larger than its parent still
+  centers) and then fits the work area as before. The parent rect is
+  `OceanSpace::world_rect` (canvas coordinates) in Ocean and the parent's
+  Space geometry in Classic and Scroll (the projected strip position);
+  a parent that does not overlap the placement area (another output,
+  scrolled off the strip, outside the Ocean camera) keeps output
+  centering. niri opens dialogs on the parent's monitor
+  (`State::send_initial_configure`, `src/handlers/xdg_shell.rs`) and
+  stacks them above the parent (`FloatingSpace::add_tile_at`,
+  `src/layout/floating.rs`) but centers them in the working area; sway
+  floats them (`wants_floating`, `sway/desktop/xdg_shell.c`) and centers
+  on the workspace (`container_floating_resize_and_center`,
+  `sway/tree/container.c`). TideWM already followed the parent's output.
+- Browser Picture-in-Picture floats by default (`is_picture_in_picture`
+  in `handlers/xdg_shell.rs`), mirroring niri's default-config window
+  rule (`resources/default-config.kdl`: `app-id=r#"firefox$"#`,
+  `title="^Picture-in-Picture$"`, `open-floating true`, no pin) and
+  adding Chromium's Linux title "Picture in picture"
+  (`IDS_PICTURE_IN_PICTURE_TITLE_TEXT`, `chrome/app/generated_resources.grd`)
+  for app ids containing `chromium` or `chrome`. `rule { tile = true }`
+  still wins over all of these.
+- Test: `handlers::xdg_shell::dialog_float_test` drives the protocols
+  over a raw socket in Classic, Scroll and Ocean: an exported parent and
+  an importer parenting a second toplevel that maps floating and centered
+  over it on its output, Firefox and Chromium Picture-in-Picture, an
+  `xdg_dialog_v1` modal, a tile rule winning, a destroyed export, unknown
+  and oversized handles, an export of a destroyed toplevel, and a parent
+  cycle rejected. The fixture's `window_with` runs client requests before
+  the initial commit and allocates the viewport and buffer ids after them.
+  `floating_placement_test` now expects the parented dialog centered over
+  its tiled parent.
+
+- Welcome card redesign ("D2 Tide chart", owner-approved mockup).
+  `visual/welcome.rs` now splits into a pure content model
+  (`WelcomeContent`: terminal and launcher rows with `Tool::Found`,
+  `OnlyXterm` or `Missing` and a "your key" flag, grouped Windows and
+  Workspaces keys such as `Super+H J K L` and `Super+1…0`, installed
+  screenshot/volume/brightness tools, an optional `Super+/` line only when
+  such a bind exists, the config path and the first installed editor of
+  nano, vim, vi), a scale-free layout (`Layout`, a list of rect and text
+  ops in logical pixels, built for a full and a compact variant on
+  load/reload) and a CPU rasterizer that reuses the existing approach
+  (fontdue text, rounded-rect coverage, premultiplied ARGB). Tools come
+  from the same detection as the binds: `Config::terminal` and the
+  program of the bind that spawns one of `tools::LAUNCHERS`, checked with
+  `tools::is_installed`.
+- `WelcomeHint::render_element` takes the output scale and rasterizes at
+  `scale * fit`, so text is drawn at physical size on fractional scales.
+  The whole card shrinks uniformly to fit the output (never clipped);
+  below 80% the compact variant without key lists is used instead. Words
+  wider than a line (long config paths) break across lines. Buffers are cached per (draw scale, variant), at most four,
+  and rebuilt only when the config reloads. Call sites in
+  `backend/udev.rs`, `backend/winit.rs` and `capture.rs` pass
+  `output.current_scale().fractional_scale()`. The element gets an
+  explicit `src` (the whole buffer) and logical `size` (buffer size over
+  the output scale); before, a scale-1 buffer was enlarged by the output
+  scale, so the old card was blurry and oversized on scaled outputs.
+- Simplified from the mockup to keep the code small: no logo watermark
+  (it would mean decoding the 1024 px PNG), solid amber outline instead
+  of a dashed one, no keycap or code-chip backgrounds, a two-pass fake
+  bold because only the regular Adwaita Sans face is bundled, and one
+  font for key text instead of a monospace face.
+- Short generated config (survey section 5, items 1 and 2).
+  `DEFAULT_CONFIG_WAVE` keeps only `include`s, `@mod`, `drag_modifier`,
+  `welcome_hint` (its Rust default is `false`) and an `input { touchpad }`
+  block; everything else is a commented example under a one or two line
+  note per section, with the DOCUMENTATION.md URL at the top, in the spirit
+  of Hyprland's generated `example/hyprland.lua` (written by
+  `src/config/lua/DefaultConfig.hpp`) and niri's
+  `resources/default-config.kdl`, but much shorter. Removed lines that
+  restated defaults: `terminal`, `engine`, `reload_toast`, `water_effects`,
+  `viscosity`, `depth { enabled = false }`, `gaps`, `layout`, the whole
+  `snap { }` block, `repeat_*`, `focus_follows_mouse`, `xwayland { enabled
+  path }` and `gpu { render exclude }`. The false claim that scale is
+  automatic now reads "Mode, scale and position are set automatically"
+  (auto scale and highest refresh land on a sibling branch), and the
+  `terminal` note matches `spawn-terminal`. New test
+  `generated_config_is_short_and_only_sets_what_differs`. Existing files
+  are still written only when missing (`load_with_error`).
+- Toolkit environment fallbacks (survey item A9).
+  `session_defaults::TOOLKIT_FALLBACKS` adds
+  `_JAVA_AWT_WM_NONREPARENTING=1` (labwc `docs/environment`, mango
+  `src/main.c` `setup()`, Plasma `startkde/startplasma.cpp`
+  `setupWorkarounds()`) and `QT_QPA_PLATFORM=wayland;xcb` (driftwm
+  `src/config/mod.rs` `TOOLKIT_DEFAULTS`, Hyprland wiki `environment-variables.md`)
+  to the startup defaults. They ride the same `session_env` defaults
+  layer as the cursor values: never written to the process environment,
+  used only when neither the login environment nor `env { }` has the key,
+  and published to systemd/D-Bus by value on standalone sessions. An
+  empty `env { }` value removes the key for children. `GDK_BACKEND` is
+  deliberately not set (niri `docs/wiki/Important-Software.md`: it breaks
+  the screencast portal); `MOZ_ENABLE_WAYLAND` and
+  `ELECTRON_OZONE_PLATFORM_HINT` are left out too.
+- Touchpad defaults (survey item A5). `TouchpadConfig::tap_to_click()`,
+  `tap_and_drag()` and `disable_while_typing()` resolve an unset key to
+  `true`, and `input::apply_touchpad_config` always applies them (dwt only
+  when `config_dwt_is_available`), so removing an explicit `false` on
+  reload also returns to on. libinput's own tap default is off
+  (`evdev-mt-touchpad-tap.c`, `tp_tap_default`); the new default matches
+  KWin (`src/backends/libinput/device.cpp`, `Device::Device` sets
+  `m_tapToClickEnabledByDefault(true)`), GNOME (`org.gnome.desktop.peripherals`
+  `tap-to-click`), niri (`resources/default-config.kdl` touchpad `tap`) and
+  Hyprland (`src/config/values/ConfigValues.cpp`, `input:touchpad:tap-to-click`
+  and `disable_while_typing`). Natural scroll and the other keys stay opt-in.
+- Cursor theme and size discovery (survey item A4). New
+  `src/session_defaults.rs` reads `$XDG_CONFIG_HOME/gtk-3.0/settings.ini`
+  (`[Settings]` `gtk-cursor-theme-name`/`gtk-cursor-theme-size`, 0 ignored)
+  and then `kcminputrc` (`[Mouse]` `cursorTheme`/`cursorSize`, `[$e]` key
+  suffixes stripped) field by field with a plain INI reader, no new
+  dependency. Theme names are bounded to 255 bytes without `/` or control
+  characters, sizes to 1..=512. Order follows KWin's
+  `Cursor::loadThemeSettings` then `loadThemeFromKConfig`
+  (`src/cursor.cpp`: environment first, then `kcminputrc`) with GTK in
+  front, as Hyprland's `cursor:sync_gsettings_theme` (`ConfigValues.cpp`)
+  follows the GTK theme. Export follows sway's `seat_configure_xcursor`
+  (`sway/input/seat.c`): `XCURSOR_SIZE` always (24 when nothing names
+  one), `XCURSOR_THEME` only when found.
+- The values never enter the process environment. `session_env::ChildEnv`
+  gained a `defaults` layer below the process environment, the config and
+  runtime values: `lookup` (and so `session_env::get`, which
+  `cursor::Theme::load` uses) and `apply_to` fall back to it only when
+  nothing else has the key. Removing a key from `env { }` on reload now
+  reports the default as a set instead of an unset, so systemd/D-Bus and
+  the cursor reload follow it. `apply_startup` takes the defaults as an
+  argument; `session_env::active_defaults()` lists the ones children
+  actually receive, and the startup export worker publishes them by value
+  with one extra `dbus-update-activation-environment --systemd KEY=VALUE`
+  call (only when the list is non-empty). An empty `env { }` value for a
+  key that has a default removes it for children.
+- Shipped keybinds work without editing (survey item A3). The generated
+  `keybinds.wave` (`config/defaults.rs`) binds `$mod+D`, the
+  `XF86Audio{Raise,Lower}Volume`/`XF86AudioMute`,
+  `XF86MonBrightness{Up,Down}`, `Print` and `Shift+Print` keys uncommented,
+  each through `wave()`: launcher fuzzel, wofi, rofi, tofi-drun, bemenu-run,
+  wmenu-run; volume wpctl then pactl; brightness brightnessctl; `Print`
+  runs `grim` and `Shift+Print` runs `grim -g "$(slurp)" - | wl-copy` through
+  `sh -c`. Tool choice and key set follow sway's `config.in` (`$term`,
+  `$menu`, the "Utilities" section's XF86 and `Print` binds) and niri's
+  `resources/default-config.kdl` (terminal, launcher and media binds).
+  The launcher bind uses the quoted expression form because a bare `--`
+  starts a Wave comment.
+- `wave()` (`wave.rs`, now backed by the new `tide_core/tools.rs`) accepts
+  candidates with arguments: the whole candidate is checked first, as
+  before, then its first word. When no candidate is installed it still
+  returns the last one and records its program in a process-wide set;
+  `Smallvil::run_action` treats a `NotFound` spawn of a recorded program as
+  "tool missing", logs it once at debug level and returns without the
+  error toast. Hand-typed programs that fail keep the warning and toast.
+- New `spawn-terminal` action (`Action::SpawnTerminal`) runs
+  `Config::terminal`, which is the `terminal` key or, when unset or blank,
+  `tools::detect_terminal()` (kitty, alacritty, foot, wezterm, ghostty,
+  konsole, gnome-terminal, xterm). `RawConfig::default()` and therefore the
+  `Ctrl+Alt+Escape` rescue table bind `Super+Return` to it instead of
+  `spawn:kitty`; the welcome card finds that bind first. Existing configs
+  with `spawn:kitty` binds are unchanged.
+- Depth became a background-window screensaver with one sleep stage
+  (`WindowDepth` keeps `last_attention` and an `asleep` flag; `tier()` is
+  `0`/`1` for `depth-changed`). The old tiers, the cool-wash pixel shader
+  (`DepthOverlayElement`), the title-card `DepthSchematic` and its
+  `render.gpu.depth_schematics` cache are gone.
+  - Rest: `send_window_frames` (`state/session.rs`) skips sleeping windows,
+    and `send_depth_sleep_frames` (`state/depth_sleep.rs`) runs from the
+    Depth tick (both backends drive it at least once a second) with
+    `Window::send_frame(output, time, Some(999ms), |_, _| None)`. This is
+    niri's `Niri::send_throttle_frame_callbacks` (`src/niri.rs`, 1 s timer,
+    throttle minus 1 ms against aliasing); Smithay's
+    `send_frames_surface_tree` (`desktop/wayland/utils.rs`) keeps the shared
+    per-surface `SurfaceFrameThrottlingState`, so a client blocked in Mesa's
+    `dri2_wl_swap_buffers` throttle or Vulkan WSI FIFO still gets one
+    callback a second. `sync_depth_rest` sets or clears
+    `xdg_toplevel::State::Suspended` through `with_pending_state` +
+    `send_pending_configure` for the deep looks; Smithay 840be4e advertises
+    `xdg_wm_base` v7 and filters the state for clients below v6
+    (`wayland/shell/xdg/mod.rs`). It runs on every sleep change, from
+    `note_depth_attention` and after every settings change. Covering looks
+    also call Ebb's `RenderGpuState::trim_surface_cache(surface, false)`
+    (`state/ebb_trim.rs`, now `pub(super)`) instead of waiting for Ebb's
+    hidden delay.
+  - Busy windows (`depth_busy_windows`) count as attention like focus: any
+    idle inhibitor of the same client (`idle_inhibitors`), a capture in the
+    last 2 s (`queue_capture` stamps `render.windows.depth_captured` for
+    every per-window capture, screencast frames included), `fullscreen`, or
+    a pid in `MediaActivity::busy_pids`. Each stream chain (pid, then its
+    `/proc/<pid>/stat` parents) marks the nearest process that owns a
+    window, so a Chromium audio utility process marks the browser.
+  - `tide_core/media_activity.rs`: with the `screencast` feature a
+    `depth-media-watch` thread opens its own PipeWire core and registry
+    (the `pipewire` 0.10 API already used by `screencast/pipewire_thread.rs`),
+    tracks `pipewire.sec.pid` on `ObjectType::Client` globals alongside
+    binding nodes whose global `media.class` is `Stream/Output/Audio`,
+    `Stream/Input/Audio` or `Stream/Input/Video`, and records
+    `NodeInfoRef::state() == Running` with both `application.process.id` and
+    its client's `pipewire.sec.pid` (handling both `pipewire-pulse` and
+    sandboxed Flatpak clients). It sends pid chains over a calloop channel
+    only when the running set changes; nothing from `Tide` enters the thread.
+    It starts and stops with `depth.enabled` (`sync_media_watch` from the
+    tick), never runs in tests, and on a failed connect or a lost daemon logs
+    one warning and retries after 30 s. The portal backend's D-Bus caller is
+    xdg-desktop-portal, not the sharing app, so the sharing app is found
+    as a `Stream/Input/Video` consumer instead of by portal owner. Chromium
+    and Android use the same hold-offs: audible pages, WebRTC and capture
+    in `WebContentsImpl::CalculatePageVisibilityState` and Chrome's timer
+    throttling rules; Android's `mediaPlayback`, `microphone`, `camera`,
+    `phoneCall` and `mediaProjection` foreground services.
+  - Wake: `depth_wake_on_click` in the `PointerButton` press branch of
+    `input.rs` inserts the button into `suppressed_pointer_buttons` (the
+    pick flow's pattern), focuses the window, refreshes pointer focus and
+    returns, so neither press nor release reaches the client.
+    `depth_blocks_pointer` in `refresh_pointer_focus` and
+    `send_pointer_motion` (`state/focus.rs`) withholds pointer enter, motion
+    and scroll from sleeping windows under `wake = click` (sending
+    `wl_pointer.leave` when a hovered window falls asleep).
+    `focus_follows_mouse` asks `depth_pointer_over`: under `wake = click` it
+    leaves sleeping windows unfocused, under `wake = hover` it wakes them
+    even with focus-follows-mouse off. Keyboard focus still goes through
+    `reconcile_keyboard_focus` -> `note_depth_attention`.
+  - Looks: `depth::cover_fill` draws the window's own rounded shape with
+    the existing border program (an `Inside` border wide enough to leave no
+    hole, so path, `radius_offset` and antialiasing match the border).
+    `dim` and `last-frame` use a 0.45 black wash; `color` uses `color` or,
+    unset, the inactive border gradient. `desaturate` adds a `u_saturation`
+    uniform to the rounded-surface texture shader
+    (`RoundedSurfaceElement::with_saturation`). `image` reuses
+    `DepthBackground` and clips its `DepthImageElement` with the same
+    rounded-surface program (`clipped`). `append_windows` now draws a
+    sleeping window's look between its border and surface, and a covered
+    window keeps its border and shadow.
+  - Config: `enabled`, `after` (`sink_after_ms`, `delay_ms`), `wake`,
+    `look`, `color` (`schematic_color`), `image` (`background`), plus
+    `fit` (`background_fit`). Unset `look` with an image is `image`, so old
+    `background` blocks keep their artwork. `show_title`, the tier keys and
+    the wash/border/urgent colors are ignored with one warning. `set-depth`
+    takes `look`, `wake`, `color`, `image`/`background`, `fit`,
+    `sink_after_ms`/`after_ms`; `tidectl depth set` gained `--look`,
+    `--wake`, `--color`, `--image`, `--after-ms`. The `depth` query adds
+    `wake`, `look`, `look_set`, `color`, `asleep` and `media_streams`.
+  - Tests: `handlers/depth_sleep_test.rs` drives a raw xdg_wm_base v6
+    client (`Fixture::with_window_xdg`): sleeping sets `suspended`,
+    rendering sends no callback, the tick trickles exactly one per second,
+    hovering a sleeping window delivers no `wl_pointer.enter`/`motion` and
+    does not focus it, the waking click delivers no `wl_pointer.button` and
+    clears `suspended`, keyboard focus wakes and clears `suspended`,
+    `wake = hover` wakes on motion, `rule { depth = false }` keeps a window
+    awake, light (`dim`) vs deep (`last-frame`) looks gate `suspended`, and
+    an idle inhibitor, a capture, fullscreen and an injected audio stream
+    each keep the window awake. Config tests parse the new keys and an old
+    tiered block.
+- `wlr-output-management` now enumerates modes and switches modes and
+  enabled state transactionally. Heads come from
+  `Smallvil::output_head_states` (`state/output_heads.rs`): mapped outputs
+  plus connected connectors without a scanout surface, which the udev
+  backend publishes with `set_disabled_heads` (config `enabled = false`
+  connectors are now listed instead of skipped). Each DRM output stores
+  its connector's modes in user data (`set_output_modes`, built by
+  `head_modes`: kernel order, duplicates by size and millihertz
+  collapsed, one preferred, at most 256); `DrmScanEvent::Changed`
+  refreshes it. Outputs without a list (winit, virtual) advertise their
+  current mode. The handler diffs snapshots per manager the way niri's
+  `OutputManagementManagerState::notify_changes`
+  (`src/protocols/output_management.rs`) does: new modes are introduced,
+  dropped ones get `zwlr_output_mode_v1.finished`, and `done` only
+  follows a real change. Head objects carry a `HeadId` that is fresh for
+  every appearance and configurations are keyed by it, so a kept
+  configuration never pins an `Output`, and one that names a vanished
+  head replies `cancelled`.
+- The transaction lives in `state/output_config.rs` and follows sway's
+  `apply_resolved_output_configs` (`sway/config/output.c`, called from
+  `output_manager_apply` in `sway/desktop/output.c`): resolve the full
+  desired state of every head, validate it (mode offered, virtual mode
+  caps through `virtual_mode`, `logical_output_size`,
+  `validate_desktop_layout`, `checked_output_delta`, a visible monitor
+  stays on, which niri's `Request::Apply` also enforces), stop there for
+  `test`, then commit backend steps (modes, enables, disables) before
+  the logical layout (`apply_output_changes`, sway's
+  `finalize_output_config` pass). sway gets atomicity from one
+  `wlr_backend_commit`; Smithay has one `DrmCompositor` per CRTC, so each
+  completed backend step records an undo entry that is replayed in
+  reverse when a later step fails, and the client gets `failed`. Head
+  events are batched so a client sees `succeeded` first and then one
+  `done`, and never a half-applied state.
+- `OutputBackend` (udev: `backend/udev_output_control.rs`) does the DRM
+  side. Mode switches use `DrmCompositor::use_mode`, which runs an
+  atomic `TEST_ONLY` modeset and leaves the real one to the next frame,
+  as niri's `Tty::on_output_config_changed` (`src/backend/tty.rs`) does.
+  Enabling goes through `create_surface` plus the new
+  `Smallvil::connect_output` (shared with hotplug), and disabling through
+  `disconnect_output` and dropping the surface, which clears the CRTC,
+  like niri's `connector_connected`/`connector_disconnected` reuse. `test`
+  on DRM checks the mode against the connector's list and the session
+  state without touching the CRTC.
+- Config reload builds the same transaction from `output { }` blocks, so
+  `mode` and `enabled` now apply live instead of producing a
+  restart notice. A current mode that already satisfies `mode` is kept.
+- Test: `handlers::output_management_test` drives the protocol over a
+  raw socket against a fake DRM backend and a config virtual output:
+  mode enumeration with current and preferred, `test` changing nothing,
+  stale serial and unplugged head cancelling, a kernel-rejected mode
+  rolling an earlier modeset back, a combined mode switch, virtual
+  resize, enable and disable, and the virtual edge cap and last-monitor
+  checks. Mode list building and matching have unit tests in
+  `state/output_heads.rs`.
+- Pinned one X11 UI scale, the largest output scale, by default
+  (`src/xwayland_settings.rs`, `src/xwayland_settings/{helper,values}.rs`;
+  `xwayland { pin_x11_scale = true }`). xwayland-satellite 0.8.3 publishes the
+  smallest output scale (`src/server/mod.rs` global scale, then
+  `src/xstate/settings.rs` `XState::update_global_scale`), so DPI-aware X11
+  apps drew at 1x on a 1.0 plus 1.25 desk. The maximum follows KWin
+  (`src/workspace.cpp` `Workspace::updateXwaylandScale`) and Plasma's
+  `Xft.dpi = 96 * scale` (`startkde/kded-x11/configurator/configurator.cpp`
+  `Configurator::sync`, plasma-workspace). Hyprland's
+  `xwayland:force_zero_scaling` (`src/desktop/view/window/X11Backend.cpp`
+  `CX11Backend::surfaceScale`) gives the same native-pixel windows satellite
+  does and publishes no DPI, which is the gap this closes.
+  - `Smallvil::sync_x11_settings` runs after every loop dispatch: it takes
+    the max `fractional_scale()` of the mapped outputs (none keeps the last
+    value), starts a helper child on satellite's display when satellite runs
+    and the option is on, and writes a new scale line to its stdin only when
+    the resulting DPI values change. It stops the helper (closes stdin) when
+    the option goes off or satellite's pid or display changes, and SIGCHLD
+    restarts a helper that lost its connection (3 times per satellite). An X
+    error (exit 3) disables it for that satellite with one warning. DISPLAY
+    comes from `Smallvil::xwayland_display` through `child_command`, never
+    the process environment.
+  - The helper is TideWM re-executed with `--x11-settings-helper`, like the
+    overlay observer, and reuses its `connect_with_retry`, its 500 ms wait for
+    an Xwayland reset, and the PDEATHSIG hook (now
+    `x11_overlay::die_with_parent`, no new `unsafe`). Selection takeover
+    follows xsettingsd: a 1x1 override-redirect window, a `_NET_WM_NAME`
+    change for a server timestamp (`settings_manager.cc`
+    `SettingsManager::CreateWindow`), then `GrabServer`, `SetSelectionOwner`
+    on `_XSETTINGS_S<screen>`, `UngrabServer`, an owner check and a `MANAGER`
+    client message on the root (`SettingsManager::ManageScreen`). It skips
+    xsettingsd's wait for the old owner's `DestroyNotify` because satellite
+    never destroys its settings window; satellite reacquires the selection
+    only on `SelectionClientClose` or `SelectionWindowDestroy` (its
+    `src/xstate/selection.rs` XFixes `SelectionNotify` arm), so closing the
+    helper's connection hands XSETTINGS back. A later `SelectionClear` means
+    another manager took over and the helper leaves XSETTINGS alone.
+  - Values match satellite's `Settings::set_scale`: `Xft/DPI` =
+    round(scale * 96 * 1024), `Gdk/WindowScalingFactor` = integer part (at
+    least 1 for scales below 1), `Gdk/UnscaledDPI` = `Xft/DPI` divided by it,
+    and `Xft.dpi` = round(`Xft/DPI` / 1024). The property is encoded LSBFirst
+    in the XSETTINGS 0.5 layout (satellite `Settings::as_data`, xsettingsd
+    `Setting::Write`), sorted by name, and a setting keeps its last-change
+    serial when its value did not change (xsettingsd
+    `Setting::UpdateSerial`).
+  - `Xft.dpi` lives in the root `RESOURCE_MANAGER`. The rewrite is
+    satellite's `update_xft_dpi_resource` (`src/xstate/xresources.rs`) as a
+    pure function, keeping other lines; satellite sets no `Xcursor.size`, so
+    neither does TideWM. The helper selects `PropertyChange` on the root and
+    writes its value back whenever the database holds another `Xft.dpi`,
+    remembering that value and restoring it on a clean stop. A `stopping`
+    flag keeps the root `PropertyNotify` of the restore from being answered
+    with one more reassert.
+  - Tests: XSETTINGS byte layout and serials, scale values against
+    satellite's, `RESOURCE_MANAGER` replace, add, collapse and remove, max
+    resolution, helper scale-line parsing, config toggle. Nested (release
+    build, copied config, satellite on its own display): `Xft.dpi` 120 and
+    the TideWM-owned `_XSETTINGS_S0` holding `Xft/DPI` 122880,
+    `Gdk/WindowScalingFactor` 1, `Gdk/UnscaledDPI` 122880 at output scale
+    1.25; an outside rewrite to 96 was reasserted to 120 with the other
+    resource line kept; `pin_x11_scale = false` on hot reload handed
+    XSETTINGS back to satellite (its pre-surface value: 196608, the rounded
+    up integer `wl_output.scale` 2).
+
+- Added a native DRM atomic async page-flip fast path (`src/backend/async_flip.rs`)
+  beside Smithay's `DrmCompositor`. After a synchronous fullscreen direct-scanout
+  frame establishes the primary plane configuration, matching subsequent frames
+  from the same client export their `wl_buffer` through a bounded cache backed
+  by `GbmFramebufferExporter` (`use_opaque = true`, matched to the selected
+  render node) and submit a minimal `FB_ID`-only `AtomicModeReq` with
+  `NONBLOCK | PAGE_FLIP_EVENT | PAGE_FLIP_ASYNC`.
+- Kept scanned-out client `Buffer` wrappers (and explicit-sync release points)
+  alive across async VBlanks and across handoff back to `DrmCompositor` until
+  the next synchronous VBlank completes; `DrmCompositor::reset_state()` runs on
+  exit so reused client buffers are never skipped. Permanent DRM rejections
+  latch per `(surface, geometry, vrr)` state and fall back cleanly to vsync
+  without per-frame retry loops; VRR remains as configured.
+- Added global `allow_tearing` (default `false`), per-output
+  `output { allow_tearing = true|false }`, and per-app
+  `rule { allow_tearing = true|false|force }` config options wired to
+  `wp_tearing_control_v1`. Added `async_flip` and `async_flip_failed` counters
+  to `tidectl perf`.
+- Split the armed `ArmedCursor` comparison (`classify_cursor_change`) into
+  position-only moves (same element id, commit and size) and image, commit,
+  size or visibility changes. Exits from an armed async scanout are counted
+  per output as `async_exit_cursor_moved`, `async_exit_cursor_image` and
+  `async_exit_other` in `native_render` and printed by `tidectl perf`.
+- Position-only cursor changes keep async flips: with no TideWM async flip
+  pending, `try_async_flip` moves the cursor plane through drm-rs
+  `ControlDevice::move_cursor` on the `DrmSurface` (legacy
+  `DRM_IOCTL_MODE_CURSOR` with `DRM_MODE_CURSOR_MOVE`, scoped
+  `#[allow(deprecated)]`), then submits the usual `FB_ID`-only async commit.
+  The kernel rejects `CRTC_X`/`CRTC_Y` in async commits on every version, and
+  the move ioctl reuses the plane's current FB and size. The location mirrors
+  Smithay's `cursor_plane_location` and is only computed for
+  `Transform::Normal` outputs. The fast path requires exactly one cursor plane
+  on the CRTC (the ioctl acts on `crtc->cursor`), and once per armed session
+  `GETPLANE` must show that plane lit on this CRTC. With no new client buffer
+  the move still happens and the frame is skipped like an empty frame
+  (`AsyncFlipOutcome::CursorOnly`). Every move attempt sets
+  `needs_compositor_reset`, so the handoff runs `DrmCompositor::reset_state()`
+  and the next synchronous frame fully recommits its own cursor position. Any
+  failure falls back to the synchronous frame. New `native_render` counters:
+  `cursor_move`, `cursor_move_failed` and `cursor_move_ioctl`
+  (`samples`/`total_ns`/`max_ns`). New global `async_cursor_move` (default
+  `true`) turns the fast path off. Not runnable in tests or nested; the
+  NVIDIA ioctl blocks while a primary flip is pending, which the
+  no-pending-flip rule avoids, and whether NVIDIA latches the move at vblank
+  is unconfirmed.
+- Fixed lost wheel steps in Chromium-based X11 clients (Steam, Electron) in
+  every engine. `refresh_pointer_focus` re-sent the client's unchanged
+  position as an absolute-only `wl_pointer.motion` frame before wheel and
+  button events (Scroll after any real motion, Ocean on every event) and on
+  retiles. Xwayland posts such a frame on its `xwayland-pointer` device but
+  wheel steps and relative-motion frames on `xwayland-relative-pointer`, so
+  each repeat cost an `XI_DeviceChanged` slave switch, and Chromium drops the
+  next smooth-scroll delta after one. A native XI2 probe saw 99 of 264 steps
+  (35% on DP-4, 43% on HDMI-A-2) arrive with a zero scroll delta, every one
+  right after such a repeat. Pointer motion that carries a focus now goes
+  through `send_pointer_motion`, which records the surface, surface-local
+  position and camera scale the client heard (niri's `pointer_contents`);
+  the refresh skips when Smithay's focus is still that surface and nothing
+  changed. Grabs record nothing and tablet motion clears the record. This
+  replaces the Scroll-only `scroll_refresh_sent` cache from `0.91.29`, which
+  real motion reset instead of updating. Regression tests:
+  `handlers::pointer_wheel_test` (Scroll, Classic, Ocean); the shared
+  real-protocol fixture moved to `handlers/pointer_fixture.rs`.
+- Enabled Smithay's `renderer_pixman` feature (as niri does) so the DRM
+  cursor plane works on fractional-scale outputs. Without it,
+  `DrmCompositor::try_assign_cursor_plane` only takes the
+  `copy_element_to_cursor_bo` fast path, which refuses any element whose
+  `src` size differs from its physical size; at scale 1.25 every cursor is
+  scaled, so the cursor was composited into the primary plane on every
+  frame. Native `aa2b5b4`: HDMI-A-2 (1.25x) `cursor_plane` 0 of 40,894
+  frames vs DP-4 (1x) 25,362, and Dota's fullscreen frames reported
+  `fullscreen_element_above: cursor` on 10,332 of 11,574, which blocked direct
+  scanout and async flips. The pixman fallback resamples shm and memory
+  cursors (xcursor themes, client cursor surfaces) into the cursor buffer.
+  New build and runtime dependency: `pixman-1` (system library, already
+  required by Xwayland); CI, `README.md`, `TECHNICAL_REPORT.md` and the Arch,
+  Gentoo and Nix packages list it.
+- Each output frame now builds its window scene (`render_placements`) once.
+  `take_presentation_feedback`, `send_native_dmabuf_feedback` and
+  `send_window_frames` take the backend's frame list instead of rebuilding
+  it, so a native frame goes from 4 builds to 1 (sync and async-flip paths)
+  and a nested frame from 3 to 1. Nothing between the build and those
+  consumers moves a window, and frame callbacks now match the windows the
+  frame actually drew. Nested frames that apply a queued workspace switch
+  after drawing still rebuild for frame callbacks, as do virtual outputs.
+  The presentation visited set reuses one allocation across frames, and the
+  per-window `outputs_for_element` list is built only when Smithay has to
+  choose between two outputs. A test counts the builds per frame in Classic,
+  Scroll and Ocean. No visible change.
+- Moved `smithay` and `smithay-drm-extras` from upstream `6b37edc0` to
+  `840be4e6` (36 commits). `Cargo.lock` only changes the two Smithay source
+  revisions. Upstream `62ec78db` raises Smithay's MSRV to Rust 1.88, which
+  mlua 0.12 already required, so `rust-version` is now `1.88` (also
+  `CONTRIBUTING.md`, `TECHNICAL_REPORT.md` and the Gentoo ebuild comment).
+  The higher MSRV enables clippy's `manual_is_multiple_of` and
+  `chunks_exact_to_as_chunks` lints; their sites now use `is_multiple_of` and
+  `as_chunks`.
+- Implemented the new mandatory `XdgDecorationHandler::decoration_destroyed`
+  (upstream `d0c12bc2`, which also advertises xdg-decoration v2) as a no-op:
+  Smithay resets the toplevel's mode to `None` once the destroy is committed,
+  and a later decoration object reaches `new_decoration`, which advertises
+  server-side again. A decoration object replaced before the destroy is
+  committed keeps its state and no longer calls `new_decoration`.
+- Upstream `f581531d` samples y-inverted GLES textures at `v -> 1 - v`
+  instead of `-v`. `surface_input_to_geometry` now inverts with the same
+  matrix, so the rounded-corner and window-animation masks stay aligned on
+  y-inverted client buffers.
+- Other upstream changes need no code change: the input grab mutex split
+  (`4d80d1c5`, `PointerInnerHandle::current_pressed` now returns a `Vec`),
+  `UnderlyingStorage::SolidColor` (`SolidColorRenderElement` now reports it,
+  so a full-output opaque solid element can become the DRM primary plane
+  clear color), `Output::create_global_with_filter`, and the XWM withdraw and
+  unmap fixes (TideWM does not enable Smithay's `xwayland` feature).
+- Added the `pick-color` IPC request and `tidectl pick-color`. It reuses the
+  `pick-window` flow: `WindowPick` gained a `PickKind`, and the state API is
+  now `begin_pick`/`pick_waiting`/`answer_pick`/`cancel_pick`/`finish_pick`
+  (cancel answers `null` for a color pick, the error for a window pick). A
+  left click resolves the output under the pointer and maps the logical
+  position to an upright physical pixel with `color_pick::output_pixel`
+  (floor of position times fractional scale, bounded by the transformed mode
+  size), then queues an ordinary `PendingCapture` with a 1x1 `region`, no
+  cursor and the new `CaptureCompletion::ColorPick`, which owns the IPC
+  stream. Both backends drain it through `render_pending_captures`; the
+  output still renders in full, but `color_pick::read_sample` reads back only
+  that pixel with `copy_framebuffer`. `fail` answers an error and
+  `output_unavailable` answers `null`, so every capture outcome replies. A
+  `block_capture` window under the pointer (`window_under`) or a blocked
+  layer covering it answers opaque black without rendering; the readback
+  also honors the capture's layer exclusion rects. Tests:
+  `color_pick::tests` (scale 1.25, quarter-turn transforms),
+  `handlers::pick_color_test` (real-protocol click is consumed, queues the
+  right pixel, cancel, orphaned output, block rule), tidectl parsing and
+  output, and IPC parsing.
+- Wave: `serialize_value` (reached through `_vardef`/`_leaf`, also from the
+  session VM that `tidectl eval` uses) recursed without a limit, so a
+  self-referencing table overflowed the compositor's stack. It now stops at
+  64 levels (`MAX_VALUE_DEPTH`), which also ends cycles. Every config Lua
+  state comes from `new_lua`, which wraps `load`/`loadfile`/`dofile` to text
+  mode and removes `string.dump`: Lua 5.4 does not verify bytecode, so a
+  crafted chunk could corrupt memory. Found by an external audit, verified
+  against the code.
+- `remove_layer_output` now also drops the departing layer's shader
+  assignment, `custom_shader_instances` entry and bypass mark. A layer client
+  that ignored `closed` kept one of the 128 global shader slots until it
+  destroyed its surface. Covered at the end of the wallpaper layer test.
+- Font paths from config are read like shader files: opened `O_NONBLOCK`,
+  regular files only, at most `MAX_FONT_BYTES`. A FIFO used to block the main
+  thread and `/dev/zero` read until memory ran out. Virtual outputs share one
+  `virtual_mode` check on creation and on config reload; a reload used to skip
+  the edge and refresh limits (refresh `as i32` could go negative) and now
+  keeps the running mode with a warning.
+- Window captures (screencopy, toplevel export, window screencasts) refuse
+  windows whose capture would exceed 16384 pixels per edge
+  (`window_capture_size`). A client can inflate its own bounding box, and
+  `w * 4` / `w * h * 4` wrapped in release and panicked in debug. The PipeWire
+  buffer sizes are computed in `u64` and saturate.
+- `migrate_classic_to_ocean` ignored `swallowed`: the hidden parent was
+  later restored into a Classic tree Ocean does not render, and the Ocean to
+  Classic migration could overwrite that tree. Entering Ocean now calls
+  `release_swallowed_windows`, which reattaches every parent beside its child
+  (the bookkeeping half of `restore_swallowed`, split out without the retile
+  and focus hand-back), like the depth deck recall right above it. Test:
+  `swallowed_parent_survives_the_ocean_round_trip`.
+- `wlr-output-management` head, mode and configuration-head objects and
+  `wlr-output-power-management` controls hold a `WeakOutput` and upgrade it
+  on use. A client that kept those objects after `finished`/`failed` pinned
+  one disconnected `Output` per hotplug until it disconnected. No protocol
+  test exists for these handlers yet; behavior for live outputs is unchanged.
+- `tidectl` honors a trailing `--json`/`-j` on read-only queries (`QUERIES` in
+  `src/bin/tidectl.rs`). Fixed-shape queries ignored extra arguments, so
+  `tidectl outputs --json` silently printed the formatted view although
+  `DOCUMENTATION.md` promised JSON on any query. Only the last argument is
+  taken and only for queries, so actions, `spawn` and `batch` keep their own
+  trailing words (`tidectl spawn make -j`). Added the `diagnostics` CLI query
+  for the existing IPC request; extra arguments are rejected.
+- xwayland-satellite (0.8.3 and upstream `main`) copies a surface's
+  `wp_fractional_scale` preferred scale onto the pointer on `wl_pointer.enter`
+  (`src/server/event.rs`, `cmd.insert(target, (*scale,))`) and multiplies every
+  later motion by that copy; a later `preferred_scale` only updates the surface.
+  TideWM first sent new windows the first physical output's scale and the real
+  one after mapping, so an X11 window entered in between (a fullscreen game
+  mapping under the pointer) got coordinates scaled by 1.0 on a 1.25 output.
+  `PointerContents` is now a struct that also records the preferred scale and
+  Smithay's enter serial; `send_pointer_motion` sends a leave first when the
+  focused surface's preferred scale changed since it was entered, and
+  `set_window_fractional_scale` queues a pointer refresh when it changes a
+  scale. `new_fractional_scale` guesses `primary_output()` (where first-map
+  places windows) before the first physical output. A record whose enter serial
+  no longer matches (a grab restoring focus with its own enter) is not trusted.
+  Test: `handlers::pointer_scale_test` (Classic, Scroll), red against the old
+  code.
+- The re-enter above did not fix Dota 2 natively, while a windowed and
+  fullscreen toggle always did. TideWM now gives the pointer one fresh enter
+  in the same moments. `PointerContents` records the window's size and
+  committed fullscreen/maximized state (`pointer_toplevel`, only for a
+  surface whose client bound `wp_fractional_scale`), and `send_pointer_motion`
+  leaves first when either differs from the enter. The root commit hook
+  (`queue_pointer_reenter_on_toplevel_change` in `handlers/compositor.rs`)
+  queues one pointer refresh when the toplevel under the pointer commits such
+  a change, and never while a grab or a pointer lock is active. Smithay keeps
+  whether a client bound `wp_fractional_scale` private and placement pre-fills
+  a preferred scale on every window, so `new_fractional_scale` now marks the
+  surface (`FractionalScaleBound`) and `preferred_fractional_scale` reads
+  `None` until then: the first scale counts as a change, and a pointer already
+  on that root is refreshed. The shape follows niri's `refresh_pointer_contents`
+  and `maybe_update_pointer_focus` (`src/niri.rs`): re-resolve after a layout
+  change, skip when the recorded contents still match. Ordinary wheel,
+  button and retile steps send nothing extra (`handlers::pointer_wheel_test`).
+  Tests: `handlers::pointer_scale_test` `*_fullscreen_reenters_*` and
+  `*_first_scale_reenters_*` (Classic, Scroll), red against the old code.
+- `DISPLAY` (from `xwayland::setup`) and `TIDEWM_SOCKET` (from `ipc::init`)
+  are no longer written with `set_var` after helper threads exist, and the
+  SIGCHLD handler no longer calls `remove_var("DISPLAY")` when
+  xwayland-satellite exits. Both now live in the `session_env` child overlay
+  (`set_runtime`, `clear_runtime`) and reach every child through
+  `child_command`'s `apply_to`; a cleared value is removed from the child so
+  a nested session never falls back to the host's `DISPLAY`. Precedence
+  follows niri's `spawn_sync` (src/utils/spawning.rs, `CHILD_DISPLAY` then
+  `CHILD_ENV`): the current `env { }` config wins, then these runtime
+  values, then restored baselines and the process environment. TideWM's own
+  readers go through `session_env::get`. Tests:
+  `runtime_values_reach_children_without_touching_the_process`,
+  `runtime_values_sit_between_the_config_and_the_process`.
+- `Layouts::insert_migrated_tree` removed and unindexed any tree already at
+  the target `(output, workspace)` during Ocean to Classic migration, so
+  those windows stayed alive with no engine tracking them. It now skips to
+  the next workspace number on that output without windows and returns the
+  number it used; `migrate_ocean_to_classic` continues its per-output
+  counter from there, so reef slots, floater placement and the active
+  workspace follow the real number. This mirrors niri's
+  `Layout::remove_output`, which hands a removed output's workspaces to
+  `Monitor::append_workspaces` after the existing ones instead of merging
+  (src/layout/mod.rs). Test:
+  `ocean_reefs_never_overwrite_an_occupied_classic_workspace`.
+- Native idle outputs no longer render a second empty frame for every redraw
+  request. After `FrameError::EmptyFrame`, `schedule_empty_frame_retry` arms
+  an estimated-VBlank timer that paces the CRTC; when it fired it called
+  `render_surface` even if nothing had been queued while it waited, so each
+  idle request cost two empty frames per output it named. The timer now
+  renders only when the surface is dirty (damage requested meanwhile, or an
+  animation left running by the previous frame) and otherwise lets the
+  output go idle (`estimated_vblank_renders`). This follows niri's
+  `RedrawState` machine: `Niri::on_estimated_vblank_timer` (`src/niri.rs`)
+  moves `WaitingForEstimatedVBlank` to `Idle` and redraws only from
+  `WaitingForEstimatedVBlankAndQueued` or with unfinished animations.
+  TideWM's VBlank path already rendered only when dirty, matching niri's
+  `Tty::on_vblank` (`src/backend/tty.rs`). New `native_render` counter
+  `estimated_vblank_idle` counts the timers that went idle. Nested idle
+  measurement (release, no damage, effects off, clients `SIGSTOP`ped, Classic
+  and a copy of the daily Scroll config, including a live reload from effects
+  on) showed zero redraw requests from shared state, so the residual native
+  wakeup source is udev-only and still needs a native trace. Regression tests:
+  `idle_estimated_vblank_does_not_render_another_empty_frame` (udev) and
+  `handlers::idle_redraw_test` (an idle mapped window in Classic, Scroll and
+  Ocean gets no redraw request or active animation from four maintenance
+  ticks).
+- Ebb sample cost, measured nested (release, NVIDIA winit, three kitty with
+  the blur shader plus dolphin, 26 samples): `/proc/self/smaps_rollup` took a
+  median 1,373 µs (max 3,909) of a 1,498 µs sample (max 4,097); every other
+  step was under 70 µs. Each light or deep pass read the rollup again (median
+  1,416 µs, 19 passes), and both reads also read `/proc/self/status` for a
+  thread count Ebb drops. Ebb now reads PSS through
+  `ebb::probe::read_self_pss_bytes` (rollup only), and `ebb_maintain` reads it
+  only when `ram_cap` is set, the one gate that uses it (`caps_allow_trim`
+  ignores PSS without it; `caps_ignore_pss_without_a_ram_cap` checks that).
+  htop does the same: `LinuxProcessTable_readSmapsFile` in
+  `linux/LinuxProcessTable.c` opens `smaps_rollup` only when a PSS column is
+  shown. Sample data is unchanged.
+- The rollup walk is the sample's real cost, so it now runs off the main loop.
+  `ebb::probe::Probe` owns one idle thread (`tidewm-ebb-probe`) that blocks on
+  an `mpsc` request, reads PSS and the `/proc/self/fd` count (`probe::read`,
+  the same calls the inline path makes; `/proc/self` names the whole process
+  from any thread) and posts a plain `KernelReading` through a calloop
+  channel, the pattern of niri's config watcher (`src/utils/watcher.rs`,
+  `Watcher::new`). `ebb_tick` does the main-loop half (texture estimate,
+  meminfo, PSI, leftovers, hidden clocks, activity) at tick time, parks the
+  sample in `Ebb::pending` and returns; the channel callback fills the two
+  fields and runs `ebb_record_sample` (caps, history, findings). No new sample
+  starts while one is pending. `main.rs` starts the probe after backend init;
+  test fixtures and a failed spawn keep the inline path, which a send failure
+  also falls back to. `cost_us` and the `sample-cost` finding keep their
+  2 ms threshold and now measure main-loop time only. Stats gain
+  `kernel_reads { thread, last_cost_us }`. Nested, same setup, 22 samples:
+  main-loop cost median 58 µs (max 110) against 1,498 µs (max 4,097); the
+  worker's read took a median 1,124 µs (max 2,014). The thread adds one idle
+  stack to PSS. Tests: `worker_answers_each_request_on_the_loop_thread`,
+  `ebb_worker_reads_finish_the_sample_on_the_event_loop`.
+- Renamed the compositor state type `Smallvil` (left from Smithay's smallvil
+  example) to `Tide` across the code and docs. Mechanical rename, no behavior
+  change.
+- Review fixes: the pointer re-enter after a scale, size or fullscreen change
+  now only applies to xwayland-satellite's surfaces (`is_xwayland_surface`);
+  native Wayland apps got a needless leave/enter (cursor flash, closed
+  tooltips). The X11 settings helper counts failed starts, failed writes and
+  unexpected exits against its restart cap with a 3 s backoff instead of
+  respawning every loop tick, and only remembers satellite's own Xft.dpi. The
+  welcome card centers with the rotated output size. An empty `env { }` value
+  unsets the variable for systemd/D-Bus instead of exporting it empty. Ebb
+  falls back to inline reads when its probe thread's channel closes.
+
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
 - In Scroll, pointer hit-testing and coordinate delivery now match the per-axis

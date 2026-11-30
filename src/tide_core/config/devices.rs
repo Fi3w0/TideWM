@@ -113,9 +113,16 @@ pub struct InputDeviceConfig {
 /// sway/Hyprland use) when libinput reports it, see
 /// `input::apply_touchpad_config`.
 ///
-/// Every field is `Option`, left untouched (`None`) unless set -- matches
-/// libinput's own "unconfigured means driver/hardware default" behavior
-/// instead of silently forcing a value nobody asked for. One set of
+/// Every field is `Option`. Unset fields keep libinput's own default,
+/// except the three [`TouchpadConfig::tap_to_click`],
+/// [`TouchpadConfig::tap_and_drag`] and
+/// [`TouchpadConfig::disable_while_typing`] resolve, which default to on:
+/// libinput leaves tapping off (`evdev-mt-touchpad-tap.c`,
+/// `tp_tap_default`), while KWin (`Device::m_tapToClickEnabledByDefault`,
+/// `src/backends/libinput/device.cpp`), GNOME (`org.gnome.desktop.peripherals`
+/// `tap-to-click`), niri's `default-config.kdl` and Hyprland
+/// (`input:touchpad:tap-to-click`, `disable_while_typing` in
+/// `ConfigValues.cpp`) all turn it on. One set of
 /// settings for every touchpad, not per-device overrides; if a machine with
 /// more than one touchpad needing different settings ever comes up, that's
 /// the upgrade path.
@@ -126,6 +133,8 @@ pub struct InputDeviceConfig {
 /// a laptop's built-in touchpad, not just one plugged in after the edit.
 #[derive(Debug, Clone, Default)]
 pub struct TouchpadConfig {
+    // `tap_to_click`, `tap_and_drag` and `disable_while_typing`: read through
+    // the methods of the same name, which apply TideWM's defaults.
     pub tap_to_click: Option<bool>,
     pub tap_and_drag: Option<bool>,
     pub drag_lock: Option<bool>,
@@ -171,10 +180,31 @@ pub struct TouchpadConfig {
     pub modifier_pan_fingers: Option<u32>,
 }
 
+impl TouchpadConfig {
+    /// Tap to click, on unless the config says otherwise.
+    pub fn tap_to_click(&self) -> bool {
+        self.tap_to_click.unwrap_or(true)
+    }
+
+    /// Tap and drag, on unless the config says otherwise.
+    pub fn tap_and_drag(&self) -> bool {
+        self.tap_and_drag.unwrap_or(true)
+    }
+
+    /// Disable while typing, on unless the config says otherwise.
+    pub fn disable_while_typing(&self) -> bool {
+        self.disable_while_typing.unwrap_or(true)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct XwaylandConfig {
     pub enabled: bool,
     pub path: String,
+    /// Tell every X11 app the largest output scale (`Xft.dpi` and
+    /// XSETTINGS) instead of satellite's smallest one. See
+    /// `crate::xwayland_settings`.
+    pub pin_x11_scale: bool,
 }
 
 impl Default for XwaylandConfig {
@@ -182,6 +212,7 @@ impl Default for XwaylandConfig {
         Self {
             enabled: true,
             path: "xwayland-satellite".to_string(),
+            pin_x11_scale: true,
         }
     }
 }
@@ -189,8 +220,9 @@ impl Default for XwaylandConfig {
 /// Per-output override, matched against the udev backend's connector name
 /// (e.g. `"eDP-1"`, `"DP-2"` -- see `connector_type_name` in
 /// `backend/udev.rs`). Purely opt-in: an output with no matching entry
-/// keeps the existing auto behavior (preferred mode, auto-positioned to
-/// the right of whatever's already mapped, scale 1, no rotation). Only
+/// keeps the existing auto behavior (native size at its highest refresh
+/// rate, auto-positioned to the right of whatever's already mapped, a scale
+/// from its physical size, no rotation; see `output_defaults`). Only
 /// applies to the udev backend -- winit's single simulated output has no
 /// real mode list to pick from and its transform is a rendering-pipeline
 /// requirement, not a monitor-orientation choice, so overriding it isn't
@@ -199,20 +231,25 @@ impl Default for XwaylandConfig {
 pub struct OutputConfig {
     pub name: String,
     pub enabled: bool,
-    /// `"1920x1080"` or `"1920x1080@60"`. Falls back to the connector's own
-    /// preferred mode if unset or if nothing matches.
+    /// `"1920x1080"` or `"1920x1080@60"`. Falls back to the automatic mode
+    /// (`output_defaults::pick_default_mode`) if unset or if nothing matches.
     pub mode: Option<String>,
     /// Falls back to auto-layout (rightmost edge of already-mapped
     /// outputs) if unset.
     pub position: Option<(i32, i32)>,
-    pub scale: f64,
+    /// `None` means automatic: computed from the monitor's physical size
+    /// and mode (`output_defaults::auto_scale`).
+    pub scale: Option<f64>,
     pub transform: OutputTransformConfig,
     /// Per-output gap override; `None` falls back to the global `gaps`.
-    /// A `workspace_gaps` entry beats both (see `Smallvil::gaps_for`).
+    /// A `workspace_gaps` entry beats both (see `Tide::gaps_for`).
     pub gaps: Option<i32>,
     /// Per-output adaptive-sync override; `None` falls back to the global
     /// `adaptive_sync`. See `AdaptiveSync`'s own doc for current scope.
     pub adaptive_sync: Option<AdaptiveSync>,
+    /// Per-output tearing override; `None` falls back to global `allow_tearing`.
+    /// Setting `Some(false)` also suppresses tearing rules on this monitor.
+    pub allow_tearing: Option<bool>,
 }
 
 impl Default for OutputConfig {
@@ -222,10 +259,11 @@ impl Default for OutputConfig {
             enabled: true,
             mode: None,
             position: None,
-            scale: 1.0,
+            scale: None,
             transform: OutputTransformConfig::default(),
             gaps: None,
             adaptive_sync: None,
+            allow_tearing: None,
         }
     }
 }
@@ -348,7 +386,7 @@ fn parse_gpu_selector(value: &str, allow_auto: bool) -> Option<GpuSelector> {
 
 /// Parsed `switch_events { }` entries: one optional [`Action`] per lid /
 /// tablet-mode transition. Reaches the compositor through the same
-/// `Smallvil::run_action` every keybind and IPC `action` request uses, so
+/// `Tide::run_action` every keybind and IPC `action` request uses, so
 /// anything a keybind can do, a lid event can do too -- but you almost
 /// always want `spawn:` here (suspend, lock, brightness, an onboard
 /// keyboard, etc.), since none of the WM-internal actions have an obvious
@@ -604,6 +642,7 @@ pub(super) fn apply_xwayland_block(xwayland: &mut XwaylandConfig, body: &[waves:
         match key.as_str() {
             "enabled" => set_bool(&mut xwayland.enabled, key, value),
             "path" => xwayland.path = value.clone(),
+            "pin_x11_scale" => set_bool(&mut xwayland.pin_x11_scale, key, value),
             other => tracing::warn!(key = %other, "Unknown key in `xwayland` block, ignoring"),
         }
     }
@@ -709,7 +748,7 @@ pub(super) fn lower_output_block(header: &str, body: &[waves::Entry]) -> OutputC
                 None => tracing::warn!(value, "Expected a position like `1920x0`, ignoring"),
             },
             "scale" => match value.parse::<f64>() {
-                Ok(scale) if scale.is_finite() && scale > 0.0 => cfg.scale = scale,
+                Ok(scale) if scale.is_finite() && scale > 0.0 => cfg.scale = Some(scale),
                 _ => tracing::warn!(value, "Expected a positive finite output scale, ignoring"),
             },
             "transform" => match parse_transform(value) {
@@ -727,6 +766,7 @@ pub(super) fn lower_output_block(header: &str, body: &[waves::Entry]) -> OutputC
                     "Expected output adaptive_sync: off on on-demand, ignoring"
                 ),
             },
+            "allow_tearing" => set_opt_bool(&mut cfg.allow_tearing, key, value),
             other => tracing::warn!(key = %other, "Unknown key in `output` block, ignoring"),
         }
     }

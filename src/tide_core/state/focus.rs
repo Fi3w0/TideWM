@@ -16,9 +16,10 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{protocol::wl_surface::WlSurface, Resource},
     },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
+    utils::{Logical, Point, Rectangle, Size, SERIAL_COUNTER},
     wayland::{
         compositor::get_parent,
         fractional_scale::with_fractional_scale,
@@ -32,8 +33,40 @@ use crate::config::Direction;
 use super::{
     client_scale_for_view_scale, directional_score, is_window, surface_origin,
     surface_origin_for_view, ClientState, CompositorGesture, FocusOrigin, KeyboardFocusTarget,
-    PopupGrabState, SessionLock, Smallvil,
+    PopupGrabState, SessionLock, Tide,
 };
+
+/// What the pointer focus last heard, recorded by `send_pointer_motion`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PointerContents {
+    surface: smithay::reexports::wayland_server::Weak<WlSurface>,
+    /// Surface-local position.
+    local: Point<f64, Logical>,
+    /// The Ocean camera scale the position was converted with.
+    view_scale: f64,
+    /// The surface's `wp_fractional_scale` preferred scale. xwayland-satellite
+    /// copies it onto the pointer on enter and scales every later motion by
+    /// that copy, so a change while the pointer is inside needs a new enter.
+    preferred_scale: Option<f64>,
+    /// The window's size and fullscreen/maximized state, for a surface with
+    /// a preferred scale. A windowed/fullscreen toggle fixes a stale
+    /// satellite pointer scale only by entering again, so a change here
+    /// re-enters as well.
+    toplevel: Option<PointerToplevel>,
+    /// Smithay's enter serial after the send. Another one means something
+    /// else entered the client since (a grab restoring focus), so the record
+    /// no longer describes what the client knows.
+    enter: Option<smithay::utils::Serial>,
+}
+
+/// Size, fullscreen and maximized of the window under the pointer.
+type PointerToplevel = (Size<i32, Logical>, bool, bool);
+
+/// Marks an xwayland-satellite surface that bound `wp_fractional_scale`.
+/// Smithay keeps that private, and placement pre-fills a preferred scale on
+/// every window, so without the mark the first scale satellite hears looks
+/// like no change.
+struct FractionalScaleBound;
 
 /// Focus authority, key and bind state, pointer grabs and gestures, cursor
 /// and input devices (plan step 8e). `reconcile_keyboard_focus` stays the
@@ -117,7 +150,7 @@ pub(crate) struct InputState {
     /// Coalesces strip hit-test refreshes outside pointer-grab callbacks.
     pub(super) scroll_pointer_refresh_pending: bool,
     /// Timestamp of the last real pointer motion (absolute or relative),
-    /// updated from `Smallvil::note_pointer_motion`. Drives
+    /// updated from `Tide::note_pointer_motion`. Drives
     /// `config.cursor_hide_after_ms`'s auto-hide check at render time
     /// (`backend/udev.rs`) -- authoritative regardless of why a given
     /// render happened to run.
@@ -139,12 +172,10 @@ pub(crate) struct InputState {
     /// burning frames at full rate forever. Pointer motion alone is not
     /// enough -- keys and touch must reset it too.
     pub(crate) last_activity: Instant,
-    /// The surface and surface-local position the last Scroll pointer
-    /// refresh told the client about. A real pointer motion clears it.
-    pub(crate) scroll_refresh_sent: Option<(
-        smithay::reexports::wayland_server::Weak<WlSurface>,
-        Point<f64, Logical>,
-    )>,
+    /// What the pointer focus last heard in a `wl_pointer.motion`, recorded
+    /// by `send_pointer_motion`. `refresh_pointer_focus` compares against it
+    /// so it never repeats a position the client already has.
+    pub(crate) pointer_contents: Option<PointerContents>,
     /// Only read by the udev backend (see `cursor.rs`, `backend/udev.rs`).
     /// Under winit the host compositor draws the real cursor, so this is
     /// tracked but never rendered from.
@@ -187,7 +218,7 @@ pub(crate) struct InputState {
     pub is_tablet_mode: bool,
 }
 
-impl Smallvil {
+impl Tide {
     /// Finds the topmost surface under `pos`, checking the same manually
     /// interleaved order used by `desktop_render_elements`: fullscreen,
     /// Overlay/Top, regular windows, then Bottom/Background.
@@ -202,7 +233,7 @@ impl Smallvil {
     pub(crate) fn root_with_constraint(
         &self,
         surface: &WlSurface,
-        pointer: &PointerHandle<Smallvil>,
+        pointer: &PointerHandle<Tide>,
     ) -> Option<WlSurface> {
         let mut current = Some(surface.clone());
         while let Some(s) = current.clone() {
@@ -948,7 +979,7 @@ impl Smallvil {
 
     /// Queue a pointer-target refresh after a camera change. The refresh
     /// reads the pointer handle, so it must run outside a grab callback.
-    pub(crate) fn queue_pointer_focus_refresh(&mut self) {
+    pub(crate) fn queue_pointer_focus_refresh(&self) {
         self.loop_handle.insert_idle(|state| {
             state.refresh_pointer_focus();
         });
@@ -972,7 +1003,9 @@ impl Smallvil {
             return;
         };
         let pos = self.clamp_to_outputs(pointer.current_location());
-        let under = self.surface_under(pos);
+        let under = self
+            .surface_under(pos)
+            .filter(|(surface, _)| !self.depth_blocks_pointer(surface));
         // A locked pointer (wp_pointer_constraints) tells its client that only
         // relative motion follows until the lock ends. While the locked
         // surface is still under the pointer, re-sending the frozen lock
@@ -991,25 +1024,174 @@ impl Smallvil {
                 return;
             }
         }
+        // Skip a position the client already has. Xwayland posts a frame
+        // holding only an absolute motion on a different X device than the
+        // wheel, and Chromium-based X11 clients (Steam, Electron) drop the
+        // next scroll step after each device switch. Smithay's focus must
+        // still be that surface: a grab that sent the client a leave, or a
+        // click grab that kept another surface, has changed what it knows.
+        if let Some(hit) = under.as_ref() {
+            if pointer.current_focus().as_ref() == Some(&hit.0)
+                && self.input.pointer_contents
+                    == Some(self.pointer_contents(pos, hit, pointer.last_enter()))
+            {
+                return;
+            }
+        }
+        self.send_pointer_motion(
+            &pointer,
+            under,
+            pos,
+            smithay::backend::input::InputTime::now(),
+        );
+        pointer.frame(self);
+    }
+
+    /// The preferred scale last sent to an xwayland-satellite `surface`
+    /// through `wp_fractional_scale`, if satellite bound it. Native Wayland
+    /// clients do not cache scale on enter, so they always get `None`.
+    fn preferred_fractional_scale(&self, surface: &WlSurface) -> Option<f64> {
+        if !self.is_xwayland_surface(surface) {
+            return None;
+        }
+        smithay::wayland::compositor::with_states(surface, |states| {
+            states.data_map.get::<FractionalScaleBound>()?;
+            with_fractional_scale(states, |fractional| fractional.preferred_scale())
+        })
+    }
+
+    /// What a `wl_pointer.motion` at `location` tells the client of the
+    /// surface hit by `under`.
+    fn pointer_contents(
+        &self,
+        location: Point<f64, Logical>,
+        (surface, origin): &(WlSurface, Point<f64, Logical>),
+        enter: Option<smithay::utils::Serial>,
+    ) -> PointerContents {
+        PointerContents {
+            surface: surface.downgrade(),
+            local: location - *origin,
+            view_scale: self.pointer_view_scale_for_surface(surface),
+            preferred_scale: self.preferred_fractional_scale(surface),
+            toplevel: self.pointer_toplevel(surface),
+            enter,
+        }
+    }
+
+    /// `PointerContents::toplevel` for `surface`: only xwayland-satellite
+    /// surfaces with `wp_fractional_scale` need the re-enter, so native
+    /// clients get `None`.
+    fn pointer_toplevel(&self, surface: &WlSurface) -> Option<PointerToplevel> {
+        self.preferred_fractional_scale(surface)?;
+        let window = self.mapped_toplevel_window(&self.surface_root(surface)?)?;
+        let (fullscreen, maximized) = window.toplevel()?.with_committed_state(|state| {
+            state.map_or((false, false), |state| {
+                (
+                    state.states.contains(xdg_toplevel::State::Fullscreen),
+                    state.states.contains(xdg_toplevel::State::Maximized),
+                )
+            })
+        });
+        Some((window.geometry().size, fullscreen, maximized))
+    }
+
+    /// The toplevel `root` committed. If the pointer is on an
+    /// xwayland-satellite window whose size or fullscreen/maximized state
+    /// changed since the enter, queue one refresh so `send_pointer_motion`
+    /// enters it again. Like niri's `maybe_update_pointer_focus`, this
+    /// re-resolves only after a real change; a grab or a pointer lock waits
+    /// for real motion instead.
+    pub(crate) fn queue_pointer_reenter_on_toplevel_change(&self, root: &WlSurface) {
+        if !self.is_xwayland_surface(root) {
+            return;
+        }
+        let Some(contents) = self.input.pointer_contents.as_ref() else {
+            return;
+        };
+        let Some(entered) = contents.toplevel else {
+            return;
+        };
+        let Ok(surface) = contents.surface.upgrade() else {
+            return;
+        };
+        if self.surface_root(&surface).as_ref() != Some(root)
+            || self.pointer_toplevel(&surface) == Some(entered)
+            || self
+                .seat
+                .get_pointer()
+                .is_none_or(|pointer| pointer.is_grabbed())
+            || self.pointer_is_locked()
+        {
+            return;
+        }
+        self.queue_pointer_focus_refresh();
+    }
+
+    /// Sends `wl_pointer.motion` (no frame) to whatever is `under`
+    /// `location`, in that client's coordinates, and records what it told
+    /// the client so `refresh_pointer_focus` does not repeat it. Every
+    /// motion that carries a focus goes through here.
+    pub(crate) fn send_pointer_motion(
+        &mut self,
+        pointer: &PointerHandle<Self>,
+        under: Option<(WlSurface, Point<f64, Logical>)>,
+        location: Point<f64, Logical>,
+        time: smithay::backend::input::InputTime,
+    ) {
+        let under = under.filter(|(surface, _)| !self.depth_blocks_pointer(surface));
+        let grabbed = pointer.is_grabbed();
+        // xwayland-satellite entered this surface at another preferred scale
+        // (it changed while the pointer stayed inside, or arrived only after
+        // the enter), or its window has since resized or changed fullscreen or
+        // maximized state. Leave first so the motion below is a fresh enter
+        // that carries the current scale; xwayland-satellite only reads it
+        // there.
+        if let (false, Some((surface, _)), Some(previous)) = (
+            grabbed,
+            under.as_ref(),
+            self.input.pointer_contents.as_ref(),
+        ) {
+            if pointer.current_focus().as_ref() == Some(surface)
+                && previous.surface == surface.downgrade()
+                && previous.enter == pointer.last_enter()
+                && self.is_xwayland_surface(surface)
+                && (previous.preferred_scale != self.preferred_fractional_scale(surface)
+                    || previous.toplevel != self.pointer_toplevel(surface))
+            {
+                pointer.motion(
+                    self,
+                    None,
+                    &MotionEvent {
+                        location,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time,
+                    },
+                );
+                pointer.frame(self);
+            }
+        }
         let focus_surface = under.as_ref().map(|(surface, _)| surface.clone());
+        // A grab decides what the client hears (a click grab keeps the
+        // pressed surface and its origin from the press), so record nothing.
+        let record = under.clone().filter(|_| !grabbed);
         let previous = focus_surface
             .as_ref()
             .and_then(|surface| self.apply_pointer_client_scale(surface));
-        let serial = SERIAL_COUNTER.next_serial();
-        let time = smithay::backend::input::InputTime::now();
         pointer.motion(
             self,
             under,
             &MotionEvent {
-                location: pos,
-                serial,
+                location,
+                serial: SERIAL_COUNTER.next_serial(),
                 time,
             },
         );
         if let (Some(surface), Some(previous)) = (focus_surface.as_ref(), previous) {
             self.restore_pointer_client_scale(surface, previous);
         }
-        pointer.frame(self);
+        let enter = pointer.last_enter();
+        self.input.pointer_contents =
+            record.map(|hit| self.pointer_contents(location, &hit, enter));
     }
 
     /// The retained visible window underneath any layer focus. Used only for
@@ -1217,11 +1399,42 @@ impl Smallvil {
     /// actually changes.
     pub(crate) fn set_window_fractional_scale(&self, window: &Window, output: &Output) {
         let scale = output.current_scale().fractional_scale();
+        let mut changed = false;
         window.with_surfaces(|_, states| {
             with_fractional_scale(states, |fractional| {
+                changed |= fractional.preferred_scale() != Some(scale);
                 fractional.set_preferred_scale(scale);
             });
         });
+        // xwayland-satellite under a still pointer must be entered again to
+        // see the new scale (see `PointerContents::preferred_scale`).
+        if changed
+            && window
+                .toplevel()
+                .is_some_and(|toplevel| self.is_xwayland_surface(toplevel.wl_surface()))
+        {
+            self.queue_pointer_focus_refresh();
+        }
+    }
+
+    /// `surface`, under `root`, bound `wp_fractional_scale` and got its first
+    /// preferred scale. A pointer already on `root` entered while
+    /// xwayland-satellite still had its default scale, so enter it again.
+    pub(crate) fn fractional_scale_bound(&self, surface: &WlSurface, root: &WlSurface) {
+        if !self.is_xwayland_surface(surface) {
+            return;
+        }
+        smithay::wayland::compositor::with_states(surface, |states| {
+            states.data_map.insert_if_missing(|| FractionalScaleBound);
+        });
+        let pointer_root = self
+            .seat
+            .get_pointer()
+            .and_then(|pointer| pointer.current_focus())
+            .and_then(|focus| self.surface_root(&focus));
+        if pointer_root.as_ref() == Some(root) {
+            self.queue_pointer_focus_refresh();
+        }
     }
 
     /// Same as `set_window_fractional_scale` for a layer-shell surface.
@@ -1363,7 +1576,7 @@ impl Smallvil {
         let delay = Duration::from_millis(self.config.cursor_hide_after_ms as u64);
         let result = self.loop_handle.insert_source(
             Timer::from_duration(delay),
-            move |_, _, state: &mut Smallvil| {
+            move |_, _, state: &mut Tide| {
                 let configured =
                     Duration::from_millis(state.config.cursor_hide_after_ms.max(0) as u64);
                 let elapsed = state.input.last_pointer_motion.elapsed();
@@ -1616,8 +1829,14 @@ impl Smallvil {
     /// exclusive-interactivity states are excluded.
     /// `under` is the surface the same motion event already hit-tested, so
     /// the layer check does not walk every placement a second time.
+    /// Depth also hooks in here: `wake = hover` wakes a sleeping window on
+    /// contact (even with focus-follows-mouse off), and `wake = click`
+    /// keeps hover focus off sleeping windows so only a click wakes them.
     pub fn focus_follows_mouse(&mut self, pos: Point<f64, Logical>, under: Option<&WlSurface>) {
-        if !self.config.input.focus_follows_mouse {
+        let follows = self.config.input.focus_follows_mouse;
+        let hover_wake =
+            self.depth_active() && self.config.depth.wake == crate::config::DepthWake::Hover;
+        if !follows && !hover_wake {
             return;
         }
         if self
@@ -1644,11 +1863,17 @@ impl Smallvil {
             .window_under(pos)
             .and_then(|(window, _)| window.toplevel().map(|t| t.wl_surface().clone()));
         let Some(surface) = surface else {
-            if self.config.input.unfocus_on_empty && self.focused_window_surface().is_some() {
+            if follows
+                && self.config.input.unfocus_on_empty
+                && self.focused_window_surface().is_some()
+            {
                 self.focus_window_from_pointer(None, SERIAL_COUNTER.next_serial());
             }
             return;
         };
+        if self.depth_pointer_over(&surface) || !follows {
+            return;
+        }
         let current = self.focused_window_surface();
         if current.as_ref() == Some(&surface) {
             return;
@@ -1874,22 +2099,12 @@ impl Smallvil {
                 f64::from(pointer_rect.loc.y) + f64::from(pointer_rect.size.h) / 2.0,
             ));
             let under = self.surface_under(pos);
-            let surface = under.as_ref().map(|(surface, _)| surface.clone());
-            let previous = surface
-                .as_ref()
-                .and_then(|surface| self.apply_pointer_client_scale(surface));
-            pointer.motion(
-                self,
+            self.send_pointer_motion(
+                &pointer,
                 under,
-                &MotionEvent {
-                    location: pos,
-                    serial: SERIAL_COUNTER.next_serial(),
-                    time: smithay::backend::input::InputTime::now(),
-                },
+                pos,
+                smithay::backend::input::InputTime::now(),
             );
-            if let (Some(surface), Some(previous)) = (surface.as_ref(), previous) {
-                self.restore_pointer_client_scale(surface, previous);
-            }
             pointer.frame(self);
             self.note_pointer_motion();
         }
