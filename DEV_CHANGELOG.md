@@ -54,6 +54,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
   New build and runtime dependency: `pixman-1` (system library, already
   required by Xwayland); CI, `README.md`, `TECHNICAL_REPORT.md` and the Arch,
   Gentoo and Nix packages list it.
+- Wave: `serialize_value` (reached through `_vardef`/`_leaf`, also from the
+  session VM that `tidectl eval` uses) recursed without a limit, so a
+  self-referencing table overflowed the compositor's stack. It now stops at
+  64 levels (`MAX_VALUE_DEPTH`), which also ends cycles. Every config Lua
+  state comes from `new_lua`, which wraps `load`/`loadfile`/`dofile` to text
+  mode and removes `string.dump`: Lua 5.4 does not verify bytecode, so a
+  crafted chunk could corrupt memory. Found by an external audit, verified
+  against the code.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
