@@ -1697,7 +1697,9 @@ switch_events {
 
 Per-app placement applied the moment a window first maps, before it's ever tiled/rendered at a default spot (i3/sway's `for_window`, Hyprland's `windowrule`). One block per rule; repeat for more.
 
-New windows floated by `float`, `pin`, parent/dialog size hints, or `layout = floating` open centered in the chosen output's visible tiling work area, respecting layer-shell reservations and workspace gaps. Explicit position/size overrides centering wherever it fits; oversized windows shrink as far as client/rule minima allow. Dialogs without an explicit output follow their parent's output. This is a first-map policy: interactive `toggle-floating` keeps a visible window's geometry and only rescues coordinates outside the work area. Ocean placement uses its camera's world-coordinate work area; a new window that takes focus is revealed by its output camera when the place it opened is off-camera (for example after a pan or minimap travel), while an already-visible map leaves the camera still.
+New windows floated by `float`, `pin`, parent/dialog size hints, or `layout = floating` open centered in the chosen output's visible tiling work area, respecting layer-shell reservations and workspace gaps. Explicit position/size overrides centering wherever it fits; oversized windows shrink as far as client/rule minima allow. Dialogs without an explicit output follow their parent's output.
+
+Dialogs float by themselves, with no rule. A window is a dialog when it names a parent window: directly (`xdg_toplevel.set_parent`, used by in-app GTK and Qt dialogs) or through `xdg-foreign-v2`, which is how a portal file chooser (`xdg-desktop-portal-gtk`, `-kde`, `-gnome`) attaches itself to the app that asked for it. A window marked modal through `xdg-dialog-v1` floats too, even without a parent. A dialog opens centered over its parent and kept inside the work area; when the parent is on another output or out of view (scrolled off the Scroll strip, outside the Ocean camera), it opens centered on the output instead. This applies in Classic, Scroll and Ocean. Firefox and Chromium Picture-in-Picture players (Firefox titles it `Picture-in-Picture`, Chromium `Picture in picture`) float by default as well; pinning them stays up to a rule such as the example below. `rule { tile = true }` keeps any of these tiled. Ordinary windows are unaffected. A parent that disappears before the dialog maps (a revoked export, a destroyed window) is ignored. This is a first-map policy: interactive `toggle-floating` keeps a visible window's geometry and only rescues coordinates outside the work area. Ocean placement uses its camera's world-coordinate work area; a new window that takes focus is revealed by its output camera when the place it opened is off-camera (for example after a pan or minimap travel), while an already-visible map leaves the camera still.
 
 | Key | Type | Notes |
 | --- | --- | --- |
@@ -1721,7 +1723,7 @@ New windows floated by `float`, `pin`, parent/dialog size hints, or `layout = fl
 | `float` | bool | Default `false`. |
 | `pseudo_tile` | bool | Default `false`. No-op unless the window ends up tiled; ignored if `float`/`pin` also apply. |
 | `pin` | bool | Default `false`. Implies `float`. |
-| `tile` | bool | Default `false`. Forces tiled even if the auto-float heuristic (a window with a parent, e.g. a dialog, or one whose min/max size are equal, e.g. a splash screen) would otherwise float it. No effect if `float`/`pin` also match. |
+| `tile` | bool | Default `false`. Forces tiled even if the auto-float heuristic (a window with a parent, e.g. a dialog or a portal file chooser, an `xdg-dialog-v1` modal, a browser Picture-in-Picture player, or one whose min/max size are equal, e.g. a splash screen) would otherwise float it. No effect if `float`/`pin` also match. |
 | `snap` | bool, optional | Live Classic snap opt-in/out for matching floating windows. A window rule wins over its `workspace_rule`; the global `snap.enabled` switch remains the master. For a cross-output pointer target, a window-rule decision wins first, otherwise the destination active workspace's rule is used. |
 | `no_focus` | bool | Default `false`. Maps without stealing focus — whatever was focused before stays focused. |
 | `maximize` | bool | Default `false`. Opens maximized and implies floating placement. |
@@ -2174,6 +2176,8 @@ Native DRM sessions advertise `linux-drm-syncobj-v1` when the selected device su
 | `wlr-layer-shell-unstable-v1` | Bars, launchers, lock screens | Done — verified live with `rofi`, `hyprlock` |
 | `xdg-decoration` + `org_kde_kwin_server_decoration` | Server-side decoration negotiation | Done — both resolve to server-side, advertised once per request at most |
 | `xdg-activation-v1` | Focus-stealing prevention / requested activation | Done |
+| `xdg-foreign-unstable-v2` | One client parents its window to another client's window (portal file choosers over the app that opened them) | Done. Exporter and importer (Smithay); an imported parent counts as a dialog parent for first-map floating and centering. Unknown or revoked handles import as inert objects, a parent whose window was destroyed is ignored, and parent cycles are a protocol error |
+| `xdg-dialog-v1` | Dialog and modal hints on toplevels | Done. A modal toplevel floats at first map, centered over its parent when it has one |
 | `wp-fractional-scale-v1` | Non-integer output scaling | Done |
 | `wp-viewporter` | Surface scaling/cropping (needed by `xwayland-satellite`) | Done |
 | `wp-presentation-time` | Frame timing feedback to clients | Done |
