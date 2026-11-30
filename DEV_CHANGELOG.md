@@ -65,6 +65,64 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `fractional_scale_border_pixels_do_not_depend_on_the_damage_split` draws
   one border at 1.25 with a full quad and with row bands on the software
   renderer and requires the same pixels (282 differing before the fix).
+- Dialogs float without rules. TideWM now advertises
+  `zxdg_exporter_v2`/`zxdg_importer_v2` and `xdg_wm_dialog_v1` through
+  Smithay's `XdgForeignState` and `XdgDialogState`; the glue is the two
+  handler impls in `handlers/xdg_shell.rs`. Smithay's
+  `zxdg_imported_v2.set_parent_of` writes the imported parent into the
+  same `XdgToplevelSurfaceData::parent` that `xdg_toplevel.set_parent`
+  uses (after its `is_valid_parent` cycle check, which posts
+  `invalid_surface`), so the existing first-map auto-float in
+  `map_toplevel` covers portal file choosers. That check now goes through
+  `Smallvil::dialog_parent`, which ignores a parent whose surface is no
+  longer alive: Smithay keeps a client export alive after its toplevel is
+  destroyed, so such an import would otherwise parent to a dead surface.
+  Unknown handles get an immediate `destroyed` and revoked exports clear
+  the relationship in Smithay. Handle strings are compared, never parsed,
+  and the wire format bounds them at one message. An `xdg_dialog_v1`
+  modal (`ToplevelDialogHint::Modal`) floats even without a parent.
+  `dialog_hint_changed` keeps the trait default: like a late
+  `parent_changed`, a hint arriving after map does not re-place a window
+  (niri also leaves `parent_changed` to stacking only,
+  `src/handlers/xdg_shell.rs`).
+- A parented dialog centers over its parent, the KWin rule:
+  `Placement::placeOnMainWindow` (`src/placement.cpp`) moves the dialog's
+  center onto the main window's frame center and then `keepInArea`, and
+  falls back to `placeCentered` when the main window is not on the
+  current desktop. `place_initial_floating` (`state/spatial.rs`) passes
+  the parent rect as the new `anchor` of `initial_floating_rect`, which
+  centers on it (signed, so a dialog larger than its parent still
+  centers) and then fits the work area as before. The parent rect is
+  `OceanSpace::world_rect` (canvas coordinates) in Ocean and the parent's
+  Space geometry in Classic and Scroll (the projected strip position);
+  a parent that does not overlap the placement area (another output,
+  scrolled off the strip, outside the Ocean camera) keeps output
+  centering. niri opens dialogs on the parent's monitor
+  (`State::send_initial_configure`, `src/handlers/xdg_shell.rs`) and
+  stacks them above the parent (`FloatingSpace::add_tile_at`,
+  `src/layout/floating.rs`) but centers them in the working area; sway
+  floats them (`wants_floating`, `sway/desktop/xdg_shell.c`) and centers
+  on the workspace (`container_floating_resize_and_center`,
+  `sway/tree/container.c`). TideWM already followed the parent's output.
+- Browser Picture-in-Picture floats by default (`is_picture_in_picture`
+  in `handlers/xdg_shell.rs`), mirroring niri's default-config window
+  rule (`resources/default-config.kdl`: `app-id=r#"firefox$"#`,
+  `title="^Picture-in-Picture$"`, `open-floating true`, no pin) and
+  adding Chromium's Linux title "Picture in picture"
+  (`IDS_PICTURE_IN_PICTURE_TITLE_TEXT`, `chrome/app/generated_resources.grd`)
+  for app ids containing `chromium` or `chrome`. `rule { tile = true }`
+  still wins over all of these.
+- Test: `handlers::xdg_shell::dialog_float_test` drives the protocols
+  over a raw socket in Classic, Scroll and Ocean: an exported parent and
+  an importer parenting a second toplevel that maps floating and centered
+  over it on its output, Firefox and Chromium Picture-in-Picture, an
+  `xdg_dialog_v1` modal, a tile rule winning, a destroyed export, unknown
+  and oversized handles, an export of a destroyed toplevel, and a parent
+  cycle rejected. The fixture's `window_with` runs client requests before
+  the initial commit and allocates the viewport and buffer ids after them.
+  `floating_placement_test` now expects the parented dialog centered over
+  its tiled parent.
+
 - `wlr-output-management` now enumerates modes and switches modes and
   enabled state transactionally. Heads come from
   `Smallvil::output_head_states` (`state/output_heads.rs`): mapped outputs

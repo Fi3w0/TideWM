@@ -37,7 +37,7 @@ use smithay::{
         shell::{
             kde::decoration::KdeDecorationState,
             wlr_layer::WlrLayerShellState,
-            xdg::{decoration::XdgDecorationState, XdgShellState},
+            xdg::{decoration::XdgDecorationState, dialog::XdgDialogState, XdgShellState},
         },
         shm::ShmState,
         single_pixel_buffer::SinglePixelBufferState,
@@ -46,6 +46,7 @@ use smithay::{
         viewporter::ViewporterState,
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
+        xdg_foreign::XdgForeignState,
         xdg_toplevel_icon::XdgToplevelIconManager,
     },
 };
@@ -120,6 +121,8 @@ impl Tide {
             DataControlState::new::<Self, _>(&dh, Some(&primary_selection_state), trusted_client);
         let session_lock_state = SessionLockManagerState::new::<Self, _>(&dh, trusted_client);
         let xdg_activation_state = XdgActivationState::new::<Self>(&dh);
+        let xdg_foreign_state = XdgForeignState::new::<Self>(&dh);
+        let xdg_dialog_state = XdgDialogState::new::<Self>(&dh);
         let mut xdg_toplevel_icon_manager = XdgToplevelIconManager::new::<Self>(&dh);
         // Advertise the sizes TideWM-owned consumers are most likely to use.
         // Clients remain free to submit other sizes as required by the
@@ -446,6 +449,8 @@ impl Tide {
             locked_outputs: HashSet::new(),
             lock_blank: HashMap::new(),
             xdg_activation_state,
+            xdg_foreign_state,
+            xdg_dialog_state,
             xdg_toplevel_icon_manager,
             single_pixel_buffer_state,
             presentation_state,

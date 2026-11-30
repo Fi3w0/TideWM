@@ -2793,8 +2793,9 @@ impl Tide {
     }
 
     /// New floats are placed in visible output coordinates, never at their
-    /// transient tile/Scroll-strip location. Interactive toggles do not use
-    /// this centering policy.
+    /// transient tile/Scroll-strip location. A dialog centers over its
+    /// parent, anything else over the work area. Interactive toggles do not
+    /// use this centering policy.
     pub(crate) fn place_initial_floating(
         &mut self,
         surface: &WlSurface,
@@ -2817,9 +2818,33 @@ impl Tide {
         } else {
             crate::layout::inset(bounds, self.gaps_for(&output.name(), workspace))
         };
+        // A dialog opens over its parent when the parent is on screen here.
+        // A parent on another output or scrolled out of view leaves the
+        // usual output centering, so the dialog never hugs a screen edge.
+        // Ocean reports the parent in canvas coordinates, Classic and Scroll
+        // in the Space geometry they project (a Scroll tile's strip position).
+        let anchor = rule
+            .position
+            .is_none()
+            .then(|| self.dialog_parent(surface))
+            .flatten()
+            .and_then(|parent| {
+                if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+                    self.spatial.ocean.world_rect(
+                        &parent,
+                        self.config.gaps,
+                        self.config.bsp_split_bias,
+                    )
+                } else {
+                    self.mapped_toplevel_window(&parent)
+                        .and_then(|window| self.space.element_geometry(&window))
+                }
+            })
+            .filter(|parent| parent.overlaps(area));
         let rect = initial_floating_rect(
             area,
             rule.position.map(Point::from),
+            anchor,
             size.map(Size::from).unwrap_or(window.geometry().size),
             constraints,
         );

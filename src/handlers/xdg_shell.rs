@@ -19,7 +19,8 @@ use smithay::{
     },
     utils::{Rectangle, Serial, Size, SERIAL_COUNTER},
     wayland::shell::xdg::{
-        PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+        dialog::ToplevelDialogHint, PopupSurface, PositionerState, ToplevelSurface,
+        XdgShellHandler, XdgShellState,
     },
 };
 
@@ -928,6 +929,23 @@ impl Tide {
             .or_else(|| self.mapped_toplevel_window(surface))
     }
 
+    /// The live toplevel `surface` is a dialog of, set by
+    /// `xdg_toplevel.set_parent` or an imported xdg-foreign handle (Smithay
+    /// stores both in the same role field). A parent whose surface is gone,
+    /// such as an import of a destroyed window, is ignored.
+    pub(crate) fn dialog_parent(&self, surface: &WlSurface) -> Option<WlSurface> {
+        smithay::wayland::compositor::with_states(surface, |states| {
+            states
+                .data_map
+                .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()?
+                .lock()
+                .ok()?
+                .parent
+                .clone()
+        })
+        .filter(|parent| parent.is_alive() && parent != surface)
+    }
+
     /// `(app_id, title)` for a toplevel, straight from the xdg-shell role
     /// state a client sets via `set_app_id`/`set_title`. Shared by
     /// `map_toplevel`'s window-rule matching and `ipc.rs`'s `windows`
@@ -1247,10 +1265,7 @@ impl Tide {
                 }
             })
             .or_else(|| {
-                self.unmapped_toplevels
-                    .get(surface)
-                    .and_then(|window| window.toplevel())
-                    .and_then(|toplevel| toplevel.parent())
+                self.dialog_parent(surface)
                     .and_then(|parent| self.preferred_output_for_toplevel(&parent))
                     .and_then(|name| self.output_by_name(&name))
             })
@@ -1273,21 +1288,31 @@ impl Tide {
                 .output_pins
                 .insert(surface.clone(), name.clone());
         }
-        // Parent dialogs and clients pinning either dimension float unless an
-        // explicit tile rule overrides the heuristic.
+        // Dialogs (a live parent from xdg_toplevel.set_parent or an imported
+        // xdg-foreign handle, or an xdg-dialog modal), browser
+        // Picture-in-Picture players and clients pinning either dimension
+        // float unless an explicit tile rule overrides the heuristic.
         let implicit_float = !rule.tile
-            && self.unmapped_toplevels.get(surface).is_some_and(|window| {
-                let has_parent = window.toplevel().is_some_and(|t| t.parent().is_some());
-                let is_pinned_dimension =
-                    smithay::wayland::compositor::with_states(surface, |states| {
-                        let mut guard = states
-                            .cached_state
-                            .get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
-                        let data = guard.current();
-                        is_dimension_pinned(data.min_size, data.max_size)
-                    });
-                has_parent || is_pinned_dimension
-            });
+            && self.unmapped_toplevels.contains_key(surface)
+            && (self.dialog_parent(surface).is_some()
+                || smithay::wayland::compositor::with_states(surface, |states| {
+                    let modal = states
+                        .data_map
+                        .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+                        .and_then(|data| data.lock().ok())
+                        .is_some_and(|role| {
+                            role.dialog_hint == ToplevelDialogHint::Modal
+                                || is_picture_in_picture(
+                                    role.app_id.as_deref(),
+                                    role.title.as_deref(),
+                                )
+                        });
+                    let mut guard = states
+                        .cached_state
+                        .get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
+                    let data = guard.current();
+                    modal || is_dimension_pinned(data.min_size, data.max_size)
+                }));
         // A surface caught in a map/unmap flutter storm is floated from now
         // on: tiling it is exactly what the client keeps refusing.
         let flutter_float = self.flutter_floated.contains(surface);
@@ -2351,16 +2376,62 @@ fn is_dimension_pinned(
     min_size.w > 0 && min_size.h > 0 && (min_size.w == max_size.w || min_size.h == max_size.h)
 }
 
+/// Browser Picture-in-Picture players float by default, like niri's
+/// default-config rule (`resources/default-config.kdl`: `app-id=r#"firefox$"#`
+/// with `title="^Picture-in-Picture$"`, `open-floating true`). Chromium
+/// titles the player "Picture in picture" on Linux
+/// (`IDS_PICTURE_IN_PICTURE_TITLE_TEXT`). Pinning stays a user rule.
+fn is_picture_in_picture(app_id: Option<&str>, title: Option<&str>) -> bool {
+    let (Some(app_id), Some(title)) = (app_id, title) else {
+        return false;
+    };
+    let app_id = app_id.to_ascii_lowercase();
+    (app_id.ends_with("firefox") && title == "Picture-in-Picture")
+        || ((app_id.contains("chromium") || app_id.contains("chrome"))
+            && title == "Picture in picture")
+}
+
+impl smithay::wayland::xdg_foreign::XdgForeignHandler for Tide {
+    fn xdg_foreign_state(&mut self) -> &mut smithay::wayland::xdg_foreign::XdgForeignState {
+        &mut self.xdg_foreign_state
+    }
+}
+
+/// The modal hint is read at first map; a placed window keeps its place.
+impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for Tide {}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        client_minimum_constrains_axis, is_dimension_pinned, lifecycle_transition,
-        remove_flutter_tracking, retain_flutter_record, skips_first_tile_configure,
-        swallowed_restore_destination, ToplevelIdentityChange, ToplevelTracking,
-        ToplevelTransition, FLUTTER_WINDOW,
+        client_minimum_constrains_axis, is_dimension_pinned, is_picture_in_picture,
+        lifecycle_transition, remove_flutter_tracking, retain_flutter_record,
+        skips_first_tile_configure, swallowed_restore_destination, ToplevelIdentityChange,
+        ToplevelTracking, ToplevelTransition, FLUTTER_WINDOW,
     };
     use crate::state::LifecycleFlutter;
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn picture_in_picture_matches_firefox_and_chromium_players_only() {
+        for (app_id, title) in [
+            ("firefox", "Picture-in-Picture"),
+            ("org.mozilla.firefox", "Picture-in-Picture"),
+            ("chromium", "Picture in picture"),
+            ("google-chrome", "Picture in picture"),
+            ("org.chromium.Chromium", "Picture in picture"),
+        ] {
+            assert!(is_picture_in_picture(Some(app_id), Some(title)));
+        }
+        assert!(!is_picture_in_picture(
+            Some("firefox"),
+            Some("Mozilla Firefox")
+        ));
+        assert!(!is_picture_in_picture(
+            Some("kitty"),
+            Some("Picture-in-Picture")
+        ));
+        assert!(!is_picture_in_picture(None, Some("Picture-in-Picture")));
+    }
 
     #[test]
     fn client_minimum_only_suppresses_the_float_when_the_tile_is_too_small() {
@@ -2599,3 +2670,7 @@ mod floating_placement_test;
 #[cfg(test)]
 #[path = "engine_transition_test.rs"]
 mod engine_transition_test;
+
+#[cfg(test)]
+#[path = "dialog_float_test.rs"]
+mod dialog_float_test;

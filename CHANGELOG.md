@@ -15,6 +15,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - On monitors with fractional scaling, a window's border no longer looks
   thicker along one edge or flickers while a terminal keeps updating its
   text. The border width is rounded to whole screen pixels.
+- File pickers and dialogs now float over their window without rules,
+  including portal file choosers that open from another process. Firefox
+  and Chromium Picture-in-Picture players float by default too.
+  `rule { tile = true }` keeps a window tiled.
 - `wlr-randr`, `kanshi` and `wdisplays` can now list every mode a monitor
   offers, switch modes, and turn monitors off and on. A change that fails
   puts every monitor back the way it was. Reloading the config applies

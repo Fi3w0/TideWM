@@ -84,7 +84,7 @@ use smithay::{
         shell::{
             kde::decoration::KdeDecorationState,
             wlr_layer::WlrLayerShellState,
-            xdg::{decoration::XdgDecorationState, XdgShellState},
+            xdg::{decoration::XdgDecorationState, dialog::XdgDialogState, XdgShellState},
         },
         shm::ShmState,
         single_pixel_buffer::SinglePixelBufferState,
@@ -93,6 +93,7 @@ use smithay::{
         viewporter::ViewporterState,
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
+        xdg_foreign::XdgForeignState,
         xdg_toplevel_icon::XdgToplevelIconManager,
     },
 };
@@ -362,6 +363,12 @@ pub struct Tide {
     /// `handlers/mod.rs`; the grant path itself is
     /// `Tide::activate_toplevel`.
     pub xdg_activation_state: XdgActivationState,
+    /// `zxdg_foreign_unstable_v2` and `xdg_wm_dialog_v1`: a parent from
+    /// another client (a portal file chooser over the app that opened it)
+    /// and the modal hint. Smithay stores both in the toplevel role state,
+    /// where `map_toplevel`'s auto-float reads them.
+    pub xdg_foreign_state: XdgForeignState,
+    pub xdg_dialog_state: XdgDialogState,
     pub xdg_toplevel_icon_manager: XdgToplevelIconManager,
     /// `wp_single_pixel_buffer_manager_v1`: clients create 1x1 solid-color
     /// buffers without a SHM round-trip. No handler logic; Smithay's
@@ -1369,9 +1376,12 @@ fn fit_floating_rect_visible(
     rect
 }
 
+/// `anchor` is a dialog's parent rect: the window centers over it instead
+/// of over `bounds`, then is kept fully inside `bounds` like any new float.
 fn initial_floating_rect(
     bounds: Rectangle<i32, Logical>,
     position: Option<Point<i32, Logical>>,
+    anchor: Option<Rectangle<i32, Logical>>,
     size: Size<i32, Logical>,
     constraints: crate::window_size::FloatingSizeConstraints,
 ) -> Rectangle<i32, Logical> {
@@ -1381,12 +1391,22 @@ fn initial_floating_rect(
         (i64::from(origin) + i64::from((extent - size).max(0)) / 2)
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     };
-    let loc = position.unwrap_or_else(|| {
-        (
+    // Over a parent the offset may be negative: the dialog can be larger.
+    let over_axis = |origin: i32, extent: i32, size: i32| {
+        (i64::from(origin) + (i64::from(extent) - i64::from(size)) / 2)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    let loc = position.unwrap_or_else(|| match anchor {
+        Some(parent) => (
+            over_axis(parent.loc.x, parent.size.w, size.w),
+            over_axis(parent.loc.y, parent.size.h, size.h),
+        )
+            .into(),
+        None => (
             centered_axis(bounds.loc.x, bounds.size.w, size.w),
             centered_axis(bounds.loc.y, bounds.size.h, size.h),
         )
-            .into()
+            .into(),
     });
     fit_floating_rect_visible(Rectangle::new(loc, size), bounds)
 }
@@ -1490,22 +1510,34 @@ mod tests {
         );
         let size = (600, 400).into();
         assert_eq!(
-            initial_floating_rect(area, None, size, constraints),
+            initial_floating_rect(area, None, None, size, constraints),
             Rectangle::new((-1100, 330).into(), size)
         );
         let position = (-1420, 120).into();
         assert_eq!(
-            initial_floating_rect(area, Some(position), size, constraints),
+            initial_floating_rect(area, Some(position), None, size, constraints),
             Rectangle::new(position, size)
         );
         assert_eq!(
             initial_floating_rect(
                 area,
                 Some((3907, 9000).into()),
+                None,
                 (5000, 4000).into(),
                 constraints
             ),
             area
+        );
+        // A dialog centers over its parent and still stays inside the area.
+        let parent = Rectangle::new((-1480, 100).into(), (500, 300).into());
+        assert_eq!(
+            initial_floating_rect(area, None, Some(parent), size, constraints),
+            Rectangle::new((-1500, 80).into(), size)
+        );
+        let parent = Rectangle::new((-900, 400).into(), (700, 500).into());
+        assert_eq!(
+            initial_floating_rect(area, None, Some(parent), size, constraints),
+            Rectangle::new((-850, 450).into(), size)
         );
     }
 
@@ -1518,7 +1550,7 @@ mod tests {
             &crate::config::WindowRule::default(),
         );
         assert_eq!(
-            initial_floating_rect(area, None, (1200, 900).into(), constraints),
+            initial_floating_rect(area, None, None, (1200, 900).into(), constraints),
             Rectangle::new(area.loc, (900, 600).into())
         );
     }

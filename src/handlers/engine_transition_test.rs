@@ -129,6 +129,12 @@ fn snapshot(state: &Tide, windows: &[(&str, WlSurface)]) -> BTreeMap<String, Mem
 /// `config`, so no test touches the real session. Returns true in the
 /// parent, after the child passed and printed `marker`.
 fn run_isolated(test: &str, config: &str, marker: &str) -> bool {
+    run_isolated_in(module_path!(), test, config, marker)
+}
+
+/// `run_isolated` for a test in another module; `module` is that module's
+/// `module_path!()`.
+pub(super) fn run_isolated_in(module: &str, test: &str, config: &str, marker: &str) -> bool {
     const CHILD: &str = "TIDEWM_ENGINE_TRANSITION_TEST_CHILD";
     if std::env::var_os(CHILD).is_some() {
         return false;
@@ -144,7 +150,7 @@ fn run_isolated(test: &str, config: &str, marker: &str) -> bool {
     std::fs::set_permissions(root.join("runtime"), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(root.join("config/tidewm/config.wave"), config).unwrap();
     let log = std::fs::File::create(root.join("child.log")).unwrap();
-    let test_name = format!("{}::{test}", module_path!());
+    let test_name = format!("{module}::{test}");
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -184,7 +190,7 @@ fn run_isolated(test: &str, config: &str, marker: &str) -> bool {
 
 /// A compositor with outputs A and B (1200x900, side by side) and one bound
 /// client.
-fn two_output_fixture() -> Fixture {
+pub(super) fn two_output_fixture() -> Fixture {
     let mut event_loop = EventLoop::try_new().unwrap();
     let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
