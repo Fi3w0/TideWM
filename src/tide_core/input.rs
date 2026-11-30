@@ -943,10 +943,6 @@ impl Smallvil {
             event,
             InputEvent::PointerMotion { .. } | InputEvent::PointerMotionAbsolute { .. }
         );
-        if motion {
-            // The client is about to hear the real position.
-            self.input.scroll_refresh_sent = None;
-        }
         self.dispatch_input_event(event);
         if motion {
             // `last_activity` was stamped as this event entered dispatch, so
@@ -1547,23 +1543,7 @@ impl Smallvil {
                     }
                 }
 
-                let serial = SERIAL_COUNTER.next_serial();
-                let focus_surface = new_under.as_ref().map(|(surface, _)| surface.clone());
-                let previous = focus_surface
-                    .as_ref()
-                    .and_then(|surface| self.apply_pointer_client_scale(surface));
-                pointer.motion(
-                    self,
-                    new_under.clone(),
-                    &MotionEvent {
-                        location: new_loc,
-                        serial,
-                        time: event.time(),
-                    },
-                );
-                if let (Some(surface), Some(previous)) = (focus_surface.as_ref(), previous) {
-                    self.restore_pointer_client_scale(surface, previous);
-                }
+                self.send_pointer_motion(&pointer, new_under.clone(), new_loc, event.time());
                 pointer.frame(self);
                 self.focus_follows_mouse(new_loc, new_under.as_ref().map(|(s, _)| s));
 
@@ -1633,28 +1613,11 @@ impl Smallvil {
                     return;
                 }
 
-                let serial = SERIAL_COUNTER.next_serial();
-
                 let pointer = self.seat.get_pointer().unwrap();
 
                 let under = self.surface_under(pos);
                 let hovered = under.as_ref().map(|(surface, _)| surface.clone());
-                let previous = hovered
-                    .as_ref()
-                    .and_then(|surface| self.apply_pointer_client_scale(surface));
-
-                pointer.motion(
-                    self,
-                    under,
-                    &MotionEvent {
-                        location: pos,
-                        serial,
-                        time: event.time(),
-                    },
-                );
-                if let (Some(surface), Some(previous)) = (hovered.as_ref(), previous) {
-                    self.restore_pointer_client_scale(surface, previous);
-                }
+                self.send_pointer_motion(&pointer, under, pos, event.time());
                 pointer.frame(self);
                 self.focus_follows_mouse(pos, hovered.as_ref());
 
@@ -2393,6 +2356,9 @@ impl Smallvil {
                         time: event.time(),
                     },
                 );
+                // Not recorded by `send_pointer_motion`; the next refresh
+                // must not trust an older record.
+                self.input.pointer_contents = None;
 
                 if let Some(tool) = tool {
                     tool.axis(self, tablet_axis_frame(&event));
@@ -2438,6 +2404,7 @@ impl Smallvil {
                     },
                 );
                 pointer.frame(self);
+                self.input.pointer_contents = None;
 
                 if let Some(tablet) = tablet {
                     match event.state() {

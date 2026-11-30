@@ -22,6 +22,24 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `rule { allow_tearing = true|false|force }` config options wired to
   `wp_tearing_control_v1`. Added `async_flip` and `async_flip_failed` counters
   to `tidectl perf`.
+- Fixed lost wheel steps in Chromium-based X11 clients (Steam, Electron) in
+  every engine. `refresh_pointer_focus` re-sent the client's unchanged
+  position as an absolute-only `wl_pointer.motion` frame before wheel and
+  button events (Scroll after any real motion, Ocean on every event) and on
+  retiles. Xwayland posts such a frame on its `xwayland-pointer` device but
+  wheel steps and relative-motion frames on `xwayland-relative-pointer`, so
+  each repeat cost an `XI_DeviceChanged` slave switch, and Chromium drops the
+  next smooth-scroll delta after one. A native XI2 probe saw 99 of 264 steps
+  (35% on DP-4, 43% on HDMI-A-2) arrive with a zero scroll delta, every one
+  right after such a repeat. Pointer motion that carries a focus now goes
+  through `send_pointer_motion`, which records the surface, surface-local
+  position and camera scale the client heard (niri's `pointer_contents`);
+  the refresh skips when Smithay's focus is still that surface and nothing
+  changed. Grabs record nothing and tablet motion clears the record. This
+  replaces the Scroll-only `scroll_refresh_sent` cache from `0.91.29`, which
+  real motion reset instead of updating. Regression tests:
+  `handlers::pointer_wheel_test` (Scroll, Classic, Ocean); the shared
+  real-protocol fixture moved to `handlers/pointer_fixture.rs`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

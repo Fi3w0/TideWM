@@ -8,6 +8,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   now present with tearing (async page flips). Opt in globally with
   `allow_tearing = true`, per monitor in `output { allow_tearing = ... }`, or
   per app in `rule { allow_tearing = true | false | force }`.
+- Mouse-wheel scrolling in X11 apps built on Chromium (the Steam client,
+  Electron apps) no longer loses steps after the mouse moves. It had felt
+  slow and jerky in every engine.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

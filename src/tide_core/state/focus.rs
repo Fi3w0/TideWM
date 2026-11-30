@@ -35,6 +35,14 @@ use super::{
     PopupGrabState, SessionLock, Smallvil,
 };
 
+/// What one `wl_pointer.motion` told its client: the surface, the
+/// surface-local position and the camera scale it was converted with.
+pub(crate) type PointerContents = (
+    smithay::reexports::wayland_server::Weak<WlSurface>,
+    Point<f64, Logical>,
+    f64,
+);
+
 /// Focus authority, key and bind state, pointer grabs and gestures, cursor
 /// and input devices (plan step 8e). `reconcile_keyboard_focus` stays the
 /// only writer of seat keyboard focus.
@@ -139,12 +147,10 @@ pub(crate) struct InputState {
     /// burning frames at full rate forever. Pointer motion alone is not
     /// enough -- keys and touch must reset it too.
     pub(crate) last_activity: Instant,
-    /// The surface and surface-local position the last Scroll pointer
-    /// refresh told the client about. A real pointer motion clears it.
-    pub(crate) scroll_refresh_sent: Option<(
-        smithay::reexports::wayland_server::Weak<WlSurface>,
-        Point<f64, Logical>,
-    )>,
+    /// What the pointer focus last heard in a `wl_pointer.motion`, recorded
+    /// by `send_pointer_motion`. `refresh_pointer_focus` compares against it
+    /// so it never repeats a position the client already has.
+    pub(crate) pointer_contents: Option<PointerContents>,
     /// Only read by the udev backend (see `cursor.rs`, `backend/udev.rs`).
     /// Under winit the host compositor draws the real cursor, so this is
     /// tracked but never rendered from.
@@ -991,25 +997,76 @@ impl Smallvil {
                 return;
             }
         }
+        // Skip a position the client already has. Xwayland posts a frame
+        // holding only an absolute motion on a different X device than the
+        // wheel, and Chromium-based X11 clients (Steam, Electron) drop the
+        // next scroll step after each device switch. Smithay's focus must
+        // still be that surface: a grab that sent the client a leave, or a
+        // click grab that kept another surface, has changed what it knows.
+        if let Some(hit) = under.as_ref() {
+            if pointer.current_focus().as_ref() == Some(&hit.0)
+                && self.input.pointer_contents == Some(self.pointer_contents(pos, hit))
+            {
+                return;
+            }
+        }
+        self.send_pointer_motion(
+            &pointer,
+            under,
+            pos,
+            smithay::backend::input::InputTime::now(),
+        );
+        pointer.frame(self);
+    }
+
+    /// What a `wl_pointer.motion` at `location` tells the client of the
+    /// surface hit by `under`.
+    fn pointer_contents(
+        &self,
+        location: Point<f64, Logical>,
+        (surface, origin): &(WlSurface, Point<f64, Logical>),
+    ) -> PointerContents {
+        (
+            surface.downgrade(),
+            location - *origin,
+            self.pointer_view_scale_for_surface(surface),
+        )
+    }
+
+    /// Sends `wl_pointer.motion` (no frame) to whatever is `under`
+    /// `location`, in that client's coordinates, and records what it told
+    /// the client so `refresh_pointer_focus` does not repeat it. Every
+    /// motion that carries a focus goes through here.
+    pub(crate) fn send_pointer_motion(
+        &mut self,
+        pointer: &PointerHandle<Self>,
+        under: Option<(WlSurface, Point<f64, Logical>)>,
+        location: Point<f64, Logical>,
+        time: smithay::backend::input::InputTime,
+    ) {
+        // A grab decides what the client hears (a click grab keeps the
+        // pressed surface and its origin from the press), so record nothing.
+        let contents = under
+            .as_ref()
+            .filter(|_| !pointer.is_grabbed())
+            .map(|hit| self.pointer_contents(location, hit));
         let focus_surface = under.as_ref().map(|(surface, _)| surface.clone());
         let previous = focus_surface
             .as_ref()
             .and_then(|surface| self.apply_pointer_client_scale(surface));
-        let serial = SERIAL_COUNTER.next_serial();
-        let time = smithay::backend::input::InputTime::now();
         pointer.motion(
             self,
             under,
             &MotionEvent {
-                location: pos,
-                serial,
+                location,
+                serial: SERIAL_COUNTER.next_serial(),
                 time,
             },
         );
         if let (Some(surface), Some(previous)) = (focus_surface.as_ref(), previous) {
             self.restore_pointer_client_scale(surface, previous);
         }
-        pointer.frame(self);
+        self.input.pointer_contents = contents;
     }
 
     /// The retained visible window underneath any layer focus. Used only for
@@ -1874,22 +1931,12 @@ impl Smallvil {
                 f64::from(pointer_rect.loc.y) + f64::from(pointer_rect.size.h) / 2.0,
             ));
             let under = self.surface_under(pos);
-            let surface = under.as_ref().map(|(surface, _)| surface.clone());
-            let previous = surface
-                .as_ref()
-                .and_then(|surface| self.apply_pointer_client_scale(surface));
-            pointer.motion(
-                self,
+            self.send_pointer_motion(
+                &pointer,
                 under,
-                &MotionEvent {
-                    location: pos,
-                    serial: SERIAL_COUNTER.next_serial(),
-                    time: smithay::backend::input::InputTime::now(),
-                },
+                pos,
+                smithay::backend::input::InputTime::now(),
             );
-            if let (Some(surface), Some(previous)) = (surface.as_ref(), previous) {
-                self.restore_pointer_client_scale(surface, previous);
-            }
             pointer.frame(self);
             self.note_pointer_motion();
         }
