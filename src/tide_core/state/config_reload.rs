@@ -10,9 +10,9 @@ use crate::{
     toast::{Toast, ToastKind},
 };
 
-use super::{tide_workspace_value, Smallvil};
+use super::{tide_workspace_value, Tide};
 
-impl Smallvil {
+impl Tide {
     pub(super) fn has_lua_handler(&self, name: &str) -> bool {
         self.config_lua
             .globals()
@@ -35,7 +35,7 @@ impl Smallvil {
         self.config_reload_timer_armed = true;
         let result = self.loop_handle.insert_source(
             Timer::from_duration(QUIET),
-            move |_, _, state: &mut Smallvil| {
+            move |_, _, state: &mut Tide| {
                 let elapsed = state.last_config_event.elapsed();
                 if elapsed >= QUIET {
                     state.config_reload_timer_armed = false;
@@ -353,7 +353,7 @@ impl Smallvil {
                         new_config.input.repeat_delay,
                     );
                     // Same bad-config-must-not-break-things guarantee as
-                    // the startup path in `Smallvil::new`: on failure this
+                    // the startup path in `Tide::new`: on failure this
                     // just logs and leaves the previously-loaded keymap in
                     // place, it doesn't touch `inner.keyboard` at all.
                     if let Err(e) = keyboard.set_xkb_config(self, new_config.input.xkb_config()) {
@@ -521,14 +521,11 @@ impl Smallvil {
                     if !ordinary_close && !cascade_close {
                         self.render.gpu.window_frame_snapshots.clear();
                     }
-                    self.render.gpu.depth_schematics.clear();
                     self.render.motion.depth_background.reset();
                     for depth in self.render.windows.window_depths.values_mut() {
                         depth.artwork_id = smithay::backend::renderer::element::Id::new();
                     }
-                    self.render.windows.depth_last_tick =
-                        Instant::now() - Duration::from_millis(100);
-                    self.update_window_depths();
+                    self.refresh_depth_after_settings();
                     let any_workspace_animation = (self.config.water_effects
                         && self.config.workspace_transition.enabled)
                         || (self.config.animations.enabled

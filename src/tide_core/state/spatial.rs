@@ -26,10 +26,10 @@ use super::{
     clamp_rect_visible, direction_delta, fit_floating_rect_visible, initial_floating_rect,
     is_window, keyboard_resized_size, monitor_resized_rect, nearest_point_in_output_rects,
     saturating_translate, stable_output_by_name, CompositorGesture, FloatBodyContext, FloatingTag,
-    SessionLock, Smallvil, SnapPreview,
+    SessionLock, SnapPreview, Tide,
 };
 
-impl Smallvil {
+impl Tide {
     /// Gathers every fact `WindowRule::matches`/`matches_initial` need for
     /// one surface (identity, PID, XWayland-ness, current urgency, spawn-time
     /// identity, startup-window-ness) and folds the matching
@@ -997,9 +997,14 @@ impl Smallvil {
             }
         }
         let mut main = Vec::with_capacity(raw_main.len());
+        let saturation = self.depth_saturation(surface);
+        let desaturate = saturation < 1.0;
         for element in raw_main {
             let surface_id = smithay::backend::renderer::element::Element::id(&element).clone();
-            if let (true, Some(program)) = (clip || cascade.is_some(), rounded_program.clone()) {
+            if let (true, Some(program)) = (
+                clip || cascade.is_some() || desaturate,
+                rounded_program.clone(),
+            ) {
                 let rounded = crate::decoration::RoundedSurfaceElement::new(
                     element,
                     program,
@@ -1009,7 +1014,8 @@ impl Smallvil {
                     rounding.antialias * output_scale as f32,
                     scale,
                     cascade,
-                );
+                )
+                .with_saturation(saturation);
                 if resize_active {
                     main.push(
                         crate::backend::udev::OutputRenderElements::AnimatedRoundedSurface(
@@ -3011,7 +3017,6 @@ impl Smallvil {
     /// toplevel's title. Called only when the authoritative xdg-shell title
     /// differs from the value already announced to foreign-toplevel clients.
     pub(crate) fn invalidate_window_title_ui(&mut self, surface: &WlSurface) {
-        self.render.gpu.depth_schematics.remove(surface);
         for group in &mut self.groups {
             if group
                 .members

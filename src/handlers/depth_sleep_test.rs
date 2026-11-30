@@ -1,0 +1,273 @@
+//! Depth sleep over the real protocol: a sleeping window is told it is
+//! `suspended` and gets no frame callbacks from rendering, only the rare
+//! throttled one; waking clears both. Busy clients never sleep, the waking
+//! click never reaches the app, and `wake = hover` wakes on motion.
+
+use super::pointer_fixture::{
+    count, run_isolated, Fixture, TestButton, TestMotion, TestMouse, BTN_LEFT, NEXT_ID, SURFACE,
+    WL_POINTER, WL_POINTER_BUTTON,
+};
+use smithay::{
+    backend::input::{ButtonState, InputEvent},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::SERIAL_COUNTER,
+    wayland::idle_inhibit::IdleInhibitHandler,
+};
+use std::time::Duration;
+
+const TOPLEVEL: u32 = SURFACE + 2;
+const SUSPENDED: u32 = 9;
+
+/// Past the 100ms gate on the Depth tick.
+fn tick(f: &mut Fixture) {
+    std::thread::sleep(Duration::from_millis(110));
+    f.state.update_window_depths();
+}
+
+fn window_surface(f: &Fixture) -> WlSurface {
+    let window = f.state.space.elements().next().unwrap();
+    window.toplevel().unwrap().wl_surface().clone()
+}
+
+/// Requests one `wl_surface.frame` callback and commits.
+fn request_frame(f: &mut Fixture, next: &mut u32) -> u32 {
+    let callback = *next;
+    *next += 1;
+    f.request(SURFACE, 3, &[callback], &[]);
+    f.request(SURFACE, 6, &[], &[]);
+    f.dispatch();
+    callback
+}
+
+fn render(f: &mut Fixture) -> Vec<(u32, u16, Vec<u8>)> {
+    let output = f.state.space.outputs().next().unwrap().clone();
+    let scene = f.state.render_placements(&output).unwrap();
+    f.state
+        .send_window_frames(&output, f.state.start_time.elapsed(), &scene);
+    f.dispatch()
+}
+
+/// The state array of every `xdg_toplevel.configure` in `events`.
+fn configured_states(events: &[(u32, u16, Vec<u8>)]) -> Vec<Vec<u32>> {
+    events
+        .iter()
+        .filter(|(object, opcode, _)| (*object, *opcode) == (TOPLEVEL, 0))
+        .map(|(_, _, body)| {
+            let len = u32::from_ne_bytes(body[8..12].try_into().unwrap()) as usize;
+            body[12..12 + len]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|word| u32::from_ne_bytes(*word))
+                .collect()
+        })
+        .collect()
+}
+
+fn unfocus(f: &mut Fixture) {
+    f.state
+        .focus_window_from_pointer(None, SERIAL_COUNTER.next_serial());
+    f.dispatch();
+}
+
+fn click(f: &mut Fixture) -> Vec<(u32, u16, Vec<u8>)> {
+    let mut events = Vec::new();
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        f.state
+            .process_input_event(InputEvent::<TestMouse>::PointerButton {
+                event: TestButton(BTN_LEFT, state),
+            });
+        events.extend(f.dispatch());
+    }
+    events
+}
+
+fn pointer_into_window(
+    f: &mut Fixture,
+    location: smithay::utils::Point<i32, smithay::utils::Logical>,
+) {
+    let start = f.state.seat.get_pointer().unwrap().current_location();
+    let target = (location.x as f64 + 300.0, location.y as f64 + 200.0);
+    f.state
+        .process_input_event(InputEvent::<TestMouse>::PointerMotion {
+            event: TestMotion(target.0 - start.x, target.1 - start.y),
+        });
+    f.dispatch();
+}
+
+fn sleeping_window_is_suspended_throttled_and_click_wakes_it() {
+    let (mut f, location) = Fixture::with_window_xdg(6);
+    let surface = window_surface(&f);
+    let mut next = NEXT_ID;
+
+    // Awake: every rendered frame answers the callback.
+    let callback = request_frame(&mut f, &mut next);
+    assert_eq!(count(&render(&mut f), callback, 0), 1);
+
+    // Unfocused past `after`: asleep and told so.
+    unfocus(&mut f);
+    tick(&mut f);
+    assert!(f.state.depth_asleep(&surface));
+    let states = configured_states(&f.dispatch());
+    assert!(
+        states.last().is_some_and(|s| s.contains(&SUSPENDED)),
+        "no suspended configure: {states:?}"
+    );
+
+    // Asleep: rendering sends nothing, the tick at most one per second.
+    let callback = request_frame(&mut f, &mut next);
+    assert_eq!(count(&render(&mut f), callback, 0), 0);
+    tick(&mut f);
+    assert_eq!(
+        count(&f.dispatch(), callback, 0),
+        0,
+        "trickle not throttled"
+    );
+    std::thread::sleep(Duration::from_millis(1000));
+    tick(&mut f);
+    assert_eq!(
+        count(&f.dispatch(), callback, 0),
+        1,
+        "a blocked client must still get its rare callback"
+    );
+
+    // Hover focus leaves the sleeping window alone under `wake = click`.
+    pointer_into_window(&mut f, location);
+    assert!(f.state.depth_asleep(&surface));
+    assert_eq!(f.state.focused_window_surface(), None);
+
+    // The waking click is swallowed, press and release alike.
+    let events = click(&mut f);
+    assert_eq!(
+        count(&events, WL_POINTER, WL_POINTER_BUTTON),
+        0,
+        "{events:?}"
+    );
+    assert!(!f.state.depth_asleep(&surface));
+    assert_eq!(f.state.focused_window_surface(), Some(surface.clone()));
+    let states = configured_states(&events);
+    assert!(
+        states.last().is_some_and(|s| !s.contains(&SUSPENDED)),
+        "suspended not cleared: {states:?}"
+    );
+
+    // Awake again: clicks and callbacks flow normally.
+    assert_eq!(count(&click(&mut f), WL_POINTER, WL_POINTER_BUTTON), 2);
+    let callback = request_frame(&mut f, &mut next);
+    assert_eq!(count(&render(&mut f), callback, 0), 1);
+}
+
+#[test]
+fn depth_sleep_suspends_throttles_and_click_wakes() {
+    if run_isolated(
+        "TIDEWM_DEPTH_SLEEP_CLICK_CHILD",
+        concat!(
+            module_path!(),
+            "::depth_sleep_suspends_throttles_and_click_wakes"
+        ),
+        &format!("{CONFIG}depth {{\n enabled = true\n after = 0\n look = color\n}}\n"),
+    ) {
+        return;
+    }
+    sleeping_window_is_suspended_throttled_and_click_wakes_it();
+}
+
+fn hover_wakes_a_sleeping_window() {
+    let (mut f, location) = Fixture::with_window_xdg(6);
+    let surface = window_surface(&f);
+    unfocus(&mut f);
+    tick(&mut f);
+    assert!(f.state.depth_asleep(&surface));
+    pointer_into_window(&mut f, location);
+    assert!(!f.state.depth_asleep(&surface));
+}
+
+#[test]
+fn depth_hover_wake_wakes_on_motion() {
+    if run_isolated(
+        "TIDEWM_DEPTH_SLEEP_HOVER_CHILD",
+        concat!(module_path!(), "::depth_hover_wake_wakes_on_motion"),
+        &format!("{CONFIG}depth {{\n enabled = true\n after = 0\n wake = hover\n}}\n"),
+    ) {
+        return;
+    }
+    hover_wakes_a_sleeping_window();
+}
+
+/// A named busy signal and how to switch it on or off.
+type BusySignal = (&'static str, fn(&mut Fixture, &WlSurface, bool));
+
+fn busy_windows_never_sleep() {
+    let (mut f, _) = Fixture::with_window_xdg(6);
+    let surface = window_surface(&f);
+
+    // Each busy signal alone keeps the unfocused window awake.
+    let signals: [BusySignal; 4] = [
+        ("idle inhibitor", |f, surface, on| {
+            if on {
+                f.state.inhibit(surface.clone());
+            } else {
+                f.state.uninhibit(surface.clone());
+            }
+        }),
+        ("capture target", |f, surface, on| {
+            if on {
+                f.state.note_depth_capture(surface);
+            } else {
+                f.state.render.windows.depth_captured.clear();
+            }
+        }),
+        ("fullscreen", |f, surface, on| {
+            if on {
+                f.state.toggle_fullscreen();
+                assert!(f.state.fullscreen.contains_key(surface));
+            } else {
+                f.state.toggle_fullscreen();
+            }
+        }),
+        ("audio stream", |f, _, on| {
+            let pid = std::process::id() as i32;
+            let chains = if on {
+                vec![vec![pid + 1_000_000, pid]]
+            } else {
+                Vec::new()
+            };
+            f.state.render.windows.depth_media.set_chains(chains);
+        }),
+    ];
+    for (name, set) in signals {
+        // Fullscreen applies to the focused window, then focus leaves.
+        f.state
+            .focus_window_from_pointer(Some(surface.clone()), SERIAL_COUNTER.next_serial());
+        set(&mut f, &surface, true);
+        f.dispatch();
+        unfocus(&mut f);
+        tick(&mut f);
+        assert!(!f.state.depth_asleep(&surface), "{name}: busy window slept");
+        f.state
+            .focus_window_from_pointer(Some(surface.clone()), SERIAL_COUNTER.next_serial());
+        set(&mut f, &surface, false);
+        f.dispatch();
+        unfocus(&mut f);
+        tick(&mut f);
+        assert!(
+            f.state.depth_asleep(&surface),
+            "{name}: idle window stayed awake"
+        );
+    }
+}
+
+#[test]
+fn depth_never_sleeps_busy_windows() {
+    if run_isolated(
+        "TIDEWM_DEPTH_SLEEP_BUSY_CHILD",
+        concat!(module_path!(), "::depth_never_sleeps_busy_windows"),
+        &format!("{CONFIG}depth {{\n enabled = true\n after = 0\n}}\n"),
+    ) {
+        return;
+    }
+    busy_windows_never_sleep();
+}
+
+const CONFIG: &str =
+    "engine = classic\nwelcome_hint = false\ngaps = 0\nanimations {\n enabled = false\n}\n";

@@ -893,72 +893,78 @@ bind $mod+Ctrl+D  { dive }
 
 ### `depth { }`
 
-Configures automatic attention depth and buoyancy. A mapped window starts at the surface. A window that currently holds keyboard focus always stays at tier 0 and keeps refreshing its inactivity clock; it never sinks merely because the user held focus for longer than `sink_after_ms`. After `sink_after_ms` without focus or keyboard input an unfocused window moves to tier 1, keeping its live content with reduced opacity and a cool-water wash. Each additional `tier_interval_ms` moves it one tier deeper, capped by `max_tier`; tier 2 and below use a cached box-and-title schematic instead of live client pixels. Focusing, clicking, or typing into the window returns it to tier 0 immediately. Urgent windows retain a bright bioluminescent border at every tier.
+Depth is a screensaver for windows left in the background, such as a chat or music app you keep open all day. A window that goes `after` without keyboard focus or input falls asleep: TideWM draws it with the chosen `look` and the app stops spending CPU and GPU on drawing, while it keeps running underneath. Music keeps playing, downloads keep loading, notifications and calls keep arriving. A window that holds keyboard focus never falls asleep.
 
-Depth state is bounded to one small record per mapped toplevel. Schematic buffers are evicted when a window resurfaces, unmaps, or is destroyed. The inactivity scan reuses the backend’s bounded timer and is throttled to 10Hz. `water_effects = false` disables the model regardless of this block.
+What a sleeping app is told:
 
-`background` replaces the deep schematic with a user image (PNG, JPEG, static WebP) or looping GIF. Every window crops the same shared source independently. Static artwork is decoded once per selection/reload and imported once per renderer context; GIF uses one shared timeline/current CPU frame and updates each context only when the frame changes. The optional title is a short, cached strip instead of a window-sized image. Normal and urgent borders remain above the artwork. Replacements occupy their window's real stacking position; output capture includes them, while per-window capture for task switchers keeps real client pixels.
+- Its frame callbacks stop. Rendering no longer answers `wl_surface.frame` for it; instead TideWM sends at most one callback per second, the way niri serves windows it cannot see, so an app blocked waiting for one (an OpenGL or Vulkan swap) keeps moving instead of hanging. Apps that draw on frame callbacks (GTK, Qt, Chromium and Electron, Firefox, mpv, most games) drop to about one frame per second.
+- Under the deep looks (`last-frame`, `color`, `image`) the window is also marked `suspended` (xdg-shell version 6 or newer). Chromium and Electron treat it as hidden and free their GPU tiles, Firefox as occluded, Qt, mpv and SDL stop drawing. `dim` and `desaturate` are the light sleep: no `suspended`, so the live content stays on screen and refreshes about once a second.
 
-Reading and decoding happen off the compositor thread. GIF streams frames rather than retaining the full decoded animation, loops on reaching the end, and respects frame delays with a 20ms minimum (at most 50fps). It pauses when no eligible deep window intersects a powered-on output in the current workspace, or the session is locked; resuming starts from the retained frame without catching up hidden time. Windows fully covered by other surfaces are not individually occlusion-tested for this pause. A frame already being decoded may finish after hiding. A single-frame GIF settles to static rendering after its first cycle.
+Both are cleared the moment the window wakes. Depth never pauses, freezes or signals the process, and does not reduce the app's memory.
 
-The file is limited to 64 MiB, either dimension to 8192px, and one RGBA frame to 64 MiB. Decoder scratch, encoded GIF data, the current CPU frame and one texture per GLES context are separate costs; none scales with the number of windows. Import/decode failure falls back to the schematic without retrying every frame. Reselect the background or reload the config to retry. Configured paths join the file watch set; relative paths resolve against the main config's directory and `~/` expands to the home directory.
+Busy windows never fall asleep:
 
-This replaces compositor rendering, not process execution. It neither suspends clients nor changes their frame callbacks. Client RAM/CPU and unrelated animated wallpapers may remain unchanged; GIF adds ongoing work compared with static artwork. Measure the workload instead of assuming a fixed GPU/CPU/RAM saving.
+- the client holds an idle inhibitor (video players, a playing video in a browser);
+- the window is being captured or screencast (a capture in the last two seconds);
+- the window is fullscreen;
+- the app is playing or recording audio, or using a camera, according to PipeWire. TideWM watches PipeWire's stream nodes (`Stream/Output/Audio`, `Stream/Input/Audio`, `Stream/Input/Video` in the running state) on a small background thread and matches each stream's `application.process.id`, or its nearest parent process with a window, to the window's client. This also covers the app sharing your screen, since it reads the screencast as a video stream. It needs a build with the `screencast` feature (which already links PipeWire) and runs only while Depth is enabled. Without PipeWire, Depth logs one warning, retries every 30 seconds and relies on the other signals. Cameras opened directly through V4L2 instead of PipeWire are not seen.
 
-A matching `rule { depth = false }` pins that window buoyant: it stays at tier 0 forever, regardless of inactivity, useful for a widget or player you always want live. `rule { depth = true }` affirms the normal automatic behavior (mainly useful to override an earlier matching rule's `false`). Last matching rule wins, same as `sway`/`viscosity`/`glass`.
+A busy window that is already asleep wakes within a second. A matching `rule { depth = false }` keeps a window awake forever; `rule { depth = true }` restores the normal behavior over an earlier `false`. Last matching rule wins, same as `sway`/`viscosity`/`glass`. X11 apps all share xwayland-satellite's process, so audio cannot be matched to one of them, and satellite ignores `suspended`; they still get the cover and the slower callbacks.
+
+Waking:
+
+- `wake = click` (default): the first click on a sleeping window wakes and focuses it and is not delivered to the app. Focus-follows-mouse does not focus a sleeping window on hover.
+- `wake = hover`: moving the pointer onto a sleeping window wakes it.
+- Giving the window keyboard focus (alt-tab, a keybind, `tidectl`, IPC) always wakes it.
+
+Looks. Every look follows the window's own rounded corners and sits inside its normal border (same rounded path, `radius_offset`, antialiasing and border gradient), so a sleeping window keeps its shape.
+
+| `look` | Shows | Sleep |
+| --- | --- | --- |
+| `dim` (default) | The live window under a dark wash. | Light |
+| `desaturate` | The live window in grey. | Light |
+| `last-frame` | The app's last frame under the same dark wash. | Deep |
+| `color` | A solid cover in `color`, or the window's inactive border gradient when `color` is unset. | Deep |
+| `image` | The shared `image` cropped to the window, with the cover color behind letterboxing. | Deep |
+
+The image is a PNG, JPEG, static WebP or looping GIF, shared by every sleeping window: it is decoded once off the compositor thread, imported once per GPU and never copied per window. A GIF keeps one decoder timer alive while a sleeping window is on a powered-on, unlocked output, so a still image is the cheaper choice. The file is limited to 64 MiB, 8192px per side and one 64 MiB frame; a file that fails to load falls back to the cover color without retrying every frame (reload the config to retry). Relative paths resolve against the main config's directory, `~/` expands to the home directory, and the file joins the config watch set. `water_effects = false` turns Depth off.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Opt-in. Enables only automatic depth/buoyancy; other water effects are unaffected. |
-| `background` | path or `none` | `none` | Shared image/GIF for tier 2 and deeper. `none` restores the original schematic. |
-| `background_fit` | `cover` \| `contain` | `cover` | Preserve aspect ratio: centered crop, or centered whole image with `schematic_color` behind letterboxing/transparency. |
-| `show_title` | bool | `true` | Show the title. Artwork uses a dark strip at the top left; also controls fallback schematic titles. |
-| `sink_after_ms` | integer, `0`–`86400000` | `30000` | Inactivity before entering tier 1. `delay_ms` is an alias. |
-| `tier_interval_ms` | integer, `1`–`86400000` | `30000` | Additional inactivity per deeper tier. `interval_ms` is an alias. |
-| `max_tier` | integer, `1`–`8` | `2` | Deepest tier a window may reach. `tiers` is an alias. |
-| `tier_one_alpha` | float, `0`–`1` | `0.78` | Live client-content opacity at tier 1. `live_alpha` is an alias. |
-| `cool_color` | color | `2D7096` | Tier-1 water wash. Uses the transition/ripple color formats. |
-| `cool_alpha` | float, `0`–`1` | `0.24` | Tier-1 wash opacity. |
-| `schematic_color` | color | `102330` | Background color for tier-2-and-deeper title cards. |
-| `schematic_alpha` | float, `0`–`1` | `0.9` | Title-card background opacity. |
-| `border_color` | color | `52A6C6` | Normal title-card border. |
-| `urgent_color` | color | `76F1FF` | Bioluminescent urgent border color at any tier. |
-| `urgent_alpha` | float, `0`–`1` | `0.95` | Bioluminescent border opacity. |
+| `enabled` | bool | `false` | Opt-in. |
+| `after` | duration (`ms`, `s`, `m`), up to `1440m` | `30s` | Inactivity before a window falls asleep. `sink_after_ms` and `delay_ms` are aliases. |
+| `wake` | `click` \| `hover` | `click` | How the pointer wakes a sleeping window. |
+| `look` | `dim` \| `desaturate` \| `last-frame` \| `color` \| `image` | `dim` | How a sleeping window is drawn. Unset with an `image` set means `image`. |
+| `color` | color or `none` | `none` | Cover color for `color` and behind `image`. `none` follows the window's inactive border gradient. `schematic_color` is an alias. |
+| `image` | path or `none` | `none` | Artwork for `look = image`. `background` is an alias. |
+
+`fit = cover | contain` (alias `background_fit`, default `cover`) chooses between a centered crop and the whole image letterboxed. Keys from the older tiered model still parse so no config breaks: `show_title`, `tier_interval_ms`, `max_tier`, `tier_one_alpha`, `cool_color`, `cool_alpha`, `schematic_alpha`, `border_color`, `urgent_color` and `urgent_alpha` (and the aliases `interval_ms`, `tiers`, `live_alpha`) are ignored with one warning. An old block that only set `background` now gets `look = image`.
 
 ```wave
 depth {
     enabled = true
-    background = "~/Pictures/depth.gif"
-    background_fit = cover
-    show_title = true
-    sink_after_ms = 30000
-    tier_interval_ms = 30000
-    max_tier = 2
-    tier_one_alpha = 0.78
-    cool_color = 2D7096
-    cool_alpha = 0.24
-    schematic_color = 102330
-    schematic_alpha = 0.9
-    border_color = 52A6C6
-    urgent_color = 76F1FF
-    urgent_alpha = 0.95
+    after = 10m
+    look = image
+    image = "~/Pictures/depth.png"
 }
+rule { app_id = "steam_app_.*"; depth = false }
 ```
 
 Live controls (no file rewrite; a config reload restores the file's values):
 
 ```sh
 tidectl depth
-tidectl depth set --enabled on --background "$HOME/Pictures/depth.gif" --fit cover --title on
-tidectl depth set --fit contain --title off
-tidectl depth set --sink-after-ms 30000 --tier-interval-ms 30000 --max-tier 2
-tidectl depth set --background none
+tidectl depth set --enabled on --after-ms 600000 --wake click
+tidectl depth set --look color --color 102330
+tidectl depth set --look image --image "$HOME/Pictures/depth.png" --fit contain
+tidectl depth set --image none
 tidectl depth set --enabled off
 ```
 
-`tidectl depth` returns settings plus artwork readiness/error, current-frame bytes, imported renderer-context count and presented-frame count. These describe shared artwork, not total process memory. CLI relative paths resolve from the caller's working directory; raw IPC relative paths use the main config directory. Passing `--background` again explicitly reloads that file, even with the same path. Changing only fit/title preserves the shared source. IPC-selected files are snapshots until reselected or a config reload; only paths from the on-disk config join its watcher.
+`tidectl depth` returns the settings (with the effective `look`), how many windows are asleep, how many running PipeWire streams Depth sees, and the artwork's readiness, error, current-frame bytes, imported renderer-context count and presented-frame count. CLI relative paths resolve from the caller's working directory; raw IPC relative paths use the main config directory. Passing `--image` again reloads that file, even with the same path. IPC-selected files are snapshots until reselected or a config reload; only paths from the on-disk config join its watcher.
 
-For a settings UI, `{"request":"depth"}` reads state and `{"request":"set-depth","enabled":true,"background":"/path/art.gif","background_fit":"contain","show_title":false}` changes supplied fields atomically. Optional `sink_after_ms`, `tier_interval_ms` and `max_tier` accept the same ranges as config. Invalid types, fit modes or ranges reject the entire request. Loading is asynchronous: selection can succeed before decoding fails; inspect `artwork.error` or subscribe to `depth`. `depth-settings-changed` reports an IPC update; `depth-background-changed` reports readiness, failure, animation/static or visibility transitions, never every GIF frame. Both carry the `depth` query shape. Config reloads keep `config-reloaded`. `diagnostics` and `perf` also include depth state; `perf.tide_texture_estimate.depth_background_bytes` counts shared imported artwork payload.
+For a settings UI, `{"request":"depth"}` reads state and `{"request":"set-depth","enabled":true,"look":"image","image":"/path/art.png","fit":"contain","wake":"hover","color":"102330","sink_after_ms":600000}` changes the supplied fields atomically (`after_ms`, `background` and `background_fit` are accepted aliases). Invalid types, looks, fits, colors or ranges reject the entire request. Loading is asynchronous: selection can succeed before decoding fails; inspect `artwork.error` or subscribe to `depth`. `depth-changed` carries `tier` `1` when a window falls asleep and `0` when it wakes. `depth-settings-changed` reports an IPC update; `depth-background-changed` reports artwork readiness, failure, animation/static or visibility transitions, never every GIF frame. Both carry the `depth` query shape. Config reloads keep `config-reloaded`. `diagnostics` and `perf` also include depth state; `perf.tide_texture_estimate.depth_background_bytes` counts the shared imported artwork.
+
 
 ### `frost { }`
 
@@ -1747,7 +1753,7 @@ New windows floated by `float`, `pin`, parent/dialog size hints, or `layout = fl
 | `viscosity` | float, `0`–`4` | Per-app interactive move/resize damping. Last matching rule wins; `0` disables it for the matched app. |
 | `sway` | bool | Per-app opt-in/out for floating sway. Last matching rule wins; unset falls back to `sway.enabled`. |
 | `weight` | float, `0`–`1` | Per-app apparent weight for `buoyancy { }`. Last matching rule wins; unset falls back to `buoyancy.default_weight`; `0` opts the matched floater out. |
-| `depth` | bool | Per-app buoyancy override for the automatic depth/attention system. `false` pins the window at tier 0 forever (never dims/sinks); `true` affirms the normal automatic behavior. Last matching rule wins; unset falls back to `depth.enabled`. |
+| `depth` | bool | Per-app Depth exception. `false` keeps the window awake forever (never covered or slowed); `true` affirms the normal behavior. Last matching rule wins; unset falls back to `depth.enabled`. |
 | `ebb` | `off`, `low`, `balanced`, `aggressive` | Per-app cache-maintenance mode for this window’s rebuildable caches. `off` keeps them out of every Ebb pass; the other values change when its hidden caches become eligible. Last matching rule wins; unset falls back to `ebb.mode`. |
 | `frost { }` | sub-block | Per-app overrides for every global frost field. Unspecified fields inherit the global block; multiple matching rules merge field by field. |
 | `shadow` | bool / `on`, `off`, `none` | Shorthand to enable or disable compositor shadows for matching windows. |
@@ -2097,7 +2103,7 @@ rewriting a line removes or changes it completely.
 
 ## IPC and `tidectl`
 
-`$XDG_RUNTIME_DIR/tidewm-<pid>.sock`: one JSON request line in, one JSON response line out, per connection. Read queries return structured data; `{"request": "action", "action": "<any string above>"}` runs any action string. `{"request":"batch","actions":["workspace:2","spawn:kitty"]}` validates the complete list first, then executes up to 128 actions in order, so an invalid later item cannot leave a half-run batch. This is genuinely the same path a keybind press uses (`config::parse_action` → `Smallvil::run_action`).
+`$XDG_RUNTIME_DIR/tidewm-<pid>.sock`: one JSON request line in, one JSON response line out, per connection. Read queries return structured data; `{"request": "action", "action": "<any string above>"}` runs any action string. `{"request":"batch","actions":["workspace:2","spawn:kitty"]}` validates the complete list first, then executes up to 128 actions in order, so an invalid later item cannot leave a half-run batch. This is genuinely the same path a keybind press uses (`config::parse_action` → `Tide::run_action`).
 Normal process termination through SIGINT, SIGTERM, or SIGHUP exits through the compositor event loop and removes this socket. SIGKILL and machine/process failure cannot run cleanup; PID-scoped discovery and stale-socket handling cover that unavoidable case.
 
 Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`, `pointer-output`, `layers`, `active-mode`, `keyboard-layouts`, `diagnostics`, `depth`. Each `windows` entry carries `pid`, `geometry` (`x`/`y`/`width`/`height` in global logical pixels, `null` while unmapped) and, in Scroll, a `scroll` object with `column`, `row`, `column_width` and `row_weight`. `focused-output` returns the output keybinds land on, in the same shape as one `outputs` entry. `pointer-output` returns the output under the mouse in the same shape, regardless of keyboard focus or where windows are open (`null` without a pointer), for launchers and shell popups that should open on the monitor the user is looking at. `layers` lists every mapped layer-shell surface with `namespace`, `layer` (`background`/`bottom`/`top`/`overlay`), `output`, `geometry` and `pid`. `keyboard-layouts` returns `{"current_idx": N, "names": [...], "codes": [...]}` — the zero-based active layout, every keymap layout name, and the configured `xkb_layout` codes positionally (the same `current_idx`/`names` pair niri's `keyboard-layouts` request reports, so a client written for one needs no new parsing for the other). `{"request": "eval", "expression": "<wave expression>"}` evaluates on the live session Lua (config variables, section tables, and the refreshed `tide` table) and returns the value as JSON.

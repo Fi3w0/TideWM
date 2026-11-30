@@ -26,14 +26,14 @@ use smithay::{
 
 use crate::{
     capture::{CaptureCompletion, PendingCapture},
-    Smallvil,
+    Tide,
 };
 
 /// Bounds compositor-owned session handles even if a client creates them
 /// faster than the normal protocol cleanup tick can prune dead sessions.
 const MAX_CAPTURE_SESSIONS: usize = 64;
 
-impl ImageCaptureSourceHandler for Smallvil {
+impl ImageCaptureSourceHandler for Tide {
     fn source_destroyed(&mut self, _source: ImageCaptureSource) {
         // Sources only carry a WeakOutput (see `output_source_created`), so
         // there is nothing to tear down: capture of a destroyed output
@@ -42,7 +42,7 @@ impl ImageCaptureSourceHandler for Smallvil {
     }
 }
 
-impl OutputCaptureSourceHandler for Smallvil {
+impl OutputCaptureSourceHandler for Tide {
     fn output_capture_source_state(&mut self) -> &mut OutputCaptureSourceState {
         &mut self.output_capture_source_state
     }
@@ -52,7 +52,7 @@ impl OutputCaptureSourceHandler for Smallvil {
     }
 }
 
-impl ToplevelCaptureSourceHandler for Smallvil {
+impl ToplevelCaptureSourceHandler for Tide {
     fn toplevel_capture_source_state(&mut self) -> &mut ToplevelCaptureSourceState {
         &mut self.toplevel_capture_source_state
     }
@@ -71,7 +71,7 @@ impl ToplevelCaptureSourceHandler for Smallvil {
     }
 }
 
-impl ImageCopyCaptureHandler for Smallvil {
+impl ImageCopyCaptureHandler for Tide {
     fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState {
         &mut self.image_copy_capture_state
     }
@@ -157,7 +157,7 @@ impl ImageCopyCaptureHandler for Smallvil {
     }
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn capture_output_for_screencast(
         &self,
         surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,

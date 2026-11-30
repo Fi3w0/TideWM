@@ -709,53 +709,108 @@ impl Default for OceanConfig {
     }
 }
 
-/// Automatic attention-distance depth for mapped windows. A window stays at
-/// the surface until `sink_after_ms` elapses without focus/input, then moves
-/// down one visual tier every `tier_interval_ms`. Focusing or typing into it
-/// returns it to tier zero immediately.
-#[derive(Debug, Clone)]
+/// Depth: a screensaver for windows left in the background. A window that
+/// goes `sink_after_ms` without focus or input falls asleep: it is drawn
+/// with the chosen [`DepthLook`] and its client is throttled to a rare
+/// frame callback (plus `xdg_toplevel.suspended` for the deep looks) until
+/// it wakes. Busy windows (audio, idle inhibitor, capture, fullscreen)
+/// never fall asleep.
+#[derive(Debug, Clone, PartialEq)]
 pub struct DepthConfig {
     pub enabled: bool,
+    /// Inactivity before a window falls asleep (`after`).
+    pub sink_after_ms: u32,
+    pub wake: DepthWake,
+    /// `None` follows the image: `image` when one is set, otherwise `dim`.
+    pub look: Option<DepthLook>,
+    /// Cover color for `look = color`; `None` follows the window's
+    /// inactive border gradient.
+    pub color: Option<[f32; 3]>,
+    /// Shared artwork for `look = image` (`image`, alias `background`).
     pub background: Option<PathBuf>,
     pub background_fit: DepthBackgroundFit,
-    pub show_title: bool,
-    pub sink_after_ms: u32,
-    pub tier_interval_ms: u32,
-    /// Bounded visual depth. Tier one keeps live content; tier two and below
-    /// use the schematic title-card representation.
-    pub max_tier: u8,
-    /// Live-content opacity at tier one before the cool overlay is applied.
-    pub tier_one_alpha: f32,
-    pub cool_color: [f32; 3],
-    pub cool_alpha: f32,
-    pub schematic_color: [f32; 3],
-    pub schematic_alpha: f32,
-    pub border_color: [f32; 3],
-    pub urgent_color: [f32; 3],
-    pub urgent_alpha: f32,
 }
 
 impl Default for DepthConfig {
     fn default() -> Self {
         Self {
-            // Opt-in: the blue wash / title cards surprise people who didn't ask for them.
+            // Opt-in: covering windows surprises people who didn't ask for it.
             enabled: false,
+            sink_after_ms: 30_000,
+            wake: DepthWake::Click,
+            look: None,
+            color: None,
             background: None,
             background_fit: DepthBackgroundFit::Cover,
-            show_title: true,
-            sink_after_ms: 30_000,
-            tier_interval_ms: 30_000,
-            max_tier: 2,
-            tier_one_alpha: 0.78,
-            cool_color: [45.0 / 255.0, 112.0 / 255.0, 150.0 / 255.0],
-            cool_alpha: 0.24,
-            schematic_color: [16.0 / 255.0, 35.0 / 255.0, 48.0 / 255.0],
-            schematic_alpha: 0.9,
-            border_color: [82.0 / 255.0, 166.0 / 255.0, 198.0 / 255.0],
-            urgent_color: [118.0 / 255.0, 241.0 / 255.0, 1.0],
-            urgent_alpha: 0.95,
         }
     }
+}
+
+impl DepthConfig {
+    /// Parses a `color` value (`none` follows the border) for IPC updates.
+    pub fn parse_color(value: &str) -> Option<Option<[f32; 3]>> {
+        if value.is_empty() || value == "none" {
+            return Some(None);
+        }
+        parse_ripple_color(value).map(Some)
+    }
+
+    /// The look in effect: an explicit `look`, else `image` when an image
+    /// is configured (older configs only set `background`), else `dim`.
+    pub fn effective_look(&self) -> DepthLook {
+        self.look.unwrap_or(if self.background.is_some() {
+            DepthLook::Image
+        } else {
+            DepthLook::Dim
+        })
+    }
+}
+
+/// How a sleeping window is drawn. `dim` and `desaturate` keep the live
+/// surface visible (light sleep: rare frame callbacks only); `last-frame`,
+/// `color` and `image` are a deep sleep that also sends `suspended`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DepthLook {
+    Dim,
+    Desaturate,
+    LastFrame,
+    Color,
+    Image,
+}
+
+impl DepthLook {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "dim" => Some(Self::Dim),
+            "desaturate" | "grey" | "gray" => Some(Self::Desaturate),
+            "last-frame" | "lastframe" => Some(Self::LastFrame),
+            "color" | "colour" => Some(Self::Color),
+            "image" => Some(Self::Image),
+            _ => None,
+        }
+    }
+
+    /// Deep looks tell the client it is `suspended`; light looks keep its
+    /// live content on screen and only slow its frame callbacks.
+    pub fn deep(self) -> bool {
+        matches!(self, Self::LastFrame | Self::Color | Self::Image)
+    }
+
+    /// Looks drawn instead of the client's own pixels.
+    pub fn covers(self) -> bool {
+        matches!(self, Self::Color | Self::Image)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DepthWake {
+    /// The first click on a sleeping window wakes it and is not delivered.
+    #[default]
+    Click,
+    /// Moving the pointer onto a sleeping window wakes it.
+    Hover,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -1378,6 +1433,24 @@ pub(super) fn apply_minimap_block(cfg: &mut MinimapConfig, body: &[waves::Entry]
 }
 
 pub(super) fn apply_depth_block(cfg: &mut DepthConfig, body: &[waves::Entry]) {
+    // Keys from the old tiered model. They still parse, so no config
+    // breaks, and one warning names them all.
+    const RETIRED: &[&str] = &[
+        "show_title",
+        "tier_interval_ms",
+        "interval_ms",
+        "max_tier",
+        "tiers",
+        "tier_one_alpha",
+        "live_alpha",
+        "cool_color",
+        "cool_alpha",
+        "schematic_alpha",
+        "border_color",
+        "urgent_color",
+        "urgent_alpha",
+    ];
+    let mut retired = Vec::new();
     for entry in body {
         let waves::Entry::Assign(key, value) = entry else {
             tracing::warn!("Unexpected entry in `depth` block, ignoring");
@@ -1385,88 +1458,49 @@ pub(super) fn apply_depth_block(cfg: &mut DepthConfig, body: &[waves::Entry]) {
         };
         match key.as_str() {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "background" => {
+            "after" | "sink_after_ms" | "delay_ms" => {
+                match parse_duration_ms_including_zero(value) {
+                    Some(value) if value <= 86_400_000 => cfg.sink_after_ms = value,
+                    _ => tracing::warn!(value, "Expected depth.after from 0 to 1440m, ignoring"),
+                }
+            }
+            "wake" => match value.trim() {
+                "click" => cfg.wake = DepthWake::Click,
+                "hover" => cfg.wake = DepthWake::Hover,
+                _ => tracing::warn!(value, "Expected depth.wake click or hover, ignoring"),
+            },
+            "look" => match DepthLook::parse(value) {
+                Some(look) => cfg.look = Some(look),
+                None => tracing::warn!(
+                    value,
+                    "Expected depth.look dim, desaturate, last-frame, color or image, ignoring"
+                ),
+            },
+            "color" | "schematic_color" => match DepthConfig::parse_color(value) {
+                Some(value) => cfg.color = value,
+                None => tracing::warn!(value, "Expected a hex color for depth.color, ignoring"),
+            },
+            "image" | "background" => {
                 cfg.background = if value.is_empty() || value == "none" {
                     None
                 } else {
                     Some(PathBuf::from(value))
                 };
             }
-            "background_fit" => match value.as_str() {
+            "fit" | "background_fit" => match value.as_str() {
                 "cover" => cfg.background_fit = DepthBackgroundFit::Cover,
                 "contain" => cfg.background_fit = DepthBackgroundFit::Contain,
-                _ => tracing::warn!(
-                    value,
-                    "Expected depth.background_fit cover or contain, ignoring"
-                ),
+                _ => tracing::warn!(value, "Expected depth.fit cover or contain, ignoring"),
             },
-            "show_title" => set_bool(&mut cfg.show_title, key, value),
-            "sink_after_ms" | "delay_ms" => match parse_duration_ms(value) {
-                Some(value) if value <= 86_400_000 => cfg.sink_after_ms = value,
-                _ => tracing::warn!(
-                    value,
-                    "Expected depth.sink_after_ms from 0 to 86400000, ignoring"
-                ),
-            },
-            "tier_interval_ms" | "interval_ms" => match parse_duration_ms(value) {
-                Some(value) if (1..=86_400_000).contains(&value) => cfg.tier_interval_ms = value,
-                _ => tracing::warn!(
-                    value,
-                    "Expected depth.tier_interval_ms from 1 to 86400000, ignoring"
-                ),
-            },
-            "max_tier" | "tiers" => match value.parse::<u8>() {
-                Ok(value) if (1..=8).contains(&value) => cfg.max_tier = value,
-                _ => tracing::warn!(value, "Expected depth.max_tier from 1 to 8, ignoring"),
-            },
-            "tier_one_alpha" | "live_alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.tier_one_alpha = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected depth.tier_one_alpha from 0 to 1, ignoring"),
-            },
-            "cool_color" => match parse_ripple_color(value) {
-                Some(value) => cfg.cool_color = value,
-                None => {
-                    tracing::warn!(value, "Expected a hex color for depth.cool_color, ignoring")
-                }
-            },
-            "cool_alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.cool_alpha = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected depth.cool_alpha from 0 to 1, ignoring"),
-            },
-            "schematic_color" => match parse_ripple_color(value) {
-                Some(value) => cfg.schematic_color = value,
-                None => tracing::warn!(
-                    value,
-                    "Expected a hex color for depth.schematic_color, ignoring"
-                ),
-            },
-            "schematic_alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.schematic_alpha = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected depth.schematic_alpha from 0 to 1, ignoring"
-                ),
-            },
-            "border_color" => match parse_ripple_color(value) {
-                Some(value) => cfg.border_color = value,
-                None => tracing::warn!(
-                    value,
-                    "Expected a hex color for depth.border_color, ignoring"
-                ),
-            },
-            "urgent_color" => match parse_ripple_color(value) {
-                Some(value) => cfg.urgent_color = value,
-                None => tracing::warn!(
-                    value,
-                    "Expected a hex color for depth.urgent_color, ignoring"
-                ),
-            },
-            "urgent_alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.urgent_alpha = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected depth.urgent_alpha from 0 to 1, ignoring"),
-            },
+            other if RETIRED.contains(&other) => retired.push(other),
             other => tracing::warn!(key = %other, "Unknown key in `depth` block, ignoring"),
         }
+    }
+    if !retired.is_empty() {
+        tracing::warn!(
+            keys = %retired.join(", "),
+            "Depth has one sleep stage now; these old `depth` keys are ignored"
+        );
     }
 }
 

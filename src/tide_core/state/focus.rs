@@ -32,7 +32,7 @@ use crate::config::Direction;
 use super::{
     client_scale_for_view_scale, directional_score, is_window, surface_origin,
     surface_origin_for_view, ClientState, CompositorGesture, FocusOrigin, KeyboardFocusTarget,
-    PopupGrabState, SessionLock, Smallvil,
+    PopupGrabState, SessionLock, Tide,
 };
 
 /// What the pointer focus last heard, recorded by `send_pointer_motion`.
@@ -143,7 +143,7 @@ pub(crate) struct InputState {
     /// Coalesces strip hit-test refreshes outside pointer-grab callbacks.
     pub(super) scroll_pointer_refresh_pending: bool,
     /// Timestamp of the last real pointer motion (absolute or relative),
-    /// updated from `Smallvil::note_pointer_motion`. Drives
+    /// updated from `Tide::note_pointer_motion`. Drives
     /// `config.cursor_hide_after_ms`'s auto-hide check at render time
     /// (`backend/udev.rs`) -- authoritative regardless of why a given
     /// render happened to run.
@@ -211,7 +211,7 @@ pub(crate) struct InputState {
     pub is_tablet_mode: bool,
 }
 
-impl Smallvil {
+impl Tide {
     /// Finds the topmost surface under `pos`, checking the same manually
     /// interleaved order used by `desktop_render_elements`: fullscreen,
     /// Overlay/Top, regular windows, then Bottom/Background.
@@ -226,7 +226,7 @@ impl Smallvil {
     pub(crate) fn root_with_constraint(
         &self,
         surface: &WlSurface,
-        pointer: &PointerHandle<Smallvil>,
+        pointer: &PointerHandle<Tide>,
     ) -> Option<WlSurface> {
         let mut current = Some(surface.clone());
         while let Some(s) = current.clone() {
@@ -1475,7 +1475,7 @@ impl Smallvil {
         let delay = Duration::from_millis(self.config.cursor_hide_after_ms as u64);
         let result = self.loop_handle.insert_source(
             Timer::from_duration(delay),
-            move |_, _, state: &mut Smallvil| {
+            move |_, _, state: &mut Tide| {
                 let configured =
                     Duration::from_millis(state.config.cursor_hide_after_ms.max(0) as u64);
                 let elapsed = state.input.last_pointer_motion.elapsed();
@@ -1728,8 +1728,14 @@ impl Smallvil {
     /// exclusive-interactivity states are excluded.
     /// `under` is the surface the same motion event already hit-tested, so
     /// the layer check does not walk every placement a second time.
+    /// Depth also hooks in here: `wake = hover` wakes a sleeping window on
+    /// contact (even with focus-follows-mouse off), and `wake = click`
+    /// keeps hover focus off sleeping windows so only a click wakes them.
     pub fn focus_follows_mouse(&mut self, pos: Point<f64, Logical>, under: Option<&WlSurface>) {
-        if !self.config.input.focus_follows_mouse {
+        let follows = self.config.input.focus_follows_mouse;
+        let hover_wake =
+            self.depth_active() && self.config.depth.wake == crate::config::DepthWake::Hover;
+        if !follows && !hover_wake {
             return;
         }
         if self
@@ -1756,11 +1762,17 @@ impl Smallvil {
             .window_under(pos)
             .and_then(|(window, _)| window.toplevel().map(|t| t.wl_surface().clone()));
         let Some(surface) = surface else {
-            if self.config.input.unfocus_on_empty && self.focused_window_surface().is_some() {
+            if follows
+                && self.config.input.unfocus_on_empty
+                && self.focused_window_surface().is_some()
+            {
                 self.focus_window_from_pointer(None, SERIAL_COUNTER.next_serial());
             }
             return;
         };
+        if self.depth_pointer_over(&surface) || !follows {
+            return;
+        }
         let current = self.focused_window_surface();
         if current.as_ref() == Some(&surface) {
             return;

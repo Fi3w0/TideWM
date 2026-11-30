@@ -88,7 +88,7 @@ use crate::{
     output_layout::{logical_output_size, resolve_output_position},
     state::{
         output_heads::{head_modes, set_output_modes, DisabledHead, HeadMode, OutputSetup},
-        LockRenderElement, SessionLock, Smallvil,
+        LockRenderElement, SessionLock, Tide,
     },
 };
 
@@ -164,8 +164,6 @@ smithay::backend::renderer::element::render_elements! {
     Border = crate::decoration::BorderElement,
     /// Impulse ripple above windows and below compositor chrome.
     Ripple = crate::ripple::RippleElement,
-    /// Cool-depth wash and urgent bioluminescent border.
-    DepthOverlay = crate::depth::DepthOverlayElement,
     /// Allocation-free vertical pressure wave for direct Classic depth moves.
     DepthTransition = crate::depth_transition::DepthTransitionElement,
     /// World-anchored Ocean reference grid behind windows and above wallpaper.
@@ -317,8 +315,8 @@ struct RenderOnlyDevice {
 }
 
 pub fn init_udev(
-    event_loop: &mut EventLoop<Smallvil>,
-    state: &mut Smallvil,
+    event_loop: &mut EventLoop<Tide>,
+    state: &mut Tide,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let display_handle = state.display_handle.clone();
 
@@ -548,7 +546,7 @@ pub fn init_udev(
             Ok(default_feedback) => {
                 let global = state
                     .dmabuf_state
-                    .create_global_with_default_feedback::<Smallvil>(
+                    .create_global_with_default_feedback::<Tide>(
                         &display_handle,
                         &default_feedback,
                     );
@@ -569,9 +567,11 @@ pub fn init_udev(
     // Smithay retains release points with renderer/KMS buffer references.
     let syncobj_device = drm.device_fd().clone();
     if smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&syncobj_device) {
-        state.drm_syncobj_state = Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<
-            Smallvil,
-        >(&display_handle, syncobj_device));
+        state.drm_syncobj_state =
+            Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<Tide>(
+                &display_handle,
+                syncobj_device,
+            ));
     }
 
     // Libinput, fed by the same seat as the DRM session.
@@ -583,7 +583,7 @@ pub fn init_udev(
     let libinput_backend = LibinputInputBackend::new(libinput.clone());
     event_loop
         .handle()
-        .insert_source(libinput_backend, |mut event, _, state: &mut Smallvil| {
+        .insert_source(libinput_backend, |mut event, _, state: &mut Tide| {
             if let InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. } = &event {
                 tracing::debug!(?event, "Input device topology changed");
             }
@@ -651,7 +651,7 @@ pub fn init_udev(
         let node = extra.node;
         let token = event_loop.handle().insert_source(
             extra.notifier,
-            move |event, _, _state: &mut Smallvil| match event {
+            move |event, _, _state: &mut Tide| match event {
                 DrmEvent::VBlank(crtc) => {
                     tracing::debug!(?node, ?crtc, "Unexpected VBlank on render-only GPU")
                 }
@@ -694,7 +694,7 @@ pub fn init_udev(
     let loop_handle_for_redraw = event_loop.handle();
     event_loop
         .handle()
-        .insert_source(redraw_source, move |(), _, state: &mut Smallvil| {
+        .insert_source(redraw_source, move |(), _, state: &mut Tide| {
             state.update_window_depths();
             state.update_urgent_pulses();
             state.update_float_physics_full();
@@ -720,7 +720,7 @@ pub fn init_udev(
     }));
 
     // wlr-output-power-management-v1's real backend hook (see
-    // `Smallvil::set_output_power`, `handlers/wlr_output_power_management.rs`).
+    // `Tide::set_output_power`, `handlers/wlr_output_power_management.rs`).
     // Off: `GbmDrmCompositor::clear()` -- DPMS off, planes disabled, no
     // further page-flips attempted on this CRTC until turned back on. On:
     // just stop skipping it and mark dirty; the ordinary render path's own
@@ -756,7 +756,7 @@ pub fn init_udev(
     }));
 
     // zwlr_gamma_control_manager_v1's real backend hooks (see
-    // `Smallvil::gamma_size`/`set_gamma`, `handlers/wlr_gamma_control.rs`).
+    // `Tide::gamma_size`/`set_gamma`, `handlers/wlr_gamma_control.rs`).
     // Both go through the legacy `DRM_IOCTL_MODE_{GET,SET}GAMMA` ioctls
     // (`drm::control::Device::{get_crtc,set_gamma}`) rather than the atomic
     // GAMMA_LUT blob property -- the kernel already shims the legacy path
@@ -819,9 +819,9 @@ pub fn init_udev(
     // VBlank / DRM error events.
     let device_for_drm = Rc::clone(&device);
     let loop_handle_for_drm = event_loop.handle();
-    event_loop.handle().insert_source(
-        drm_notifier,
-        move |event, _meta, state: &mut Smallvil| {
+    event_loop
+        .handle()
+        .insert_source(drm_notifier, move |event, _meta, state: &mut Tide| {
             let retry = match event {
                 DrmEvent::VBlank(crtc) => {
                     let mut dev = device_for_drm.borrow_mut();
@@ -909,8 +909,7 @@ pub fn init_udev(
                     delay,
                 );
             }
-        },
-    )?;
+        })?;
 
     // VT switching: give up DRM master and pause libinput while switched
     // away, reclaim and force a full re-render on the way back.
@@ -918,7 +917,7 @@ pub fn init_udev(
     let loop_handle_for_session = event_loop.handle();
     event_loop.handle().insert_source(
         session_notifier,
-        move |event, _, state: &mut Smallvil| {
+        move |event, _, state: &mut Tide| {
             let retries = match event {
                 SessionEvent::PauseSession => {
                     let mut dev = device_for_session.borrow_mut();
@@ -1004,9 +1003,9 @@ pub fn init_udev(
     let device_for_udev = Rc::clone(&device);
     let loop_handle_for_udev = event_loop.handle();
     let mut session_for_udev = session.clone();
-    event_loop
-        .handle()
-        .insert_source(udev_backend, move |event, _, state: &mut Smallvil| match event {
+    event_loop.handle().insert_source(
+        udev_backend,
+        move |event, _, state: &mut Tide| match event {
             UdevEvent::Added { device_id, path } => {
                 let Ok(node) = DrmNode::from_path(&path) else {
                     return;
@@ -1020,15 +1019,20 @@ pub fn init_udev(
                 // open and immediately discard a device fd for that case.
                 {
                     let dev = device_for_udev.borrow();
-                    if dev.render_only_devices.contains_key(&node) || device_id == dev.drm.device_id()
+                    if dev.render_only_devices.contains_key(&node)
+                        || device_id == dev.drm.device_id()
                     {
                         return;
                     }
                 }
                 let vendor = gpu_vendor(&path);
-                if state.config.gpu.exclude.iter().any(|selector| {
-                    gpu_selector_matches(selector, &path, node, node, vendor)
-                }) {
+                if state
+                    .config
+                    .gpu
+                    .exclude
+                    .iter()
+                    .any(|selector| gpu_selector_matches(selector, &path, node, node, vendor))
+                {
                     tracing::info!(?device_id, ?path, "Hot-added GPU is excluded");
                     return;
                 }
@@ -1071,7 +1075,13 @@ pub fn init_udev(
                 drop(display);
 
                 let mut dev = device_for_udev.borrow_mut();
-                if let Err(error) = dev.gpu.manager.borrow_mut().as_mut().add_node(render_node, gbm.clone()) {
+                if let Err(error) = dev
+                    .gpu
+                    .manager
+                    .borrow_mut()
+                    .as_mut()
+                    .add_node(render_node, gbm.clone())
+                {
                     tracing::warn!(?path, %error, "Failed to register hot-added GPU renderer");
                     return;
                 }
@@ -1081,12 +1091,16 @@ pub fn init_udev(
                 };
                 if let Some(error) = renderer_error {
                     tracing::warn!(?path, %error, "Failed to create hot-added GPU renderer");
-                    dev.gpu.manager.borrow_mut().as_mut().remove_node(&render_node);
+                    dev.gpu
+                        .manager
+                        .borrow_mut()
+                        .as_mut()
+                        .remove_node(&render_node);
                     return;
                 }
                 let token = match loop_handle_for_udev.insert_source(
                     notifier,
-                    move |event, _, _state: &mut Smallvil| {
+                    move |event, _, _state: &mut Tide| {
                         if let DrmEvent::Error(error) = event {
                             tracing::warn!(?node, %error, "DRM error on hot-added render-only GPU");
                         }
@@ -1095,7 +1109,11 @@ pub fn init_udev(
                     Ok(token) => token,
                     Err(error) => {
                         tracing::warn!(%error, "Failed to register hot-added GPU event source");
-                        dev.gpu.manager.borrow_mut().as_mut().remove_node(&render_node);
+                        dev.gpu
+                            .manager
+                            .borrow_mut()
+                            .as_mut()
+                            .remove_node(&render_node);
                         return;
                     }
                 };
@@ -1108,7 +1126,12 @@ pub fn init_udev(
                         _gbm: gbm,
                     },
                 );
-                tracing::info!(?device_id, ?path, ?render_node, "Registered hot-added render-only GPU");
+                tracing::info!(
+                    ?device_id,
+                    ?path,
+                    ?render_node,
+                    "Registered hot-added render-only GPU"
+                );
                 refresh_dmabuf_feedback(state, &dev.gpu, dev.render_only_devices.values());
             }
             UdevEvent::Changed { device_id } => {
@@ -1162,7 +1185,8 @@ pub fn init_udev(
                     }
                 }
             }
-        })?;
+        },
+    )?;
 
     // Slow maintenance fallback for clocks which can become actionable with
     // no external event (urgent repeats, automatic depth, cleanup). Rendering
@@ -1173,7 +1197,7 @@ pub fn init_udev(
     let mut last_texture_cleanup = Instant::now();
     event_loop
         .handle()
-        .insert_source(Timer::immediate(), move |_, _, state: &mut Smallvil| {
+        .insert_source(Timer::immediate(), move |_, _, state: &mut Tide| {
             // Rate-limited, and never while VT-switched away: GL work on a
             // paused device has nothing to free and nothing to gain.
             if last_texture_cleanup.elapsed() >= TEXTURE_CACHE_CLEANUP_INTERVAL {
@@ -1241,7 +1265,7 @@ pub fn init_udev(
 /// A CRTC already waiting for VBlank keeps its own `dirty` bit and is picked
 /// up by the DRM event handler, so a slow output never blocks a faster one.
 fn render_requested_surfaces(
-    state: &mut Smallvil,
+    state: &mut Tide,
     device: &Rc<RefCell<DeviceData>>,
 ) -> Vec<(crtc::Handle, Duration)> {
     let mut dev = device.borrow_mut();
@@ -1340,7 +1364,7 @@ fn gpu_selector_matches(
 }
 
 fn refresh_dmabuf_feedback<'a>(
-    state: &mut Smallvil,
+    state: &mut Tide,
     gpu: &UdevGpu,
     devices: impl Iterator<Item = &'a RenderOnlyDevice>,
 ) {
@@ -1454,7 +1478,7 @@ fn connector_head_modes(connector: &connector::Info) -> Vec<HeadMode> {
 }
 
 /// Whether the config turns this connector off with `enabled = false`.
-fn disabled_in_config(state: &Smallvil, connector_name: &str) -> bool {
+fn disabled_in_config(state: &Tide, connector_name: &str) -> bool {
     state
         .config
         .outputs
@@ -1464,7 +1488,7 @@ fn disabled_in_config(state: &Smallvil, connector_name: &str) -> bool {
 
 /// Lists connected connectors that have no scanout surface as disabled
 /// heads, so output management can show and enable them.
-fn publish_disabled_heads(dev: &DeviceData, state: &mut Smallvil) {
+fn publish_disabled_heads(dev: &DeviceData, state: &mut Tide) {
     let mut heads: Vec<DisabledHead> = dev
         .scanner
         .crtcs()
@@ -1503,7 +1527,7 @@ fn create_surface(
     render_formats: &[Format],
     connector: &connector::Info,
     crtc: crtc::Handle,
-    state: &mut Smallvil,
+    state: &mut Tide,
     setup: Option<OutputSetup>,
 ) -> Option<SurfaceData> {
     let connector_name = connector_type_name(connector);
@@ -1702,7 +1726,7 @@ fn create_surface(
 /// call (same path startup uses), a disconnected one gets torn down and
 /// unmapped from `state.space`. Called on the udev `Changed` event for this
 /// device -- see `init_udev`'s hotplug registration.
-fn handle_connector_change(dev: &mut DeviceData, state: &mut Smallvil) {
+fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
     let scan_result = match dev.scanner.scan_connectors(&dev.drm) {
         Ok(r) => r,
         Err(e) => {
@@ -1820,7 +1844,7 @@ fn estimated_vblank_renders(dirty: bool, powered_off: bool) -> bool {
 /// client commit cannot create a permanent wake-up loop and an idle output
 /// does not render a second empty frame.
 fn schedule_empty_frame_retry<'l>(
-    loop_handle: &LoopHandle<'l, Smallvil>,
+    loop_handle: &LoopHandle<'l, Tide>,
     device: Rc<RefCell<DeviceData>>,
     crtc: crtc::Handle,
     delay: Duration,
@@ -1848,7 +1872,7 @@ fn schedule_empty_frame_retry<'l>(
     let retry_loop_handle = loop_handle.clone();
     let insert_result = loop_handle.insert_source(
         Timer::from_duration(delay),
-        move |_, _, state: &mut Smallvil| {
+        move |_, _, state: &mut Tide| {
             let Some(device) = weak_device.upgrade() else {
                 return TimeoutAction::Drop;
             };
@@ -1880,7 +1904,7 @@ fn schedule_empty_frame_retry<'l>(
                 surface.empty_frame_retry_pending = None;
                 // Powered off via wlr-output-power-management-v1 since this
                 // retry was armed (`compositor.clear()`, see
-                // `Smallvil::set_output_power`, does not itself cancel an
+                // `Tide::set_output_power`, does not itself cancel an
                 // already-scheduled retry timer) -- don't render or queue a
                 // frame on a CRTC that's supposed to be dark. `dirty` is
                 // left alone: powering back on is what sets it, not this.
@@ -1934,11 +1958,7 @@ fn schedule_empty_frame_retry<'l>(
 /// Names an element reported above a fullscreen window: the layer namespace
 /// or window app_id for a client surface, otherwise TideWM's element type.
 /// Runs only on fullscreen frames that are blocked, for one element.
-fn scanout_blocker_label(
-    state: &Smallvil,
-    output: &Output,
-    element: &OutputRenderElements,
-) -> String {
+fn scanout_blocker_label(state: &Tide, output: &Output, element: &OutputRenderElements) -> String {
     use smithay::backend::renderer::element::{Element, Id};
     if element.kind() == Kind::Cursor {
         return "cursor".to_owned();
@@ -1991,7 +2011,6 @@ fn scanout_blocker_label(
         OutputRenderElements::WindowSnapshot(_) => "window-snapshot",
         OutputRenderElements::Border(_) => "border",
         OutputRenderElements::Ripple(_) => "ripple",
-        OutputRenderElements::DepthOverlay(_) => "depth-overlay",
         OutputRenderElements::DepthTransition(_) => "depth-transition",
         OutputRenderElements::OceanCanvas(_) => "ocean-canvas",
         OutputRenderElements::Caustics(_) => "caustics",
@@ -2005,7 +2024,7 @@ fn scanout_blocker_label(
 }
 
 fn render_surface(
-    state: &mut Smallvil,
+    state: &mut Tide,
     surface: &mut SurfaceData,
     renderer: &mut GlesRenderer,
 ) -> Option<Duration> {
@@ -2087,7 +2106,7 @@ fn render_surface(
         state.sync_accessibility_tree();
     }
 
-    // `cursor_hide_after_ms` (`Smallvil::note_pointer_motion` arms the
+    // `cursor_hide_after_ms` (`Tide::note_pointer_motion` arms the
     // wake-up timer that gets a render to actually run at this moment on an
     // otherwise-static desktop) takes priority over everything else below --
     // independent of `cursor_always_visible`, which only concerns a

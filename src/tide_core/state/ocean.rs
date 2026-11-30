@@ -12,10 +12,10 @@ use crate::config::Direction;
 
 use super::{
     classic_rect_to_ocean, directional_score, is_scratchpad_workspace, ocean_classic_slot,
-    ocean_island_origins, ocean_rect_to_classic, ocean_reef_x, FloatingTag, SessionLock, Smallvil,
+    ocean_island_origins, ocean_rect_to_classic, ocean_reef_x, FloatingTag, SessionLock, Tide,
 };
 
-impl Smallvil {
+impl Tide {
     /// Reattaches an Ocean floater when its final world rectangle is close to
     /// an existing reef tile. The pointer position is supplied by the grab's
     /// last motion event so release handling never re-enters the pointer

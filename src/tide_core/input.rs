@@ -57,7 +57,7 @@ use crate::{
         resize_grab::ResizeEdge, CascadeResizeGrab, GrabCompletion, MoveSurfaceGrab, OceanPanGrab,
         OceanTileMoveGrab, ResizeSurfaceGrab, TileMoveGrab, TileResizeGrab, TileWindowResizeGrab,
     },
-    state::{CompositorGesture, SessionLock, Smallvil},
+    state::{CompositorGesture, SessionLock, Tide},
     toast::{Toast, ToastKind},
 };
 
@@ -453,7 +453,7 @@ fn completed_swipe_direction(delta_x: f64, delta_y: f64, threshold: f64) -> Opti
     }
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn register_input_device(&mut self, device: &mut InputDevice) {
         apply_touchpad_config(&self.config.input.touchpad, device);
         if self.input.touchpads_disabled {
@@ -998,7 +998,7 @@ impl Smallvil {
                 // modifier's first press must not touch XKB state (e.g. a
                 // Caps-Lock-shaped toggle), and `keyboard.input()` itself
                 // is what updates that state, before the closure ever
-                // runs. See `Smallvil::a11y_process_key`'s own doc for why
+                // runs. See `Tide::a11y_process_key`'s own doc for why
                 // this mirrors niri's own `KeyboardMonitor` positioning
                 // exactly. `a11y_block` (a plain `bool`, not the 3-way
                 // enum) is what the closure below actually branches on, so
@@ -1784,6 +1784,21 @@ impl Smallvil {
                     }
 
                     let under = self.window_under(pointer.current_location());
+
+                    // Depth `wake = click`: the first press on a sleeping
+                    // window wakes and focuses it and never reaches the app,
+                    // the same consumed-press pattern as `pick-window`.
+                    if let Some(surface) = under
+                        .as_ref()
+                        .and_then(|(window, _)| window.toplevel())
+                        .map(|toplevel| toplevel.wl_surface().clone())
+                    {
+                        if self.depth_wake_on_click(&surface) {
+                            self.input.suppressed_pointer_buttons.insert(button);
+                            self.focus_window_from_pointer(Some(surface), serial);
+                            return;
+                        }
+                    }
 
                     // Modifier-drag moves/resizes floaters and drag-swaps tiles.
                     // Use physically held modifiers rather than XKB effective

@@ -51,7 +51,7 @@ use smithay::{
 };
 use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
-use crate::{backend::udev::OutputRenderElements, state::SessionLock, Smallvil};
+use crate::{backend::udev::OutputRenderElements, state::SessionLock, Tide};
 
 /// A malicious or broken client must not be able to queue an unlimited
 /// number of full-output GL readbacks before the backend renders a frame.
@@ -273,7 +273,7 @@ pub struct PendingCapture {
     pub completion: CaptureCompletion,
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn queue_capture(&mut self, capture: PendingCapture) {
         let per_client = capture.client_id.as_ref().map(|client_id| {
             self.pending_captures
@@ -305,6 +305,11 @@ impl Smallvil {
             return;
         }
         let output = capture.output.clone();
+        // A captured or screencast window must keep drawing: Depth treats
+        // it as busy while reads keep arriving.
+        if let Some(surface) = &capture.window {
+            self.note_depth_capture(surface);
+        }
         self.pending_captures.push(capture);
         self.request_output_redraw(&output);
     }
@@ -870,7 +875,7 @@ impl Smallvil {
                     let callback_cell = Rc::clone(&completion_cell);
                     let result = self.loop_handle.insert_source(
                         Generic::new(sync_fd, Interest::READ, Mode::OneShot),
-                        move |_, _, _state: &mut Smallvil| {
+                        move |_, _, _state: &mut Tide| {
                             if let Some(completion) = callback_cell.borrow_mut().take() {
                                 complete_dmabuf_capture(start_time, rect, completion);
                             }

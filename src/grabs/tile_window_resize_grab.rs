@@ -7,7 +7,7 @@
 //! enclosing split per axis), so a diagonal drag can resize both dimensions
 //! in one gesture when the window has ancestors on both axes.
 
-use crate::{layout::Axis, layout::SplitResizeHandle, Smallvil};
+use crate::{layout::Axis, layout::SplitResizeHandle, Tide};
 use smithay::{
     input::pointer::{
         AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
@@ -20,17 +20,14 @@ use smithay::{
 };
 
 pub struct TileWindowResizeGrab {
-    start_data: PointerGrabStartData<Smallvil>,
+    start_data: PointerGrabStartData<Tide>,
     /// Nearest split per axis plus their damped same-axis ancestors. Ratios,
     /// spans, and target-side signs are fixed at grab start.
     handles: Vec<SplitResizeHandle>,
 }
 
 impl TileWindowResizeGrab {
-    pub fn start(
-        start_data: PointerGrabStartData<Smallvil>,
-        handles: Vec<SplitResizeHandle>,
-    ) -> Self {
+    pub fn start(start_data: PointerGrabStartData<Tide>, handles: Vec<SplitResizeHandle>) -> Self {
         Self {
             start_data,
             handles,
@@ -38,11 +35,11 @@ impl TileWindowResizeGrab {
     }
 }
 
-impl PointerGrab<Smallvil> for TileWindowResizeGrab {
+impl PointerGrab<Tide> for TileWindowResizeGrab {
     fn motion(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         _focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
@@ -78,8 +75,8 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn relative_motion(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &RelativeMotionEvent,
     ) {
@@ -88,8 +85,8 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn button(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &ButtonEvent,
     ) {
         handle.button(data, event);
@@ -101,21 +98,21 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn axis(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         details: AxisFrame,
     ) {
         handle.axis(data, details)
     }
 
-    fn frame(&mut self, data: &mut Smallvil, handle: &mut PointerInnerHandle<'_, Smallvil>) {
+    fn frame(&mut self, data: &mut Tide, handle: &mut PointerInnerHandle<'_, Tide>) {
         handle.frame(data);
     }
 
     fn gesture_swipe_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeBeginEvent,
     ) {
         handle.gesture_swipe_begin(data, event)
@@ -123,8 +120,8 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn gesture_swipe_update(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeUpdateEvent,
     ) {
         handle.gesture_swipe_update(data, event)
@@ -132,8 +129,8 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn gesture_swipe_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeEndEvent,
     ) {
         handle.gesture_swipe_end(data, event)
@@ -141,8 +138,8 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn gesture_pinch_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchBeginEvent,
     ) {
         handle.gesture_pinch_begin(data, event)
@@ -150,8 +147,8 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn gesture_pinch_update(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchUpdateEvent,
     ) {
         handle.gesture_pinch_update(data, event)
@@ -159,8 +156,8 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn gesture_pinch_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchEndEvent,
     ) {
         handle.gesture_pinch_end(data, event)
@@ -168,8 +165,8 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn gesture_hold_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureHoldBeginEvent,
     ) {
         handle.gesture_hold_begin(data, event)
@@ -177,16 +174,16 @@ impl PointerGrab<Smallvil> for TileWindowResizeGrab {
 
     fn gesture_hold_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureHoldEndEvent,
     ) {
         handle.gesture_hold_end(data, event)
     }
 
-    fn start_data(&self) -> &PointerGrabStartData<Smallvil> {
+    fn start_data(&self) -> &PointerGrabStartData<Tide> {
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut Smallvil) {}
+    fn unset(&mut self, _data: &mut Tide) {}
 }

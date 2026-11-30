@@ -5,7 +5,7 @@ use std::{
 
 use smithay::{
     backend::renderer::{
-        element::{solid::SolidColorRenderElement, Id, Kind},
+        element::Id,
         gles::{GlesRenderer, GlesTexture},
     },
     desktop::Window,
@@ -17,48 +17,32 @@ use smithay::{
     utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER},
 };
 
-use crate::config::Direction;
+use crate::config::{DepthLook, Direction};
 
 use super::{
-    group_removal_outcome, is_window, surface_shader, GroupMember, SessionLock, Smallvil,
-    WindowGroup,
+    group_removal_outcome, is_window, surface_shader, GroupMember, SessionLock, Tide, WindowGroup,
 };
 
-impl Smallvil {
-    /// `true` when this window's resolved rule pins it buoyant (`depth =
-    /// false`), exempting it from the automatic inactivity sink regardless
-    /// of the global `depth { enabled }` setting.
+impl Tide {
+    /// `true` when this window's resolved rule pins it awake (`depth =
+    /// false`), exempting it from Depth regardless of the global
+    /// `depth { enabled }` setting.
     fn depth_exempt(&self, surface: &WlSurface) -> bool {
         self.is_x11_overlay(surface) || self.resolve_window_rules_for(surface).depth == Some(false)
     }
 
-    pub(super) fn depth_live_alpha(&self, surface: &WlSurface) -> f32 {
-        if !self.config.water_effects || !self.config.depth.enabled {
-            return 1.0;
-        }
-        self.render
-            .windows
-            .window_depths
-            .get(surface)
-            .filter(|depth| depth.tier() == 1)
-            .map(|_| self.config.depth.tier_one_alpha)
-            .unwrap_or(1.0)
-    }
-
-    /// Records direct attention for a mapped window. The next frame renders
-    /// it at the surface immediately; its inactivity clock restarts from now.
+    /// Records direct attention for a mapped window. A sleeping window wakes
+    /// on the next frame; its inactivity clock restarts from now.
     pub(crate) fn note_depth_attention(&mut self, surface: &WlSurface) {
         let Some(depth) = self.render.windows.window_depths.get_mut(surface) else {
             return;
         };
         if depth.note_attention() {
-            self.render.gpu.depth_schematics.remove(surface);
+            self.sync_depth_rest(surface);
             self.request_redraw();
             // The periodic `update_window_depths` tick is the only other
-            // place tier changes, and it emits this same event -- without
-            // it here, a subscriber sees a window sink but never sees it
-            // resurface, since by the next tick `old_tier` and the new
-            // tier are already equal (both zero) and no change is detected.
+            // place the state changes, and it emits this same event; without
+            // it here a subscriber would see a window sleep but never wake.
             self.emit_ipc_event(crate::ipc::IpcEvent::DepthChanged {
                 surface: surface.clone(),
                 tier: 0,
@@ -66,67 +50,58 @@ impl Smallvil {
         }
     }
 
-    /// Advances every mapped window's analytical inactivity tier. Both
-    /// backends call this from their already-bounded frame timer, so no
-    /// per-window calloop source or unbounded timer registry is needed.
+    /// Advances every mapped window's inactivity clock. Both backends call
+    /// this from their already-bounded timers (at least once a second), so
+    /// no per-window calloop source or unbounded timer registry is needed.
     pub(crate) fn update_window_depths(&mut self) {
         if self.render.windows.depth_last_tick.elapsed() < Duration::from_millis(100) {
             return;
         }
         self.render.windows.depth_last_tick = Instant::now();
-        let enabled = self.config.water_effects && self.config.depth.enabled;
-        // Resolved separately, before the mutable loop below: `depth_exempt`
-        // needs `&self` (it reads surface identity + config), which can't
-        // run while `window_depths` is mutably borrowed. Skipped entirely
-        // when depth is globally off, since every window takes the
-        // `reset_disabled` branch regardless of exemption in that case.
-        // `depth_exempt` is intentionally resolved before the mutable walk,
-        // but membership in that result must stay constant-time: this runs
-        // at 10 Hz and the old Vec made the two full window walks quadratic.
+        let enabled = self.depth_active();
+        self.sync_media_watch(enabled);
+        // Resolved before the mutable walk below: `depth_exempt` and the
+        // busy checks need `&self`. Sets keep membership constant-time at
+        // 10 Hz. Skipped entirely when Depth is off.
         #[allow(clippy::mutable_key_type)]
-        let exempt: HashSet<WlSurface> = if enabled {
-            self.render
+        let (exempt, busy): (HashSet<WlSurface>, HashSet<WlSurface>) = if enabled {
+            let exempt = self
+                .render
                 .windows
                 .window_depths
                 .keys()
                 .filter(|surface| self.depth_exempt(surface))
                 .cloned()
-                .collect()
+                .collect();
+            (exempt, self.depth_busy_windows())
         } else {
-            HashSet::new()
+            (HashSet::new(), HashSet::new())
         };
         let focused = self.focused_window_surface();
-        let mut changed = false;
-        // Collect per-surface tier transitions while we still hold the
-        // mutable borrow on `window_depths`, then emit after the loop --
-        // `emit_ipc_event` needs `&mut self` and can't run mid-iteration.
-        let mut tier_changes: Vec<(WlSurface, u8)> = Vec::new();
+        let mut changes: Vec<(WlSurface, u8)> = Vec::new();
         for (surface, depth) in self.render.windows.window_depths.iter_mut() {
-            let old_tier = depth.tier();
-            let focused_now = focused.as_ref() == Some(surface);
-            let local_changed = if focused_now {
-                // Focus is an ongoing form of attention, not just the event
-                // that granted it. Keep the timer fresh and stay on surface.
-                depth.update(&self.config.depth, true)
-            } else if enabled && !exempt.contains(surface) {
-                depth.update(&self.config.depth, false)
-            } else {
+            let changed = if !enabled || exempt.contains(surface) {
                 depth.reset_disabled()
+            } else {
+                // Focus is ongoing attention, not just the event that granted
+                // it; a busy client counts the same way.
+                let awake = focused.as_ref() == Some(surface) || busy.contains(surface);
+                depth.update(&self.config.depth, awake)
             };
-            changed |= local_changed;
-            if local_changed && depth.tier() != old_tier {
-                tier_changes.push((surface.clone(), depth.tier()));
+            if changed {
+                changes.push((surface.clone(), depth.tier()));
             }
         }
-        if !enabled {
-            self.render.gpu.depth_schematics.clear();
-        }
         self.poll_depth_background();
-        if changed {
+        if !changes.is_empty() {
             self.request_redraw();
         }
-        for (surface, tier) in tier_changes {
+        for (surface, tier) in changes {
+            self.sync_depth_rest(&surface);
             self.emit_ipc_event(crate::ipc::IpcEvent::DepthChanged { surface, tier });
+        }
+        if enabled {
+            self.send_depth_sleep_frames();
         }
     }
 
@@ -199,19 +174,29 @@ impl Smallvil {
             }
         }
         self.config.depth = next;
-        self.render.gpu.depth_schematics.clear();
+        self.refresh_depth_after_settings();
+    }
+
+    /// After any change to `depth { }` (IPC or reload): redraw every window
+    /// and re-tell sleeping clients, since the look decides `suspended`.
+    pub(super) fn refresh_depth_after_settings(&mut self) {
         for depth in self.render.windows.window_depths.values_mut() {
             depth.visual_changed();
         }
         self.render.windows.depth_last_tick = Instant::now() - Duration::from_millis(100);
         self.update_window_depths();
+        let surfaces: Vec<WlSurface> = self.render.windows.window_depths.keys().cloned().collect();
+        for surface in surfaces {
+            self.sync_depth_rest(&surface);
+        }
         self.request_redraw();
     }
 
     /// One decoder wakeup/deadline for the entire artwork, regardless of window count.
     pub(super) fn poll_depth_background(&mut self) {
-        let enabled = self.config.water_effects && self.config.depth.enabled;
-        let path = enabled
+        let image = self.depth_active()
+            && self.config.depth.effective_look() == crate::config::DepthLook::Image;
+        let path = image
             .then(|| self.config.depth.background.clone())
             .flatten();
         let visible = path.is_some()
@@ -228,9 +213,7 @@ impl Smallvil {
                     placements.iter().any(|p| {
                         p.replacement_eligible()
                             && p.rect.overlaps(view)
-                            && p.surface()
-                                .and_then(|s| self.render.windows.window_depths.get(s))
-                                .is_some_and(|depth| depth.tier() >= 2)
+                            && p.surface().is_some_and(|s| self.depth_asleep(s))
                     })
                 })
             });
@@ -266,10 +249,12 @@ impl Smallvil {
         }
     }
 
-    /// Builds the depth-specific replacement/overlay elements for one output.
-    /// The returned surface list contains only deep windows whose schematic
-    /// replacement was successfully built, so callers can safely omit those
-    /// live surfaces from `desktop_render_elements`.
+    /// Builds the Depth look of every sleeping window on one output. Each
+    /// window's elements sit in its own stacking slot, above its surface and
+    /// below its border. The returned surface list holds the windows whose
+    /// client pixels the look replaces (`color`, `image`), so callers omit
+    /// those live surfaces. `desaturate` needs no element: the rounded
+    /// surface shader greys the client itself.
     pub(crate) fn depth_frame_elements(
         &mut self,
         renderer: &mut GlesRenderer,
@@ -280,17 +265,21 @@ impl Smallvil {
         Vec<WlSurface>,
     ) {
         self.poll_depth_background();
-        if !self.config.water_effects || !self.config.depth.enabled {
+        let look = self.config.depth.effective_look();
+        if !self.depth_active() || look == DepthLook::Desaturate {
             return (HashMap::new(), Vec::new());
         }
         let Some(output_geo) = self.space.output_geometry(output) else {
             return (HashMap::new(), Vec::new());
         };
-        let visible: Vec<(WlSurface, Rectangle<i32, Logical>)> = placements
+        let sleeping: Vec<(WlSurface, Rectangle<i32, Logical>)> = placements
             .iter()
             .filter(|placement| placement.replacement_eligible())
             .filter_map(|placement| {
                 let surface = placement.surface()?.clone();
+                if !self.depth_asleep(&surface) {
+                    return None;
+                }
                 let mut rect = placement.rect;
                 let visual = self.placement_visual_sample(placement);
                 rect.loc += Point::from((
@@ -298,138 +287,103 @@ impl Smallvil {
                     visual.offset.y.round() as i32,
                 ));
                 rect.size = visual.rounded_size_or(placement.window.geometry().size);
-                if !rect.overlaps(output_geo) {
-                    return None;
-                }
-                Some((
-                    surface,
-                    Rectangle::new(rect.loc - output_geo.loc, rect.size),
-                ))
+                rect.overlaps(output_geo).then(|| {
+                    (
+                        surface,
+                        Rectangle::new(rect.loc - output_geo.loc, rect.size),
+                    )
+                })
             })
             .collect();
-        let program = crate::depth::depth_overlay_program(
-            &mut self.render.gpu.depth_overlay_program,
-            renderer,
-        );
+        if sleeping.is_empty() {
+            return (HashMap::new(), Vec::new());
+        }
+        let Some(fill_program) =
+            crate::decoration::border_program(&mut self.render.gpu.border_program, renderer)
+        else {
+            return (HashMap::new(), Vec::new());
+        };
+        let clip_program = (look == DepthLook::Image)
+            .then(|| {
+                crate::decoration::rounded_surface_program(
+                    &mut self.render.gpu.rounded_surface_program,
+                    renderer,
+                )
+            })
+            .flatten();
+        let scale = output.current_scale().fractional_scale();
         #[allow(clippy::mutable_key_type)]
         let mut layers = HashMap::new();
         let mut replaced = Vec::new();
 
-        for (surface, area) in visible {
-            let mut elements = Vec::new();
-            let Some(depth) = self.render.windows.window_depths.get(&surface) else {
+        for (surface, area) in sleeping {
+            let Some((id, artwork_id)) = self
+                .render
+                .windows
+                .window_depths
+                .get(&surface)
+                .map(|depth| (depth.id.clone(), depth.artwork_id.clone()))
+            else {
                 continue;
             };
-            let tier = depth.tier();
-            let urgent = self.urgent.contains(&surface);
-
-            let artwork = if tier >= 2 {
-                self.render.motion.depth_background.render_element(
+            let rounding = self.rounding_config_for_surface(&surface);
+            let border = self.border_config_for_surface(&surface);
+            let window = area.to_physical_precise_round(scale);
+            let (from, to) = match (look, self.config.depth.color) {
+                (DepthLook::Color | DepthLook::Image, Some([r, g, b])) => {
+                    ([r, g, b, 1.0], [r, g, b, 1.0])
+                }
+                // Unset `color` follows the window's own inactive border.
+                (DepthLook::Color | DepthLook::Image, None) => {
+                    let opaque = |[r, g, b, _]: [f32; 4]| [r, g, b, 1.0];
+                    (opaque(border.inactive_from), opaque(border.inactive_to))
+                }
+                _ => {
+                    let dim = [0.0, 0.0, 0.0, crate::depth::DIM_ALPHA];
+                    (dim, dim)
+                }
+            };
+            let mut elements = Vec::new();
+            if look == DepthLook::Image {
+                if let Some(artwork) = self.render.motion.depth_background.render_element(
                     renderer,
                     area,
                     self.config.depth.background_fit,
-                    output.current_scale().fractional_scale(),
-                    depth.artwork_id.clone(),
-                )
-            } else {
-                None
-            };
-            let has_artwork = artwork.is_some();
-            if let Some(program) = program
-                .as_ref()
-                .filter(|_| tier == 1 || urgent || has_artwork)
-            {
-                elements.push(crate::backend::udev::OutputRenderElements::DepthOverlay(
-                    crate::depth::DepthOverlayElement::new(
-                        depth,
-                        area,
-                        program.clone(),
-                        &self.config.depth,
-                        urgent,
-                        has_artwork,
-                    ),
-                ));
-            }
-
-            if tier < 2 {
-                self.render.gpu.depth_schematics.remove(&surface);
-                if !elements.is_empty() {
-                    layers.insert(surface, elements);
-                }
-                continue;
-            }
-
-            let size = (area.size.w.max(1), area.size.h.max(1));
-            // Artwork only needs a short title strip, never a window-sized CPU copy.
-            if !has_artwork || self.config.depth.show_title {
-                let rebuild =
-                    self.render
-                        .gpu
-                        .depth_schematics
-                        .get(&surface)
-                        .is_none_or(|schematic| {
-                            !schematic.matches(size, tier, &self.config.depth, has_artwork)
-                        });
-                if rebuild {
-                    // Identity-change callbacks invalidate this cache; avoid
-                    // cloning/rasterizing a title on every GIF frame.
-                    let title = if self.config.depth.show_title {
-                        crate::tab_strip::window_title(&surface)
-                    } else {
-                        String::new()
-                    };
-                    self.render.gpu.depth_schematics.insert(
-                        surface.clone(),
-                        crate::depth::DepthSchematic::build(
-                            size,
-                            &title,
-                            tier,
-                            &self.config.depth,
-                            has_artwork,
+                    scale,
+                    artwork_id,
+                ) {
+                    let artwork = match clip_program.clone() {
+                        Some(program) => artwork.clipped(
+                            program,
+                            window,
+                            crate::depth::cover_radii(&rounding, &border, scale),
+                            rounding.power,
+                            border.antialias * scale as f32,
+                            scale,
                         ),
-                    );
+                        None => artwork,
+                    };
+                    elements.push(crate::backend::udev::OutputRenderElements::DepthImage(
+                        artwork,
+                    ));
                 }
-                let Some(element) =
-                    self.render
-                        .gpu
-                        .depth_schematics
-                        .get(&surface)
-                        .and_then(|schematic| {
-                            schematic.render_element(
-                                renderer,
-                                (
-                                    area.loc.x as f64 * output.current_scale().fractional_scale(),
-                                    area.loc.y as f64 * output.current_scale().fractional_scale(),
-                                ),
-                            )
-                        })
-                else {
-                    continue;
-                };
-                elements.push(crate::backend::udev::OutputRenderElements::Composited(
-                    element,
-                ));
-            } else {
-                self.render.gpu.depth_schematics.remove(&surface);
             }
-            if let Some(artwork) = artwork {
-                elements.push(crate::backend::udev::OutputRenderElements::DepthImage(
-                    artwork,
-                ));
-                let alpha = self.config.depth.schematic_alpha;
-                let color = self.config.depth.schematic_color;
-                elements.push(crate::backend::udev::OutputRenderElements::Dim(
-                    SolidColorRenderElement::new(
-                        depth.artwork_id.namespaced(1),
-                        area.to_physical_precise_round(output.current_scale().fractional_scale()),
-                        depth.commit,
-                        [color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha],
-                        Kind::Unspecified,
-                    ),
-                ));
+            elements.push(crate::backend::udev::OutputRenderElements::Border(
+                crate::depth::cover_fill(
+                    &id,
+                    window,
+                    scale,
+                    fill_program.clone(),
+                    &rounding,
+                    &border,
+                    from,
+                    to,
+                ),
+            ));
+            if look.covers() {
+                replaced.push(surface.clone());
             }
-            layers.insert(surface.clone(), elements);
-            replaced.push(surface);
+            layers.insert(surface, elements);
         }
 
         (layers, replaced)
@@ -981,7 +935,7 @@ impl Smallvil {
         // a matching rule takes effect immediately rather than waiting for
         // a reload. Viscosity/sway/depth/border/shadow/rounding/ripple all
         // already resolve fresh on every use (see
-        // `Smallvil::resolve_window_rules_for`'s call sites), so they need
+        // `Tide::resolve_window_rules_for`'s call sites), so they need
         // no equivalent nudge here.
         self.refresh_window_opacity_and_glass_for(surface);
         // The immediate spawn is the first pulse; `update_urgent_pulses`

@@ -10,6 +10,7 @@ pub(crate) mod ebb;
 pub(crate) mod input;
 pub(crate) mod ipc;
 pub(crate) mod layout;
+pub(crate) mod media_activity;
 pub(crate) mod ocean;
 pub(crate) mod output_layout;
 pub(crate) mod placement;

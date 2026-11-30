@@ -4,6 +4,18 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Depth is now a screensaver for apps you leave in the background, like a
+  chat or music app. After `after` without focus the window falls asleep:
+  it is drawn dimmed, grey, as its last frame, or covered with a color or
+  image, and the app stops spending CPU and GPU on drawing while music,
+  calls, downloads and notifications keep going. Apps playing or recording
+  audio, using the camera, sharing or being shared, fullscreen, or keeping
+  the screen awake never fall asleep. The first click wakes a window without
+  reaching the app (`wake = hover` wakes on hover instead), and keyboard
+  focus always wakes it. Sleeping windows keep their rounded corners and
+  border. The config is now `enabled`, `after`, `wake`, `look`, `color` and
+  `image`; old keys still load (an old `background` becomes `look = image`)
+  and the retired tier keys are ignored with one warning.
 - `wlr-randr`, `kanshi` and `wdisplays` can now list every mode a monitor
   offers, switch modes, and turn monitors off and on. A change that fails
   puts every monitor back the way it was. Reloading the config applies

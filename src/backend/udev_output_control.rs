@@ -17,7 +17,7 @@ use smithay::{
 use super::{connector_type_name, create_surface, publish_disabled_heads, DeviceData};
 use crate::state::{
     output_heads::{OutputBackend, OutputSetup},
-    Smallvil,
+    Tide,
 };
 
 pub(super) struct UdevOutputBackend {
@@ -117,12 +117,7 @@ impl OutputBackend for UdevOutputBackend {
             .ok_or_else(|| format!("{name} does not offer this mode"))
     }
 
-    fn enable(
-        &mut self,
-        state: &mut Smallvil,
-        name: &str,
-        setup: OutputSetup,
-    ) -> Result<(), String> {
+    fn enable(&mut self, state: &mut Tide, name: &str, setup: OutputSetup) -> Result<(), String> {
         let mut guard = self.device.borrow_mut();
         let dev = &mut *guard;
         require_active(dev)?;
@@ -144,7 +139,7 @@ impl OutputBackend for UdevOutputBackend {
         Ok(())
     }
 
-    fn disable(&mut self, state: &mut Smallvil, output: &Output) -> Result<(), String> {
+    fn disable(&mut self, state: &mut Tide, output: &Output) -> Result<(), String> {
         let mut guard = self.device.borrow_mut();
         let dev = &mut *guard;
         let crtc = crtc_of(dev, output)?;

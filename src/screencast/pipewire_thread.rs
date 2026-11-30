@@ -4,7 +4,7 @@
 //! allocations if a future format-negotiation path supplies them.
 //! PipeWire-owned DMA-BUF fds are duplicated and sent to the compositor for
 //! direct GL rendering with an explicit completion fence; SHM continues to
-//! copy the newest owned BGRA readback. No GL, Wayland, or `Smallvil` value
+//! copy the newest owned BGRA readback. No GL, Wayland, or `Tide` value
 //! crosses into this thread.
 //!
 //! A daemon loss or incompatible size change ends the worker. Reusing the

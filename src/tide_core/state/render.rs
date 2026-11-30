@@ -19,7 +19,7 @@ use smithay::{
     wayland::shell::wlr_layer::Layer as WlrLayer,
 };
 
-use super::{SessionLock, Smallvil, SnapPreview};
+use super::{SessionLock, SnapPreview, Tide};
 
 /// Render-side state, grouped so GPU resources, per-window render
 /// properties and animation/redraw state each have one owner (plan
@@ -61,8 +61,6 @@ pub(crate) struct RenderGpuState {
     pub(crate) border_program: Option<GlesPixelProgram>,
     /// Compiled lazily on first use; see `ripple::ripple_program`.
     pub(crate) ripple_program: Option<GlesPixelProgram>,
-    /// Shared analytical cool-wash/urgent-border shader.
-    pub(crate) depth_overlay_program: Option<GlesPixelProgram>,
     /// Lazily compiled custom texture shader shared by every output's
     /// transition element.
     pub(crate) workspace_transition_program: Option<GlesTexProgram>,
@@ -103,9 +101,6 @@ pub(crate) struct RenderGpuState {
     /// transferred to the bounded close list on unmap.
     pub(crate) window_frame_snapshots:
         HashMap<WlSurface, crate::window_animation::WindowFrameSnapshot>,
-    /// With artwork these buffers contain only the optional title strip.
-    /// Returning to live content or unmapping evicts a window's buffer.
-    pub(crate) depth_schematics: HashMap<WlSurface, crate::depth::DepthSchematic>,
 }
 
 /// Rule-resolved per-surface render properties and visual attention depth
@@ -139,6 +134,11 @@ pub(crate) struct RenderWindowsState {
     pub(crate) window_depths: HashMap<WlSurface, crate::depth::WindowDepth>,
     /// Throttles inactivity scans to 10Hz even when a backend ticks faster.
     pub(super) depth_last_tick: Instant,
+    /// When each window was last read by a capture or screencast. A window
+    /// captured within the last two seconds is busy and does not sleep.
+    pub(crate) depth_captured: HashMap<WlSurface, Instant>,
+    /// Processes playing or recording audio or video, from PipeWire.
+    pub(crate) depth_media: crate::media_activity::MediaActivity,
 }
 
 /// Animations, workspace and depth transitions, per-output visuals, view
@@ -218,7 +218,7 @@ pub(crate) struct RenderMotionState {
     pub(crate) native_render_stats: HashMap<Output, crate::backend::perf::OutputRenderStats>,
 }
 
-impl Smallvil {
+impl Tide {
     fn base_window_visual_sample(
         &self,
         surface: Option<&WlSurface>,
@@ -713,7 +713,7 @@ impl Smallvil {
             .flatten();
         #[allow(clippy::too_many_arguments, clippy::mutable_key_type)]
         fn append_windows(
-            state: &mut Smallvil,
+            state: &mut Tide,
             renderer: &mut GlesRenderer,
             output: &Output,
             fullscreen: bool,
@@ -739,27 +739,55 @@ impl Smallvil {
                 if entry.is_fullscreen() != fullscreen {
                     continue;
                 }
-                if entry.replacement_eligible() {
-                    if let Some(layers) = surface.and_then(|surface| depth_layers.remove(surface)) {
-                        result.extend(layers);
-                    }
-                }
-                // `skip` contains active-space surfaces rebuilt by depth or
-                // glass passes. Neighbor previews have no replacement pass;
-                // a stale cached glass surface can still appear in that list,
-                // so never suppress a render-only neighbor with it.
-                if entry.replacement_eligible()
-                    && surface.is_some_and(|surface| skip.contains(surface))
-                {
+                // A sleeping window's Depth look sits between its border and
+                // its surface. `skip` contains active-space surfaces rebuilt
+                // by depth or glass passes. Neighbor previews have no
+                // replacement pass; a stale cached glass surface can still
+                // appear in that list, so never suppress a render-only
+                // neighbor with it.
+                let eligible = entry.replacement_eligible();
+                let depth_look = surface
+                    .filter(|_| eligible)
+                    .and_then(|surface| depth_layers.remove(surface))
+                    .unwrap_or_default();
+                let skipped = eligible && surface.is_some_and(|surface| skip.contains(surface));
+                let depth_covered = skipped && surface.is_some_and(|s| state.depth_covers(s));
+                if skipped && !depth_covered {
+                    result.extend(depth_look);
                     continue;
                 }
                 let visual = state.placement_visual_sample(entry);
+                if depth_covered {
+                    // The cover replaces only the client pixels; the window
+                    // keeps its own border and shadow around it.
+                    if let (Some(surface), Some(program)) = (surface, border_program) {
+                        if let Some(border) = state.window_border_element(
+                            output,
+                            entry,
+                            surface,
+                            program.clone(),
+                            visual,
+                        ) {
+                            result.push(crate::backend::udev::OutputRenderElements::Border(border));
+                        }
+                    }
+                    result.extend(depth_look);
+                    if let (Some(surface), Some(program)) = (surface, shadow_program) {
+                        if let Some(shadow) = state.window_shadow_element(
+                            output,
+                            entry,
+                            surface,
+                            program.clone(),
+                            visual,
+                        ) {
+                            result.push(crate::backend::udev::OutputRenderElements::Shadow(shadow));
+                        }
+                    }
+                    continue;
+                }
                 let alpha = surface
                     .map(|surface| state.window_render_alpha_for(surface, entry.is_fullscreen()))
                     .unwrap_or(1.0)
-                    * surface
-                        .map(|surface| state.depth_live_alpha(surface))
-                        .unwrap_or(1.0)
                     * visual.opacity;
                 let visual_offset: Point<i32, Logical> = Point::from((
                     visual.offset.x.round() as i32,
@@ -807,6 +835,7 @@ impl Smallvil {
                             result.push(crate::backend::udev::OutputRenderElements::Border(border));
                         }
                     }
+                    result.extend(depth_look);
                     result.extend(main);
                 } else {
                     result.extend(
@@ -842,7 +871,7 @@ impl Smallvil {
 
         #[allow(clippy::too_many_arguments, clippy::mutable_key_type)]
         fn append_layers(
-            state: &Smallvil,
+            state: &Tide,
             renderer: &mut GlesRenderer,
             output: &Output,
             kinds: &[WlrLayer],

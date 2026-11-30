@@ -39,9 +39,9 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 #[cfg(feature = "accessibility")]
 use crate::toast::ToastKind;
 
-use super::{prefer_presentation_output, ClientState, LockRenderElement, SessionLock, Smallvil};
+use super::{prefer_presentation_output, ClientState, LockRenderElement, SessionLock, Tide};
 
-impl Smallvil {
+impl Tide {
     /// Whether the pointer sits under an active `wp-pointer-constraints-v1`
     /// lock right now. A locked pointer never receives absolute motion
     /// (`input.rs`'s motion handler skips the regular `motion()` call
@@ -527,6 +527,8 @@ impl Smallvil {
 
     /// Send frame callbacks only to windows which this output actually
     /// rendered. `placements` is that frame's scene from `render_placements`.
+    /// A window asleep under Depth gets none here; the Depth tick trickles
+    /// it one per second instead (`send_depth_sleep_frames`).
     pub(crate) fn send_window_frames(
         &self,
         output: &Output,
@@ -534,6 +536,12 @@ impl Smallvil {
         placements: &[crate::placement::PlacedWindow],
     ) {
         for placement in placements {
+            if placement
+                .surface()
+                .is_some_and(|surface| self.depth_asleep(surface))
+            {
+                continue;
+            }
             placement
                 .window
                 .send_frame(output, time, Some(Duration::ZERO), |_, _| {
@@ -741,7 +749,7 @@ impl Smallvil {
         self.accessibility_sync_timer_armed = true;
         let result = self.loop_handle.insert_source(
             Timer::from_duration(COALESCE),
-            move |_, _, state: &mut Smallvil| {
+            move |_, _, state: &mut Tide| {
                 state.accessibility_sync_timer_armed = false;
                 state.sync_accessibility_tree();
                 TimeoutAction::Drop

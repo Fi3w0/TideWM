@@ -26,7 +26,7 @@ use std::{
     process::{Child, ChildStdin, Stdio},
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Internal argv marker used to re-exec TideWM as the settings helper.
 pub(crate) const HELPER_FLAG: &str = "--x11-settings-helper";
@@ -203,7 +203,7 @@ fn start(display_name: &str, scale: f64) -> Option<Helper> {
     })
 }
 
-impl Smallvil {
+impl Tide {
     /// Keeps the X11 apps scale on the largest output scale. Called after
     /// every event loop dispatch, which covers output hotplug, scale
     /// changes, config reloads and satellite exiting.

@@ -28,10 +28,10 @@ use crate::{
     state::{
         clamp_rect_visible, FullscreenEntry, LifecycleFlutter, MaximizedEntry, PopupGrabState,
     },
-    Smallvil,
+    Tide,
 };
 
-impl XdgShellHandler for Smallvil {
+impl XdgShellHandler for Tide {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
     }
@@ -334,7 +334,7 @@ impl XdgShellHandler for Smallvil {
     }
 }
 
-impl Smallvil {
+impl Tide {
     fn do_fullscreen_request(
         &mut self,
         surface: ToplevelSurface,
@@ -442,7 +442,7 @@ impl Smallvil {
         }
 
         // Only a floating window needs its rect remembered -- a tiled one
-        // never leaves its `Layouts` slot (see `Smallvil::retile`), so it
+        // never leaves its `Layouts` slot (see `Tide::retile`), so it
         // has somewhere to fall back to for free.
         let (previous_restore_rect, previous_was_pinned) = self
             .fullscreen
@@ -674,10 +674,10 @@ impl Smallvil {
 // Xdg Shell
 
 fn check_grab(
-    seat: &Seat<Smallvil>,
+    seat: &Seat<Tide>,
     surface: &WlSurface,
     serial: Serial,
-) -> Option<PointerGrabStartData<Smallvil>> {
+) -> Option<PointerGrabStartData<Tide>> {
     let pointer = seat.get_pointer()?;
 
     // Check that this surface has a click grab.
@@ -700,7 +700,7 @@ fn check_grab(
 }
 
 /// Should be called on `WlSurface::commit`
-pub fn handle_commit(state: &mut Smallvil, surface: &WlSurface) {
+pub fn handle_commit(state: &mut Tide, surface: &WlSurface) {
     let tracking = if state.unmapped_toplevels.contains_key(surface) {
         ToplevelTracking::Unmapped
     } else if state.mapped_toplevel_window(surface).is_some() {
@@ -869,7 +869,7 @@ fn skips_first_tile_configure(rule: &crate::config::WindowRule, implicit_float: 
     rule.maximize || rule.fullscreen || rule.pseudo_tile || rule.float || rule.pin || implicit_float
 }
 
-impl Smallvil {
+impl Tide {
     /// Finds a protocol-mapped toplevel even when its workspace is hidden
     /// and it is therefore absent from `Space`.
     pub(crate) fn mapped_toplevel_window(&self, surface: &WlSurface) -> Option<Window> {
@@ -1511,7 +1511,7 @@ impl Smallvil {
 
         // The opacity/glass resolve above (right after `resolve_window_rules_for`)
         // ran before this window had a workspace: `rule { on_workspace }` needs
-        // `Smallvil::workspace_of_surface`, which only finds it once it's
+        // `Tide::workspace_of_surface`, which only finds it once it's
         // actually in `layout`/`floating_workspace`, both settled by now. Without
         // this, a window that spawns straight onto its matched workspace would
         // never pick up an `on_workspace`-keyed opacity/glass rule until some
@@ -1756,7 +1756,6 @@ impl Smallvil {
         self.render.gpu.backdrop_textures.remove(surface);
         self.render.windows.glass_anim.remove(surface);
         self.render.windows.window_depths.remove(surface);
-        self.render.gpu.depth_schematics.remove(surface);
         self.expected_tiled_size.remove(surface);
         self.tiled_size_refusals.remove(surface);
         self.input.focus_history.retain(|s| s != surface);

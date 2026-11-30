@@ -66,7 +66,7 @@ pub enum Direction {
 /// second workspace identity: the workspace itself is still just its
 /// `u32`, same as an unnamed one). Kept unresolved at parse time --
 /// `parse_action` has no `Config` to look a name up against -- and resolved
-/// at the point of use by `Smallvil::resolve_workspace_ref`.
+/// at the point of use by `Tide::resolve_workspace_ref`.
 #[derive(Debug, Clone)]
 pub enum WorkspaceRef {
     Number(u32),
@@ -150,7 +150,7 @@ pub enum Action {
     ToggleBorderFullscreen,
     /// Ocean only: sets a floating window's world-space size to its
     /// output's resolution (inset by the configured gap, so its border
-    /// stays inside the visible screen -- see `Smallvil::resize_to_monitor`)
+    /// stays inside the visible screen -- see `Tide::resize_to_monitor`)
     /// -- ignoring the camera's current zoom entirely, not compensating
     /// for it -- while keeping it an ordinary floating window in the
     /// ordinary world/camera pipeline (no viewport pinning, no
@@ -163,20 +163,20 @@ pub enum Action {
     TogglePin,
     /// Pins/unpins the focused window to whichever output it's currently
     /// on (the interactive counterpart to `rule { pin_output }`) -- see
-    /// `Smallvil::toggle_output_pin`. Unlike `TogglePin` (workspace-sticky,
+    /// `Tide::toggle_output_pin`. Unlike `TogglePin` (workspace-sticky,
     /// floating-only), this has nothing to do with tiling state: a tiled
     /// window pins just as well as a floating one.
     ToggleOutputPin,
     /// `None` is the classic single scratchpad; `Some(name)` a named one
     /// (Hyprland's named special workspaces) -- see
-    /// `Smallvil::scratchpad_workspace`.
+    /// `Tide::scratchpad_workspace`.
     ToggleScratchpad(Option<String>),
     MoveToScratchpad(Option<String>),
     TogglePseudoTile,
     /// Per-window ambient "sitting on water" nudges (spatial roadmap F1
     /// `light`): a small random-direction kick at a randomized interval,
     /// independent of the drag/map/wave kick sources, until toggled off
-    /// again. Floating windows only -- see `Smallvil::toggle_float_ambient`.
+    /// again. Floating windows only -- see `Tide::toggle_float_ambient`.
     ToggleFloatAmbient,
     /// Flips `scroll.float_anchor` between `screen` and `strip` until the
     /// next config reload.
@@ -184,13 +184,13 @@ pub enum Action {
     /// Raises/lowers the focused *floating* window within the floating
     /// stack (a no-op on a tiled one -- tiled windows never overlap, so
     /// z-order has no meaning there, same reasoning `TogglePseudoTile`'s
-    /// tiled-only restriction uses in reverse). See `Smallvil::raise_window`/
+    /// tiled-only restriction uses in reverse). See `Tide::raise_window`/
     /// `lower_window`.
     RaiseWindow,
     LowerWindow,
     /// Focuses whichever window is currently marked urgent, if any -- the
     /// bindable counterpart to a bar reading the `urgent` IPC flag. See
-    /// `Smallvil::focus_urgent`.
+    /// `Tide::focus_urgent`.
     FocusUrgent,
     /// Toggles the focused client's keyboard-shortcuts inhibitor. This is the
     /// one bind that still fires while an inhibitor is active.
@@ -205,19 +205,19 @@ pub enum Action {
     SwitchFocusFloatingTiling,
     /// Re-reads the config files now, exactly like the file watcher does.
     /// Useful where a watcher misses a change (network mounts, replaced
-    /// directories). See `Smallvil::reload_config`.
+    /// directories). See `Tide::reload_config`.
     ReloadConfig,
     /// Switches this session to another config file (`load-config-file:<path>`).
     /// Session-only: a restart goes back to the normal path.
     LoadConfigFile(String),
     /// Toggles every output's power together (all on, or all off). See
-    /// `Smallvil::toggle_dpms`.
+    /// `Tide::toggle_dpms`.
     ToggleDpms,
     /// Switches the XKB layout group: next/previous with wraparound, or an
     /// explicit index/code/name. The action a bar's layout widget needs;
     /// niri's `switch-layout` is the same shape, and the same keymap
     /// toggle a `grp:` xkb option performs can be driven from here instead
-    /// of a key. See `Smallvil::run_action`.
+    /// of a key. See `Tide::run_action`.
     SwitchLayout(LayoutSwitch),
     CycleFocus,
     FocusDirection(Direction),
@@ -253,24 +253,24 @@ pub enum Action {
     /// floating window 24 logical pixels in `Direction`. A no-op on a tiled
     /// window -- tiled windows have no independent position to move, same
     /// reasoning `RaiseWindow`/`TogglePseudoTile`'s tiled/floating-only
-    /// restrictions already use. See `Smallvil::keyboard_move_floating`.
+    /// restrictions already use. See `Tide::keyboard_move_floating`.
     MoveFloating(Direction),
     /// Places the focused Classic floating window into one configured snap
     /// zone. Pointer drops and keyboard actions share the same target math.
     Snap(crate::snap::SnapZone),
     /// Groups the focused tiled window with its neighbor in `Direction`
-    /// into one shared tab slot. See `Smallvil::group_direction`.
+    /// into one shared tab slot. See `Tide::group_direction`.
     GroupDirection(Direction),
     /// Removes the focused window from its group, if any, back to being
-    /// its own ordinary tile. See `Smallvil::ungroup`.
+    /// its own ordinary tile. See `Tide::ungroup`.
     Ungroup,
     /// Cycles the focused window's group to its next/previous tab. See
-    /// `Smallvil::cycle_tab`.
+    /// `Tide::cycle_tab`.
     CycleTabForward,
     CycleTabBackward,
     /// Classic: switches the output's active numbered/named workspace.
     /// Ocean has no workspace concept -- a numbered ref instead jumps to
-    /// that app-slot (see `Smallvil::jump_to_app_slot`, `OceanSpace::
+    /// that app-slot (see `Tide::jump_to_app_slot`, `OceanSpace::
     /// app_slot`); a named ref keeps the older camera-bookmark-jump
     /// behavior (`OceanSpace::animate_to_bookmark`), since app-slots are
     /// inherently numbered.
@@ -318,7 +318,7 @@ pub enum Action {
     ShrinkMaster,
     /// Shows/hides a schematic (rects + titles, not live thumbnails)
     /// grid of every workspace on the current output. See `overview.rs`,
-    /// `Smallvil::toggle_overview`.
+    /// `Tide::toggle_overview`.
     ToggleOverview,
     /// Parks the focused ordinary tiled window in its Classic workspace's
     /// Depth Deck. No-op unless `classic_depth.enabled` is true.
@@ -367,14 +367,14 @@ pub enum Action {
     CloseApp(String),
     /// Adds a tag to the focused window -- the runtime counterpart to
     /// `rule { add_tag = [...] }`. No-op with nothing focused. See
-    /// `Smallvil::tag_window`.
+    /// `Tide::tag_window`.
     TagWindow(String),
     /// Removes a tag from the focused window. No-op with nothing focused
-    /// or if it doesn't carry the tag. See `Smallvil::untag_window`.
+    /// or if it doesn't carry the tag. See `Tide::untag_window`.
     UntagWindow(String),
     /// Focuses a window carrying this tag, cycling to the next one
     /// carrying it on repeated presses. No-op if no mapped window carries
-    /// the tag. See `Smallvil::toggle_tag`.
+    /// the tag. See `Tide::toggle_tag`.
     ToggleTag(String),
     Quit,
 }
@@ -875,7 +875,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
 
 /// The `N` in `"workspace:N"`/`"move-to-workspace:N"` -- a plain number
 /// parses as-is, anything else is deferred as a `workspace_name` alias to
-/// resolve later (`Smallvil::resolve_workspace_ref`), since parsing here
+/// resolve later (`Tide::resolve_workspace_ref`), since parsing here
 /// has no `Config` to check a name against yet.
 fn parse_workspace_ref(n: &str) -> WorkspaceRef {
     match n.parse::<u32>() {

@@ -1,6 +1,7 @@
 //! Central compositor state and cross-subsystem coordination.
 
 mod config_reload;
+mod depth_sleep;
 mod ebb;
 mod ebb_trim;
 mod effects;
@@ -107,7 +108,7 @@ use crate::{
 // Render elements for whatever should be visible on an output while
 // `session_lock` isn't `Unlocked`: a full-output blank fill, always, plus
 // the registered `LockSurface`'s own content on top once it has one. Shared
-// by both backends (see `Smallvil::lock_render_elements`), same pattern as
+// by both backends (see `Tide::lock_render_elements`), same pattern as
 // `backend/udev.rs`'s own `OutputRenderElements` -- and nested inside that
 // enum as its own `Lock` variant there, rather than duplicating the
 // blank-vs-surface choice per backend.
@@ -169,7 +170,7 @@ pub(crate) struct SnapPreview {
     buffer: SolidColorBuffer,
 }
 
-pub struct Smallvil {
+pub struct Tide {
     pub start_time: std::time::Instant,
     pub socket_name: OsString,
     pub display_handle: DisplayHandle,
@@ -262,7 +263,7 @@ pub struct Smallvil {
     pub space: crate::tide_core::window_space::WindowSpace,
     /// Render-only floating-window motion: physics, buoyancy, currents, sway and viscosity (plan step 8b).
     pub(crate) physics: physics::FloatPhysicsState,
-    pub loop_handle: LoopHandle<'static, Smallvil>,
+    pub loop_handle: LoopHandle<'static, Tide>,
     pub loop_signal: LoopSignal,
 
     // Smithay State
@@ -298,7 +299,7 @@ pub struct Smallvil {
     /// (strategy games, modal menus). The actual enforcement happens in
     /// `input.rs`'s `PointerMotion` arm -- this just hosts the global and
     /// the constraint store, which lives per-surface in surface state
-    /// (Smithay's design, not on `Smallvil`).
+    /// (Smithay's design, not on `Tide`).
     pub pointer_constraints_state: PointerConstraintsState,
     /// `wp-relative-pointer-manager-v1`: lets a client opt into receiving
     /// relative motion events (deltas, not absolute coordinates), what
@@ -308,7 +309,7 @@ pub struct Smallvil {
     /// `zwp_relative_pointer_v1` gets the deltas; nothing about the
     /// regular motion path changes.
     pub relative_pointer_state: RelativePointerManagerState,
-    pub seat_state: SeatState<Smallvil>,
+    pub seat_state: SeatState<Tide>,
     pub data_device_state: DataDeviceState,
     /// `wp-primary-selection-unstable-v1`: select-to-copy and middle-click
     /// paste, also exposed to wlr-data-control clipboard managers.
@@ -360,7 +361,7 @@ pub struct Smallvil {
     /// `xdg_activation_v1`: focus handoff on request (click a link, the
     /// browser window gets focus). Handler and token policy live in
     /// `handlers/mod.rs`; the grant path itself is
-    /// `Smallvil::activate_toplevel`.
+    /// `Tide::activate_toplevel`.
     pub xdg_activation_state: XdgActivationState,
     pub xdg_toplevel_icon_manager: XdgToplevelIconManager,
     /// `wp_single_pixel_buffer_manager_v1`: clients create 1x1 solid-color
@@ -580,7 +581,7 @@ pub struct Smallvil {
     /// to watch idle/resume transitions and act on them (screen off, lock,
     /// suspend). `notify_activity` is driven from every real input event in
     /// `input.rs`; `set_is_inhibited` from `idle_inhibitors` below.
-    pub idle_notifier_state: IdleNotifierState<Smallvil>,
+    pub idle_notifier_state: IdleNotifierState<Tide>,
     /// Live inhibitor count per surface. A client can create more than one
     /// `zwp_idle_inhibitor_v1` on the same surface -- Smithay calls
     /// `inhibit`/`uninhibit` per inhibitor *object*, not deduplicated by
@@ -686,10 +687,10 @@ pub struct Smallvil {
 
     /// Windows asking for attention while they didn't have a fresh enough
     /// claim to steal focus outright -- set from a stale-serial
-    /// xdg-activation request (see `Smallvil::mark_urgent`,
+    /// xdg-activation request (see `Tide::mark_urgent`,
     /// `handlers/mod.rs`'s `request_activation`), cleared by focusing the
     /// window through any path (`reconcile_keyboard_focus`) or explicitly
-    /// via `focus-urgent` (`Smallvil::focus_urgent`).
+    /// via `focus-urgent` (`Tide::focus_urgent`).
     pub urgent: HashSet<WlSurface>,
 
     /// Last time each urgent window's repeat pulse fired, keyed by surface.
@@ -788,7 +789,7 @@ pub struct WindowGroup {
     pub output: String,
     pub workspace: u32,
     /// Tab order. Always at least 2 -- a "group" of one collapses back to a
-    /// plain tile (see `Smallvil::ungroup`).
+    /// plain tile (see `Tide::ungroup`).
     pub members: Vec<GroupMember>,
     /// Index into `members` of whichever one currently occupies the tree
     /// leaf.
@@ -854,7 +855,7 @@ enum KeyboardFocusTarget {
 
 /// Session lock state machine: `Unlocked` -> `Locking` -> `Locked` ->
 /// `Unlocked`. Entered via `SessionLockHandler::lock` (`handlers/mod.rs`),
-/// which calls `Smallvil::lock_session` below.
+/// which calls `Tide::lock_session` below.
 pub(crate) enum SessionLock {
     Unlocked,
     /// Lock requested; waiting for every output to render at least one
@@ -956,7 +957,7 @@ pub(crate) enum CompositorGesture {
     /// `PointerGrab` (the same types the mouse move/pan path uses) is
     /// already active by the time this is stored, driven by synthetic
     /// `MotionEvent`s and ended by `unset_grab` -- never a real button
-    /// release. See `Smallvil::start_gesture_modifier_move`.
+    /// release. See `Tide::start_gesture_modifier_move`.
     ModifierMove {
         last_location: Point<f64, Logical>,
         completion: GrabCompletion,
@@ -964,7 +965,7 @@ pub(crate) enum CompositorGesture {
 }
 
 /// Per-tick, per-window context for F1 `full` tier's physics step:
-/// resolved once in `Smallvil::update_float_physics_full`, reused across
+/// resolved once in `Tide::update_float_physics_full`, reused across
 /// every fixed-timestep substep. `anchor`/`output_bounds` are
 /// `(x, y, w, h)` in global logical coordinates -- plain tuples rather than
 /// `Rectangle<f64, Logical>` since every consumer does raw arithmetic on
@@ -979,7 +980,7 @@ struct FloatBodyContext {
 
 pub(crate) struct PopupGrabState {
     pub(crate) root: WlSurface,
-    pub(crate) grab: PopupGrab<Smallvil>,
+    pub(crate) grab: PopupGrab<Tide>,
     pub(crate) has_keyboard_grab: bool,
 }
 
@@ -1023,7 +1024,7 @@ impl MaximizedEntry {
 /// Reserved workspace number for the scratchpad -- never reachable via the
 /// default `Super+1..9,0`/`Super+Shift+1..9,0` keybinds (which only ever
 /// address 1-10), so it stays inert on every output until something
-/// explicitly moves a window there via `Smallvil::move_to_scratchpad`.
+/// explicitly moves a window there via `Tide::move_to_scratchpad`.
 const SCRATCHPAD_WORKSPACE: u32 = 0;
 
 /// Base of the reserved range named scratchpads allocate workspace numbers
@@ -1038,7 +1039,7 @@ pub(crate) fn is_scratchpad_workspace(workspace: u32) -> bool {
 }
 
 /// A window hidden because a child window it spawned swallowed it
-/// (see `WindowRule::swallow` and `Smallvil::swallowed`).
+/// (see `WindowRule::swallow` and `Tide::swallowed`).
 pub struct SwallowedWindow {
     pub surface: WlSurface,
     pub window: Window,
@@ -1049,7 +1050,7 @@ pub struct SwallowedWindow {
     pub workspace: u32,
 }
 
-/// Per-surface map/unmap flutter tracking (see `Smallvil::lifecycle_flutter`).
+/// Per-surface map/unmap flutter tracking (see `Tide::lifecycle_flutter`).
 #[derive(Default)]
 pub struct LifecycleFlutter {
     /// When the surface last unmapped, if it unmapped recently.
@@ -1058,7 +1059,7 @@ pub struct LifecycleFlutter {
     pub flips: u32,
 }
 
-/// Per-surface tiled-size refusal tracking (see `Smallvil::tiled_size_refusals`).
+/// Per-surface tiled-size refusal tracking (see `Tide::tiled_size_refusals`).
 #[derive(Default)]
 pub struct TiledSizeRefusal {
     /// Consecutive commits whose committed size didn't match the expected
@@ -2022,7 +2023,7 @@ pub(crate) fn trusted_client(client: &Client) -> bool {
 
 /// A surface's effect: a layer's `layer_rule { shader }` assignment, or a
 /// window's rule assignment and workspace default. Takes the fields it reads
-/// so render code can resolve while holding other `Smallvil` state mutably.
+/// so render code can resolve while holding other `Tide` state mutably.
 #[allow(clippy::mutable_key_type)] // WlSurface keys, same as every other map here
 fn surface_shader<'a>(
     config: &'a crate::config::Config,
