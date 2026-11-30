@@ -2,6 +2,12 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- `tidectl outputs --json` and every other query now print JSON when
+  `--json` comes after the command, as the docs said. New
+  `tidectl diagnostics` shows the running build, backend, engine and config.
+
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 
 - In Scroll, pointer coordinates stay aligned with a resizing window while its

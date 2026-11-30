@@ -161,6 +161,7 @@ fn main() {
         json_output |= args[1..].iter().any(|arg| arg == "--json" || arg == "-j");
         args.retain(|arg| arg != "--json" && arg != "-j");
     }
+    json_output |= take_trailing_json_flag(&mut args);
     let request = build_request(&args).unwrap_or_else(|msg| fail(&msg));
     let mut response = match send_request(&socket, &request) {
         Ok(r) => r,
@@ -770,6 +771,44 @@ fn depth_request(args: &[String]) -> Result<Value, String> {
     Ok(request)
 }
 
+/// Commands that only read state. They take `--json` after the command as
+/// well as before it; actions, `spawn` and `batch` never do, because their
+/// trailing arguments belong to the command (`tidectl spawn make -j`).
+const QUERIES: &[&str] = &[
+    "outputs",
+    "workspaces",
+    "windows",
+    "focused-window",
+    "focused",
+    "focused-output",
+    "pointer-output",
+    "layers",
+    "active-mode",
+    "keyboard-layouts",
+    "layout",
+    "diagnostics",
+    "depth",
+    "eval",
+    "pick-window",
+    "resolve-window",
+];
+
+/// Removes a trailing `--json`/`-j` from a query and reports whether it was
+/// there.
+fn take_trailing_json_flag(args: &mut Vec<String>) -> bool {
+    let is_query = args
+        .first()
+        .is_some_and(|cmd| QUERIES.contains(&cmd.as_str()));
+    if is_query
+        && args.len() > 1
+        && matches!(args.last().map(String::as_str), Some("--json" | "-j"))
+    {
+        args.pop();
+        return true;
+    }
+    false
+}
+
 fn build_request(args: &[String]) -> Result<Value, String> {
     let rest = &args[1..];
     match args[0].as_str() {
@@ -864,6 +903,8 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "pointer-output" => Ok(json!({ "request": "pointer-output" })),
         "layers" => Ok(json!({ "request": "layers" })),
         "keyboard-layouts" | "layout" => Ok(json!({ "request": "keyboard-layouts" })),
+        "diagnostics" if rest.is_empty() => Ok(json!({ "request": "diagnostics" })),
+        "diagnostics" => Err("usage: tidectl diagnostics [--json]".into()),
         "eval" if !rest.is_empty() => Ok(json!({
             "request": "eval",
             "expression": rest.join(" ")
@@ -1138,7 +1179,9 @@ fn print_response(command: &str, data: &Value) {
         "layers" => print_layers(data),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
         "ebb" => print_ebb_stats(data),
-        "eval" | "depth" => println!("{}", serde_json::to_string_pretty(data).unwrap_or_default()),
+        "eval" | "depth" | "diagnostics" => {
+            println!("{}", serde_json::to_string_pretty(data).unwrap_or_default())
+        }
         _ => println!("ok"),
     }
 }
@@ -1312,6 +1355,7 @@ QUERIES:
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
     keyboard-layouts     current XKB layout (`--json`: current_idx, names, codes)
+    diagnostics         build, backend, engine and config state of the running compositor
     depth                depth settings and shared-artwork resource state
 
 DEPTH (live overrides; edit depth {{}} in config.wave to persist):
@@ -1376,7 +1420,8 @@ ACTIONS:
         tidectl batch <action>...          validate then execute up to 128 actions
 
 FLAGS:
-    --json, -j        print the raw JSON response instead of a formatted view
+    --json, -j        print the raw JSON response instead of a formatted view;
+                      before any command, or after a query (tidectl outputs --json)
     --socket <path>   connect to this socket instead of auto-discovering one
     -h, --help        show this help
 
@@ -1388,6 +1433,28 @@ tidewm-*.sock under $XDG_RUNTIME_DIR."#
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queries_take_a_trailing_json_flag_but_commands_keep_theirs() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut outputs = args(&["outputs", "--json"]);
+        assert!(take_trailing_json_flag(&mut outputs));
+        assert_eq!(outputs, args(&["outputs"]));
+        let mut picked = args(&["pick-window", "--timeout", "5", "-j"]);
+        assert!(take_trailing_json_flag(&mut picked));
+        assert_eq!(picked, args(&["pick-window", "--timeout", "5"]));
+        // An action's trailing words belong to it.
+        let mut spawn = args(&["spawn", "make", "-j"]);
+        assert!(!take_trailing_json_flag(&mut spawn));
+        assert_eq!(spawn, args(&["spawn", "make", "-j"]));
+        let mut plain = args(&["windows"]);
+        assert!(!take_trailing_json_flag(&mut plain));
+        assert_eq!(
+            build_request(&args(&["diagnostics"])).unwrap(),
+            json!({"request":"diagnostics"})
+        );
+        assert!(build_request(&args(&["diagnostics", "now"])).is_err());
+    }
 
     #[test]
     fn pick_window_takes_an_optional_bounded_timeout() {

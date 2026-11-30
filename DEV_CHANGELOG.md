@@ -2,6 +2,16 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- `tidectl` honors a trailing `--json`/`-j` on read-only queries (`QUERIES` in
+  `src/bin/tidectl.rs`). Fixed-shape queries ignored extra arguments, so
+  `tidectl outputs --json` silently printed the formatted view although
+  `DOCUMENTATION.md` promised JSON on any query. Only the last argument is
+  taken and only for queries, so actions, `spawn` and `batch` keep their own
+  trailing words (`tidectl spawn make -j`). Added the `diagnostics` CLI query
+  for the existing IPC request; extra arguments are rejected.
+
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
 - In Scroll, pointer hit-testing and coordinate delivery now match the per-axis
