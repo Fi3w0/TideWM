@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Discord (main community and live help)
+    url: https://discord.gg/ZhkxA83cKk
+    about: Best place for quick questions, config help, and hanging out.
+  - name: GitHub Discussions (Q&A, ideas, rices)
+    url: https://github.com/Fi3w0/TideWM/discussions
+    about: Pitch feature ideas, share Wave configs and setups, or browse past Q&A.
   - name: Documentation (config reference, actions, IPC)
     url: https://github.com/Fi3w0/TideWM/blob/master/DOCUMENTATION.md
     about: The complete config-key and action-string reference — worth checking before filing "how do I" as a bug.

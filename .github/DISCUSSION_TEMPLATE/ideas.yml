@@ -1,0 +1,38 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pitch features, workflow improvements, Wave syntax ideas, or visual effects here. Fi3w0 checks this category when planning what to build next.
+
+        Scope note: TideWM manages windows and exposes Wayland protocols and IPC primitives for external tools. Built-in bars, app launchers, and screenshot pickers stay outside the compositor.
+
+        Want to talk through an idea live? Drop into the [TideWM Discord](https://discord.gg/ZhkxA83cKk).
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: Describe what TideWM should do and what problem it solves in your setup.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Classic engine
+        - Scroll engine
+        - Ocean engine
+        - Wave config and Lua API
+        - IPC and tidectl
+        - Visual effects and shaders
+        - Input, keybinds, or gestures
+        - Wayland protocols and compatibility
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: How it could work
+      description: Rough config keys, action names, or another window manager that handles this.
+      placeholder: Optional. A quick sketch or a pointer to another WM helps.

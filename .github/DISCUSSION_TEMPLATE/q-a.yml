@@ -1,0 +1,40 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For live chat or quicker help, join the [TideWM Discord](https://discord.gg/ZhkxA83cKk). Discussions stays quieter and serves as a searchable archive for other users.
+
+        Check [DOCUMENTATION.md](https://github.com/Fi3w0/TideWM/blob/master/DOCUMENTATION.md) and [WAVE.md](https://github.com/Fi3w0/TideWM/blob/master/WAVE.md) for config keys and actions first. If something crashed or behaved wrong, open a [Bug report](https://github.com/Fi3w0/TideWM/issues/new/choose) instead.
+  - type: dropdown
+    id: topic
+    attributes:
+      label: Topic
+      options:
+        - Wave config and keybinds
+        - Classic, Scroll, or Ocean engine
+        - Monitors, scaling, or GPU
+        - Bars, launchers, and external tools
+        - IPC and tidectl scripting
+        - Building or installing
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: Describe what you want to do and where you got stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried
+      description: Relevant lines from your config.wave, commands you ran, or output from `tidectl doctor`.
+      placeholder: Paste config snippets or command output here.
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: TideWM version, distro, and GPU (helpful when behavior differs across setups).
+      placeholder: "TideWM 0.91.42, Arch, AMD RX 7800 XT"

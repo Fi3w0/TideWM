@@ -25,7 +25,7 @@ cargo run --locked                # runs nested inside your current session
 
 ## Development Workflow
 
-- Open an issue before starting anything non-trivial. Saves everyone a rewrite.
+- Open an issue or start a [Discussion](https://github.com/Fi3w0/TideWM/discussions) before starting anything non-trivial. Saves everyone a rewrite. For quick back-and-forth, [Discord](https://discord.gg/ZhkxA83cKk) is the main place to reach me.
 - Keep PRs focused. One feature or fix per PR, not a grab-bag.
 - Run `cargo fmt` and `cargo clippy` before pushing; CI will reject anything that fails either.
 

@@ -1,0 +1,45 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share your TideWM rice, Wave config, custom GLSL shader, `tidectl` script, or shell setup.
+
+        Drop screenshots or short clips into the box below.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What are you sharing?
+      options:
+        - Desktop rice / full setup
+        - Wave config or theme
+        - Custom GLSL shader
+        - tidectl script, bar, or shell integration
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: showcase
+    attributes:
+      label: Screenshots or clips
+      description: Drop images or video links here and tell people what they are looking at.
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine shown
+      options:
+        - Classic
+        - Scroll
+        - Ocean
+        - Multiple engines
+        - Not applicable
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup details and links
+      description: Dotfiles repo, bar/shell, launcher, custom shaders, or key Wave snippets people can reuse.
+      placeholder: |
+        - Bar / shell:
+        - Launcher:
+        - Dotfiles / shader link:
