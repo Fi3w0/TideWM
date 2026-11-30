@@ -187,6 +187,9 @@ pub struct Smallvil {
     /// plus the surfaces already classified as overlays. See
     /// `x11_overlay`'s module docs.
     pub(crate) x11_overlay: crate::x11_overlay::X11OverlayState,
+    /// The helper that pins one UI scale for X11 apps. See
+    /// `xwayland_settings`.
+    pub(crate) x11_settings: crate::xwayland_settings::X11SettingsState,
 
     /// Which backend is driving this session: `"winit"` (nested) or
     /// `"udev"` (standalone DRM/TTY). Set by `main.rs` after backend init;
