@@ -57,7 +57,7 @@ use crate::{
         resize_grab::ResizeEdge, CascadeResizeGrab, GrabCompletion, MoveSurfaceGrab, OceanPanGrab,
         OceanTileMoveGrab, ResizeSurfaceGrab, TileMoveGrab, TileResizeGrab, TileWindowResizeGrab,
     },
-    state::{CompositorGesture, SessionLock, Smallvil},
+    state::{CompositorGesture, SessionLock, Tide},
     toast::{Toast, ToastKind},
 };
 
@@ -458,7 +458,7 @@ fn completed_swipe_direction(delta_x: f64, delta_y: f64, threshold: f64) -> Opti
     }
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn register_input_device(&mut self, device: &mut InputDevice) {
         apply_touchpad_config(&self.config.input.touchpad, device);
         if self.input.touchpads_disabled {
@@ -1003,7 +1003,7 @@ impl Smallvil {
                 // modifier's first press must not touch XKB state (e.g. a
                 // Caps-Lock-shaped toggle), and `keyboard.input()` itself
                 // is what updates that state, before the closure ever
-                // runs. See `Smallvil::a11y_process_key`'s own doc for why
+                // runs. See `Tide::a11y_process_key`'s own doc for why
                 // this mirrors niri's own `KeyboardMonitor` positioning
                 // exactly. `a11y_block` (a plain `bool`, not the 3-way
                 // enum) is what the closure below actually branches on, so

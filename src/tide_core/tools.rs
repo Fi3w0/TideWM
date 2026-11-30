@@ -87,10 +87,10 @@ pub(crate) fn is_installed(candidate: &str) -> bool {
 
 /// The first candidate `installed` accepts, or the last one with `false`
 /// when none is. `None` only for an empty list.
-pub(crate) fn pick<'a, S: AsRef<str>>(
-    candidates: &'a [S],
+pub(crate) fn pick<S: AsRef<str>>(
+    candidates: &[S],
     installed: impl Fn(&str) -> bool,
-) -> Option<(&'a str, bool)> {
+) -> Option<(&str, bool)> {
     candidates
         .iter()
         .map(AsRef::as_ref)

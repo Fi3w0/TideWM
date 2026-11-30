@@ -23,7 +23,7 @@ use smithay::{
     utils::Transform,
 };
 
-use super::Smallvil;
+use super::Tide;
 use crate::output_layout::{logical_output_size, resolve_output_position};
 
 /// How long a removed output's disabled `wl_output` global stays bindable,
@@ -77,7 +77,7 @@ pub(crate) struct VirtualOutput {
     last_frames: Option<Instant>,
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn is_virtual_output(&self, output: &Output) -> bool {
         self.virtual_outputs
             .get(&output.name())
@@ -157,7 +157,7 @@ impl Smallvil {
             Some(position),
         );
         output.set_preferred(mode);
-        let global = output.create_global::<Smallvil>(&self.display_handle);
+        let global = output.create_global::<Tide>(&self.display_handle);
         self.space.map_output(&output, position);
 
         let timer_name = name.clone();
@@ -365,7 +365,7 @@ impl Smallvil {
         output: &Output,
         position: smithay::utils::Point<i32, smithay::utils::Logical>,
     ) -> GlobalId {
-        let global = output.create_global::<Smallvil>(&self.display_handle);
+        let global = output.create_global::<Tide>(&self.display_handle);
         self.space.map_output(output, position);
         self.refresh_input_device_outputs();
         self.adopt_orphaned_output_windows(&output.name());
@@ -438,20 +438,19 @@ impl Smallvil {
     /// the client as a null object (kitty/glfw segfaults on that). Disabling
     /// stops new binds and tells clients now; removal follows after a delay.
     pub(crate) fn retract_output_global(&mut self, global: GlobalId) {
-        self.display_handle
-            .disable_global::<Smallvil>(global.clone());
+        self.display_handle.disable_global::<Tide>(global.clone());
         let remover = self.display_handle.clone();
         let delayed = global.clone();
         let scheduled = self.loop_handle.insert_source(
             Timer::from_duration(OUTPUT_GLOBAL_REMOVE_DELAY),
             move |_, _, _| {
-                remover.remove_global::<Smallvil>(delayed.clone());
+                remover.remove_global::<Tide>(delayed.clone());
                 TimeoutAction::Drop
             },
         );
         if let Err(err) = scheduled {
             tracing::warn!(%err, "Failed to schedule wl_output global removal; removing now");
-            self.display_handle.remove_global::<Smallvil>(global);
+            self.display_handle.remove_global::<Tide>(global);
         }
     }
 }

@@ -26,7 +26,7 @@ use wayland_protocols_wlr::screencopy::v1::server::{
 
 use crate::{
     capture::{output_capture_size, CaptureCompletion, PendingCapture},
-    Smallvil,
+    Tide,
 };
 
 /// Per-frame state carried from the capture request to the `copy` request.
@@ -70,7 +70,7 @@ fn output_capture_rect(
     full_rect.intersection(rect).filter(|rect| !rect.is_empty())
 }
 
-impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Smallvil {
+impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Tide {
     fn can_view(client: Client, _data: &()) -> bool {
         crate::state::trusted_client(&client)
     }
@@ -87,7 +87,7 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrScreencopyManagerV1, ()> for Smallvil {
+impl Dispatch<ZwlrScreencopyManagerV1, ()> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -171,7 +171,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrScreencopyFrameV1, WlrFrameData> for Smallvil {
+impl Dispatch<ZwlrScreencopyFrameV1, WlrFrameData> for Tide {
     fn request(
         state: &mut Self,
         client: &Client,

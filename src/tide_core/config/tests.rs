@@ -532,7 +532,7 @@ fn window_rule_matches_by_pid_and_xwayland_alone() {
 fn window_rule_matches_by_urgent_alone_and_re_resolves_live() {
     // `rule { urgent = true }` is a complete, standalone identifying
     // criterion, same as `pid`/`xwayland` above -- and unlike those,
-    // it's meant to flip after map time (see `Smallvil::mark_urgent`
+    // it's meant to flip after map time (see `Tide::mark_urgent`
     // and `reconcile_keyboard_focus`), so this only tests the pure
     // matching logic itself, not the live re-apply plumbing.
     let urgent_only =
@@ -2134,7 +2134,7 @@ fn window_rule_add_tag_accumulates_and_tag_match_is_live_only() {
     // app_id/title criterion at all) never applies from app_id alone --
     // `resolve_window_rules` itself is a single pass and never
     // retroactively satisfies `tag` from its own `add_tag` output.
-    // `Smallvil::map_toplevel` is what re-resolves a second time after
+    // `Tide::map_toplevel` is what re-resolves a second time after
     // writing `window_tags`, so a `tag`-keyed rule actually does see a
     // same-map `add_tag`; that chaining lives one level up from this
     // pure fold, not here.

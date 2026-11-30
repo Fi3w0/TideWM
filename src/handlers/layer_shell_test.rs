@@ -1,5 +1,5 @@
-//! Exercise real layer commits against Smallvil, without a renderer or DRM seat.
-use crate::{state::ClientState, Smallvil};
+//! Exercise real layer commits against Tide, without a renderer or DRM seat.
+use crate::{state::ClientState, Tide};
 use smithay::{
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
@@ -27,8 +27,8 @@ fn string(value: &str) -> Vec<u8> {
 }
 
 struct Fixture {
-    event_loop: EventLoop<'static, Smallvil>,
-    state: Smallvil,
+    event_loop: EventLoop<'static, Tide>,
+    state: Tide,
     peer: UnixStream,
 }
 
@@ -77,7 +77,7 @@ impl Fixture {
 
 #[test]
 fn wallpaper_frames_preserve_drag_and_exclusive_zone_changes_retile() {
-    // Smallvil loads config and creates a Wayland listener. Run the fixture
+    // Tide loads config and creates a Wayland listener. Run the fixture
     // in a child with private XDG directories rather than mutate process-wide
     // environment or read/write the developer's live configuration.
     const CHILD: &str = "TIDEWM_LAYER_COMMIT_TEST_CHILD";
@@ -117,7 +117,7 @@ fn wallpaper_frames_preserve_drag_and_exclusive_zone_changes_retile() {
     }
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -164,7 +164,7 @@ fn wallpaper_frames_preserve_drag_and_exclusive_zone_changes_retile() {
                 }),
                 None,
             );
-            output.create_global::<Smallvil>(&fixture.state.display_handle);
+            output.create_global::<Tide>(&fixture.state.display_handle);
             fixture
                 .state
                 .space
@@ -496,7 +496,7 @@ fn native_syncobj_commit_lifecycle(
     );
     let syncobj = device.create_syncobj(false).unwrap();
     let timeline_fd = device.syncobj_to_fd(syncobj, false).unwrap();
-    fixture.state.drm_syncobj_state = Some(DrmSyncobjState::new::<Smallvil>(
+    fixture.state.drm_syncobj_state = Some(DrmSyncobjState::new::<Tide>(
         &fixture.state.display_handle,
         device.clone(),
     ));
@@ -555,7 +555,7 @@ fn native_syncobj_commit_lifecycle(
     let dmabuf = allocation.export().unwrap();
     let client = surface.client().unwrap();
     let buffer: WlBuffer = client
-        .create_resource::<WlBuffer, _, Smallvil>(&fixture.state.display_handle, 1, dmabuf)
+        .create_resource::<WlBuffer, _, Tide>(&fixture.state.display_handle, 1, dmabuf)
         .unwrap();
     let set_points = |fixture: &mut Fixture, acquire, release| {
         fixture.request(18, 1, &[19, 0, acquire], &[]);
@@ -756,7 +756,7 @@ fn scroll_navigation_refreshes_stationary_pointer_without_stealing_keyboard_focu
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -977,7 +977,7 @@ fn scroll_navigation_refreshes_stationary_pointer_without_stealing_keyboard_focu
     // touch, tablet) must leave the viewport alone: crossing to another
     // monitor focuses the window under the cursor, and recentering it there
     // would drag the strip out from under the pointer that just arrived.
-    let strip_offset = |state: &Smallvil| {
+    let strip_offset = |state: &Tide| {
         state
             .spatial
             .workspaces
@@ -1045,7 +1045,7 @@ fn scroll_columns_enter_only_their_own_output() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -1090,7 +1090,7 @@ fn scroll_columns_enter_only_their_own_output() {
                 Some(Scale::Integer(1)),
                 Some((index as i32 * 1000, 0).into()),
             );
-            output.create_global::<Smallvil>(&fixture.state.display_handle);
+            output.create_global::<Tide>(&fixture.state.display_handle);
             fixture
                 .state
                 .space
@@ -1277,7 +1277,7 @@ fn monitor_focus_uses_live_geometry_and_restores_recent_windows() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -1619,7 +1619,7 @@ fn focus_direction_or_monitor_hands_off_at_strip_ends() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -1869,7 +1869,7 @@ fn monitor_window_moves_keep_ownership_and_return_modes() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -2489,7 +2489,7 @@ fn monitor_column_moves_preserve_order_weights_and_event_snapshots() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -3088,7 +3088,7 @@ fn monitor_workspace_moves_keep_slots_layouts_and_parked_owners() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle

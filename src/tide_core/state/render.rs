@@ -19,7 +19,7 @@ use smithay::{
     wayland::shell::wlr_layer::Layer as WlrLayer,
 };
 
-use super::{SessionLock, Smallvil, SnapPreview};
+use super::{SessionLock, SnapPreview, Tide};
 
 /// Render-side state, grouped so GPU resources, per-window render
 /// properties and animation/redraw state each have one owner (plan
@@ -218,7 +218,7 @@ pub(crate) struct RenderMotionState {
     pub(crate) native_render_stats: HashMap<Output, crate::backend::perf::OutputRenderStats>,
 }
 
-impl Smallvil {
+impl Tide {
     fn base_window_visual_sample(
         &self,
         surface: Option<&WlSurface>,
@@ -713,7 +713,7 @@ impl Smallvil {
             .flatten();
         #[allow(clippy::too_many_arguments, clippy::mutable_key_type)]
         fn append_windows(
-            state: &mut Smallvil,
+            state: &mut Tide,
             renderer: &mut GlesRenderer,
             output: &Output,
             fullscreen: bool,
@@ -842,7 +842,7 @@ impl Smallvil {
 
         #[allow(clippy::too_many_arguments, clippy::mutable_key_type)]
         fn append_layers(
-            state: &Smallvil,
+            state: &Tide,
             renderer: &mut GlesRenderer,
             output: &Output,
             kinds: &[WlrLayer],

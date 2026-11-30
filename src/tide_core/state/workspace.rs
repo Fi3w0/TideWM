@@ -14,7 +14,7 @@ use crate::{config::WorkspaceRef, layout::Layouts};
 
 use super::{
     clamp_rect_visible, is_scratchpad_workspace, swapped_group_owner, FloatingTag, FocusOrigin,
-    Smallvil, NAMED_SCRATCHPAD_BASE, SCRATCHPAD_WORKSPACE,
+    Tide, NAMED_SCRATCHPAD_BASE, SCRATCHPAD_WORKSPACE,
 };
 
 /// Workspace-owned window placement: layout trees, floating tags, pins,
@@ -113,7 +113,7 @@ fn workspace_transfer_slot(preferred: u32, mut occupied: Vec<u32>) -> Option<u32
     (!is_scratchpad_workspace(next)).then_some(next)
 }
 
-impl Smallvil {
+impl Tide {
     /// Move the action output's active workspace as one ownership
     /// transaction. A destination slot is vacant only if it has no tiled,
     /// floating, grouped or parked residents; sticky floaters stay put.

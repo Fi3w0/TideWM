@@ -72,13 +72,14 @@ const DIRECTIONS: [Direction; 4] = [
     Direction::Right,
 ];
 
-type CacheKey = (u32, bool);
+/// (draw scale in thousandths, full layout?) and the buffer with its size.
+type CacheEntry = ((u32, bool), MemoryRenderBuffer, (i32, i32));
 
 pub struct WelcomeHint {
     full: Layout,
     /// Without the key lists, for outputs too short for `full`.
     compact: Layout,
-    cache: RefCell<Vec<(CacheKey, MemoryRenderBuffer, (i32, i32))>>,
+    cache: RefCell<Vec<CacheEntry>>,
 }
 
 impl WelcomeHint {

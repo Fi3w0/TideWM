@@ -13,7 +13,7 @@
 //! moves to the corner just before mapping). A small observer child selects
 //! `SubstructureNotify` on the root window and records that rect plus the
 //! window's title and `WM_CLASS`; this is read-only and does not manage or
-//! move any X11 window. `Smallvil` matches a record to the X11-origin Wayland
+//! move any X11 window. `Tide` matches a record to the X11-origin Wayland
 //! toplevel by title, WM_CLASS and initial size, then treats it as an
 //! overlay: float it at the recorded position, do not focus it, and skip
 //! compositor decorations/depth. When RECORD is available, the observer also
@@ -48,7 +48,7 @@ use x11rb::{
     },
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Internal argv marker used to re-exec TideWM as the X11 observer child.
 pub(crate) const OBSERVER_FLAG: &str = "--x11-overlay-observer";
@@ -436,7 +436,7 @@ fn output_for_record<'a>(
 /// Starts the observer child and registers its stdout with the compositor
 /// loop. Failures are soft: the returned state simply has no records, so OR
 /// windows keep TideWM's ordinary placement.
-pub(crate) fn start(handle: &LoopHandle<'static, Smallvil>, display: &str) -> X11OverlayState {
+pub(crate) fn start(handle: &LoopHandle<'static, Tide>, display: &str) -> X11OverlayState {
     let mut state = X11OverlayState::default();
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
@@ -502,7 +502,7 @@ pub(crate) fn start(handle: &LoopHandle<'static, Smallvil>, display: &str) -> X1
     state
 }
 
-impl Smallvil {
+impl Tide {
     /// True for a surface the observer classified as an X11
     /// override-redirect overlay. Decoration/depth code asks this rather than
     /// re-deriving OR status from config.
