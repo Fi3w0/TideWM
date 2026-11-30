@@ -20,7 +20,7 @@ use smithay::{
 
 use super::{
     output_heads::{default_head_mode, match_mode, output_modes, HeadMode, OutputSetup},
-    Smallvil,
+    Tide,
 };
 use crate::output_defaults::auto_scale;
 use crate::output_layout::{
@@ -119,7 +119,7 @@ pub(crate) struct OutputChange {
 /// Proposed logical rectangle of every changed output, or `None` when a
 /// change leaves the logical desktop invalid.
 fn proposed_output_layout(
-    state: &Smallvil,
+    state: &Tide,
     changes: &[(Output, OutputChange)],
 ) -> Option<Vec<Rectangle<i32, Logical>>> {
     changes
@@ -145,10 +145,7 @@ fn proposed_output_layout(
 /// applies them: transform, scale and position, floating windows follow
 /// their output, layer shells re-arrange, and the desktop retiles. Returns
 /// `false` and changes nothing when the result is not a valid desktop.
-pub(crate) fn apply_output_changes(
-    state: &mut Smallvil,
-    changes: &[(Output, OutputChange)],
-) -> bool {
+pub(crate) fn apply_output_changes(state: &mut Tide, changes: &[(Output, OutputChange)]) -> bool {
     if !proposed_output_layout(state, changes)
         .is_some_and(|rects| validate_desktop_layout(rects.iter().copied()).is_ok())
     {
@@ -204,7 +201,7 @@ pub(crate) fn apply_output_changes(
     true
 }
 
-impl Smallvil {
+impl Tide {
     /// Checks a transaction without changing anything. A test that passes
     /// can still fail to apply, as the protocol allows.
     pub(crate) fn test_output_configuration(
@@ -256,7 +253,7 @@ impl Smallvil {
 
     fn backend_step(
         &mut self,
-        f: impl FnOnce(&mut dyn super::output_heads::OutputBackend, &mut Smallvil) -> Result<(), String>,
+        f: impl FnOnce(&mut dyn super::output_heads::OutputBackend, &mut Tide) -> Result<(), String>,
     ) -> Result<(), String> {
         self.with_output_backend(f)
             .unwrap_or_else(|| Err("no output backend".to_string()))

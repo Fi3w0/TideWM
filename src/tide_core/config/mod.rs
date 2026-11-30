@@ -285,7 +285,7 @@ pub struct Config {
     /// overrides a *client's* hide request, this is a separate
     /// compositor-driven timer, and the two can be combined (e.g. always
     /// override a client hiding it, but still auto-hide after idling).
-    /// See `Smallvil::note_pointer_motion`.
+    /// See `Tide::note_pointer_motion`.
     pub cursor_hide_after_ms: i32,
     /// niri's `workspace-auto-back-and-forth`: re-selecting the
     /// already-active workspace jumps back to whichever one was active
@@ -294,7 +294,7 @@ pub struct Config {
     pub workspace_auto_back_and_forth: bool,
     /// When set, `1..=N` are advertised as existing on every output even
     /// while empty -- by the IPC `workspaces` query and the
-    /// `ext-workspace-v1` protocol (`Smallvil::advertised_workspaces`,
+    /// `ext-workspace-v1` protocol (`Tide::advertised_workspaces`,
     /// the shared definition both use). `None` (the default) keeps the
     /// original behavior: only a workspace with a window, or the one
     /// currently active, is reported. Workspaces themselves stay lazily
@@ -304,7 +304,7 @@ pub struct Config {
     pub workspace_count: Option<u32>,
     /// Persistent `name -> workspace number` aliases, from repeatable
     /// `workspace_name = <N> <name>` config lines (see `WorkspaceRef`,
-    /// `Smallvil::resolve_workspace_ref`). A workspace's real identity
+    /// `Tide::resolve_workspace_ref`). A workspace's real identity
     /// stays its number -- this is purely an addressing convenience, not a
     /// second identity, so nothing but action-string resolution reads it.
     pub workspace_names: HashMap<String, u32>,
@@ -318,7 +318,7 @@ pub struct Config {
     /// Starting tiling algorithm for a workspace with no runtime override
     /// (see `"layout:bsp"`/`"layout:master"` keybind actions,
     /// `layout::Layouts::set_default_algorithm`). Read fresh on every
-    /// config reload (`Smallvil::reload_config`), same as `gaps`.
+    /// config reload (`Tide::reload_config`), same as `gaps`.
     pub default_layout: LayoutAlgorithm,
     /// Which side the master pane sits on under `LayoutAlgorithm::Master`
     /// (see `layout::Layouts::set_master_orientation`). One global value,
@@ -1117,7 +1117,7 @@ impl Config {
 
     /// The `layout` field of every `workspace_rule { }` that set one,
     /// keyed by workspace number -- feeds `Layouts::set_workspace_algorithm_overrides`
-    /// directly from `Smallvil::new`/`reload_config`, the same "resolve
+    /// directly from `Tide::new`/`reload_config`, the same "resolve
     /// once here, not per `retile()`" shape `default_layout` already uses.
     pub(crate) fn workspace_algorithm_overrides(&self) -> HashMap<u32, LayoutAlgorithm> {
         let mut map = HashMap::new();

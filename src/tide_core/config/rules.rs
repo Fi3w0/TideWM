@@ -23,7 +23,7 @@ pub(super) fn parse_tearing_policy(value: &str) -> Option<TearingPolicy> {
 /// Match facts `resolve_window_rules` needs for one window, bundled so the
 /// function stays under clippy's argument-count lint as match criteria
 /// (initial_class/initial_title/at_startup) keep growing. Same facts
-/// `Smallvil::resolve_window_rules_for` gathers per surface.
+/// `Tide::resolve_window_rules_for` gathers per surface.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WindowMatchFacts<'a> {
     pub app_id: Option<&'a str>,
@@ -40,7 +40,7 @@ pub(crate) struct WindowMatchFacts<'a> {
     /// `WindowRule::matches_tags`.
     pub tags: Option<&'a HashSet<String>>,
     /// The window's current workspace number, from
-    /// `Smallvil::workspace_of_surface` -- `None` if untracked by either
+    /// `Tide::workspace_of_surface` -- `None` if untracked by either
     /// `Layouts` or `floating_workspace`, or under Ocean. See
     /// `WindowRule::matches_on_workspace`.
     pub on_workspace: Option<u32>,
@@ -73,15 +73,15 @@ pub struct WindowRule {
     /// Tri-state XWayland match (Hyprland's `xwayland:1`/`xwayland:0`).
     /// `None` matches either kind of window; `Some(true)`/`Some(false)`
     /// requires the window to be (or not be) an X11 client running
-    /// through `xwayland-satellite`. See `Smallvil::is_xwayland_surface`.
+    /// through `xwayland-satellite`. See `Tide::is_xwayland_surface`.
     pub is_xwayland: Option<bool>,
     /// Tri-state urgent-hint match (sway's `urgent=latest`/Hyprland tag
     /// idea, narrowed to a plain bool here). Unlike every other field in
-    /// this struct, this one is re-checked live: `Smallvil::mark_urgent`
+    /// this struct, this one is re-checked live: `Tide::mark_urgent`
     /// and the urgent-clear branch of `reconcile_keyboard_focus` both
     /// re-resolve rules for the affected surface, so a rule keyed on this
     /// takes effect immediately when urgency changes, not only at map
-    /// time. See `Smallvil::resolve_window_rules_for`, the one place that
+    /// time. See `Tide::resolve_window_rules_for`, the one place that
     /// gathers current urgency (`self.urgent.contains(surface)`) alongside
     /// every other match fact.
     pub urgent: Option<bool>,
@@ -90,7 +90,7 @@ pub struct WindowRule {
     /// clone -- the reference repos are outside this sandbox's allowed
     /// paths). Distinct from `workspace` below, which is a one-shot
     /// initial-placement effect: this is a match criterion, re-checked on
-    /// every resolve via `Smallvil::workspace_of_surface`, so a rule keyed
+    /// every resolve via `Tide::workspace_of_surface`, so a rule keyed
     /// on it applies to whatever happens to live on that workspace number
     /// right now, on any output (same "workspace number on any output"
     /// convention `workspace_gaps`/`workspace_rule { }` already use), and
@@ -107,7 +107,7 @@ pub struct WindowRule {
     pub on_workspace: Option<u32>,
     /// Spawn-time-only class match (Hyprland `initialClass`). Checked
     /// against the app_id a window reported at its *first* map, captured
-    /// once into `Smallvil::initial_toplevel_identity` and never updated
+    /// once into `Tide::initial_toplevel_identity` and never updated
     /// again -- unlike `app_id`, a later `set_app_id` from the client can't
     /// make this stop or start matching. Case-insensitive exact match, same
     /// semantics as `app_id`. See `WindowRule::matches_initial`.
@@ -119,7 +119,7 @@ pub struct WindowRule {
     pub initial_title_regex: Option<regex::Regex>,
     /// Tri-state match on whether the window mapped during the compositor's
     /// own startup grace window (niri `at-startup`) -- see
-    /// `Smallvil::resolve_window_rules_for`'s `at_startup` fact. Lets a rule
+    /// `Tide::resolve_window_rules_for`'s `at_startup` fact. Lets a rule
     /// target only session-autostarted apps (`spawn`) differently from ones
     /// launched later by hand.
     pub at_startup: Option<bool>,
@@ -147,7 +147,7 @@ pub struct WindowRule {
     /// currently connected. A disconnect still falls the window back like
     /// any other window on that output (`migrate_output_windows` can't do
     /// anything else -- the output is physically gone), but reconnecting
-    /// the same output recalls it (see `Smallvil::recall_pinned_windows_to`,
+    /// the same output recalls it (see `Tide::recall_pinned_windows_to`,
     /// called from the udev backend's output-added path alongside the
     /// existing `adopt_orphaned_output_windows` -- winit's one simulated
     /// output never hotplugs). See the `toggle-output-pin` action
@@ -269,8 +269,8 @@ pub struct WindowRule {
     pub ripple: Option<RippleConfig>,
     /// Remember this app's last floating size across launches (Hyprland
     /// `persistentsize`). Recorded from the floating rect at close time
-    /// (`Smallvil::detach_mapped_toplevel`, keyed by app_id in
-    /// `Smallvil::remembered_floating_sizes`) and reapplied at the next map
+    /// (`Tide::detach_mapped_toplevel`, keyed by app_id in
+    /// `Tide::remembered_floating_sizes`) and reapplied at the next map
     /// in place of the client's own natural size, unless this same rule
     /// also sets an explicit `size`. In-memory only -- does not survive a
     /// compositor restart, same "session, not disk" scope as the rest of
@@ -298,7 +298,7 @@ pub struct WindowRule {
     /// Arbitrary string tags this rule requires (Hyprland's `tag:name`
     /// criterion, niri's marks): the rule matches when the window carries
     /// any tag listed here. Checked against the window's CURRENT tag set
-    /// (`Smallvil::window_tags`), never a spawn-time snapshot -- a tag
+    /// (`Tide::window_tags`), never a spawn-time snapshot -- a tag
     /// added mid-session (`tag-window`, `untag-window`, or another rule's
     /// `add_tag`) takes effect on the very next resolve, the same "live"
     /// character `urgent` already has. See `WindowRule::matches_tags`.
@@ -519,7 +519,7 @@ impl WindowRule {
     /// snapshot: a tag added mid-session (`tag-window`/`untag-window`, or
     /// another rule's `add_tag`) takes effect on the very next resolve,
     /// the same "live" character `urgent` already has. See
-    /// `Smallvil::resolve_window_rules_for`.
+    /// `Tide::resolve_window_rules_for`.
     pub(crate) fn matches_tags(&self, tags: Option<&HashSet<String>>) -> bool {
         tags.is_some_and(|tags| self.tag.iter().any(|t| tags.contains(t)))
     }
@@ -547,7 +547,7 @@ impl WindowRule {
 ///   quick-access panel, say) out of screenshots/screencasts without
 ///   hiding it from the user's own screen -- niri's
 ///   `layer-rule { block-out-from ... }`. See
-///   `Smallvil::render_one_capture`'s excluded-rect pass.
+///   `Tide::render_one_capture`'s excluded-rect pass.
 /// - `z_order`: reorders a namespace within its own wlr layer stratum
 ///   (Background/Bottom/Top/Overlay) instead of the client's natural
 ///   stacking order -- Hyprland's `order`. Higher sorts more to the front.
@@ -563,7 +563,7 @@ impl WindowRule {
 ///   this cannot be used to route input past the lock.
 /// - `blur`: frost-glass the matched surface's own backdrop -- Hyprland's
 ///   `layerrule = blur`. Reuses the same captured-backdrop pipeline R2's
-///   window frost already built (`Smallvil::capture_layer_backdrops`,
+///   window frost already built (`Tide::capture_layer_backdrops`,
 ///   `layer_glass_elements`), keyed into the same `backdrop_textures` map
 ///   windows use since the key type (`WlSurface`) and namespaces never
 ///   collide. Deliberately gated on `frost.enabled`, not `water_effects`:
@@ -622,7 +622,7 @@ pub struct WorkspaceRule {
     pub layout: Option<LayoutAlgorithm>,
     /// Layered as a base underneath any matching `rule { }`
     /// override for a window that happens to live on this workspace (see
-    /// `Smallvil::border_config_for_surface`), not merged field-by-field
+    /// `Tide::border_config_for_surface`), not merged field-by-field
     /// against other matching `workspace_rule` blocks -- only one
     /// `workspace_rule` block is expected to name a given workspace
     /// number, so last-match-wins is the whole story.

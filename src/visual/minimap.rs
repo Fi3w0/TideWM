@@ -333,7 +333,7 @@ fn unit_to_u8(value: f32) -> u8 {
 
 /// One peek's built state: the cached world-map texture plus the transform
 /// needed to invert a click back to a world point. Held by
-/// `Smallvil::minimap_peek` for the hold gesture's duration.
+/// `Tide::minimap_peek` for the hold gesture's duration.
 pub struct MinimapPeek {
     /// Which output this was built for -- also which output's camera
     /// travels on click, decided once at open time.

@@ -20,11 +20,10 @@ use smithay::{
 use crate::config::Direction;
 
 use super::{
-    group_removal_outcome, is_window, surface_shader, GroupMember, SessionLock, Smallvil,
-    WindowGroup,
+    group_removal_outcome, is_window, surface_shader, GroupMember, SessionLock, Tide, WindowGroup,
 };
 
-impl Smallvil {
+impl Tide {
     /// `true` when this window's resolved rule pins it buoyant (`depth =
     /// false`), exempting it from the automatic inactivity sink regardless
     /// of the global `depth { enabled }` setting.
@@ -981,7 +980,7 @@ impl Smallvil {
         // a matching rule takes effect immediately rather than waiting for
         // a reload. Viscosity/sway/depth/border/shadow/rounding/ripple all
         // already resolve fresh on every use (see
-        // `Smallvil::resolve_window_rules_for`'s call sites), so they need
+        // `Tide::resolve_window_rules_for`'s call sites), so they need
         // no equivalent nudge here.
         self.refresh_window_opacity_and_glass_for(surface);
         // The immediate spawn is the first pulse; `update_urgent_pulses`

@@ -11,7 +11,7 @@
 //! hit-testing). The current swap target gets a border highlight so the
 //! pending drop is explicit.
 
-use crate::{grabs::GrabCompletion, Smallvil};
+use crate::{grabs::GrabCompletion, Tide};
 use smithay::{
     desktop::Window,
     input::pointer::{
@@ -25,7 +25,7 @@ use smithay::{
 };
 
 pub struct OceanTileMoveGrab {
-    start_data: PointerGrabStartData<Smallvil>,
+    start_data: PointerGrabStartData<Tide>,
     window: Window,
     surface: WlSurface,
     output: String,
@@ -37,7 +37,7 @@ pub struct OceanTileMoveGrab {
 
 impl OceanTileMoveGrab {
     pub fn start(
-        start_data: PointerGrabStartData<Smallvil>,
+        start_data: PointerGrabStartData<Tide>,
         window: Window,
         surface: WlSurface,
         output: String,
@@ -70,7 +70,7 @@ impl OceanTileMoveGrab {
     /// for either. `unset()` calls this only after a real initiating-button
     /// release or successful gesture end marks completion; forced teardown
     /// clears the visual drag and snaps back without changing reef state.
-    fn commit(&self, data: &mut Smallvil) {
+    fn commit(&self, data: &mut Tide) {
         if !data.window_is_visible(&self.surface)
             || !data.spatial.ocean.is_tiled(&self.surface)
             || data.fullscreen.contains_key(&self.surface)
@@ -115,7 +115,7 @@ impl OceanTileMoveGrab {
     /// The window's live dragged rectangle in world space, shared by
     /// `motion` (to render/hit-test mid-drag) and `commit` (to know where
     /// to place it if the drop floats it instead of swapping).
-    fn current_world_rect(&self, data: &Smallvil) -> Rectangle<i32, Logical> {
+    fn current_world_rect(&self, data: &Tide) -> Rectangle<i32, Logical> {
         let delta = self
             .pointer_world(data, self.last_location)
             .zip(self.pointer_world_on_output(data, &self.output, self.start_data.location))
@@ -141,7 +141,7 @@ impl OceanTileMoveGrab {
     /// re-entering the pointer handle from a grab callback.
     fn output_at(
         &self,
-        data: &Smallvil,
+        data: &Tide,
         location: Point<f64, Logical>,
     ) -> Option<(String, Rectangle<i32, Logical>)> {
         let output = data
@@ -153,7 +153,7 @@ impl OceanTileMoveGrab {
 
     fn pointer_world_on_output(
         &self,
-        data: &Smallvil,
+        data: &Tide,
         output: &str,
         location: Point<f64, Logical>,
     ) -> Option<Point<f64, Logical>> {
@@ -170,7 +170,7 @@ impl OceanTileMoveGrab {
 
     fn pointer_world(
         &self,
-        data: &Smallvil,
+        data: &Tide,
         location: Point<f64, Logical>,
     ) -> Option<Point<f64, Logical>> {
         let (output, _) = self.output_at(data, location)?;
@@ -178,11 +178,11 @@ impl OceanTileMoveGrab {
     }
 }
 
-impl PointerGrab<Smallvil> for OceanTileMoveGrab {
+impl PointerGrab<Tide> for OceanTileMoveGrab {
     fn motion(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         _focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
@@ -226,8 +226,8 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn relative_motion(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &RelativeMotionEvent,
     ) {
@@ -236,8 +236,8 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn button(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &ButtonEvent,
     ) {
         handle.button(data, event);
@@ -249,21 +249,21 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn axis(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         details: AxisFrame,
     ) {
         handle.axis(data, details)
     }
 
-    fn frame(&mut self, data: &mut Smallvil, handle: &mut PointerInnerHandle<'_, Smallvil>) {
+    fn frame(&mut self, data: &mut Tide, handle: &mut PointerInnerHandle<'_, Tide>) {
         handle.frame(data);
     }
 
     fn gesture_swipe_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeBeginEvent,
     ) {
         handle.gesture_swipe_begin(data, event)
@@ -271,8 +271,8 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn gesture_swipe_update(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeUpdateEvent,
     ) {
         handle.gesture_swipe_update(data, event)
@@ -280,8 +280,8 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn gesture_swipe_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeEndEvent,
     ) {
         handle.gesture_swipe_end(data, event)
@@ -289,8 +289,8 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn gesture_hold_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureHoldBeginEvent,
     ) {
         handle.gesture_hold_begin(data, event)
@@ -298,8 +298,8 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn gesture_hold_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureHoldEndEvent,
     ) {
         handle.gesture_hold_end(data, event)
@@ -307,8 +307,8 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn gesture_pinch_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchBeginEvent,
     ) {
         handle.gesture_pinch_begin(data, event)
@@ -316,8 +316,8 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn gesture_pinch_update(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchUpdateEvent,
     ) {
         handle.gesture_pinch_update(data, event)
@@ -325,18 +325,18 @@ impl PointerGrab<Smallvil> for OceanTileMoveGrab {
 
     fn gesture_pinch_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchEndEvent,
     ) {
         handle.gesture_pinch_end(data, event)
     }
 
-    fn start_data(&self) -> &PointerGrabStartData<Smallvil> {
+    fn start_data(&self) -> &PointerGrabStartData<Tide> {
         &self.start_data
     }
 
-    fn unset(&mut self, data: &mut Smallvil) {
+    fn unset(&mut self, data: &mut Tide) {
         if self.completion.take_complete() {
             self.commit(data);
         }

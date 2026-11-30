@@ -1,5 +1,5 @@
 //! Integrate Ebb at maintenance boundaries, never during a frame or grab callback.
-use super::{SessionLock, Smallvil};
+use super::{SessionLock, Tide};
 use crate::{
     ebb::{Leftover, Sample},
     ipc::{tide_texture_estimate, IpcEvent},
@@ -42,7 +42,7 @@ fn attached_buffer_bytes(
     pixels.saturating_mul(4)
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn ebb_tick(&mut self, screens_off: bool) {
         self.ebb_refresh_pressure();
         let now = self.start_time.elapsed().as_secs();
@@ -159,7 +159,7 @@ impl Smallvil {
     /// Starts the kernel-read worker. Without it (tests, or a failed spawn)
     /// samples make the same reads inline.
     pub(crate) fn ebb_start_probe(&mut self) {
-        match crate::ebb::probe::Probe::start(&self.loop_handle, |reading, state: &mut Smallvil| {
+        match crate::ebb::probe::Probe::start(&self.loop_handle, |reading, state: &mut Tide| {
             if let Some(pending) = state.ebb.pending.take() {
                 state.ebb_record_sample(pending.sample, reading, pending.screens_off);
             }

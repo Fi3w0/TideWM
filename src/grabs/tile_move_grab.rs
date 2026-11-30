@@ -5,7 +5,7 @@
 //! invalid target retiles the original tree. Pointer position is retained
 //! from motion events and never re-queried from inside a pointer callback.
 
-use crate::{grabs::GrabCompletion, Smallvil};
+use crate::{grabs::GrabCompletion, Tide};
 use smithay::{
     desktop::Window,
     input::pointer::{
@@ -19,7 +19,7 @@ use smithay::{
 };
 
 pub struct TileMoveGrab {
-    start_data: PointerGrabStartData<Smallvil>,
+    start_data: PointerGrabStartData<Tide>,
     window: Window,
     surface: WlSurface,
     output: String,
@@ -32,7 +32,7 @@ pub struct TileMoveGrab {
 impl TileMoveGrab {
     #[allow(clippy::too_many_arguments)]
     pub fn start(
-        start_data: PointerGrabStartData<Smallvil>,
+        start_data: PointerGrabStartData<Tide>,
         window: Window,
         surface: WlSurface,
         output: String,
@@ -73,7 +73,7 @@ impl TileMoveGrab {
     /// Runs from `unset()` only after a real initiating-button release or
     /// a successful gesture end marks the shared completion token. Forced
     /// teardown still snaps the visual drag back without mutating the tree.
-    fn commit(&self, data: &mut Smallvil) {
+    fn commit(&self, data: &mut Tide) {
         if !data.window_is_visible(&self.surface)
             || !data.spatial.workspaces.layout.contains(&self.surface)
             || data.fullscreen.contains_key(&self.surface)
@@ -148,11 +148,11 @@ impl TileMoveGrab {
     }
 }
 
-impl PointerGrab<Smallvil> for TileMoveGrab {
+impl PointerGrab<Tide> for TileMoveGrab {
     fn motion(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         _focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
@@ -198,8 +198,8 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn relative_motion(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &RelativeMotionEvent,
     ) {
@@ -208,8 +208,8 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn button(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &ButtonEvent,
     ) {
         handle.button(data, event);
@@ -222,21 +222,21 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn axis(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         details: AxisFrame,
     ) {
         handle.axis(data, details)
     }
 
-    fn frame(&mut self, data: &mut Smallvil, handle: &mut PointerInnerHandle<'_, Smallvil>) {
+    fn frame(&mut self, data: &mut Tide, handle: &mut PointerInnerHandle<'_, Tide>) {
         handle.frame(data);
     }
 
     fn gesture_swipe_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeBeginEvent,
     ) {
         handle.gesture_swipe_begin(data, event)
@@ -244,8 +244,8 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn gesture_swipe_update(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeUpdateEvent,
     ) {
         handle.gesture_swipe_update(data, event)
@@ -253,8 +253,8 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn gesture_swipe_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeEndEvent,
     ) {
         handle.gesture_swipe_end(data, event)
@@ -262,8 +262,8 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn gesture_pinch_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchBeginEvent,
     ) {
         handle.gesture_pinch_begin(data, event)
@@ -271,8 +271,8 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn gesture_pinch_update(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchUpdateEvent,
     ) {
         handle.gesture_pinch_update(data, event)
@@ -280,8 +280,8 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn gesture_pinch_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchEndEvent,
     ) {
         handle.gesture_pinch_end(data, event)
@@ -289,8 +289,8 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn gesture_hold_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureHoldBeginEvent,
     ) {
         handle.gesture_hold_begin(data, event)
@@ -298,18 +298,18 @@ impl PointerGrab<Smallvil> for TileMoveGrab {
 
     fn gesture_hold_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureHoldEndEvent,
     ) {
         handle.gesture_hold_end(data, event)
     }
 
-    fn start_data(&self) -> &PointerGrabStartData<Smallvil> {
+    fn start_data(&self) -> &PointerGrabStartData<Tide> {
         &self.start_data
     }
 
-    fn unset(&mut self, data: &mut Smallvil) {
+    fn unset(&mut self, data: &mut Tide) {
         if self.completion.take_complete() {
             self.commit(data);
         }

@@ -1,5 +1,5 @@
 //! Cache maintenance on backend ticks. Resource owners still clean up on close.
-use super::{render::RenderGpuState, Smallvil};
+use super::{render::RenderGpuState, Tide};
 use crate::{
     config::EbbMode,
     ebb::{
@@ -54,7 +54,7 @@ impl RenderGpuState {
     }
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn queue_ebb_pass(&mut self, deep: bool) -> Result<(), &'static str> {
         if self.config.ebb.mode == EbbMode::Off {
             return Err("Ebb is off; monitoring remains active but trimming is disabled");

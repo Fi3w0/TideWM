@@ -1,5 +1,5 @@
 //! Real xdg-shell first-map placement on two simulated outputs; no native seat.
-use crate::{state::ClientState, Smallvil};
+use crate::{state::ClientState, Tide};
 use smithay::{
     input::pointer::MotionEvent,
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
@@ -28,8 +28,8 @@ pub(super) fn string(value: &str) -> Vec<u8> {
 }
 
 pub(super) struct Fixture {
-    pub(super) event_loop: EventLoop<'static, Smallvil>,
-    pub(super) state: Smallvil,
+    pub(super) event_loop: EventLoop<'static, Tide>,
+    pub(super) state: Tide,
     pub(super) peer: UnixStream,
     pub(super) next_id: u32,
 }
@@ -261,7 +261,7 @@ rule {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -305,7 +305,7 @@ rule {
                 Some(Scale::Integer(1)),
                 None,
             );
-            o.create_global::<Smallvil>(&f.state.display_handle);
+            o.create_global::<Tide>(&f.state.display_handle);
             f.state.space.map_output(&o, (i as i32 * 1200, 0));
             o
         })
@@ -522,7 +522,7 @@ fn tiled_fullscreen_round_trip_does_not_relock_surface_state() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -563,7 +563,7 @@ fn tiled_fullscreen_round_trip_does_not_relock_surface_state() {
         Some(Scale::Integer(1)),
         None,
     );
-    output.create_global::<Smallvil>(&f.state.display_handle);
+    output.create_global::<Tide>(&f.state.display_handle);
     f.state.space.map_output(&output, (0, 0));
     f.request(1, 1, &[2], &[]);
     let globals = f.dispatch();

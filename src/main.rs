@@ -54,7 +54,7 @@ use smithay::reexports::{
     },
     wayland_server::Display,
 };
-pub use tide_core::state::Smallvil;
+pub use tide_core::state::Tide;
 
 /// Children started by TideWM and not synchronously waited by their call
 /// site. Keeping the `Child` handles lets the SIGCHLD event source below reap
@@ -103,7 +103,7 @@ fn clear_child_signal_mask() -> std::io::Result<()> {
     }
 }
 
-fn reap_spawned_children(state: &mut Smallvil) {
+fn reap_spawned_children(state: &mut Tide) {
     SPAWNED_CHILDREN
         .lock()
         .unwrap()
@@ -751,7 +751,7 @@ struct Args {
     spawn: Option<String>,
 }
 
-/// Must run before `Smallvil::new` (which calls `Config::load`) -- setting
+/// Must run before `Tide::new` (which calls `Config::load`) -- setting
 /// `--config`'s override any later wouldn't affect the load that already
 /// happened. Exits the process directly for `--version`/`--help` or a bad
 /// invocation, rather than threading an exit code back through `main`.
@@ -839,7 +839,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .init();
     }
 
-    let mut event_loop: EventLoop<'static, Smallvil> = EventLoop::try_new()?;
+    let mut event_loop: EventLoop<'static, Tide> = EventLoop::try_new()?;
 
     // Create this before backend/optional-service initialization spawns any
     // threads. Threads inherit the signal mask, ensuring process-lifecycle
@@ -865,8 +865,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )?;
 
-    let display: Display<Smallvil> = Display::new()?;
-    let mut state = Smallvil::new(&mut event_loop, display);
+    let display: Display<Tide> = Display::new()?;
+    let mut state = Tide::new(&mut event_loop, display);
 
     // Nested (WAYLAND_DISPLAY or DISPLAY set: there's a host compositor/X
     // server to open a window in) vs standalone TTY session, same
@@ -915,7 +915,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Bound so it stays alive for the process lifetime; the config watcher
-    // below is instead owned by `Smallvil` because reloads update its graph.
+    // below is instead owned by `Tide` because reloads update its graph.
     let _satellite = if state.config.xwayland.enabled {
         crate::xwayland::setup(&state.config.xwayland.path)
     } else {
@@ -930,7 +930,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             crate::x11_overlay::start(&event_loop.handle(), &satellite.display_name);
     }
 
-    // After backend init, not inside `Smallvil::new`: the DBus service
+    // After backend init, not inside `Tide::new`: the DBus service
     // thread needs a real initial output list (for `RecordMonitor`'s
     // connector validation) and there are no outputs yet before
     // `init_winit`/`init_udev` runs.
@@ -941,7 +941,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // No output/backend dependency (unlike screencast above), but grouped
     // here with the other optional-subsystem init rather than inside
-    // `Smallvil::new` for the same reason: keep `new` itself free of
+    // `Tide::new` for the same reason: keep `new` itself free of
     // feature-gated DBus-thread spawning.
     #[cfg(feature = "accessibility")]
     {
@@ -949,11 +949,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.sync_accessibility_tree();
     }
 
-    // Here rather than in `Smallvil::new` so test fixtures keep sampling
+    // Here rather than in `Tide::new` so test fixtures keep sampling
     // inline and record each sample before `ebb_tick` returns.
     state.ebb_start_probe();
 
-    // Owned by `Smallvil` so a successful reload can replace the include
+    // Owned by `Tide` so a successful reload can replace the include
     // graph and its directory registrations transactionally.
     state.config_watcher = match config::spawn_watcher(&state.config.source_paths) {
         Ok((watcher, changes)) => {
@@ -1013,7 +1013,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // `-s`/`--spawn` spawns something specific on launch (a smallvil
+    // `-s`/`--spawn` spawns something specific on launch (a Smithay smallvil
     // scaffold leftover, kept as an explicit opt-in). Auto-spawning
     // `config.terminal` on every ordinary launch was the same scaffold's
     // default -- dropped now that the welcome hint below teaches

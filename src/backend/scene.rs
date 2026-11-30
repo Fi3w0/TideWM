@@ -3,7 +3,7 @@
 //! cache updated by `Space::refresh`. A maintenance deadline must not control
 //! the first visible frame of a drag, map, resize, or output transition.
 
-pub(super) fn prepare_render_scene(state: &mut crate::Smallvil) {
+pub(super) fn prepare_render_scene(state: &mut crate::Tide) {
     state.refresh_space();
 }
 

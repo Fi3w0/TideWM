@@ -30,7 +30,7 @@ use smithay::{
 
 use crate::{
     screencast::{ScreencastSource, SourceChoice},
-    state::Smallvil,
+    state::Tide,
 };
 
 const MONITOR: u32 = 1;
@@ -239,7 +239,7 @@ impl Drop for SourcePicker {
     }
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn open_screencast_picker(
         &mut self,
         source_types: u32,

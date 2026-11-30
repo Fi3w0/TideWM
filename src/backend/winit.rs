@@ -22,7 +22,7 @@ use smithay::{
 
 use smithay::reexports::winit::{dpi::LogicalSize, window::WindowAttributes};
 
-use crate::{state::SessionLock, Smallvil};
+use crate::{state::SessionLock, Tide};
 
 /// Unknown monitor data must not overwrite a previously known rate. The
 /// initial fallback is used only until the host identifies the monitor.
@@ -70,7 +70,7 @@ struct WinitOutput {
     backend: WinitGraphicsBackend<GlesRenderer>,
     winit_evt: WinitEventLoop,
     damage_tracker: OutputDamageTracker,
-    /// Set whenever `Smallvil::take_redraw_requests()` includes this output
+    /// Set whenever `Tide::take_redraw_requests()` includes this output
     /// (see the shared `Timer` below) and cleared once this output actually
     /// renders. Per-output so N independent windows sharing one global
     /// dirty flag don't race each other -- without this, only whichever
@@ -81,8 +81,8 @@ struct WinitOutput {
 }
 
 pub fn init_winit(
-    event_loop: &mut EventLoop<Smallvil>,
-    state: &mut Smallvil,
+    event_loop: &mut EventLoop<Tide>,
+    state: &mut Tide,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Nested multi-monitor testing (multiple simulated outputs, each its
     // own winit window) was tried and reverted: winit 0.30 enforces a
@@ -134,7 +134,7 @@ pub fn init_winit(
         // individually disconnected -- there is no runtime removal path to
         // retract it from, only process exit tearing down the display
         // (and every global on it) as a whole.
-        let _global = output.create_global::<Smallvil>(&state.display_handle);
+        let _global = output.create_global::<Tide>(&state.display_handle);
         // Forwarding the host's real scale factor (fractional included)
         // means nested clients get told the truth about pixel density via
         // wl_output/fractional-scale instead of a hardcoded 1 -- a 125%
@@ -169,12 +169,12 @@ pub fn init_winit(
     // WAYLAND_DISPLAY to find the *host* compositor to connect to, so
     // overwriting it any earlier makes winit try to connect to TideWM's own
     // (not yet running) socket instead and hang forever. Confirmed by
-    // hitting exactly that hang after moving this into `Smallvil::new()`.
+    // hitting exactly that hang after moving this into `Tide::new()`.
     std::env::set_var("WAYLAND_DISPLAY", &state.socket_name);
 
     // A bounded host-cadence calloop Timer drives the loop, not
     // WinitEvent::Redraw/backend.window().request_redraw() (the pattern
-    // smallvil used): nothing throttles how fast request_redraw() re-fires
+    // Smithay's smallvil used): nothing throttles how fast request_redraw() re-fires
     // on its own, and it was spinning the CPU at 100% even fully idle.
     // Absolute deadlines on a fixed epoch skip missed frames without
     // catch-up bursts or adding rendering time to the frame period. One

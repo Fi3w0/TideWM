@@ -431,6 +431,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
   worker's read took a median 1,124 µs (max 2,014). The thread adds one idle
   stack to PSS. Tests: `worker_answers_each_request_on_the_loop_thread`,
   `ebb_worker_reads_finish_the_sample_on_the_event_loop`.
+- Renamed the compositor state type `Smallvil` (left from Smithay's smallvil
+  example) to `Tide` across the code and docs. Mechanical rename, no behavior
+  change.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

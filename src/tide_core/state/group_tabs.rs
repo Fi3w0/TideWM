@@ -14,7 +14,7 @@ use smithay::{
 
 use crate::{placement::PlacedWindow, tab_strip::TabSwitch};
 
-use super::{SessionLock, Smallvil};
+use super::{SessionLock, Tide};
 
 pub(super) struct GroupTabElements {
     pub strip: MemoryRenderBufferRenderElement<GlesRenderer>,
@@ -22,7 +22,7 @@ pub(super) struct GroupTabElements {
     pub frost: Option<super::group_tab_frost::TabFrostRegion>,
 }
 
-impl Smallvil {
+impl Tide {
     pub(super) fn begin_tab_switch(&mut self, group_index: usize) {
         let group = &mut self.groups[group_index];
         if !self.config.animations.enabled || !self.config.tabs.switch_animation {

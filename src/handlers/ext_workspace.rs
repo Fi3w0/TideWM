@@ -20,7 +20,7 @@
 //! compositor state, diffed against a caller-supplied desired set the same
 //! way `WlrOutputManagementState::refresh` diffs outputs -- called from
 //! output add/remove, workspace switch, and config reload (see
-//! `Smallvil::refresh_ext_workspaces`, the bottom of this file).
+//! `Tide::refresh_ext_workspaces`, the bottom of this file).
 //!
 //! First-pass scope, matching `wlr_foreign_toplevel.rs`'s own precedent of
 //! documenting what's deliberately skipped rather than silently omitting
@@ -52,7 +52,7 @@ use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 struct TrackedWorkspace {
     number: u32,
@@ -79,7 +79,7 @@ impl ExtWorkspaceState {
     /// Registers the `ext_workspace_manager_v1` global at version 1 (the
     /// only version the protocol defines).
     pub fn new(dh: &DisplayHandle) -> Self {
-        let global = dh.create_global::<Smallvil, ExtWorkspaceManagerV1, ()>(1, ());
+        let global = dh.create_global::<Tide, ExtWorkspaceManagerV1, ()>(1, ());
         Self {
             global,
             managers: Vec::new(),
@@ -98,7 +98,7 @@ impl ExtWorkspaceState {
         manager: &ExtWorkspaceManagerV1,
     ) -> Option<ExtWorkspaceGroupHandleV1> {
         let group_handle = client
-            .create_resource::<ExtWorkspaceGroupHandleV1, _, Smallvil>(dh, manager.version(), ())
+            .create_resource::<ExtWorkspaceGroupHandleV1, _, Tide>(dh, manager.version(), ())
             .ok()?;
         manager.workspace_group(&group_handle);
         group_handle.capabilities(ext_workspace_group_handle_v1::GroupCapabilities::empty());
@@ -119,7 +119,7 @@ impl ExtWorkspaceState {
         active: bool,
     ) -> Option<ExtWorkspaceHandleV1> {
         let ws_handle = client
-            .create_resource::<ExtWorkspaceHandleV1, _, Smallvil>(
+            .create_resource::<ExtWorkspaceHandleV1, _, Tide>(
                 dh,
                 manager.version(),
                 (output_name.to_string(), number),
@@ -144,7 +144,7 @@ impl ExtWorkspaceState {
     /// Mirrors `WlrOutputManagementState::refresh`'s per-output diff shape,
     /// generalized one level for workspaces-within-a-group. Called from
     /// output add/remove, workspace switch, and config reload (see
-    /// `Smallvil::refresh_ext_workspaces` below).
+    /// `Tide::refresh_ext_workspaces` below).
     pub fn refresh(&mut self, dh: &DisplayHandle, desired: &[(String, Vec<(u32, bool)>)]) {
         let mut changed = false;
 
@@ -290,7 +290,7 @@ impl ExtWorkspaceState {
     }
 }
 
-impl Smallvil {
+impl Tide {
     /// Rebuilds the desired-state snapshot from live compositor state and
     /// hands it to `ExtWorkspaceState::refresh`. Called from output
     /// add/remove (both backends, next to the existing
@@ -317,7 +317,7 @@ impl Smallvil {
     }
 }
 
-impl GlobalDispatch<ExtWorkspaceManagerV1, ()> for Smallvil {
+impl GlobalDispatch<ExtWorkspaceManagerV1, ()> for Tide {
     fn can_view(client: Client, _data: &()) -> bool {
         crate::state::trusted_client(&client)
     }
@@ -358,7 +358,7 @@ impl GlobalDispatch<ExtWorkspaceManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ExtWorkspaceManagerV1, ()> for Smallvil {
+impl Dispatch<ExtWorkspaceManagerV1, ()> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -397,7 +397,7 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ExtWorkspaceGroupHandleV1, ()> for Smallvil {
+impl Dispatch<ExtWorkspaceGroupHandleV1, ()> for Tide {
     fn request(
         _state: &mut Self,
         _client: &Client,
@@ -429,7 +429,7 @@ impl Dispatch<ExtWorkspaceGroupHandleV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ExtWorkspaceHandleV1, (String, u32)> for Smallvil {
+impl Dispatch<ExtWorkspaceHandleV1, (String, u32)> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
