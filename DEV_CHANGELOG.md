@@ -123,6 +123,129 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `floating_placement_test` now expects the parented dialog centered over
   its tiled parent.
 
+- Welcome card redesign ("D2 Tide chart", owner-approved mockup).
+  `visual/welcome.rs` now splits into a pure content model
+  (`WelcomeContent`: terminal and launcher rows with `Tool::Found`,
+  `OnlyXterm` or `Missing` and a "your key" flag, grouped Windows and
+  Workspaces keys such as `Super+H J K L` and `Super+1…0`, installed
+  screenshot/volume/brightness tools, an optional `Super+/` line only when
+  such a bind exists, the config path and the first installed editor of
+  nano, vim, vi), a scale-free layout (`Layout`, a list of rect and text
+  ops in logical pixels, built for a full and a compact variant on
+  load/reload) and a CPU rasterizer that reuses the existing approach
+  (fontdue text, rounded-rect coverage, premultiplied ARGB). Tools come
+  from the same detection as the binds: `Config::terminal` and the
+  program of the bind that spawns one of `tools::LAUNCHERS`, checked with
+  `tools::is_installed`.
+- `WelcomeHint::render_element` takes the output scale and rasterizes at
+  `scale * fit`, so text is drawn at physical size on fractional scales.
+  The whole card shrinks uniformly to fit the output (never clipped);
+  below 80% the compact variant without key lists is used instead. Words
+  wider than a line (long config paths) break across lines. Buffers are cached per (draw scale, variant), at most four,
+  and rebuilt only when the config reloads. Call sites in
+  `backend/udev.rs`, `backend/winit.rs` and `capture.rs` pass
+  `output.current_scale().fractional_scale()`. The element gets an
+  explicit `src` (the whole buffer) and logical `size` (buffer size over
+  the output scale); before, a scale-1 buffer was enlarged by the output
+  scale, so the old card was blurry and oversized on scaled outputs.
+- Simplified from the mockup to keep the code small: no logo watermark
+  (it would mean decoding the 1024 px PNG), solid amber outline instead
+  of a dashed one, no keycap or code-chip backgrounds, a two-pass fake
+  bold because only the regular Adwaita Sans face is bundled, and one
+  font for key text instead of a monospace face.
+- Short generated config (survey section 5, items 1 and 2).
+  `DEFAULT_CONFIG_WAVE` keeps only `include`s, `@mod`, `drag_modifier`,
+  `welcome_hint` (its Rust default is `false`) and an `input { touchpad }`
+  block; everything else is a commented example under a one or two line
+  note per section, with the DOCUMENTATION.md URL at the top, in the spirit
+  of Hyprland's generated `example/hyprland.lua` (written by
+  `src/config/lua/DefaultConfig.hpp`) and niri's
+  `resources/default-config.kdl`, but much shorter. Removed lines that
+  restated defaults: `terminal`, `engine`, `reload_toast`, `water_effects`,
+  `viscosity`, `depth { enabled = false }`, `gaps`, `layout`, the whole
+  `snap { }` block, `repeat_*`, `focus_follows_mouse`, `xwayland { enabled
+  path }` and `gpu { render exclude }`. The false claim that scale is
+  automatic now reads "Mode, scale and position are set automatically"
+  (auto scale and highest refresh land on a sibling branch), and the
+  `terminal` note matches `spawn-terminal`. New test
+  `generated_config_is_short_and_only_sets_what_differs`. Existing files
+  are still written only when missing (`load_with_error`).
+- Toolkit environment fallbacks (survey item A9).
+  `session_defaults::TOOLKIT_FALLBACKS` adds
+  `_JAVA_AWT_WM_NONREPARENTING=1` (labwc `docs/environment`, mango
+  `src/main.c` `setup()`, Plasma `startkde/startplasma.cpp`
+  `setupWorkarounds()`) and `QT_QPA_PLATFORM=wayland;xcb` (driftwm
+  `src/config/mod.rs` `TOOLKIT_DEFAULTS`, Hyprland wiki `environment-variables.md`)
+  to the startup defaults. They ride the same `session_env` defaults
+  layer as the cursor values: never written to the process environment,
+  used only when neither the login environment nor `env { }` has the key,
+  and published to systemd/D-Bus by value on standalone sessions. An
+  empty `env { }` value removes the key for children. `GDK_BACKEND` is
+  deliberately not set (niri `docs/wiki/Important-Software.md`: it breaks
+  the screencast portal); `MOZ_ENABLE_WAYLAND` and
+  `ELECTRON_OZONE_PLATFORM_HINT` are left out too.
+- Touchpad defaults (survey item A5). `TouchpadConfig::tap_to_click()`,
+  `tap_and_drag()` and `disable_while_typing()` resolve an unset key to
+  `true`, and `input::apply_touchpad_config` always applies them (dwt only
+  when `config_dwt_is_available`), so removing an explicit `false` on
+  reload also returns to on. libinput's own tap default is off
+  (`evdev-mt-touchpad-tap.c`, `tp_tap_default`); the new default matches
+  KWin (`src/backends/libinput/device.cpp`, `Device::Device` sets
+  `m_tapToClickEnabledByDefault(true)`), GNOME (`org.gnome.desktop.peripherals`
+  `tap-to-click`), niri (`resources/default-config.kdl` touchpad `tap`) and
+  Hyprland (`src/config/values/ConfigValues.cpp`, `input:touchpad:tap-to-click`
+  and `disable_while_typing`). Natural scroll and the other keys stay opt-in.
+- Cursor theme and size discovery (survey item A4). New
+  `src/session_defaults.rs` reads `$XDG_CONFIG_HOME/gtk-3.0/settings.ini`
+  (`[Settings]` `gtk-cursor-theme-name`/`gtk-cursor-theme-size`, 0 ignored)
+  and then `kcminputrc` (`[Mouse]` `cursorTheme`/`cursorSize`, `[$e]` key
+  suffixes stripped) field by field with a plain INI reader, no new
+  dependency. Theme names are bounded to 255 bytes without `/` or control
+  characters, sizes to 1..=512. Order follows KWin's
+  `Cursor::loadThemeSettings` then `loadThemeFromKConfig`
+  (`src/cursor.cpp`: environment first, then `kcminputrc`) with GTK in
+  front, as Hyprland's `cursor:sync_gsettings_theme` (`ConfigValues.cpp`)
+  follows the GTK theme. Export follows sway's `seat_configure_xcursor`
+  (`sway/input/seat.c`): `XCURSOR_SIZE` always (24 when nothing names
+  one), `XCURSOR_THEME` only when found.
+- The values never enter the process environment. `session_env::ChildEnv`
+  gained a `defaults` layer below the process environment, the config and
+  runtime values: `lookup` (and so `session_env::get`, which
+  `cursor::Theme::load` uses) and `apply_to` fall back to it only when
+  nothing else has the key. Removing a key from `env { }` on reload now
+  reports the default as a set instead of an unset, so systemd/D-Bus and
+  the cursor reload follow it. `apply_startup` takes the defaults as an
+  argument; `session_env::active_defaults()` lists the ones children
+  actually receive, and the startup export worker publishes them by value
+  with one extra `dbus-update-activation-environment --systemd KEY=VALUE`
+  call (only when the list is non-empty). An empty `env { }` value for a
+  key that has a default removes it for children.
+- Shipped keybinds work without editing (survey item A3). The generated
+  `keybinds.wave` (`config/defaults.rs`) binds `$mod+D`, the
+  `XF86Audio{Raise,Lower}Volume`/`XF86AudioMute`,
+  `XF86MonBrightness{Up,Down}`, `Print` and `Shift+Print` keys uncommented,
+  each through `wave()`: launcher fuzzel, wofi, rofi, tofi-drun, bemenu-run,
+  wmenu-run; volume wpctl then pactl; brightness brightnessctl; `Print`
+  runs `grim` and `Shift+Print` runs `grim -g "$(slurp)" - | wl-copy` through
+  `sh -c`. Tool choice and key set follow sway's `config.in` (`$term`,
+  `$menu`, the "Utilities" section's XF86 and `Print` binds) and niri's
+  `resources/default-config.kdl` (terminal, launcher and media binds).
+  The launcher bind uses the quoted expression form because a bare `--`
+  starts a Wave comment.
+- `wave()` (`wave.rs`, now backed by the new `tide_core/tools.rs`) accepts
+  candidates with arguments: the whole candidate is checked first, as
+  before, then its first word. When no candidate is installed it still
+  returns the last one and records its program in a process-wide set;
+  `Smallvil::run_action` treats a `NotFound` spawn of a recorded program as
+  "tool missing", logs it once at debug level and returns without the
+  error toast. Hand-typed programs that fail keep the warning and toast.
+- New `spawn-terminal` action (`Action::SpawnTerminal`) runs
+  `Config::terminal`, which is the `terminal` key or, when unset or blank,
+  `tools::detect_terminal()` (kitty, alacritty, foot, wezterm, ghostty,
+  konsole, gnome-terminal, xterm). `RawConfig::default()` and therefore the
+  `Ctrl+Alt+Escape` rescue table bind `Super+Return` to it instead of
+  `spawn:kitty`; the welcome card finds that bind first. Existing configs
+  with `spawn:kitty` binds are unchanged.
 - `wlr-output-management` now enumerates modes and switches modes and
   enabled state transactionally. Heads come from
   `Smallvil::output_head_states` (`state/output_heads.rs`): mapped outputs

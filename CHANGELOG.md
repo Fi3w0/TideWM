@@ -19,6 +19,30 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   including portal file choosers that open from another process. Firefox
   and Chromium Picture-in-Picture players float by default too.
   `rule { tile = true }` keeps a window tiled.
+- The welcome card is new: a wide card with a greeting, your keys for a
+  terminal and an app launcher (with the tool it found, or what to install
+  when there is none), the main window and workspace keys, where the docs
+  are, and a four-step first config edit. It always shows your own keys
+  and stays sharp on scaled monitors.
+- New configs are much shorter. `config.wave` now holds only what people
+  usually change, each part with a short note and a link to the full docs.
+  Lines that only repeated a default are gone. Your existing config is
+  never rewritten.
+- Java apps no longer open as blank windows, and Qt apps run as Wayland
+  apps (falling back to X11), without any `env { }` lines. TideWM only sets
+  these when you have not; an empty value in `env { }` turns one off.
+- Touchpads now have tap to click, tap and drag, and disable while typing
+  turned on out of the box. Set any of them to `false` in
+  `input { touchpad { } }` to turn it off. Natural scrolling is unchanged.
+- TideWM now uses the cursor theme and size from your GTK or KDE settings
+  when you have not set `XCURSOR_THEME`/`XCURSOR_SIZE`, and passes them on
+  to the apps it starts, X11 apps included. `env { }` still wins.
+- New configs come with working keys for a terminal (`Super+Return`), an app
+  launcher (`Super+D`), volume, screen brightness and screenshots (`Print`
+  saves the screen, `Shift+Print` copies an area). Each one uses the first
+  matching tool you have installed and does nothing if you have none. The
+  `terminal` setting now really picks what `Super+Return` opens; leave it out
+  and TideWM finds a terminal for you.
 - `wlr-randr`, `kanshi` and `wdisplays` can now list every mode a monitor
   offers, switch modes, and turn monitors off and on. A change that fails
   puts every monitor back the way it was. Reloading the config applies

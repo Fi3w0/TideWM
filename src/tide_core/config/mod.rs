@@ -140,6 +140,8 @@ pub struct Config {
     /// The hot-reload watcher follows this exact graph instead of assuming
     /// every include lives below the main config directory.
     pub(crate) source_paths: Vec<PathBuf>,
+    /// What `spawn-terminal` runs: the `terminal` key, or the first
+    /// installed program from `tools::TERMINALS` when it is unset.
     pub terminal: String,
     /// Startup-only spatial ownership model. Hot reload keeps the old value
     /// until the next TideWM launch so live windows never change owners.
@@ -730,7 +732,13 @@ impl Config {
         let config = Self {
             loaded_entries: Vec::new(),
             source_paths: Vec::new(),
-            terminal: raw.terminal,
+            // Unset or blank: the first installed terminal, so `$mod+Return`
+            // (`spawn-terminal`) works on any machine.
+            terminal: if raw.terminal.trim().is_empty() {
+                crate::tools::detect_terminal()
+            } else {
+                raw.terminal
+            },
             spatial_engine,
             ocean: raw.ocean,
             scroll: raw.scroll,
@@ -1304,7 +1312,7 @@ struct RawConfig {
 impl Default for RawConfig {
     fn default() -> Self {
         let mut keybinds = HashMap::new();
-        keybinds.insert("Super+Return".to_string(), "spawn:kitty".to_string());
+        keybinds.insert("Super+Return".to_string(), "spawn-terminal".to_string());
         keybinds.insert("Super+Q".to_string(), "close-window".to_string());
         keybinds.insert("Super+V".to_string(), "toggle-floating".to_string());
         keybinds.insert("Super+F".to_string(), "toggle-fullscreen".to_string());
@@ -1381,7 +1389,7 @@ impl Default for RawConfig {
         modes.insert("nav".to_string(), nav_mode);
 
         Self {
-            terminal: "kitty".to_string(),
+            terminal: String::new(),
             spatial_engine: "classic".to_string(),
             ocean: OceanConfig::default(),
             scroll: crate::scroll::ScrollConfig::default(),

@@ -23,7 +23,7 @@ When launched inside an existing desktop session, the nested output follows the 
 
 ## Config file
 
-`$XDG_CONFIG_HOME/tidewm/config.wave`, or `~/.config/tidewm/config.wave` if `XDG_CONFIG_HOME` isn't set (or the path given to `--config`, see above). Written out with working defaults on first run. Almost every change hot-reloads on save — no restart needed — and a bad edit is shown in a persistent compositor-owned panel that reserves space above tiled windows (with file/line detail) while the previous config keeps running. Fixing the file clears the panel; the existing short reload/debug toast remains separate. `engine` is hot-reloadable too: a change migrates every live window between the Classic and Ocean models in place instead of requiring a restart (workspace stacks become reefs laid out on the lateral line, and back; see the Ocean section below for the mapping). Startup-owned exceptions are `xwayland { enabled }` and Ocean reef/bookmark declarations; changing one shows a restart-required warning. Ocean's `camera_step` remains hot-reloadable. Keyboard layout and already-connected touchpads also apply immediately.
+`$XDG_CONFIG_HOME/tidewm/config.wave`, or `~/.config/tidewm/config.wave` if `XDG_CONFIG_HOME` isn't set (or the path given to `--config`, see above). Written out on first run as a short starter file, together with `keybinds.wave` and `ebb.wave`: it only holds what people usually change, with a note on each section and a link to this reference, and everything it leaves out keeps the default listed here. TideWM never rewrites an existing file, so a config from an older version keeps its own lines. Almost every change hot-reloads on save — no restart needed — and a bad edit is shown in a persistent compositor-owned panel that reserves space above tiled windows (with file/line detail) while the previous config keeps running. Fixing the file clears the panel; the existing short reload/debug toast remains separate. `engine` is hot-reloadable too: a change migrates every live window between the Classic and Ocean models in place instead of requiring a restart (workspace stacks become reefs laid out on the lateral line, and back; see the Ocean section below for the mapping). Startup-owned exceptions are `xwayland { enabled }` and Ocean reef/bookmark declarations; changing one shows a restart-required warning. Ocean's `camera_step` remains hot-reloadable. Keyboard layout and already-connected touchpads also apply immediately.
 
 ### Wave format
 
@@ -35,13 +35,13 @@ A line is one of three things:
 - **`name { ... }`**, a block, always real multi-line (an empty one-liner, `vessels { }`, is allowed and means "all defaults"). `output eDP-1 { ... }` and `rule { ... }` are blocks; a block's keyword becomes a Lua table you can reference (`theme.primary`), and inside a block, sibling fields resolve: `deep = primary.darken(0.35)` reads the `primary` leaf above it.
 - **A statement**: `@name = value` defines a variable, `include "path.wave"` includes, `bind`, `if`, `for`, `fn`, `script`, `on`.
 
-**`@` defines, `$` references.** `@mod = SUPER` defines a variable (the only place `@` appears); `$mod` in a bare string references it (the only place `$` appears); expressions use the plain name (`pointer_modifier = mod`). Quoted strings are literal: `"$HOME"` in a spawn command is verbatim text. An undefined `$name` is a compile error with the fix in the message. `$wave(a, b, c, ...)` in a bare string is the portable-candidate builtin: it resolves to the first candidate that is a real executable (directly or via `$PATH`), falling back to the last candidate untried — `terminal = wave(kitty, alacritty, foot)` is the expression form of the same thing.
+**`@` defines, `$` references.** `@mod = SUPER` defines a variable (the only place `@` appears); `$mod` in a bare string references it (the only place `$` appears); expressions use the plain name (`pointer_modifier = mod`). Quoted strings are literal: `"$HOME"` in a spawn command is verbatim text. An undefined `$name` is a compile error with the fix in the message. `$wave(a, b, c, ...)` in a bare string is the portable-candidate builtin: it resolves to the first candidate that is a real executable (directly or via `$PATH`), falling back to the last candidate untried — `terminal = wave(kitty, alacritty, foot)` is the expression form of the same thing. A candidate can be a whole command (`wave("wofi --show drun", "rofi -show drun")`): its first word is the program that has to be installed. When no candidate is installed and a bind spawns the fallback anyway, the press does nothing and logs once at debug level instead of showing an error card. A bare `--` starts a comment, so quote candidates that contain one.
 
 ```wave
 @mod = SUPER
 terminal = wave(kitty, alacritty, foot)
 
-bind $mod+Return { spawn:kitty }
+bind $mod+Return { spawn-terminal }
 bind $mod+Q      { close-window }
 bind $mod+D      { "spawn:rofi -show drun" }
 ```
@@ -99,10 +99,10 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `terminal` | string | `"kitty"` | Spawned by the shipped `$mod+Return` bind (`@mod = SUPER` in the generated file). The terminal fallback is `wave(kitty, alacritty, foot, xterm)` — see the Wave format section above. |
+| `terminal` | string | unset | What `spawn-terminal` (the shipped `$mod+Return` bind) opens. Unset, TideWM uses the first installed of `kitty`, `alacritty`, `foot`, `wezterm`, `ghostty`, `konsole`, `gnome-terminal`, `xterm`, checked when the config loads. Set it to a program or command to override that, for example `terminal = foot` or `terminal = wave(foot, kitty)`. Also shown on the welcome card. |
 | `engine` | `classic` \| `ocean` \| `scroll` | `classic` | Selects one of TideWM's three spatial engines (see [SPATIAL_MODEL.md](SPATIAL_MODEL.md)). Classic keeps numbered workspaces. Ocean has no workspaces: outputs are cameras into one continuous 2D world. Scroll gives each output a scrolling strip. Hot-reloadable: a change migrates every live window in place. Classic→Ocean turns each output's populated workspace trees into reefs on the lateral line at `X = (N-1) * (output width + 128)` with the camera at the previously-active workspace; depth-deck windows are recalled to their tiles, floating windows translate to world coordinates around their workspace's reef, and pinned windows become Ocean screen pins. Ocean→Classic turns reefs sorted left-to-right into workspaces `1..N` on the output whose camera is nearest, selects the active workspace from each camera, clamps floating windows into the visible area, and restores pins. Tab groups and fullscreen/maximized entries carry across both directions; Ocean bookmarks and camera history are dropped (no Classic counterpart). |
 | `drag_modifier` | modifier or `+`-joined modifiers | `super` | Modifier physically held for compositor mouse actions: left-drag moves floating windows or drags tiles (cross-monitor drops insert into the destination active layout in Classic/Ocean; cancellation restores the source); right-drag resizes floating or tiled windows; also anchors Ocean's pointer zoom and pan. Accepts `super`/`logo`/`mod4`, `alt`/`mod1`, `ctrl`/`control`, and `shift`, joined with `+`. Independent of `@mod`: the shipped config sets `drag_modifier = mod` so it follows `@mod`, but a config without the key keeps Super. |
-| `welcome_hint` | bool | `true` | Shows a persistent empty-desktop card listing your live terminal/close/quit binds and the config file path. Disappears when a real window maps; delete this key (or set it `false`) to stop it returning. |
+| `welcome_hint` | bool | `true` | Shows a persistent empty-desktop card: your live keys for a terminal and the app launcher (with the tool TideWM found, or what to install when none is), the main window and workspace keys, screenshot/volume/brightness keys whose tools are installed, the docs link and a four-step first config edit. Every key is read from your binds. The card shrinks or drops its key lists to fit small outputs. Disappears when a real window maps; delete this key (or set it `false`) to stop it returning. |
 | `reload_toast` | bool | `true` | Shows the short compositor card after a successful hot reload. `false` hides that confirmation only; parse errors and configuration warnings remain visible so a bad config cannot silently lock itself in. |
 | `water_effects` | bool | `true` | Master toggle for TideWM's water/aqua render identity. Disables water-glass, frost, glass backdrop capture (custom shaders keep theirs under `shaders { enabled }`), impulse ripples, wave workspace transitions, Cascade pour/drain, automatic depth/buoyancy, interactive viscosity, connected-vessel resize, and floating sway when `false`. |
 | `builtin_wallpaper` | bool | `true` | Whether the embedded 4K aqua fallback wallpaper is decoded and drawn. A layer-shell wallpaper (swaybg/swww/hyprpaper) renders above it regardless, so set this `false` to skip the decode and its GPU texture entirely and reclaim the CPU and VRAM it would otherwise cost — useful on low-RAM machines or when an external wallpaper daemon is always present. Live-reloadable: a running session stops drawing it the moment this becomes `false`. |
@@ -1496,6 +1496,10 @@ env {
 }
 ```
 
+**Cursor theme and size.** When neither the login environment nor `env { }` sets `XCURSOR_THEME` or `XCURSOR_SIZE`, TideWM reads them at startup from `$XDG_CONFIG_HOME/gtk-3.0/settings.ini` (`gtk-cursor-theme-name`, `gtk-cursor-theme-size`), then KDE's `kcminputrc` (`[Mouse]`: `cursorTheme`, `cursorSize`), field by field, and otherwise uses the `default` theme at size 24. That is the cursor TideWM draws, and programs it starts (X11 apps through xwayland-satellite included) get `XCURSOR_SIZE` and, when a settings file names a theme, `XCURSOR_THEME`. Standalone sessions also publish them to systemd/D-Bus. Setting either key in `env { }` overrides the discovered value.
+
+**Toolkit fallbacks.** Programs TideWM starts also get `_JAVA_AWT_WM_NONREPARENTING=1` (Java apps otherwise open blank windows) and `QT_QPA_PLATFORM=wayland;xcb` (Qt apps use Wayland, or X11 when the Qt Wayland plugin is missing), but only when your login environment and `env { }` leave them unset. TideWM does not set `GDK_BACKEND`, `MOZ_ENABLE_WAYLAND` or `ELECTRON_OZONE_PLATFORM_HINT`. To keep one of the two unset, give it an empty value: `env { QT_QPA_PLATFORM = "" }`.
+
 ### `input { }`
 
 | Key | Type | Default | Notes |
@@ -1536,14 +1540,14 @@ An unmatched device takes the exact input path it used before these blocks exist
 
 ### `input { touchpad { } }`
 
-udev backend only — winit's nested host input never reaches a real libinput device, so these sit unused there. Every key is opt-in: omit it and that setting is left at whatever your driver already defaults to. Applied per touchpad-capable device (libinput's tap-finger-count check) at startup/hotplug and re-applied to already-connected touchpads on config reload.
+udev backend only — winit's nested host input never reaches a real libinput device, so these sit unused there. `tap_to_click`, `tap_and_drag` and `disable_while_typing` are on unless you set them `false`, as in KDE, GNOME, niri and Hyprland (libinput alone leaves tapping off). Every other key is opt-in: omit it and that setting is left at whatever your driver already defaults to, so natural scrolling stays off unless you turn it on. Applied per touchpad-capable device (libinput's tap-finger-count check) at startup/hotplug and re-applied to already-connected touchpads on config reload.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `tap_to_click` | bool | Tap the touchpad to click. |
-| `tap_and_drag` | bool | Tap-then-drag to move a dragged item without holding a button. |
+| `tap_to_click` | bool | Tap the touchpad to click. On by default. |
+| `tap_and_drag` | bool | Tap-then-drag to move a dragged item without holding a button. On by default. |
 | `drag_lock` | bool | Keep dragging after a brief tap-and-drag release. |
-| `disable_while_typing` | bool | Ignore the touchpad while the keyboard is in use. |
+| `disable_while_typing` | bool | Ignore the touchpad while the keyboard is in use. On by default. |
 | `natural_scroll` | bool | Reverse scroll direction (touch-surface convention). |
 | `left_handed` | bool | Swap left/right buttons. |
 | `middle_emulation` | bool | Emulate a middle-click from simultaneous left+right press. |
@@ -1976,6 +1980,10 @@ Query which mode (if any) is active via `tidectl active-mode` or the IPC `active
 ## Action strings
 
 The same set of strings works after `bind ... { }` at the top level or inside a `mode { }`, in `switch_events { }`, and as `tidectl`'s action argument / the IPC `action` request — one dispatch mechanism, not four.
+
+**Programs**
+- `spawn:<command>`: see below
+- `spawn-terminal`: open the `terminal` key's program, or the first installed terminal when it is unset (see [Top-level keys](#top-level-keys))
 
 **Windows**
 - `close-window`

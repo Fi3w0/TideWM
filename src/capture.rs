@@ -654,11 +654,13 @@ impl Tide {
                 elements.push(OutputRenderElements::Composited(error_element));
             }
             if self.should_show_welcome_hint() {
-                if let Some(welcome_element) = self
-                    .welcome_hint
-                    .as_ref()
-                    .and_then(|hint| hint.render_element(renderer, mode.size))
-                {
+                if let Some(welcome_element) = self.welcome_hint.as_ref().and_then(|hint| {
+                    hint.render_element(
+                        renderer,
+                        mode.size,
+                        output.current_scale().fractional_scale(),
+                    )
+                }) {
                     elements.push(OutputRenderElements::Composited(welcome_element));
                 }
             }

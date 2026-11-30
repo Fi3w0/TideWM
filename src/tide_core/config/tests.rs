@@ -825,6 +825,28 @@ fn hardware_numeric_config_rejects_invalid_ranges_without_guessing() {
 }
 
 #[test]
+fn touchpad_tapping_and_typing_guard_default_on_and_stay_overridable() {
+    let defaults = lower_entries(&wave_entries("input {\n  touchpad {\n  }\n}\n"))
+        .input
+        .touchpad;
+    assert!(defaults.tap_to_click());
+    assert!(defaults.tap_and_drag());
+    assert!(defaults.disable_while_typing());
+    // Natural scroll is left to libinput.
+    assert_eq!(defaults.natural_scroll, None);
+
+    let set = lower_entries(&wave_entries(
+        "input {\n  touchpad {\n    tap_to_click = false\n    tap_and_drag = false\n    \
+         disable_while_typing = false\n  }\n}\n",
+    ))
+    .input
+    .touchpad;
+    assert!(!set.tap_to_click());
+    assert!(!set.tap_and_drag());
+    assert!(!set.disable_while_typing());
+}
+
+#[test]
 fn input_device_blocks_parse_exact_names_output_and_calibration() {
     let raw = lower_entries(&wave_entries(
         "input {\n\
@@ -3985,6 +4007,115 @@ fn default_layout_keybinds_parse_from_both_the_in_memory_and_written_defaults() 
             Some(Action::GrowMaster)
         ));
     }
+}
+
+#[test]
+fn generated_config_is_short_and_only_sets_what_differs() {
+    let active: Vec<&str> = DEFAULT_CONFIG_WAVE
+        .lines()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    for restated in [
+        "engine",
+        "gaps",
+        "layout",
+        "repeat_",
+        "focus_follows_mouse",
+        "viscosity",
+        "xwayland",
+        "terminal",
+        "water_effects",
+        "snap",
+        "depth",
+        "gpu",
+    ] {
+        assert!(
+            active.iter().all(|line| !line.starts_with(restated)),
+            "{restated} restates a default: {active:?}"
+        );
+    }
+    assert!(DEFAULT_CONFIG_WAVE
+        .contains("https://github.com/Fi3w0/TideWM/blob/master/DOCUMENTATION.md"));
+    assert!(DEFAULT_CONFIG_WAVE.lines().count() <= 90);
+    // The keys it does keep are the ones whose defaults differ.
+    let config = parse_default_config();
+    assert!(config.show_welcome_hint);
+}
+
+#[test]
+fn shipped_keybinds_open_installed_tools() {
+    let config = parse_default_config();
+    let find = |key: &str, mods: Mods| {
+        config
+            .keybinds
+            .iter()
+            .find(|b| {
+                b.keysym == xkb::keysym_from_name(key, xkb::KEYSYM_CASE_INSENSITIVE)
+                    && b.mods == mods
+            })
+            .map(|b| &b.action)
+    };
+    let logo = Mods {
+        logo: true,
+        ..Default::default()
+    };
+    assert!(matches!(find("Return", logo), Some(Action::SpawnTerminal)));
+    assert!(crate::tools::TERMINALS
+        .iter()
+        .any(|t| config.terminal == *t));
+
+    let spawned = |key: &str, mods: Mods| match find(key, mods) {
+        Some(Action::Spawn(cmd)) => cmd.clone(),
+        other => panic!("{key} should spawn a tool, got {other:?}"),
+    };
+    let launcher = spawned("d", logo);
+    assert!(
+        [
+            "fuzzel",
+            "wofi --show drun",
+            "rofi -show drun",
+            "tofi-drun --drun-launch=true",
+            "bemenu-run",
+            "wmenu-run"
+        ]
+        .contains(&launcher.as_str()),
+        "{launcher}"
+    );
+    let none = Mods::default();
+    let raise = spawned("XF86AudioRaiseVolume", none);
+    assert!(
+        raise == "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"
+            || raise == "pactl set-sink-volume @DEFAULT_SINK@ +5%",
+        "{raise}"
+    );
+    assert!(spawned("XF86AudioMute", none).ends_with("toggle"));
+    assert_eq!(
+        spawned("XF86MonBrightnessDown", none),
+        "brightnessctl set 5%-"
+    );
+    assert_eq!(spawned("Print", none), "grim");
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        spawned("Print", shift),
+        "sh -c 'grim -g \"$(slurp)\" - | wl-copy'"
+    );
+    // The rescue table opens a terminal the same way.
+    assert!(config
+        .rescue_keybinds
+        .iter()
+        .any(|b| matches!(b.action, Action::SpawnTerminal)));
+}
+
+#[test]
+fn terminal_key_overrides_the_detected_terminal() {
+    let entries = wave_entries("terminal = foot\n");
+    assert_eq!(Config::from_raw(lower_entries(&entries)).0.terminal, "foot");
+    let detected = Config::from_raw(RawConfig::default()).0.terminal;
+    assert!(crate::tools::TERMINALS.contains(&detected.as_str()));
 }
 
 #[test]
