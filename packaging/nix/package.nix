@@ -8,6 +8,7 @@
   libxkbcommon,
   libgbm,
   pipewire,
+  pixman,
   seatd,
   systemd,
   wayland,
@@ -63,6 +64,7 @@ rustPlatform.buildRustPackage {
     libgbm
     libinput
     libxkbcommon
+    pixman
     seatd
     systemd # libudev
     wayland

@@ -29,6 +29,7 @@ DEPEND="
 	virtual/libudev:=
 	x11-libs/libdrm
 	x11-libs/libxkbcommon
+	x11-libs/pixman
 	screencast? ( media-video/pipewire:= )
 "
 RDEPEND="${DEPEND}

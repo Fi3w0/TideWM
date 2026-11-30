@@ -52,7 +52,8 @@ Every TideWM release in full technical detail, newest first. For a short summary
   scanout and async flips. The pixman fallback resamples shm and memory
   cursors (xcursor themes, client cursor surfaces) into the cursor buffer.
   New build and runtime dependency: `pixman-1` (system library, already
-  required by Xwayland); CI, `README.md` and `TECHNICAL_REPORT.md` list it.
+  required by Xwayland); CI, `README.md`, `TECHNICAL_REPORT.md` and the Arch,
+  Gentoo and Nix packages list it.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
