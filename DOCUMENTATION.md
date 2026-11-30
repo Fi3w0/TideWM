@@ -1118,7 +1118,7 @@ Draws a fixed-cost rounded border immediately above its window. Equal start/end 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | Master switch for this scope. |
-| `width` | float, `0`–`64` | `2` | Logical-pixel thickness. `size` and `border_size` are aliases. |
+| `width` | float, `0`–`64` | `2` | Logical-pixel thickness, rounded to whole physical pixels (at least one) on scaled outputs. `size` and `border_size` are aliases. |
 | `placement` | `outside`, `center`, `inside` | `outside` | Chooses how much border overlaps client geometry. |
 | `active_from`, `active_to` | RGBA colors | aqua gradient | Focused gradient. `color`/`active_color` alias the start color. |
 | `inactive_from`, `inactive_to` | RGBA colors | dark aqua gradient | Unfocused gradient. |

@@ -12,6 +12,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   laptops and 4K monitors scale up (a 14 inch 2880x1800 laptop gets 1.75, a
   32 inch 4K monitor 1.25), while common 1080p and 1440p desktop monitors
   stay at 1. A `scale` in your config still wins.
+- On monitors with fractional scaling, a window's border no longer looks
+  thicker along one edge or flickers while a terminal keeps updating its
+  text. The border width is rounded to whole screen pixels.
 - `wlr-randr`, `kanshi` and `wdisplays` can now list every mode a monitor
   offers, switch modes, and turn monitors off and on. A change that fails
   puts every monitor back the way it was. Reloading the config applies

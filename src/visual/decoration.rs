@@ -657,10 +657,13 @@ impl BorderElement {
         elapsed_secs: f32,
     ) -> Self {
         let px = scale as f32;
-        let width = border.width * px;
+        // Whole physical pixels, like niri's `round_logical_in_physical_max1`.
+        // The straight edges are hard, so a fractional width (2 at 1.25)
+        // puts an edge on a pixel centre and each damage quad decides it.
+        let width = (border.width * px).round().max(1.0);
         let (outside, inside) = match border.placement {
             BorderPlacement::Outside => (width, 0.0),
-            BorderPlacement::Center => (width * 0.5, width * 0.5),
+            BorderPlacement::Center => ((width * 0.5).floor(), width - (width * 0.5).floor()),
             BorderPlacement::Inside => (0.0, width),
         };
         let padding = (outside + border.antialias * px + 2.0).ceil();
@@ -888,6 +891,91 @@ mod tests {
                 .skip(index + 1)
                 .all(|other| rect.intersection(*other).is_none()));
         }
+    }
+
+    /// Draws one element-local border with the given damage split.
+    fn draw_border(
+        renderer: &mut GlesRenderer,
+        border: &BorderElement,
+        damage: &[Rectangle<i32, Physical>],
+    ) -> Vec<u8> {
+        use smithay::backend::{
+            allocator::Fourcc,
+            renderer::{gles::GlesTexture, Bind, ExportMem, Frame, Offscreen, Renderer},
+        };
+        let size = border.area.size;
+        let buffer = Size::<i32, Buffer>::from((size.w, size.h));
+        let mut texture: GlesTexture = renderer
+            .create_buffer(Fourcc::Abgr8888, buffer)
+            .expect("allocate target");
+        let mut target = renderer.bind(&mut texture).expect("bind target");
+        let mut frame = renderer
+            .render(&mut target, size, Transform::Normal)
+            .expect("frame");
+        frame
+            .clear([0.0; 4].into(), &[Rectangle::from_size(size)])
+            .expect("clear");
+        let dst = Rectangle::from_size(size);
+        RenderElement::<GlesRenderer>::draw(
+            border,
+            &mut frame,
+            border.src(),
+            dst,
+            damage,
+            &[],
+            None,
+        )
+        .expect("draw");
+        let _ = frame.finish().expect("finish");
+        let mapping = renderer
+            .copy_framebuffer(&target, Rectangle::from_size(buffer), Fourcc::Abgr8888)
+            .expect("read back");
+        drop(target);
+        renderer.map_texture(&mapping).expect("map").to_vec()
+    }
+
+    #[test]
+    fn fractional_scale_border_pixels_do_not_depend_on_the_damage_split() {
+        let Some(mut renderer) = crate::shader_effect::software_renderer() else {
+            return;
+        };
+        let program = border_program(&mut None, &mut renderer).expect("compile border");
+        let border_config = BorderConfig::default();
+        let rounding = RoundingConfig::default();
+        // A 2px border at 1.25 is 2.5 physical pixels: a hard straight edge
+        // that lands on a pixel centre and is decided by each damage quad.
+        let window = Rectangle::new((51, 10).into(), (300, 120).into());
+        let border = BorderElement::new(
+            &Id::new(),
+            window,
+            1.25,
+            program,
+            &rounding,
+            &border_config,
+            true,
+            false,
+            0.0,
+        );
+        let size = border.area.size;
+        let full = draw_border(&mut renderer, &border, &[Rectangle::from_size(size)]);
+        // The damage tracker hands the element row bands of varying height
+        // (kitty's text line plus the border ring) on partial redraws.
+        let strips = [
+            Rectangle::new((0, 0).into(), (size.w, 3).into()),
+            Rectangle::new((0, 3).into(), (size.w, 2).into()),
+            Rectangle::new((0, 5).into(), (size.w, size.h - 5).into()),
+        ];
+        let split = draw_border(&mut renderer, &border, &strips);
+        // Interpolation may move a gradient channel by one level; a pixel
+        // that flips in or out of the border moves its alpha by far more.
+        let differing = full
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(split.as_chunks::<4>().0)
+            .filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 2))
+            .count();
+        assert_eq!(differing, 0, "border pixels changed with the damage split");
     }
 
     #[test]

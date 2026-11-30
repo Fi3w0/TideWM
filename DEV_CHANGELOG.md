@@ -45,6 +45,26 @@ Every TideWM release in full technical detail, newest first. For a short summary
   Virtual outputs have no physical size and stay at 1.
 - Fixed a `clippy::manual_is_multiple_of` lint in
   `handlers::output_management_test` that failed the clippy gate.
+- Window borders are drawn on whole physical pixels. `BorderElement::new`
+  (`visual/decoration.rs`) scaled `border.width` by the output scale and
+  kept the fraction, so 2 logical px at 1.25 was 2.5 px and the outer
+  edge sat exactly on a pixel centre. The border shader's straight edges
+  are hard (`rounded_coverage` only antialiases the corners), so that row
+  was decided by float error in the interpolated `v_coords` of whichever
+  damage quad drew it: one full quad left it out, the ring bands
+  `border_damage` hands out on partial redraws (and the shapes the damage
+  tracker builds when kitty's commit damage joins them) put it in. A
+  terminal updating its text changed the quads every few frames, so the
+  edge row blinked and one side read a pixel thicker. The width is now
+  rounded with a minimum of one physical pixel, like niri's
+  `Tile::update_config` (`src/layout/tile.rs`) applying
+  `round_logical_in_physical_max1` (`src/utils/mod.rs`) to the border
+  width so `FocusRing::update_render_elements` (`src/layout/focus_ring.rs`)
+  only ever sees pixel-aligned edges. `center` placement splits the rounded
+  width into whole pixels too. At scale 1 nothing changes.
+  `fractional_scale_border_pixels_do_not_depend_on_the_damage_split` draws
+  one border at 1.25 with a full quad and with row bands on the software
+  renderer and requires the same pixels (282 differing before the fix).
 - `wlr-output-management` now enumerates modes and switches modes and
   enabled state transactionally. Heads come from
   `Smallvil::output_head_states` (`state/output_heads.rs`): mapped outputs
