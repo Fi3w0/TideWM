@@ -14,6 +14,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - On fractional-scale monitors the mouse cursor now uses the GPU's hardware
   cursor plane, as it already did at whole-number scales. A visible cursor no
   longer stops fullscreen games from scanning out directly or tearing.
+- Updated Smithay to its latest upstream version. Building TideWM now needs
+  Rust 1.88 or newer.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

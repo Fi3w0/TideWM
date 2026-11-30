@@ -726,11 +726,11 @@ fn depth_request(args: &[String]) -> Result<Value, String> {
     if args.is_empty() {
         return Ok(json!({"request": "depth"}));
     }
-    if args[0] != "set" || args.len() < 3 || args.len() % 2 == 0 {
+    if args[0] != "set" || args.len() < 3 || args.len().is_multiple_of(2) {
         return Err("usage: tidectl depth [set --enabled on|off --background PATH|none --fit cover|contain --title on|off --sink-after-ms N --tier-interval-ms N --max-tier N]".into());
     }
     let mut request = json!({"request": "set-depth"});
-    for pair in args[1..].chunks_exact(2) {
+    for pair in args[1..].as_chunks::<2>().0 {
         let value = &pair[1];
         let (key, parsed) = match pair[0].as_str() {
             "--enabled" | "--title" => {
@@ -812,13 +812,13 @@ fn build_request(args: &[String]) -> Result<Value, String> {
             Ok(json!({ "request": "focus-app", "app_id": rest[0] }))
         }
         "resolve-window" => {
-            if rest.is_empty() || rest.len() % 2 != 0 {
+            if rest.is_empty() || !rest.len().is_multiple_of(2) {
                 return Err(
                     "resolve-window requires --pid PID, --app-id ID, or --window-id ID".into(),
                 );
             }
             let mut request = json!({ "request": "resolve-window" });
-            for pair in rest.chunks_exact(2) {
+            for pair in rest.as_chunks::<2>().0 {
                 let (key, value) = match pair[0].as_str() {
                     "--pid" => (
                         "pid",
