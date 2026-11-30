@@ -150,7 +150,7 @@ pub fn init_winit(
         output.set_preferred(mode);
 
         state.space.map_output(&output, (x_offset, 0));
-        state.wlr_output_management_state.refresh(&state.space);
+        state.refresh_output_heads();
         state.refresh_ext_workspaces();
         x_offset += mode.size.w;
 
@@ -229,7 +229,7 @@ pub fn init_winit(
                         if let Some(screencast) = &state.screencast {
                             screencast.refresh_outputs(state.space.outputs());
                         }
-                        state.wlr_output_management_state.refresh(&state.space);
+                        state.refresh_output_heads();
                         state.retile();
                     }
                     WinitEvent::Input(event) => state.process_input_event(event),
@@ -249,7 +249,7 @@ pub fn init_winit(
                     if let Some(screencast) = &state.screencast {
                         screencast.refresh_outputs(state.space.outputs());
                     }
-                    state.wlr_output_management_state.refresh(&state.space);
+                    state.refresh_output_heads();
                 }
             }
 

@@ -42,7 +42,11 @@ const VIRTUAL_DEFAULT_REFRESH_MHZ: u32 = 60_000;
 /// A virtual output's mode, checked the same way on creation and on a
 /// config reload: each edge within `1..=VIRTUAL_MAX_EDGE` and a refresh that
 /// fits `Mode`'s `i32` millihertz.
-fn virtual_mode(width: i32, height: i32, refresh_mhz: Option<u32>) -> Result<Mode, String> {
+pub(super) fn virtual_mode(
+    width: i32,
+    height: i32,
+    refresh_mhz: Option<u32>,
+) -> Result<Mode, String> {
     if !(1..=VIRTUAL_MAX_EDGE).contains(&width) || !(1..=VIRTUAL_MAX_EDGE).contains(&height) {
         return Err(format!(
             "mode {width}x{height} is outside 1..={VIRTUAL_MAX_EDGE} pixels per edge"
@@ -277,13 +281,13 @@ impl Smallvil {
     }
 
     /// Publish an output set change to every consumer that lists outputs.
-    fn output_layout_changed(&mut self) {
+    pub(super) fn output_layout_changed(&mut self) {
         self.refresh_input_device_outputs();
         #[cfg(feature = "screencast")]
         if let Some(screencast) = &self.screencast {
             screencast.refresh_outputs(self.space.outputs());
         }
-        self.wlr_output_management_state.refresh(&self.space);
+        self.refresh_output_heads();
         self.refresh_ext_workspaces();
         self.retile();
     }
@@ -351,6 +355,30 @@ impl Smallvil {
         }
     }
 
+    /// Everything that must happen when a DRM monitor joins the desktop,
+    /// from hotplug and from enabling a head alike: a `wl_output` global, a
+    /// place in the space, and the windows that were waiting for it.
+    /// Returns the global for the caller to retract on disconnect. The
+    /// caller retiles once its own setup is done.
+    pub(crate) fn connect_output(
+        &mut self,
+        output: &Output,
+        position: smithay::utils::Point<i32, smithay::utils::Logical>,
+    ) -> GlobalId {
+        let global = output.create_global::<Smallvil>(&self.display_handle);
+        self.space.map_output(output, position);
+        self.refresh_input_device_outputs();
+        self.adopt_orphaned_output_windows(&output.name());
+        self.recall_pinned_windows_to(&output.name());
+        #[cfg(feature = "screencast")]
+        if let Some(screencast) = &self.screencast {
+            screencast.refresh_outputs(self.space.outputs());
+        }
+        self.refresh_output_heads();
+        self.refresh_ext_workspaces();
+        global
+    }
+
     /// Everything that must happen when an output leaves the desktop, for a
     /// DRM monitor and a virtual output alike. Windows move to a monitor a
     /// person can see (any output only when no such monitor is left). The
@@ -391,7 +419,7 @@ impl Smallvil {
         if let Some(screencast) = &self.screencast {
             screencast.refresh_outputs(self.space.outputs());
         }
-        self.wlr_output_management_state.refresh(&self.space);
+        self.refresh_output_heads();
         self.refresh_ext_workspaces();
         self.wlr_output_power_management_state
             .output_removed(output);

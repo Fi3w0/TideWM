@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `wlr-randr`, `kanshi` and `wdisplays` can now list every mode a monitor
+  offers, switch modes, and turn monitors off and on. A change that fails
+  puts every monitor back the way it was. Reloading the config applies
+  `output { mode, enabled }` live too.
 - Fullscreen windows scanning out directly on native DRM atomic outputs can
   now present with tearing (async page flips). Opt in globally with
   `allow_tearing = true`, per monitor in `output { allow_tearing = ... }`, or

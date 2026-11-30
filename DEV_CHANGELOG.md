@@ -4,6 +4,60 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `wlr-output-management` now enumerates modes and switches modes and
+  enabled state transactionally. Heads come from
+  `Smallvil::output_head_states` (`state/output_heads.rs`): mapped outputs
+  plus connected connectors without a scanout surface, which the udev
+  backend publishes with `set_disabled_heads` (config `enabled = false`
+  connectors are now listed instead of skipped). Each DRM output stores
+  its connector's modes in user data (`set_output_modes`, built by
+  `head_modes`: kernel order, duplicates by size and millihertz
+  collapsed, one preferred, at most 256); `DrmScanEvent::Changed`
+  refreshes it. Outputs without a list (winit, virtual) advertise their
+  current mode. The handler diffs snapshots per manager the way niri's
+  `OutputManagementManagerState::notify_changes`
+  (`src/protocols/output_management.rs`) does: new modes are introduced,
+  dropped ones get `zwlr_output_mode_v1.finished`, and `done` only
+  follows a real change. Head objects carry a `HeadId` that is fresh for
+  every appearance and configurations are keyed by it, so a kept
+  configuration never pins an `Output`, and one that names a vanished
+  head replies `cancelled`.
+- The transaction lives in `state/output_config.rs` and follows sway's
+  `apply_resolved_output_configs` (`sway/config/output.c`, called from
+  `output_manager_apply` in `sway/desktop/output.c`): resolve the full
+  desired state of every head, validate it (mode offered, virtual mode
+  caps through `virtual_mode`, `logical_output_size`,
+  `validate_desktop_layout`, `checked_output_delta`, a visible monitor
+  stays on, which niri's `Request::Apply` also enforces), stop there for
+  `test`, then commit backend steps (modes, enables, disables) before
+  the logical layout (`apply_output_changes`, sway's
+  `finalize_output_config` pass). sway gets atomicity from one
+  `wlr_backend_commit`; Smithay has one `DrmCompositor` per CRTC, so each
+  completed backend step records an undo entry that is replayed in
+  reverse when a later step fails, and the client gets `failed`. Head
+  events are batched so a client sees `succeeded` first and then one
+  `done`, and never a half-applied state.
+- `OutputBackend` (udev: `backend/udev_output_control.rs`) does the DRM
+  side. Mode switches use `DrmCompositor::use_mode`, which runs an
+  atomic `TEST_ONLY` modeset and leaves the real one to the next frame,
+  as niri's `Tty::on_output_config_changed` (`src/backend/tty.rs`) does.
+  Enabling goes through `create_surface` plus the new
+  `Smallvil::connect_output` (shared with hotplug), and disabling through
+  `disconnect_output` and dropping the surface, which clears the CRTC,
+  like niri's `connector_connected`/`connector_disconnected` reuse. `test`
+  on DRM checks the mode against the connector's list and the session
+  state without touching the CRTC.
+- Config reload builds the same transaction from `output { }` blocks, so
+  `mode` and `enabled` now apply live instead of producing a
+  restart notice. A current mode that already satisfies `mode` is kept.
+- Test: `handlers::output_management_test` drives the protocol over a
+  raw socket against a fake DRM backend and a config virtual output:
+  mode enumeration with current and preferred, `test` changing nothing,
+  stale serial and unplugged head cancelling, a kernel-rejected mode
+  rolling an earlier modeset back, a combined mode switch, virtual
+  resize, enable and disable, and the virtual edge cap and last-monitor
+  checks. Mode list building and matching have unit tests in
+  `state/output_heads.rs`.
 - Added a native DRM atomic async page-flip fast path (`src/backend/async_flip.rs`)
   beside Smithay's `DrmCompositor`. After a synchronous fullscreen direct-scanout
   frame establishes the primary plane configuration, matching subsequent frames

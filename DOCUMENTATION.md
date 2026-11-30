@@ -1592,7 +1592,7 @@ Per-connector overrides, **udev backend only** — winit's single simulated outp
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | header | string | — | Connector name, e.g. `eDP-1`, `DP-2`. Check your logs or the `outputs` IPC query for what TideWM detected. |
-| `enabled` | bool | `true` | Set `false` to leave a connected output unused. |
+| `enabled` | bool | `true` | Set `false` to leave a connected output unused. It stays listed as a disabled head in wlr-output-management, so `wlr-randr --output <name> --on` can bring it up. |
 | `mode` | string, optional | connector's preferred mode | `1920x1080` or `1920x1080@60`. Falls back to the connector's own preferred mode if unset or unmatched. |
 | `position` | `WxH`, optional | auto-layout | e.g. `1920x0`. Falls back to the live layout's right edge if unset or outside the logical coordinate domain; if no adjacent position fits at that edge, the output safely overlaps the live minimum corner. |
 | `scale` | float | `1.0` | |
@@ -1610,6 +1610,8 @@ output eDP-1 {
     transform = normal
 }
 ```
+
+On config reload, every connected output that has a block gets its `enabled`, `mode`, `position`, `scale` and `transform` applied live as one transaction, the same one wlr-output-management uses (see the protocol matrix). If the current mode already matches `mode`, it stays. A `mode` the monitor does not offer keeps the current mode and shows a notice. If any part of the transaction fails, every output goes back to where it was and a notice says why. Outputs without a block keep their state.
 
 ### `virtual_output <name> { }`
 
@@ -2194,7 +2196,7 @@ Native DRM sessions advertise `linux-drm-syncobj-v1` when the selected device su
 | `zwp-text-input-v3` + `zwp-input-method-v2` + `zwp-virtual-keyboard-v1` | IME support | Done — app-side activation verified live; see CHANGELOG for the exact verification bar per sub-protocol. A virtual keyboard (wtype, on-screen keyboards) is an input device: its keys trigger binds like a real keyboard's, with its own keymap swapped in while it types |
 | `wp-cursor-shape-v1` | Named-cursor requests (Qt6/GTK4, QuickShell) | Done |
 | `zwp-tablet-v2` | Drawing tablet/pen support (tools, pressure, tilt, proximity) | Done via Smithay's convenience module — global, per-device hotplug advertisement, and full axis/proximity/tip/button forwarding live in `tide_core/input.rs`. Verified live nested that the global advertises and a real client's `get_tablet_seat` request completes cleanly with no crash; real tablet hardware to exercise actual `DeviceAdded`/axis/pressure/tilt events has not been available to test |
-| `wlr-output-management-unstable-v1` | Runtime output reconfiguration (`wlr-randr`, `kanshi`, `wdisplays`) | Done — position/transform/scale apply live; complete layouts outside Smithay's logical coordinate domain fail atomically; disabling an output or changing resolution needs real hardware to verify a live modeset |
+| `wlr-output-management-unstable-v1` | Runtime output reconfiguration (`wlr-randr`, `kanshi`, `wdisplays`) | Done. Every connected monitor is a head, disabled ones included, and lists every mode its connector reports, with the current and preferred mode marked. The nested window and virtual outputs list their one current mode. `set_mode`, `set_custom_mode`, position, transform, scale, enable and disable apply as one transaction: `test` checks everything without changing anything, and a failed `apply` puts every output back and replies `failed`. On DRM a custom mode must match a mode the connector reports (size, and refresh within 0.5 Hz, or any refresh for `0`); virtual outputs take any size up to 16384 per edge; the nested window keeps its mode. At least one monitor must stay enabled, virtual outputs are removed with `remove-virtual-output` rather than disabled, and a configuration made before a hotplug or other output change is `cancelled`. Real modesets and hotplug while switching modes are verified on hardware separately |
 | `wlr-output-power-management-unstable-v1` | Display on/off (DPMS) | Protocol + render-loop logic done; real CRTC power toggle unverified on hardware |
 | `zwlr-gamma-control-manager-v1` | Night-light tools (`wlsunset`, `gammastep`) | Protocol + DRM gamma ioctls done; real color-change unverified on hardware |
 | `org.freedesktop.a11y.KeyboardMonitor` (DBus, not a Wayland protocol) | Screen reader (Orca) grabbing/watching keys system-wide | Done, behind the `accessibility` Cargo feature (off by default, `cargo build --features accessibility`) — see CHANGELOG for the verification bar |
