@@ -2126,10 +2126,11 @@ tidectl action toggle-floating  # explicit passthrough, works for any action str
 tidectl batch workspace:2 spawn:kitty
 tidectl active-mode
 tidectl keyboard-layouts                   # current_idx / names / codes (--json for scripting)
+tidectl diagnostics                        # build, backend, engine and config state
 tidectl eval "theme.primary"               # evaluate on the live session Lua
 tidectl eval "tide.workspace"              # the tide table is refreshed first
 tidectl subscribe focus workspace window   # long-lived event stream, one JSON line per event
---json                          # on any query, for scripting
+--json                          # before any command, or after a query (tidectl outputs --json)
 ```
 
 `tidectl subscribe [event...]` is the one long-lived CLI command: it opens the subscribe mode above and prints each `{"event": "<kind>", "data": ...}` line verbatim until TideWM exits (socket EOF ends the process cleanly, so a supervisor can restart it). With no event names every channel is subscribed. A bar or panel runs it as a persistent process and parses stdout — instant, event-driven updates with no polling; the QuickShell Tide rice uses exactly this instead of its old fixed-rate `tidectl` polls.

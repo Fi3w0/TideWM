@@ -172,6 +172,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
   on use. A client that kept those objects after `finished`/`failed` pinned
   one disconnected `Output` per hotplug until it disconnected. No protocol
   test exists for these handlers yet; behavior for live outputs is unchanged.
+- `tidectl` honors a trailing `--json`/`-j` on read-only queries (`QUERIES` in
+  `src/bin/tidectl.rs`). Fixed-shape queries ignored extra arguments, so
+  `tidectl outputs --json` silently printed the formatted view although
+  `DOCUMENTATION.md` promised JSON on any query. Only the last argument is
+  taken and only for queries, so actions, `spawn` and `batch` keep their own
+  trailing words (`tidectl spawn make -j`). Added the `diagnostics` CLI query
+  for the existing IPC request; extra arguments are rejected.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
