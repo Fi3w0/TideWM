@@ -66,6 +66,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
   assignment, `custom_shader_instances` entry and bypass mark. A layer client
   that ignored `closed` kept one of the 128 global shader slots until it
   destroyed its surface. Covered at the end of the wallpaper layer test.
+- Font paths from config are read like shader files: opened `O_NONBLOCK`,
+  regular files only, at most `MAX_FONT_BYTES`. A FIFO used to block the main
+  thread and `/dev/zero` read until memory ran out. Virtual outputs share one
+  `virtual_mode` check on creation and on config reload; a reload used to skip
+  the edge and refresh limits (refresh `as i32` could go negative) and now
+  keeps the running mode with a warning.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

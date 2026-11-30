@@ -193,6 +193,21 @@ fn virtual_outputs_join_and_leave_the_desktop() {
         (mode.size.w, mode.size.h, mode.refresh),
         (1280, 720, 30_000)
     );
+    // A reload asking for an impossible mode keeps the running one instead
+    // of handing Smithay an oversized size or a wrapped refresh.
+    let saved = fixture.state.config.virtual_outputs.clone();
+    for entry in &mut fixture.state.config.virtual_outputs {
+        entry.width = 100_000;
+        entry.height = 100_000;
+        entry.refresh = Some(3_000_000.0);
+    }
+    fixture.state.reconcile_config_virtual_outputs();
+    let kept = tv.current_mode().unwrap();
+    assert_eq!(
+        (kept.size.w, kept.size.h, kept.refresh),
+        (1280, 720, 30_000)
+    );
+    fixture.state.config.virtual_outputs = saved;
     let tv_geometry = fixture.state.space.output_geometry(&tv).unwrap();
     assert!(
         !tv_geometry.overlaps(fixture.state.space.output_geometry(&real).unwrap()),
