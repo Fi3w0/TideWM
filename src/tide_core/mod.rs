@@ -11,6 +11,7 @@ pub(crate) mod input;
 pub(crate) mod ipc;
 pub(crate) mod layout;
 pub(crate) mod ocean;
+pub(crate) mod output_defaults;
 pub(crate) mod output_layout;
 pub(crate) mod placement;
 pub(crate) mod redraw;

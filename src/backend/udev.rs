@@ -61,7 +61,9 @@ use smithay::{
             EventLoop, LoopHandle, RegistrationToken,
         },
         drm::{
-            control::{connector, crtc, Device as ControlDevice, Mode as DrmMode, ModeTypeFlags},
+            control::{
+                connector, crtc, Device as ControlDevice, Mode as DrmMode, ModeFlags, ModeTypeFlags,
+            },
             Device as DrmRawDevice,
         },
         input::Libinput,
@@ -85,6 +87,7 @@ use crate::{
     backend::multigpu::{gbm_gles_api, GbmGlesApi, ImportBridge},
     config::{GpuSelector, GpuVendor},
     cursor,
+    output_defaults::{auto_scale, ModeCandidate},
     output_layout::{logical_output_size, resolve_output_position},
     state::{
         output_heads::{head_modes, set_output_modes, DisabledHead, HeadMode, OutputSetup},
@@ -1387,28 +1390,44 @@ fn connector_type_name(connector: &connector::Info) -> String {
     )
 }
 
-fn pick_preferred_mode(modes: &[DrmMode]) -> Option<DrmMode> {
+/// The connector's own preferred mode (its EDID native mode). Clients see
+/// this flagged as preferred even when TideWM drives another mode.
+fn connector_preferred_mode(modes: &[DrmMode]) -> Option<DrmMode> {
     modes
         .iter()
         .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
-        .or_else(|| {
-            modes.iter().max_by_key(|m| {
-                (
-                    m.size().0 as u32 * m.size().1 as u32,
-                    Mode::from(**m).refresh,
-                )
-            })
-        })
         .copied()
+}
+
+/// The mode a connector comes up in when the config names none: the native
+/// size at its highest refresh rate, by KWin's rule in
+/// `output_defaults::pick_default_mode`.
+fn pick_default_mode(connector: &connector::Info) -> Option<DrmMode> {
+    let modes = connector.modes();
+    let candidates: Vec<ModeCandidate> = modes
+        .iter()
+        .map(|mode| ModeCandidate {
+            width: i32::from(mode.size().0),
+            height: i32::from(mode.size().1),
+            refresh_mhz: Mode::from(*mode).refresh,
+            preferred: mode.mode_type().contains(ModeTypeFlags::PREFERRED),
+            interlaced: mode.flags().contains(ModeFlags::INTERLACE),
+            // Every mode here comes from the kernel; TideWM makes up none.
+            generated: false,
+        })
+        .collect();
+    let is_vga = connector.interface() == connector::Interface::VGA;
+    crate::output_defaults::pick_default_mode(&candidates, is_vga).map(|index| modes[index])
 }
 
 /// Config-driven mode selection: `requested` (an `OutputConfig::mode` string
 /// like `"1920x1080@60"`) is matched against every mode the connector
 /// actually reports. Choose the closest calculated refresh within half a Hz,
 /// preserving whole-Hz config compatibility while distinguishing fractional
-/// modes such as 59.94 and 60. Falls back to the connector's preferred
-/// mode if `requested` is `None` or matches nothing.
-fn pick_mode(modes: &[DrmMode], requested: Option<&str>) -> Option<DrmMode> {
+/// modes such as 59.94 and 60. Falls back to [`pick_default_mode`] if
+/// `requested` is `None` or matches nothing.
+fn pick_mode(connector: &connector::Info, requested: Option<&str>) -> Option<DrmMode> {
+    let modes = connector.modes();
     if let Some(requested) = requested {
         if let Some((w, h, refresh)) = crate::config::parse_mode_str(requested) {
             let found = modes
@@ -1430,16 +1449,29 @@ fn pick_mode(modes: &[DrmMode], requested: Option<&str>) -> Option<DrmMode> {
             }
             tracing::warn!(
                 requested,
-                "Configured output mode not found; using preferred mode"
+                "Configured output mode not found; using the automatic mode"
             );
         } else {
             tracing::warn!(
                 requested,
-                "Failed to parse configured output mode; using preferred mode"
+                "Failed to parse configured output mode; using the automatic mode"
             );
         }
     }
-    pick_preferred_mode(modes)
+    pick_default_mode(connector)
+}
+
+/// Modes to try, in order, when bringing up `connector` without an output
+/// transaction: the configured or automatic mode, then the connector's
+/// preferred mode in case the faster automatic one fails to light up.
+fn startup_modes(connector: &connector::Info, requested: Option<&str>) -> Vec<DrmMode> {
+    let mut modes: Vec<DrmMode> = pick_mode(connector, requested).into_iter().collect();
+    if let Some(preferred) = connector_preferred_mode(connector.modes()) {
+        if !modes.contains(&preferred) {
+            modes.push(preferred);
+        }
+    }
+    modes
 }
 
 /// Every mode `connector` reports, in the kernel's order, for
@@ -1514,17 +1546,62 @@ fn create_surface(
         .find(|o| o.name == connector_name)
         .cloned();
 
-    let mode = match setup {
-        Some(setup) => connector
+    let modes = match setup {
+        Some(setup) => vec![connector
             .modes()
             .iter()
             .find(|mode| Mode::from(**mode) == setup.mode)
-            .copied()?,
-        None => pick_mode(
-            connector.modes(),
+            .copied()?],
+        None => startup_modes(
+            connector,
             output_config.as_ref().and_then(|c| c.mode.as_deref()),
-        )?,
+        ),
     };
+    let attempts = modes.len();
+    for (attempt, mode) in modes.into_iter().enumerate() {
+        if attempt > 0 {
+            tracing::warn!(
+                connector_name,
+                size = ?mode.size(),
+                refresh = mode.vrefresh(),
+                "Retrying output setup with the connector's preferred mode"
+            );
+        }
+        let surface = create_surface_in_mode(
+            drm,
+            gbm,
+            render_node,
+            render_formats,
+            connector,
+            crtc,
+            state,
+            setup,
+            output_config.as_ref(),
+            mode,
+        );
+        if surface.is_some() || attempt + 1 == attempts {
+            return surface;
+        }
+    }
+    None
+}
+
+/// One attempt of [`create_surface`] in `mode`. Nothing is published
+/// unless every step succeeds, so a failed attempt can be retried.
+#[allow(clippy::too_many_arguments)]
+fn create_surface_in_mode(
+    drm: &mut DrmDevice,
+    gbm: &GbmDevice<DrmDeviceFd>,
+    render_node: DrmNode,
+    render_formats: &[Format],
+    connector: &connector::Info,
+    crtc: crtc::Handle,
+    state: &mut Smallvil,
+    setup: Option<OutputSetup>,
+    output_config: Option<&crate::config::OutputConfig>,
+    mode: DrmMode,
+) -> Option<SurfaceData> {
+    let connector_name = connector_type_name(connector);
     tracing::info!(
         connector_name,
         size = ?mode.size(),
@@ -1567,14 +1644,27 @@ fn create_surface(
     // and scan flags; DRM's integer vrefresh field loses fractional rates.
     let output_mode = Mode::from(mode);
     set_output_modes(&output, connector_head_modes(connector));
+    // An `output` block's scale wins; otherwise the scale follows the
+    // panel's physical size and this mode.
     let scale = Scale::Fractional(match setup {
         Some(setup) => setup.scale,
-        None => output_config.as_ref().map(|c| c.scale).unwrap_or(1.0),
+        None => output_config.and_then(|c| c.scale).unwrap_or_else(|| {
+            auto_scale(
+                (phys_w as i32, phys_h as i32),
+                (output_mode.size.w, output_mode.size.h),
+            )
+        }),
     });
+    tracing::info!(
+        connector_name,
+        physical_size_mm = ?(phys_w, phys_h),
+        scale = scale.fractional_scale(),
+        automatic = setup.is_none() && output_config.and_then(|c| c.scale).is_none(),
+        "Output scale"
+    );
     let transform = match setup {
         Some(setup) => setup.transform,
         None => output_config
-            .as_ref()
             .map(|c| c.transform)
             .unwrap_or_default()
             .to_transform(),
@@ -1594,7 +1684,6 @@ fn create_surface(
     let requested_position = match setup {
         Some(setup) => Some(setup.position),
         None => output_config
-            .as_ref()
             .and_then(|config| config.position)
             .map(Into::into),
     };
@@ -1628,7 +1717,13 @@ fn create_surface(
         Some(scale),
         Some(position),
     );
-    output.set_preferred(output_mode);
+    // Clients see the connector's own preferred mode flagged as preferred,
+    // which may differ from the faster mode TideWM picked.
+    output.set_preferred(
+        connector_preferred_mode(connector.modes())
+            .map(Mode::from)
+            .unwrap_or(output_mode),
+    );
 
     let mut planes = match drm.planes(&crtc) {
         Ok(p) => p,
@@ -1768,6 +1863,9 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Smallvil) {
             } => {
                 if let Some(surface) = dev.surfaces.get(&crtc) {
                     set_output_modes(&surface.output, connector_head_modes(&connector));
+                    if let Some(preferred) = connector_preferred_mode(connector.modes()) {
+                        surface.output.set_preferred(Mode::from(preferred));
+                    }
                 }
             }
             _ => {}

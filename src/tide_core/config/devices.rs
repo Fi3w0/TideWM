@@ -194,8 +194,9 @@ impl Default for XwaylandConfig {
 /// Per-output override, matched against the udev backend's connector name
 /// (e.g. `"eDP-1"`, `"DP-2"` -- see `connector_type_name` in
 /// `backend/udev.rs`). Purely opt-in: an output with no matching entry
-/// keeps the existing auto behavior (preferred mode, auto-positioned to
-/// the right of whatever's already mapped, scale 1, no rotation). Only
+/// keeps the existing auto behavior (native size at its highest refresh
+/// rate, auto-positioned to the right of whatever's already mapped, a scale
+/// from its physical size, no rotation; see `output_defaults`). Only
 /// applies to the udev backend -- winit's single simulated output has no
 /// real mode list to pick from and its transform is a rendering-pipeline
 /// requirement, not a monitor-orientation choice, so overriding it isn't
@@ -204,13 +205,15 @@ impl Default for XwaylandConfig {
 pub struct OutputConfig {
     pub name: String,
     pub enabled: bool,
-    /// `"1920x1080"` or `"1920x1080@60"`. Falls back to the connector's own
-    /// preferred mode if unset or if nothing matches.
+    /// `"1920x1080"` or `"1920x1080@60"`. Falls back to the automatic mode
+    /// (`output_defaults::pick_default_mode`) if unset or if nothing matches.
     pub mode: Option<String>,
     /// Falls back to auto-layout (rightmost edge of already-mapped
     /// outputs) if unset.
     pub position: Option<(i32, i32)>,
-    pub scale: f64,
+    /// `None` means automatic: computed from the monitor's physical size
+    /// and mode (`output_defaults::auto_scale`).
+    pub scale: Option<f64>,
     pub transform: OutputTransformConfig,
     /// Per-output gap override; `None` falls back to the global `gaps`.
     /// A `workspace_gaps` entry beats both (see `Smallvil::gaps_for`).
@@ -230,7 +233,7 @@ impl Default for OutputConfig {
             enabled: true,
             mode: None,
             position: None,
-            scale: 1.0,
+            scale: None,
             transform: OutputTransformConfig::default(),
             gaps: None,
             adaptive_sync: None,
@@ -719,7 +722,7 @@ pub(super) fn lower_output_block(header: &str, body: &[waves::Entry]) -> OutputC
                 None => tracing::warn!(value, "Expected a position like `1920x0`, ignoring"),
             },
             "scale" => match value.parse::<f64>() {
-                Ok(scale) if scale.is_finite() && scale > 0.0 => cfg.scale = scale,
+                Ok(scale) if scale.is_finite() && scale > 0.0 => cfg.scale = Some(scale),
                 _ => tracing::warn!(value, "Expected a positive finite output scale, ignoring"),
             },
             "transform" => match parse_transform(value) {

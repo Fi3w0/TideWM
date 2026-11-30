@@ -22,6 +22,7 @@ use super::{
     output_heads::{default_head_mode, match_mode, output_modes, HeadMode, OutputSetup},
     Smallvil,
 };
+use crate::output_defaults::auto_scale;
 use crate::output_layout::{
     checked_output_delta, logical_output_size, resolve_output_position, validate_desktop_layout,
 };
@@ -29,7 +30,7 @@ use crate::output_layout::{
 /// Which mode an enabled head should use.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ModeRequest {
-    /// The current mode, or the preferred one for a head being enabled.
+    /// The current mode, or the automatic one for a head being enabled.
     Keep,
     /// One of the head's advertised modes.
     Exact(Mode),
@@ -323,7 +324,7 @@ impl Smallvil {
                 }
             }
             let mode = match enable.mode {
-                ModeRequest::Keep => current.or_else(|| default_head_mode(&modes)),
+                ModeRequest::Keep => current.or_else(|| default_head_mode(name, &modes)),
                 ModeRequest::Exact(mode) => {
                     modes.iter().any(|entry| entry.mode == mode).then_some(mode)
                 }
@@ -373,7 +374,16 @@ impl Smallvil {
                         .as_ref()
                         .map(|output| output.current_scale().fractional_scale())
                 })
-                .unwrap_or_else(|| configured.map(|config| config.scale).unwrap_or(1.0));
+                .unwrap_or_else(|| {
+                    // A head coming up without a scale takes its block's
+                    // scale, else the automatic one for the chosen mode.
+                    configured
+                        .and_then(|config| config.scale)
+                        .unwrap_or_else(|| {
+                            let physical = disabled.map_or((0, 0), |head| head.physical_size);
+                            auto_scale(physical, (mode.size.w, mode.size.h))
+                        })
+                });
             let size = logical_output_size(mode.size, transform, scale).ok_or_else(|| {
                 format!("{name}: mode, transform and scale do not fit the logical desktop")
             })?;
@@ -476,7 +486,10 @@ impl Smallvil {
                 self.backend_step(|backend, _| backend.set_mode(output, target.mode))?;
             }
             let preferred = output.preferred_mode();
-            self.set_output_mode(output, target.mode, Some(target.mode));
+            // A real connector keeps its own preferred mode; a virtual
+            // output's one mode is always its preferred one.
+            let new_preferred = (step.driver != Driver::Backend).then_some(target.mode);
+            self.set_output_mode(output, target.mode, new_preferred);
             undo.push(Undo::Mode {
                 output: output.clone(),
                 driver: step.driver,

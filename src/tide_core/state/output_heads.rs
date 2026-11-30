@@ -18,6 +18,7 @@ use smithay::{
 };
 
 use super::Smallvil;
+use crate::output_defaults::{pick_default_mode, ModeCandidate};
 
 /// Upper bound on modes advertised per head. Real connectors report a few
 /// dozen; the cap keeps a misbehaving EDID from flooding clients.
@@ -96,20 +97,24 @@ pub(crate) fn head_modes(modes: impl IntoIterator<Item = (Mode, bool)>) -> Vec<H
     list
 }
 
-/// The mode a disabled head comes up in when nothing else is asked for.
-pub(crate) fn default_head_mode(modes: &[HeadMode]) -> Option<Mode> {
-    modes
+/// The mode a disabled head comes up in when nothing else is asked for:
+/// the same automatic rule the DRM backend uses at startup
+/// (`output_defaults::pick_default_mode`). The advertised list does not
+/// carry interlacing, so every mode counts as progressive here. A VGA
+/// connector is known by its name, as in KWin.
+pub(crate) fn default_head_mode(name: &str, modes: &[HeadMode]) -> Option<Mode> {
+    let candidates: Vec<ModeCandidate> = modes
         .iter()
-        .find(|entry| entry.preferred)
-        .or_else(|| {
-            modes.iter().max_by_key(|entry| {
-                (
-                    i64::from(entry.mode.size.w) * i64::from(entry.mode.size.h),
-                    entry.mode.refresh,
-                )
-            })
+        .map(|entry| ModeCandidate {
+            width: entry.mode.size.w,
+            height: entry.mode.size.h,
+            refresh_mhz: entry.mode.refresh,
+            preferred: entry.preferred,
+            interlaced: false,
+            generated: false,
         })
-        .map(|entry| entry.mode)
+        .collect();
+    pick_default_mode(&candidates, name.starts_with("VGA-")).map(|index| modes[index].mode)
 }
 
 /// Finds the advertised mode a size and refresh rate (millihertz, `0` for
@@ -385,7 +390,28 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(default_head_mode(&list), Some(mode(2560, 1440, 165_000)));
+        assert_eq!(
+            default_head_mode("DP-1", &list),
+            Some(mode(2560, 1440, 165_000))
+        );
+    }
+
+    #[test]
+    fn disabled_heads_come_up_in_the_fastest_native_mode() {
+        let list = head_modes([
+            (mode(2560, 1440, 59_951), true),
+            (mode(2560, 1440, 143_912), false),
+            (mode(1920, 1080, 240_000), false),
+        ]);
+        assert_eq!(
+            default_head_mode("DP-2", &list),
+            Some(mode(2560, 1440, 143_912))
+        );
+        // VGA stays away from the refresh step.
+        assert_eq!(
+            default_head_mode("VGA-1", &list),
+            Some(mode(2560, 1440, 143_912))
+        );
     }
 
     #[test]
@@ -420,6 +446,6 @@ mod tests {
         );
         assert_eq!(match_mode(&list, 1920, 1080, 75_000), None);
         assert_eq!(match_mode(&list, 800, 600, 0), None);
-        assert_eq!(default_head_mode(&[]), None);
+        assert_eq!(default_head_mode("DP-1", &[]), None);
     }
 }

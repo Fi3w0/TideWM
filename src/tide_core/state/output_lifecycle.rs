@@ -119,7 +119,7 @@ impl Smallvil {
             .iter()
             .find(|config| config.name == name)
             .cloned();
-        let scale = output_config.as_ref().map(|c| c.scale).unwrap_or(1.0);
+        let scale = output_config.as_ref().and_then(|c| c.scale).unwrap_or(1.0);
         let transform: Transform = output_config
             .as_ref()
             .map(|c| c.transform)
