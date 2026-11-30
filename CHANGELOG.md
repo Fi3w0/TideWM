@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- On monitors with fractional scaling, a window's border no longer looks
+  thicker along one edge or flickers while a terminal keeps updating its
+  text. The border width is rounded to whole screen pixels.
 - `wlr-randr`, `kanshi` and `wdisplays` can now list every mode a monitor
   offers, switch modes, and turn monitors off and on. A change that fails
   puts every monitor back the way it was. Reloading the config applies
