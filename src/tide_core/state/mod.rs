@@ -11,6 +11,9 @@ mod groups_depth;
 mod init;
 mod ipc;
 mod ocean;
+mod output_config;
+pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
+pub(crate) mod output_heads;
 mod output_lifecycle;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
 mod physics;
@@ -453,14 +456,17 @@ pub struct Smallvil {
     /// no Smithay module exists for it. See `handlers/ext_workspace.rs`
     /// for the object model and this first pass's deliberate scope.
     pub(crate) ext_workspace_state: crate::handlers::ext_workspace::ExtWorkspaceState,
-    /// `wlr-output-management-unstable-v1`: kanshi/`wlr-randr`/wdisplays read
-    /// output layout and can push position/transform/scale changes back.
-    /// Hand-rolled, same reason as the toplevel-management protocol above --
-    /// no Smithay module exists for it. See
-    /// `handlers/wlr_output_management.rs` for what this first pass does and
-    /// deliberately doesn't support yet.
+    /// `wlr-output-management-unstable-v1`: kanshi/`wlr-randr`/wdisplays list
+    /// heads and modes and apply mode, position, transform, scale and
+    /// enabled changes as one transaction. Hand-rolled, same reason as the
+    /// toplevel-management protocol above -- no Smithay module exists for
+    /// it. See `handlers/wlr_output_management.rs`.
     pub wlr_output_management_state:
         crate::handlers::wlr_output_management::WlrOutputManagementState,
+    /// Heads for output management: the backend hook that switches modes
+    /// and enables or disables monitors, and the connected monitors that
+    /// are currently disabled. See `state/output_heads.rs`.
+    pub(crate) output_heads: output_heads::OutputHeads,
     /// `wlr-output-power-management-unstable-v1`: on/off per output
     /// (wlogout-style tools, a QuickShell power widget). See
     /// `handlers/wlr_output_power_management.rs`.

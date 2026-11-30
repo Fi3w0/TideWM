@@ -294,7 +294,7 @@ impl Smallvil {
     /// Rebuilds the desired-state snapshot from live compositor state and
     /// hands it to `ExtWorkspaceState::refresh`. Called from output
     /// add/remove (both backends, next to the existing
-    /// `wlr_output_management_state.refresh` calls), `apply_workspace_switch`,
+    /// `refresh_output_heads` calls), `apply_workspace_switch`,
     /// and `reload_config` (a live `workspace_count` change should show up
     /// immediately, same as everything else hot-reloadable).
     pub(crate) fn refresh_ext_workspaces(&mut self) {

@@ -456,6 +456,7 @@ impl Smallvil {
             wlr_foreign_toplevel_state: Some(wlr_foreign_toplevel_state),
             ext_workspace_state,
             wlr_output_management_state,
+            output_heads: Default::default(),
             wlr_output_power_management_state,
             set_output_power: None,
             wlr_gamma_control_state,

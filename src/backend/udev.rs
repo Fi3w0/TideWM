@@ -86,8 +86,14 @@ use crate::{
     config::{GpuSelector, GpuVendor},
     cursor,
     output_layout::{logical_output_size, resolve_output_position},
-    state::{LockRenderElement, SessionLock, Smallvil},
+    state::{
+        output_heads::{head_modes, set_output_modes, DisabledHead, HeadMode, OutputSetup},
+        LockRenderElement, SessionLock, Smallvil,
+    },
 };
+
+#[path = "udev_output_control.rs"]
+mod output_control;
 
 const SUPPORTED_COLOR_FORMATS: &[smithay::backend::allocator::Fourcc] = &[
     smithay::backend::allocator::Fourcc::Argb8888,
@@ -601,6 +607,14 @@ pub fn init_udev(
             crtc: Some(crtc),
         } = event
         {
+            let name = connector_type_name(&connector);
+            if disabled_in_config(state, &name) {
+                tracing::info!(
+                    name,
+                    "Output disabled in config; listing it as a disabled head"
+                );
+                continue;
+            }
             match create_surface(
                 &mut drm,
                 &gbm,
@@ -609,6 +623,7 @@ pub fn init_udev(
                 &connector,
                 crtc,
                 state,
+                None,
             ) {
                 Some(surface) => {
                     surfaces.insert(crtc, surface);
@@ -696,6 +711,13 @@ pub fn init_udev(
             }
         })?;
     state.install_redraw_wakeup(redraw_wakeup);
+
+    // wlr-output-management's backend: mode switches and enabling or
+    // disabling connectors, plus the connected connectors left disabled.
+    publish_disabled_heads(&device.borrow(), state);
+    state.install_output_backend(Box::new(output_control::UdevOutputBackend {
+        device: Rc::clone(&device),
+    }));
 
     // wlr-output-power-management-v1's real backend hook (see
     // `Smallvil::set_output_power`, `handlers/wlr_output_power_management.rs`).
@@ -1420,6 +1442,60 @@ fn pick_mode(modes: &[DrmMode], requested: Option<&str>) -> Option<DrmMode> {
     pick_preferred_mode(modes)
 }
 
+/// Every mode `connector` reports, in the kernel's order, for
+/// wlr-output-management.
+fn connector_head_modes(connector: &connector::Info) -> Vec<HeadMode> {
+    head_modes(connector.modes().iter().map(|mode| {
+        (
+            Mode::from(*mode),
+            mode.mode_type().contains(ModeTypeFlags::PREFERRED),
+        )
+    }))
+}
+
+/// Whether the config turns this connector off with `enabled = false`.
+fn disabled_in_config(state: &Smallvil, connector_name: &str) -> bool {
+    state
+        .config
+        .outputs
+        .iter()
+        .any(|config| config.name == connector_name && !config.enabled)
+}
+
+/// Lists connected connectors that have no scanout surface as disabled
+/// heads, so output management can show and enable them.
+fn publish_disabled_heads(dev: &DeviceData, state: &mut Smallvil) {
+    let mut heads: Vec<DisabledHead> = dev
+        .scanner
+        .crtcs()
+        .filter(|(connector, crtc)| {
+            connector.state() == connector::State::Connected && !dev.surfaces.contains_key(crtc)
+        })
+        .map(|(connector, _)| {
+            let name = connector_type_name(connector);
+            let (width, height) = connector.size().unwrap_or((0, 0));
+            DisabledHead {
+                name: name.clone(),
+                make: "Unknown".into(),
+                model: name,
+                serial_number: "Unknown".into(),
+                physical_size: (
+                    i32::try_from(width).unwrap_or(0),
+                    i32::try_from(height).unwrap_or(0),
+                ),
+                modes: connector_head_modes(connector),
+            }
+        })
+        .collect();
+    heads.sort_by(|a, b| a.name.cmp(&b.name));
+    state.set_disabled_heads(heads);
+}
+
+/// Brings up scanout and an `Output` for `connector` on `crtc`. `setup`
+/// comes from an output transaction enabling a head; without it the mode,
+/// scale, transform and position come from the connector's config block,
+/// as on startup and hotplug.
+#[allow(clippy::too_many_arguments)]
 fn create_surface(
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
@@ -1428,6 +1504,7 @@ fn create_surface(
     connector: &connector::Info,
     crtc: crtc::Handle,
     state: &mut Smallvil,
+    setup: Option<OutputSetup>,
 ) -> Option<SurfaceData> {
     let connector_name = connector_type_name(connector);
     let output_config = state
@@ -1437,17 +1514,17 @@ fn create_surface(
         .find(|o| o.name == connector_name)
         .cloned();
 
-    if let Some(cfg) = &output_config {
-        if !cfg.enabled {
-            tracing::info!(connector_name, "Output disabled in config; skipping");
-            return None;
-        }
-    }
-
-    let mode = pick_mode(
-        connector.modes(),
-        output_config.as_ref().and_then(|c| c.mode.as_deref()),
-    )?;
+    let mode = match setup {
+        Some(setup) => connector
+            .modes()
+            .iter()
+            .find(|mode| Mode::from(**mode) == setup.mode)
+            .copied()?,
+        None => pick_mode(
+            connector.modes(),
+            output_config.as_ref().and_then(|c| c.mode.as_deref()),
+        )?,
+    };
     tracing::info!(
         connector_name,
         size = ?mode.size(),
@@ -1489,12 +1566,19 @@ fn create_surface(
     // Smithay derives millihertz from pixel clock, horizontal/vertical totals,
     // and scan flags; DRM's integer vrefresh field loses fractional rates.
     let output_mode = Mode::from(mode);
-    let scale = Scale::Fractional(output_config.as_ref().map(|c| c.scale).unwrap_or(1.0));
-    let transform = output_config
-        .as_ref()
-        .map(|c| c.transform)
-        .unwrap_or_default()
-        .to_transform();
+    set_output_modes(&output, connector_head_modes(connector));
+    let scale = Scale::Fractional(match setup {
+        Some(setup) => setup.scale,
+        None => output_config.as_ref().map(|c| c.scale).unwrap_or(1.0),
+    });
+    let transform = match setup {
+        Some(setup) => setup.transform,
+        None => output_config
+            .as_ref()
+            .map(|c| c.transform)
+            .unwrap_or_default()
+            .to_transform(),
+    };
     let Some(logical_size) =
         logical_output_size(output_mode.size, transform, scale.fractional_scale())
     else {
@@ -1507,10 +1591,13 @@ fn create_surface(
         );
         return None;
     };
-    let requested_position = output_config
-        .as_ref()
-        .and_then(|config| config.position)
-        .map(Into::into);
+    let requested_position = match setup {
+        Some(setup) => Some(setup.position),
+        None => output_config
+            .as_ref()
+            .and_then(|config| config.position)
+            .map(Into::into),
+    };
     let Some((position, preserved_request)) = resolve_output_position(
         state
             .space
@@ -1592,17 +1679,7 @@ fn create_surface(
     // Publish the output only after every fallible DRM setup step succeeds.
     // A failed plane query or compositor construction must not leave a
     // mapped `wl_output` global that has no scanout surface behind it.
-    let global = output.create_global::<Smallvil>(&state.display_handle);
-    state.space.map_output(&output, position);
-    state.refresh_input_device_outputs();
-    state.adopt_orphaned_output_windows(&output.name());
-    state.recall_pinned_windows_to(&output.name());
-    #[cfg(feature = "screencast")]
-    if let Some(screencast) = &state.screencast {
-        screencast.refresh_outputs(state.space.outputs());
-    }
-    state.wlr_output_management_state.refresh(&state.space);
-    state.refresh_ext_workspaces();
+    let global = state.connect_output(&output, position);
 
     let async_state =
         super::async_flip::AsyncFlipState::new(compositor.surface(), gbm.clone(), render_node);
@@ -1643,6 +1720,14 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Smallvil) {
                 if dev.surfaces.contains_key(&crtc) {
                     continue;
                 }
+                let name = connector_type_name(&connector);
+                if disabled_in_config(state, &name) {
+                    tracing::info!(
+                        name,
+                        "Output disabled in config; listing it as a disabled head"
+                    );
+                    continue;
+                }
                 match create_surface(
                     &mut dev.drm,
                     &dev.gbm,
@@ -1651,6 +1736,7 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Smallvil) {
                     &connector,
                     crtc,
                     state,
+                    None,
                 ) {
                     Some(surface) => {
                         tracing::info!(?crtc, "New output connected");
@@ -1676,9 +1762,19 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Smallvil) {
                     state.retract_output_global(surface.global);
                 }
             }
+            DrmScanEvent::Changed {
+                connector,
+                crtc: Some(crtc),
+            } => {
+                if let Some(surface) = dev.surfaces.get(&crtc) {
+                    set_output_modes(&surface.output, connector_head_modes(&connector));
+                }
+            }
             _ => {}
         }
     }
+    publish_disabled_heads(dev, state);
+    state.refresh_output_heads();
 }
 
 /// How often the maintenance timer sweeps every GPU's released textures.
