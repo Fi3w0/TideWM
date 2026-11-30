@@ -4,6 +4,36 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Welcome card redesign ("D2 Tide chart", owner-approved mockup).
+  `visual/welcome.rs` now splits into a pure content model
+  (`WelcomeContent`: terminal and launcher rows with `Tool::Found`,
+  `OnlyXterm` or `Missing` and a "your key" flag, grouped Windows and
+  Workspaces keys such as `Super+H J K L` and `Super+1…0`, installed
+  screenshot/volume/brightness tools, an optional `Super+/` line only when
+  such a bind exists, the config path and the first installed editor of
+  nano, vim, vi), a scale-free layout (`Layout`, a list of rect and text
+  ops in logical pixels, built for a full and a compact variant on
+  load/reload) and a CPU rasterizer that reuses the existing approach
+  (fontdue text, rounded-rect coverage, premultiplied ARGB). Tools come
+  from the same detection as the binds: `Config::terminal` and the
+  program of the bind that spawns one of `tools::LAUNCHERS`, checked with
+  `tools::is_installed`.
+- `WelcomeHint::render_element` takes the output scale and rasterizes at
+  `scale * fit`, so text is drawn at physical size on fractional scales.
+  The whole card shrinks uniformly to fit the output (never clipped);
+  below 80% the compact variant without key lists is used instead. Words
+  wider than a line (long config paths) break across lines. Buffers are cached per (draw scale, variant), at most four,
+  and rebuilt only when the config reloads. Call sites in
+  `backend/udev.rs`, `backend/winit.rs` and `capture.rs` pass
+  `output.current_scale().fractional_scale()`. The element gets an
+  explicit `src` (the whole buffer) and logical `size` (buffer size over
+  the output scale); before, a scale-1 buffer was enlarged by the output
+  scale, so the old card was blurry and oversized on scaled outputs.
+- Simplified from the mockup to keep the code small: no logo watermark
+  (it would mean decoding the 1024 px PNG), solid amber outline instead
+  of a dashed one, no keycap or code-chip backgrounds, a two-pass fake
+  bold because only the regular Adwaita Sans face is bundled, and one
+  font for key text instead of a monospace face.
 - Short generated config (survey section 5, items 1 and 2).
   `DEFAULT_CONFIG_WAVE` keeps only `include`s, `@mod`, `drag_modifier`,
   `welcome_hint` (its Rust default is `false`) and an `input { touchpad }`

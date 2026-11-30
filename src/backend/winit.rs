@@ -357,7 +357,13 @@ pub fn init_winit(
                             .should_show_welcome_hint()
                             .then_some(state.welcome_hint.as_ref())
                             .flatten()
-                            .and_then(|hint| hint.render_element(renderer, size));
+                            .and_then(|hint| {
+                                hint.render_element(
+                                    renderer,
+                                    size,
+                                    entry.output.current_scale().fractional_scale(),
+                                )
+                            });
                         let wallpaper_element = state.wallpaper_element(&entry.output, renderer);
                         // Pulled out of their normal z-slot (skip) and
                         // rebuilt as their own element plus a selected glass

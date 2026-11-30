@@ -4,6 +4,11 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- The welcome card is new: a wide card with a greeting, your keys for a
+  terminal and an app launcher (with the tool it found, or what to install
+  when there is none), the main window and workspace keys, where the docs
+  are, and a four-step first config edit. It always shows your own keys
+  and stays sharp on scaled monitors.
 - New configs are much shorter. `config.wave` now holds only what people
   usually change, each part with a short note and a link to the full docs.
   Lines that only repeated a default are gone. Your existing config is

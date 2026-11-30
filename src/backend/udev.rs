@@ -2313,10 +2313,9 @@ fn render_surface(
     let welcome_element = if locked || !state.should_show_welcome_hint() {
         None
     } else {
-        state
-            .welcome_hint
-            .as_ref()
-            .and_then(|hint| hint.render_element(renderer, size))
+        state.welcome_hint.as_ref().and_then(|hint| {
+            hint.render_element(renderer, size, output.current_scale().fractional_scale())
+        })
     };
 
     let wallpaper_element = if locked {

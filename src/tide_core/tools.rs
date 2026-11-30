@@ -27,6 +27,17 @@ pub(crate) const TERMINALS: &[&str] = &[
     "xterm",
 ];
 
+/// Launcher programs the shipped `$mod+D` bind tries, in order. The welcome
+/// card uses this to find that bind and name its tool.
+pub(crate) const LAUNCHERS: &[&str] = &[
+    "fuzzel",
+    "wofi",
+    "rofi",
+    "tofi-drun",
+    "bemenu-run",
+    "wmenu-run",
+];
+
 #[derive(Default)]
 struct Registry {
     /// Programs a candidate list fell back to without finding them.
