@@ -1971,8 +1971,8 @@ Query which mode (if any) is active via `tidectl active-mode` or the IPC `active
 The same set of strings works after `bind ... { }` at the top level or inside a `mode { }`, in `switch_events { }`, and as `tidectl`'s action argument / the IPC `action` request — one dispatch mechanism, not four.
 
 **Programs**
-- `spawn:<command>` — see below
-- `spawn-terminal` — open the `terminal` key's program, or the first installed terminal when it is unset (see [Top-level keys](#top-level-keys))
+- `spawn:<command>`: see below
+- `spawn-terminal`: open the `terminal` key's program, or the first installed terminal when it is unset (see [Top-level keys](#top-level-keys))
 
 **Windows**
 - `close-window`
