@@ -71,7 +71,8 @@ pub(crate) fn track_child(child: Child) {
 /// would inherit blocked SIGINT/SIGTERM/SIGHUP and ignore normal shutdown.
 pub(crate) fn child_command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
-    // `env { }` changes made by a config reload after startup.
+    // `env { }` changes made by a config reload after startup, plus
+    // `DISPLAY` and `TIDEWM_SOCKET`, which TideWM learns after threads exist.
     session_env::apply_to(&mut command);
     // Safety: after fork and before exec this hook calls only libc signal-mask
     // functions over stack-owned plain data. It captures nothing and performs
@@ -115,9 +116,9 @@ fn reap_spawned_children(state: &mut Smallvil) {
                 if satellite_exited {
                     state.xwayland_satellite_pid = None;
                     if state.xwayland_display.as_deref().is_some_and(|display| {
-                        std::env::var("DISPLAY").ok().as_deref() == Some(display)
+                        session_env::get("DISPLAY").as_deref() == Some(display)
                     }) {
-                        std::env::remove_var("DISPLAY");
+                        session_env::clear_runtime("DISPLAY");
                     }
                     state.xwayland_display = None;
                     tracing::warn!(

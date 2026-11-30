@@ -700,7 +700,9 @@ pub fn init(event_loop: &mut EventLoop<Smallvil>) -> std::io::Result<SocketGuard
     // unconditionally forever once started, waking every frame interval
     // even with zero subscribers connected -- the common case for most
     // of a session.
-    std::env::set_var("TIDEWM_SOCKET", &path);
+    // Children only: helper threads already run here, so the process
+    // environment is left alone (see `session_env`).
+    crate::session_env::set_runtime("TIDEWM_SOCKET", &path);
     tracing::info!(path = %path.display(), "IPC socket listening");
     Ok(SocketGuard(path))
 }

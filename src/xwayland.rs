@@ -72,7 +72,9 @@ pub fn setup(path: &str) -> Option<Satellite> {
                 let pid = child.id();
                 tracing::info!(pid, display = %display_name, "Spawned xwayland-satellite");
                 crate::track_child(child);
-                std::env::set_var("DISPLAY", &display_name);
+                // Threads already exist here, so this goes to the child
+                // overlay instead of the process environment.
+                crate::session_env::set_runtime("DISPLAY", &display_name);
                 return Some(Satellite { pid, display_name });
             }
             Err(reason) => {

@@ -913,7 +913,25 @@ impl Layouts {
     /// Ocean where a reef's tree moves whole into a workspace slot. Does
     /// not set an algorithm -- the caller should follow up with
     /// `set_algorithm` or rely on `default_algorithm`.
-    pub(crate) fn insert_migrated_tree(&mut self, output: String, workspace: u32, tree: BspLayout) {
+    ///
+    /// A workspace that already holds windows is never replaced: the tree
+    /// goes to the next workspace number on that output without any, the
+    /// way niri's `Monitor::append_workspaces` adds a removed output's
+    /// workspaces after the existing ones. Returns the number used.
+    pub(crate) fn insert_migrated_tree(
+        &mut self,
+        output: String,
+        workspace: u32,
+        tree: BspLayout,
+    ) -> u32 {
+        let mut workspace = workspace;
+        while self
+            .trees
+            .get(&(output.clone(), workspace))
+            .is_some_and(|existing| !existing.windows().is_empty())
+        {
+            workspace += 1;
+        }
         let key = (output, workspace);
         if let Some(old) = self.trees.remove(&key) {
             unindex_tree_owners(&mut self.owners, &old);
@@ -921,6 +939,7 @@ impl Layouts {
         index_tree_owners(&mut self.owners, &key.0, key.1, &tree);
         self.trees.insert(key, tree);
         self.bump_topology_revision();
+        workspace
     }
 
     /// Finds the cascade grid boundary nearest `point`, mirroring

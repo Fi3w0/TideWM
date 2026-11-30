@@ -195,6 +195,30 @@ Every TideWM release in full technical detail, newest first. For a short summary
   no longer matches (a grab restoring focus with its own enter) is not trusted.
   Test: `handlers::pointer_scale_test` (Classic, Scroll), red against the old
   code.
+- `DISPLAY` (from `xwayland::setup`) and `TIDEWM_SOCKET` (from `ipc::init`)
+  are no longer written with `set_var` after helper threads exist, and the
+  SIGCHLD handler no longer calls `remove_var("DISPLAY")` when
+  xwayland-satellite exits. Both now live in the `session_env` child overlay
+  (`set_runtime`, `clear_runtime`) and reach every child through
+  `child_command`'s `apply_to`; a cleared value is removed from the child so
+  a nested session never falls back to the host's `DISPLAY`. Precedence
+  follows niri's `spawn_sync` (src/utils/spawning.rs, `CHILD_DISPLAY` then
+  `CHILD_ENV`): the current `env { }` config wins, then these runtime
+  values, then restored baselines and the process environment. TideWM's own
+  readers go through `session_env::get`. Tests:
+  `runtime_values_reach_children_without_touching_the_process`,
+  `runtime_values_sit_between_the_config_and_the_process`.
+- `Layouts::insert_migrated_tree` removed and unindexed any tree already at
+  the target `(output, workspace)` during Ocean to Classic migration, so
+  those windows stayed alive with no engine tracking them. It now skips to
+  the next workspace number on that output without windows and returns the
+  number it used; `migrate_ocean_to_classic` continues its per-output
+  counter from there, so reef slots, floater placement and the active
+  workspace follow the real number. This mirrors niri's
+  `Layout::remove_output`, which hands a removed output's workspaces to
+  `Monitor::append_workspaces` after the existing ones instead of merging
+  (src/layout/mod.rs). Test:
+  `ocean_reefs_never_overwrite_an_occupied_classic_workspace`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

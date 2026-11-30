@@ -506,6 +506,58 @@ fn swallowed_parent_survives_the_ocean_round_trip() {
 }
 
 #[test]
+fn ocean_reefs_never_overwrite_an_occupied_classic_workspace() {
+    if run_isolated(
+        "ocean_reefs_never_overwrite_an_occupied_classic_workspace",
+        ROUND_TRIP_CONFIG,
+        "occupied workspace kept",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let first = map(&mut f, "a");
+    let second = map(&mut f, "a");
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Ocean));
+    f.dispatch();
+
+    // Something put a window in Classic's A/1 while Ocean was active (the
+    // old swallow restore did exactly this). Ocean's first reef on A is
+    // also numbered 1 on the way back.
+    let stray = map(&mut f, "a");
+    let window = f.state.detach_mapped_toplevel(&stray).unwrap();
+    f.state
+        .spatial
+        .workspaces
+        .layout
+        .insert("A", 1, window, None);
+    let windows = vec![
+        ("first", first.clone()),
+        ("second", second.clone()),
+        ("stray", stray.clone()),
+    ];
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+    let classic = snapshot(&f.state, &windows);
+    assert_eq!(
+        classic["stray"].owner,
+        Owner::Tiled {
+            output: "A".into(),
+            workspace: 1
+        }
+    );
+    for name in ["first", "second"] {
+        assert!(
+            matches!(&classic[name].owner, Owner::Tiled { output, workspace }
+                if output == "A" && *workspace > 1),
+            "{name}: {:?}",
+            classic[name].owner
+        );
+    }
+    println!("occupied workspace kept");
+}
+
+#[test]
 fn scratchpads_and_floating_stacking_survive_engine_changes() {
     if run_isolated(
         "scratchpads_and_floating_stacking_survive_engine_changes",

@@ -2695,7 +2695,8 @@ fn monitor_column_moves_preserve_order_weights_and_event_snapshots() {
     // A real IPC subscriber must see only the final rebuilt column, with
     // no intermediate row-focus changes or per-row destination columns.
     let _ipc = crate::ipc::init(&mut fixture.event_loop).unwrap();
-    let mut subscriber = UnixStream::connect(std::env::var_os("TIDEWM_SOCKET").unwrap()).unwrap();
+    let mut subscriber =
+        UnixStream::connect(crate::session_env::get("TIDEWM_SOCKET").unwrap()).unwrap();
     subscriber
         .write_all(b"{\"request\":\"subscribe\",\"events\":[\"window\",\"focus\",\"scroll\"]}\n")
         .unwrap();

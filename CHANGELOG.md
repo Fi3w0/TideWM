@@ -38,6 +38,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   cursor is. They could get coordinates at another scale (clicks missing
   buttons) until the window was re-entered, for example by toggling
   fullscreen.
+- Switching from Ocean back to Classic can no longer make windows vanish
+  when a Classic workspace already held windows. Ocean's windows now move to
+  the next empty workspace on that monitor instead.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 
