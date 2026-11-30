@@ -4,6 +4,17 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Touchpad defaults (survey item A5). `TouchpadConfig::tap_to_click()`,
+  `tap_and_drag()` and `disable_while_typing()` resolve an unset key to
+  `true`, and `input::apply_touchpad_config` always applies them (dwt only
+  when `config_dwt_is_available`), so removing an explicit `false` on
+  reload also returns to on. libinput's own tap default is off
+  (`evdev-mt-touchpad-tap.c`, `tp_tap_default`); the new default matches
+  KWin (`src/backends/libinput/device.cpp`, `Device::Device` sets
+  `m_tapToClickEnabledByDefault(true)`), GNOME (`org.gnome.desktop.peripherals`
+  `tap-to-click`), niri (`resources/default-config.kdl` touchpad `tap`) and
+  Hyprland (`src/config/values/ConfigValues.cpp`, `input:touchpad:tap-to-click`
+  and `disable_while_typing`). Natural scroll and the other keys stay opt-in.
 - Cursor theme and size discovery (survey item A4). New
   `src/session_defaults.rs` reads `$XDG_CONFIG_HOME/gtk-3.0/settings.ini`
   (`[Settings]` `gtk-cursor-theme-name`/`gtk-cursor-theme-size`, 0 ignored)

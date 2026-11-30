@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Touchpads now have tap to click, tap and drag, and disable while typing
+  turned on out of the box. Set any of them to `false` in
+  `input { touchpad { } }` to turn it off. Natural scrolling is unchanged.
 - TideWM now uses the cursor theme and size from your GTK or KDE settings
   when you have not set `XCURSOR_THEME`/`XCURSOR_SIZE`, and passes them on
   to the apps it starts, X11 apps included. `env { }` still wins.

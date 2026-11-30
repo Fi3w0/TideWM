@@ -113,9 +113,16 @@ pub struct InputDeviceConfig {
 /// sway/Hyprland use) when libinput reports it, see
 /// `input::apply_touchpad_config`.
 ///
-/// Every field is `Option`, left untouched (`None`) unless set -- matches
-/// libinput's own "unconfigured means driver/hardware default" behavior
-/// instead of silently forcing a value nobody asked for. One set of
+/// Every field is `Option`. Unset fields keep libinput's own default,
+/// except the three [`TouchpadConfig::tap_to_click`],
+/// [`TouchpadConfig::tap_and_drag`] and
+/// [`TouchpadConfig::disable_while_typing`] resolve, which default to on:
+/// libinput leaves tapping off (`evdev-mt-touchpad-tap.c`,
+/// `tp_tap_default`), while KWin (`Device::m_tapToClickEnabledByDefault`,
+/// `src/backends/libinput/device.cpp`), GNOME (`org.gnome.desktop.peripherals`
+/// `tap-to-click`), niri's `default-config.kdl` and Hyprland
+/// (`input:touchpad:tap-to-click`, `disable_while_typing` in
+/// `ConfigValues.cpp`) all turn it on. One set of
 /// settings for every touchpad, not per-device overrides; if a machine with
 /// more than one touchpad needing different settings ever comes up, that's
 /// the upgrade path.
@@ -126,6 +133,8 @@ pub struct InputDeviceConfig {
 /// a laptop's built-in touchpad, not just one plugged in after the edit.
 #[derive(Debug, Clone, Default)]
 pub struct TouchpadConfig {
+    // `tap_to_click`, `tap_and_drag` and `disable_while_typing`: read through
+    // the methods of the same name, which apply TideWM's defaults.
     pub tap_to_click: Option<bool>,
     pub tap_and_drag: Option<bool>,
     pub drag_lock: Option<bool>,
@@ -169,6 +178,23 @@ pub struct TouchpadConfig {
     /// decision the mouse path makes), over empty Ocean canvas it pans the
     /// camera. Unset (the default) leaves the gesture unclaimed.
     pub modifier_pan_fingers: Option<u32>,
+}
+
+impl TouchpadConfig {
+    /// Tap to click, on unless the config says otherwise.
+    pub fn tap_to_click(&self) -> bool {
+        self.tap_to_click.unwrap_or(true)
+    }
+
+    /// Tap and drag, on unless the config says otherwise.
+    pub fn tap_and_drag(&self) -> bool {
+        self.tap_and_drag.unwrap_or(true)
+    }
+
+    /// Disable while typing, on unless the config says otherwise.
+    pub fn disable_while_typing(&self) -> bool {
+        self.disable_while_typing.unwrap_or(true)
+    }
 }
 
 #[derive(Debug, Clone)]

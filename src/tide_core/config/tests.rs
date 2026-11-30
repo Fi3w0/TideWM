@@ -814,6 +814,28 @@ fn hardware_numeric_config_rejects_invalid_ranges_without_guessing() {
 }
 
 #[test]
+fn touchpad_tapping_and_typing_guard_default_on_and_stay_overridable() {
+    let defaults = lower_entries(&wave_entries("input {\n  touchpad {\n  }\n}\n"))
+        .input
+        .touchpad;
+    assert!(defaults.tap_to_click());
+    assert!(defaults.tap_and_drag());
+    assert!(defaults.disable_while_typing());
+    // Natural scroll is left to libinput.
+    assert_eq!(defaults.natural_scroll, None);
+
+    let set = lower_entries(&wave_entries(
+        "input {\n  touchpad {\n    tap_to_click = false\n    tap_and_drag = false\n    \
+         disable_while_typing = false\n  }\n}\n",
+    ))
+    .input
+    .touchpad;
+    assert!(!set.tap_to_click());
+    assert!(!set.tap_and_drag());
+    assert!(!set.disable_while_typing());
+}
+
+#[test]
 fn input_device_blocks_parse_exact_names_output_and_calibration() {
     let raw = lower_entries(&wave_entries(
         "input {\n\

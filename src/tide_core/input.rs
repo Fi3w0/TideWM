@@ -212,7 +212,8 @@ fn modifier_move_completed(cancelled: bool, unlocked: bool) -> bool {
 /// (device-add at startup enumeration, or hotplug), if it's touchpad-class
 /// (`config_tap_finger_count() > 0` -- the same check sway/Hyprland use; a
 /// device with none, like a plain mouse, doesn't have most of these knobs
-/// to begin with). Every field is opt-in: unset means "don't touch this
+/// to begin with). Tapping, tap-and-drag and disable-while-typing default
+/// to on; every other field is opt-in: unset means "don't touch this
 /// setting." Only called from the udev backend (see `backend/udev.rs`) --
 /// winit's simulated devices never carry real libinput config.
 pub fn apply_touchpad_config(cfg: &TouchpadConfig, device: &mut InputDevice) {
@@ -220,12 +221,16 @@ pub fn apply_touchpad_config(cfg: &TouchpadConfig, device: &mut InputDevice) {
         return;
     }
 
-    if let Some(enabled) = cfg.tap_to_click {
-        warn_on_config_err(device.config_tap_set_enabled(enabled), "tap_to_click");
-    }
-    if let Some(enabled) = cfg.tap_and_drag {
-        warn_on_config_err(device.config_tap_set_drag_enabled(enabled), "tap_and_drag");
-    }
+    // On by default, like KWin, GNOME, niri and Hyprland (see
+    // `TouchpadConfig`); the config can still turn each off.
+    warn_on_config_err(
+        device.config_tap_set_enabled(cfg.tap_to_click()),
+        "tap_to_click",
+    );
+    warn_on_config_err(
+        device.config_tap_set_drag_enabled(cfg.tap_and_drag()),
+        "tap_and_drag",
+    );
     if let Some(enabled) = cfg.drag_lock {
         let state = if enabled {
             DragLockState::EnabledTimeout
@@ -234,9 +239,9 @@ pub fn apply_touchpad_config(cfg: &TouchpadConfig, device: &mut InputDevice) {
         };
         warn_on_config_err(device.config_tap_set_drag_lock_enabled(state), "drag_lock");
     }
-    if let Some(enabled) = cfg.disable_while_typing {
+    if device.config_dwt_is_available() {
         warn_on_config_err(
-            device.config_dwt_set_enabled(enabled),
+            device.config_dwt_set_enabled(cfg.disable_while_typing()),
             "disable_while_typing",
         );
     }

@@ -1538,14 +1538,14 @@ An unmatched device takes the exact input path it used before these blocks exist
 
 ### `input { touchpad { } }`
 
-udev backend only — winit's nested host input never reaches a real libinput device, so these sit unused there. Every key is opt-in: omit it and that setting is left at whatever your driver already defaults to. Applied per touchpad-capable device (libinput's tap-finger-count check) at startup/hotplug and re-applied to already-connected touchpads on config reload.
+udev backend only — winit's nested host input never reaches a real libinput device, so these sit unused there. `tap_to_click`, `tap_and_drag` and `disable_while_typing` are on unless you set them `false`, as in KDE, GNOME, niri and Hyprland (libinput alone leaves tapping off). Every other key is opt-in: omit it and that setting is left at whatever your driver already defaults to, so natural scrolling stays off unless you turn it on. Applied per touchpad-capable device (libinput's tap-finger-count check) at startup/hotplug and re-applied to already-connected touchpads on config reload.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `tap_to_click` | bool | Tap the touchpad to click. |
-| `tap_and_drag` | bool | Tap-then-drag to move a dragged item without holding a button. |
+| `tap_to_click` | bool | Tap the touchpad to click. On by default. |
+| `tap_and_drag` | bool | Tap-then-drag to move a dragged item without holding a button. On by default. |
 | `drag_lock` | bool | Keep dragging after a brief tap-and-drag release. |
-| `disable_while_typing` | bool | Ignore the touchpad while the keyboard is in use. |
+| `disable_while_typing` | bool | Ignore the touchpad while the keyboard is in use. On by default. |
 | `natural_scroll` | bool | Reverse scroll direction (touch-surface convention). |
 | `left_handed` | bool | Swap left/right buttons. |
 | `middle_emulation` | bool | Emulate a middle-click from simultaneous left+right press. |
