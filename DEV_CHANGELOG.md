@@ -40,6 +40,19 @@ Every TideWM release in full technical detail, newest first. For a short summary
   real motion reset instead of updating. Regression tests:
   `handlers::pointer_wheel_test` (Scroll, Classic, Ocean); the shared
   real-protocol fixture moved to `handlers/pointer_fixture.rs`.
+- Enabled Smithay's `renderer_pixman` feature (as niri does) so the DRM
+  cursor plane works on fractional-scale outputs. Without it,
+  `DrmCompositor::try_assign_cursor_plane` only takes the
+  `copy_element_to_cursor_bo` fast path, which refuses any element whose
+  `src` size differs from its physical size; at scale 1.25 every cursor is
+  scaled, so the cursor was composited into the primary plane on every
+  frame. Native `aa2b5b4`: HDMI-A-2 (1.25x) `cursor_plane` 0 of 40,894
+  frames vs DP-4 (1x) 25,362, and Dota's fullscreen frames reported
+  `fullscreen_element_above: cursor` on 10,332 of 11,574, which blocked direct
+  scanout and async flips. The pixman fallback resamples shm and memory
+  cursors (xcursor themes, client cursor surfaces) into the cursor buffer.
+  New build and runtime dependency: `pixman-1` (system library, already
+  required by Xwayland); CI, `README.md` and `TECHNICAL_REPORT.md` list it.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

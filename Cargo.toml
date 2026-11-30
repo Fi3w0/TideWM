@@ -91,6 +91,11 @@ features = [
     "backend_egl",
     "renderer_gl",
     "renderer_multi",
+    # The DRM cursor plane copies a cursor 1:1 into its buffer; any scaled
+    # cursor (fractional output scale, a client cursor at another scale)
+    # needs pixman to resample it, or the cursor is composited into every
+    # frame and blocks direct scanout. Links the system pixman-1.
+    "renderer_pixman",
     "use_system_lib",
     "wayland_frontend",
     "desktop",

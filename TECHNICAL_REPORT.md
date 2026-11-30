@@ -216,32 +216,33 @@ universal or long-session guarantee. See [profile setup and rollback](packaging/
 | `libudev` | `systemd-libs` on systemd distros, `eudev` or `libudev-zero` elsewhere |
 | `libinput`, `libxkbcommon`, `libdrm` | |
 | `mesa` | `libEGL`, `libgbm` |
+| `pixman` | Scales the hardware cursor on fractional-scale outputs |
 | `libseat` | `seatd`, or systemd-logind |
 | `clang` / `libclang` | Build only, and only with `--features screencast` (`install.sh` always enables it) |
 
 ```bash
 # Arch (add clang for screencast)
-sudo pacman -S pkg-config wayland systemd-libs libinput libxkbcommon mesa libdrm seatd
+sudo pacman -S pkg-config wayland systemd-libs libinput libxkbcommon mesa libdrm pixman seatd
 
 # Gentoo, systemd or OpenRC (skip sys-fs/eudev if systemd is installed; add llvm-core/clang for screencast)
 sudo emerge --ask dev-util/pkgconf dev-libs/wayland dev-libs/libinput \
-    x11-libs/libxkbcommon media-libs/mesa x11-libs/libdrm sys-auth/seatd sys-fs/eudev
+    x11-libs/libxkbcommon media-libs/mesa x11-libs/libdrm x11-libs/pixman sys-auth/seatd sys-fs/eudev
 
 # Fedora (add clang for screencast)
 sudo dnf install pkgconf-pkg-config wayland-devel systemd-devel libinput-devel \
-    libxkbcommon-devel mesa-libEGL-devel mesa-libgbm-devel libdrm-devel libseat-devel
+    libxkbcommon-devel mesa-libEGL-devel mesa-libgbm-devel libdrm-devel pixman-devel libseat-devel
 
 # Debian / Ubuntu (add libclang-dev for screencast)
 sudo apt install pkg-config libwayland-dev libudev-dev libinput-dev \
-    libxkbcommon-dev libegl1-mesa-dev libgbm-dev libdrm-dev libseat-dev
+    libxkbcommon-dev libegl1-mesa-dev libgbm-dev libdrm-dev libpixman-1-dev libseat-dev
 
 # openSUSE (add clang for screencast)
 sudo zypper install pkgconf-pkg-config wayland-devel libudev-devel libinput-devel \
-    libxkbcommon-devel Mesa-libEGL-devel Mesa-libgbm-devel libdrm-devel libseat-devel
+    libxkbcommon-devel Mesa-libEGL-devel Mesa-libgbm-devel libdrm-devel libpixman-1-0-devel libseat-devel
 
 # Void (add clang and pipewire-devel for screencast)
 sudo xbps-install -S pkg-config wayland-devel eudev-libudev-devel libinput-devel \
-    libxkbcommon-devel MesaLib-devel libdrm-devel libseat-devel seatd
+    libxkbcommon-devel MesaLib-devel libdrm-devel pixman-devel libseat-devel seatd
 ```
 
 If a package name is wrong on your distro, the library list above is what matters, and an [issue](https://github.com/Fi3w0/TideWM/issues/new/choose) helps everyone.
