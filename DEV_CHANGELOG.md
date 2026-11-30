@@ -4,6 +4,47 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
+  pure functions shared by the DRM backend, output transactions and
+  config reload. `pick_default_mode` follows KWin's
+  `OutputConfigurationStore::chooseMode` (`src/outputconfigurationstore.cpp`):
+  drop generated modes (TideWM makes up none, so DRM passes `false`), the
+  native size is the biggest preferred mode, keep modes matching its
+  interlacing, a 32:9 native (or no preferred mode) takes the biggest,
+  fastest 32:9 mode, else the fastest mode at native size if at least
+  50 Hz (skipped on VGA), else the biggest, fastest mode of at least
+  50 Hz, else the biggest, fastest mode. Ties keep the first mode, like
+  `std::max_element`. KWin's EDID native-size guess is left out because
+  TideWM does not parse the EDID. `auto_scale` follows niri's
+  `guess_monitor_scale` (`src/utils/scale.rs`, from Mutter's
+  `calculate_scale` in `src/backends/meta-monitor.c`): 135 dpi under
+  20 inches, 110 dpi from 20, quarter steps from 1 to 4 leaving at least
+  800x480 logical pixels. Before snapping, KWin's `chooseScale` clean-ups
+  apply to the ideal scale (below 1.20 is 1, within 0.06 of an integer
+  snaps to it); the result goes through niri's
+  `closest_representable_scale` (N/120). Unknown sizes, sizes under 3 mm
+  (KWin) and Mutter's `meta_monitor_has_aspect_as_size` list give 1.
+  niri's scale test table is ported as Rust tests, plus mode tests for a
+  60 Hz preferred mode beside 144/165/180 Hz, interlacing, sub-50 Hz
+  native modes, 32:9, VGA, generated modes and no preferred mode.
+- `OutputConfig::scale` is now `Option<f64>` so an unset scale means
+  automatic. The udev backend's `create_surface` uses `pick_mode` (config
+  `mode`, else `pick_default_mode`) and `auto_scale` from the connector's
+  physical size, logs the result (`Output scale`, `automatic`), and now
+  tries the connector's preferred mode once more when the automatic mode
+  fails to bring up scanout (`create_surface_in_mode`, nothing is
+  published before every step succeeds). `wl_output` keeps the
+  connector's preferred flag (`connector_preferred_mode`, also refreshed
+  on `DrmScanEvent::Changed`) instead of marking the driven mode, and a
+  DRM mode switch through an output transaction no longer moves it.
+- Output transactions enable a disabled head in `default_head_mode`, now
+  the same rule over the advertised list (VGA by connector name), and a
+  head enabled without a scale takes its block's scale or `auto_scale`
+  for its physical size. Config reload sends a block without `scale` back
+  to the automatic scale for the head's target mode instead of 1.0.
+  Virtual outputs have no physical size and stay at 1.
+- Fixed a `clippy::manual_is_multiple_of` lint in
+  `handlers::output_management_test` that failed the clippy gate.
 - `wlr-output-management` now enumerates modes and switches modes and
   enabled state transactionally. Heads come from
   `Smallvil::output_head_states` (`state/output_heads.rs`): mapped outputs

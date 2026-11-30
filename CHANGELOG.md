@@ -4,6 +4,14 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Monitors without an `output` block now come up at their highest refresh
+  rate at native size, instead of the 60 Hz mode many high refresh monitors
+  flag as preferred. On laptops this can use a bit more power; set `mode`
+  to choose.
+- Monitors without a `scale` now get one from their physical size: HiDPI
+  laptops and 4K monitors scale up (a 14 inch 2880x1800 laptop gets 1.75, a
+  32 inch 4K monitor 1.25), while common 1080p and 1440p desktop monitors
+  stay at 1. A `scale` in your config still wins.
 - `wlr-randr`, `kanshi` and `wdisplays` can now list every mode a monitor
   offers, switch modes, and turn monitors off and on. A change that fails
   puts every monitor back the way it was. Reloading the config applies

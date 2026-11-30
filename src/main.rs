@@ -20,8 +20,8 @@ mod x11_overlay;
 mod xwayland;
 
 pub(crate) use tide_core::{
-    classic_depth, config, ebb, ipc, layout, ocean, output_layout, placement, redraw, scroll, snap,
-    state, wave, waves, window_size,
+    classic_depth, config, ebb, ipc, layout, ocean, output_defaults, output_layout, placement,
+    redraw, scroll, snap, state, wave, waves, window_size,
 };
 #[cfg(feature = "screencast")]
 pub(crate) use visual::source_picker;

@@ -91,8 +91,9 @@ gpu {
     exclude = []                   # device paths and/or vendor tags
 }
 
-# TideWM picks a sensible mode/scale per monitor on its own; set this only
-# to override one.
+# Without a block, each monitor gets its native size at the highest refresh
+# rate it offers there, and a scale from its physical size (1.0 on common
+# 1080p and 1440p desktop monitors). Set a key here only to override it.
 # output eDP-1 {
 #     mode = 1920x1080@60
 #     position = 0x0

@@ -786,6 +786,17 @@ fn shared_numeric_lowering_rejects_non_finite_values() {
 }
 
 #[test]
+fn output_scale_is_automatic_unless_the_block_sets_one() {
+    let output = lower_output_block("HDMI-A-2", &[]);
+    assert_eq!(output.scale, None);
+    let output = lower_output_block(
+        "HDMI-A-2",
+        &[waves::Entry::Assign("scale".into(), "1.25".into())],
+    );
+    assert_eq!(output.scale, Some(1.25));
+}
+
+#[test]
 fn hardware_numeric_config_rejects_invalid_ranges_without_guessing() {
     assert_eq!(
         parse_mode_str("2560x1440@144"),

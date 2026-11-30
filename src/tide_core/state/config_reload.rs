@@ -210,7 +210,7 @@ impl Smallvil {
     /// a notice; a transaction that cannot apply leaves every output as it
     /// was and says why.
     fn apply_output_blocks_live(&mut self) -> Vec<String> {
-        use super::output_heads::match_mode;
+        use super::output_heads::{default_head_mode, match_mode};
         use super::{EnableRequest, HeadRequest, ModeRequest};
         let mut notices = Vec::new();
         let can_disable = self.has_output_backend();
@@ -258,13 +258,32 @@ impl Smallvil {
                         )),
                     }
                 }
+                // A block without `scale` goes back to the automatic scale
+                // for the mode the head ends up in.
+                let target_mode = match mode {
+                    ModeRequest::Exact(found) => Some(found),
+                    _ => head
+                        .enabled
+                        .and_then(|enabled| enabled.current_mode)
+                        .and_then(|index| head.modes.get(index))
+                        .map(|entry| entry.mode)
+                        .or_else(|| default_head_mode(&head.name, &head.modes)),
+                };
+                let scale = cfg.scale.or_else(|| {
+                    target_mode.map(|mode| {
+                        crate::output_defaults::auto_scale(
+                            head.physical_size,
+                            (mode.size.w, mode.size.h),
+                        )
+                    })
+                });
                 Some(HeadRequest {
                     name,
                     enable: Some(EnableRequest {
                         mode,
                         position: cfg.position.map(Into::into),
                         transform: Some(cfg.transform.to_transform()),
-                        scale: Some(cfg.scale),
+                        scale,
                     }),
                 })
             })

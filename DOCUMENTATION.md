@@ -1587,15 +1587,15 @@ This is a first-map compatibility path: satellite does not expose the X11 window
 
 ### `output <name> { }`
 
-Per-connector overrides, **udev backend only** — winit's single simulated output has no real mode list or transform-as-monitor-orientation meaning. Purely opt-in: an output with no matching block auto-configures (preferred mode, auto-positioned to the right of whatever's already mapped, scale 1, no rotation). One block per connector; repeat the block (in the same or another included file) for a second monitor. Position validation uses the selected output's live logical size after mode, transform, and scale: TideWM does not assume a resolution, refresh rate, or maximum monitor count. A configured position whose rectangle or complete desktop span cannot be represented warns and uses automatic placement instead.
+Per-connector overrides, **udev backend only** — winit's single simulated output has no real mode list or transform-as-monitor-orientation meaning. Purely opt-in: an output with no matching block auto-configures (native size at its highest refresh rate, auto-positioned to the right of whatever's already mapped, a scale from its physical size, no rotation; see the `mode` and `scale` rows). One block per connector; repeat the block (in the same or another included file) for a second monitor. Position validation uses the selected output's live logical size after mode, transform, and scale: TideWM does not assume a resolution, refresh rate, or maximum monitor count. A configured position whose rectangle or complete desktop span cannot be represented warns and uses automatic placement instead.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | header | string | — | Connector name, e.g. `eDP-1`, `DP-2`. Check your logs or the `outputs` IPC query for what TideWM detected. |
 | `enabled` | bool | `true` | Set `false` to leave a connected output unused. It stays listed as a disabled head in wlr-output-management, so `wlr-randr --output <name> --on` can bring it up. |
-| `mode` | string, optional | connector's preferred mode | `1920x1080` or `1920x1080@60`. Falls back to the connector's own preferred mode if unset or unmatched. |
+| `mode` | string, optional | automatic | `1920x1080` or `1920x1080@60`. Unset or unmatched, TideWM takes the native size (the biggest mode the connector flags as preferred) at the highest refresh rate it offers there, as long as that is at least 50 Hz, since many high refresh monitors flag a 60 Hz mode as preferred. A native size below 50 Hz gives way to the biggest mode of at least 50 Hz. 32:9 monitors take their biggest, fastest 32:9 mode. Interlaced modes are only used when the preferred mode is interlaced, and VGA connectors skip the refresh step. If the automatic mode fails to light up, TideWM retries with the connector's preferred mode. Clients still see the connector's own preferred mode flagged as preferred. |
 | `position` | `WxH`, optional | auto-layout | e.g. `1920x0`. Falls back to the live layout's right edge if unset or outside the logical coordinate domain; if no adjacent position fits at that edge, the output safely overlaps the live minimum corner. |
-| `scale` | float | `1.0` | |
+| `scale` | float, optional | automatic | Unset, the scale follows the monitor's physical size and mode: its density over a target of 135 dpi under 20 inches and 110 dpi from 20 inches, then 1.0 below 1.20, an integer when within 0.06 of one, and the nearest quarter step from 1 to 4 that leaves at least 800x480 logical pixels. Common 24 inch 1080p and 27 inch 1440p monitors get 1.0, a 32 inch 4K monitor 1.25, a 14 inch 2880x1800 laptop 1.75. A monitor that reports no size, or an aspect ratio instead of one, gets 1.0. The startup log shows each choice (`Output scale`). |
 | `transform` | string | `normal` | One of `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flipped-180`, `flipped-270`. |
 | `gaps` | integer, optional | global `gaps` | Per-output gap override for every workspace shown on this connector. A `workspace_gaps` entry beats it. |
 | `adaptive_sync` (aliases `vrr`, `variable_refresh_rate`) | `off` \| `on` \| `on-demand`, optional | global `adaptive_sync` | Per-output override; see the global key above for DRM and `on-demand` behavior. |
@@ -1611,7 +1611,7 @@ output eDP-1 {
 }
 ```
 
-On config reload, every connected output that has a block gets its `enabled`, `mode`, `position`, `scale` and `transform` applied live as one transaction, the same one wlr-output-management uses (see the protocol matrix). If the current mode already matches `mode`, it stays. A `mode` the monitor does not offer keeps the current mode and shows a notice. If any part of the transaction fails, every output goes back to where it was and a notice says why. Outputs without a block keep their state.
+On config reload, every connected output that has a block gets its `enabled`, `mode`, `position`, `scale` and `transform` applied live as one transaction, the same one wlr-output-management uses (see the protocol matrix). If the current mode already matches `mode`, it stays. A `mode` the monitor does not offer keeps the current mode and shows a notice. If any part of the transaction fails, every output goes back to where it was and a notice says why. Outputs without a block keep their state. A block without `scale` returns the output to its automatic scale; a block without `mode` keeps the current mode.
 
 ### `virtual_output <name> { }`
 
