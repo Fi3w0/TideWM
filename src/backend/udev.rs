@@ -399,6 +399,8 @@ pub fn init_udev(
                 continue;
             }
         };
+        // SAFETY: the display holds its own clone of the GBM device, so the
+        // native display it wraps outlives it.
         let egl_display = match unsafe { EGLDisplay::new(gbm.clone()) } {
             Ok(display) => display,
             Err(error) => {
@@ -1030,6 +1032,8 @@ pub fn init_udev(
                         return;
                     }
                 };
+                // SAFETY: the display holds its own clone of the GBM device,
+                // so the native display it wraps outlives it.
                 let display = match unsafe { EGLDisplay::new(gbm.clone()) } {
                     Ok(display) => display,
                     Err(error) => {

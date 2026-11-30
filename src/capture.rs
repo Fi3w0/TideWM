@@ -1111,6 +1111,8 @@ impl Smallvil {
                 let image_row = rect.loc.y as usize + row;
                 let src_start = image_row * src_stride + rect.loc.x as usize * 4;
                 let src = &pixels[src_start..src_start + row_bytes];
+                // SAFETY: `shm_copy_end` checked that every destination row
+                // ends inside the pool (`len`); `src` is a checked slice.
                 unsafe {
                     std::ptr::copy_nonoverlapping(
                         src.as_ptr(),
@@ -1141,6 +1143,8 @@ impl Smallvil {
                         continue;
                     }
                     for pixel_start in (row_start..row_end).step_by(4) {
+                        // SAFETY: `row_end <= len` was checked above, so all
+                        // four bytes of this pixel are inside the pool.
                         unsafe {
                             std::ptr::write_bytes(ptr.add(pixel_start), 0, 3);
                             *ptr.add(pixel_start + 3) = 255;
