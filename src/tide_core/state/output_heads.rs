@@ -6,7 +6,7 @@
 //! data and publishes connected connectors that have no scanout surface as
 //! disabled heads. Outputs without a published list (the nested window and
 //! virtual outputs) advertise their single current mode. The
-//! wlr-output-management handler reads [`Smallvil::output_head_states`]
+//! wlr-output-management handler reads [`Tide::output_head_states`]
 //! snapshots and diffs them, the same way niri's
 //! `OutputManagementManagerState::notify_changes` diffs its IPC output map.
 
@@ -17,7 +17,7 @@ use smithay::{
     utils::{Logical, Point, Transform},
 };
 
-use super::Smallvil;
+use super::Tide;
 
 /// Upper bound on modes advertised per head. Real connectors report a few
 /// dozen; the cap keeps a misbehaving EDID from flooding clients.
@@ -200,18 +200,13 @@ pub(crate) trait OutputBackend {
     fn test_enable(&mut self, name: &str, mode: Mode) -> Result<(), String>;
     /// Brings the disabled head `name` up through the same path as a
     /// hotplugged connector.
-    fn enable(
-        &mut self,
-        state: &mut Smallvil,
-        name: &str,
-        setup: OutputSetup,
-    ) -> Result<(), String>;
+    fn enable(&mut self, state: &mut Tide, name: &str, setup: OutputSetup) -> Result<(), String>;
     /// Takes `output` down through the same path as an unplugged connector,
     /// keeping it listed as a disabled head.
-    fn disable(&mut self, state: &mut Smallvil, output: &Output) -> Result<(), String>;
+    fn disable(&mut self, state: &mut Tide, output: &Output) -> Result<(), String>;
 }
 
-/// Head bookkeeping owned by `Smallvil`.
+/// Head bookkeeping owned by `Tide`.
 #[derive(Default)]
 pub(crate) struct OutputHeads {
     backend: Option<Box<dyn OutputBackend>>,
@@ -222,7 +217,7 @@ pub(crate) struct OutputHeads {
     dirty: bool,
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn install_output_backend(&mut self, backend: Box<dyn OutputBackend>) {
         self.output_heads.backend = Some(backend);
     }
@@ -235,7 +230,7 @@ impl Smallvil {
     /// call back into the compositor's output lifecycle.
     pub(crate) fn with_output_backend<R>(
         &mut self,
-        f: impl FnOnce(&mut dyn OutputBackend, &mut Smallvil) -> R,
+        f: impl FnOnce(&mut dyn OutputBackend, &mut Tide) -> R,
     ) -> Option<R> {
         let mut backend = self.output_heads.backend.take()?;
         let result = f(backend.as_mut(), self);

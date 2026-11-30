@@ -19,7 +19,7 @@ use crate::{
     tab_strip::TabShape,
 };
 
-use super::Smallvil;
+use super::Tide;
 
 pub(super) struct TabFrostRegion {
     pub group: usize,
@@ -69,7 +69,7 @@ impl TabFrostCache {
     }
 }
 
-impl Smallvil {
+impl Tide {
     /// `regions` carry indices in the front-to-back desktop list. Work up
     /// from the bottom so inserting an effect never moves an upcoming index.
     pub(super) fn add_tab_frost(

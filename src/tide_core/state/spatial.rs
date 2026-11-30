@@ -26,10 +26,10 @@ use super::{
     clamp_rect_visible, direction_delta, fit_floating_rect_visible, initial_floating_rect,
     is_window, keyboard_resized_size, monitor_resized_rect, nearest_point_in_output_rects,
     saturating_translate, stable_output_by_name, CompositorGesture, FloatBodyContext, FloatingTag,
-    SessionLock, Smallvil, SnapPreview,
+    SessionLock, SnapPreview, Tide,
 };
 
-impl Smallvil {
+impl Tide {
     /// Gathers every fact `WindowRule::matches`/`matches_initial` need for
     /// one surface (identity, PID, XWayland-ness, current urgency, spawn-time
     /// identity, startup-window-ness) and folds the matching

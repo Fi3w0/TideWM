@@ -3,7 +3,7 @@
 //! transactional configuration of mode, position, transform, scale and
 //! enabled state.
 //!
-//! Heads come from `Smallvil::output_head_states` snapshots, keyed by name
+//! Heads come from `Tide::output_head_states` snapshots, keyed by name
 //! with a fresh id each time a head appears, and are diffed against what
 //! clients last saw (niri's `OutputManagementManagerState::notify_changes`
 //! works the same way). Requests only record what a client asked for;
@@ -34,7 +34,7 @@ use crate::{
         output_heads::{HeadMode, HeadState},
         EnableRequest, HeadRequest, ModeRequest,
     },
-    Smallvil,
+    Tide,
 };
 
 /// Highest version this hand-rolled implementation advertises. v4 only adds
@@ -99,7 +99,7 @@ pub struct WlrOutputManagementState {
 
 impl WlrOutputManagementState {
     pub fn new(dh: &DisplayHandle) -> Self {
-        let global = dh.create_global::<Smallvil, ZwlrOutputManagerV1, ()>(VERSION, ());
+        let global = dh.create_global::<Tide, ZwlrOutputManagerV1, ()>(VERSION, ());
         Self {
             global,
             dh: dh.clone(),
@@ -194,7 +194,7 @@ fn create_client_head(
 ) -> Option<ClientHead> {
     let client = dh.get_client(manager.id()).ok()?;
     let head = client
-        .create_resource::<ZwlrOutputHeadV1, HeadId, Smallvil>(dh, manager.version(), id)
+        .create_resource::<ZwlrOutputHeadV1, HeadId, Tide>(dh, manager.version(), id)
         .ok()?;
     manager.head(&head);
     head.name(state.name.clone());
@@ -220,7 +220,7 @@ fn create_client_head(
 }
 
 fn add_mode(dh: &DisplayHandle, client: &Client, client_head: &mut ClientHead, mode: HeadMode) {
-    let Ok(resource) = client.create_resource::<ZwlrOutputModeV1, ModeData, Smallvil>(
+    let Ok(resource) = client.create_resource::<ZwlrOutputModeV1, ModeData, Tide>(
         dh,
         client_head.head.version(),
         ModeData {
@@ -299,7 +299,7 @@ fn send_dynamic_properties(client_head: &ClientHead, state: &HeadState) {
     client_head.head.scale(enabled.scale);
 }
 
-impl GlobalDispatch<ZwlrOutputManagerV1, ()> for Smallvil {
+impl GlobalDispatch<ZwlrOutputManagerV1, ()> for Tide {
     fn can_view(client: Client, _data: &()) -> bool {
         crate::state::trusted_client(&client)
     }
@@ -324,7 +324,7 @@ impl GlobalDispatch<ZwlrOutputManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputManagerV1, ()> for Smallvil {
+impl Dispatch<ZwlrOutputManagerV1, ()> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -358,7 +358,7 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputHeadV1, HeadId> for Smallvil {
+impl Dispatch<ZwlrOutputHeadV1, HeadId> for Tide {
     fn request(
         _state: &mut Self,
         _client: &Client,
@@ -381,7 +381,7 @@ impl Dispatch<ZwlrOutputHeadV1, HeadId> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputModeV1, ModeData> for Smallvil {
+impl Dispatch<ZwlrOutputModeV1, ModeData> for Tide {
     fn request(
         _state: &mut Self,
         _client: &Client,
@@ -442,7 +442,7 @@ pub struct ConfigHeadData {
     head: HeadId,
 }
 
-impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Smallvil {
+impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -502,7 +502,7 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Smallvil {
+impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Tide {
     fn request(
         _state: &mut Self,
         _client: &Client,
@@ -602,7 +602,7 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Smallvil {
 /// serial, every head configured), then the output transaction. `apply`
 /// either lands completely or leaves every output as it was.
 fn finish_configuration(
-    state: &mut Smallvil,
+    state: &mut Tide,
     resource: &ZwlrOutputConfigurationV1,
     data: &ConfigurationData,
     is_apply: bool,

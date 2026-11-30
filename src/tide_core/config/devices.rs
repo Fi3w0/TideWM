@@ -208,7 +208,7 @@ pub struct OutputConfig {
     pub scale: f64,
     pub transform: OutputTransformConfig,
     /// Per-output gap override; `None` falls back to the global `gaps`.
-    /// A `workspace_gaps` entry beats both (see `Smallvil::gaps_for`).
+    /// A `workspace_gaps` entry beats both (see `Tide::gaps_for`).
     pub gaps: Option<i32>,
     /// Per-output adaptive-sync override; `None` falls back to the global
     /// `adaptive_sync`. See `AdaptiveSync`'s own doc for current scope.
@@ -352,7 +352,7 @@ fn parse_gpu_selector(value: &str, allow_auto: bool) -> Option<GpuSelector> {
 
 /// Parsed `switch_events { }` entries: one optional [`Action`] per lid /
 /// tablet-mode transition. Reaches the compositor through the same
-/// `Smallvil::run_action` every keybind and IPC `action` request uses, so
+/// `Tide::run_action` every keybind and IPC `action` request uses, so
 /// anything a keybind can do, a lid event can do too -- but you almost
 /// always want `spawn:` here (suspend, lock, brightness, an onboard
 /// keyboard, etc.), since none of the WM-internal actions have an obvious

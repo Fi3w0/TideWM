@@ -28,7 +28,7 @@ use crate::{
         hyprland_toplevel_export_frame_v1::{self, HyprlandToplevelExportFrameV1},
         hyprland_toplevel_export_manager_v1::{self, HyprlandToplevelExportManagerV1},
     },
-    Smallvil,
+    Tide,
 };
 
 /// Per-frame state carried from the capture request to `copy`.
@@ -60,7 +60,7 @@ fn shm_buffer_fits(
         && matches!(format, wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888)
 }
 
-impl GlobalDispatch<HyprlandToplevelExportManagerV1, ()> for Smallvil {
+impl GlobalDispatch<HyprlandToplevelExportManagerV1, ()> for Tide {
     fn can_view(client: Client, _data: &()) -> bool {
         crate::state::trusted_client(&client)
     }
@@ -77,7 +77,7 @@ impl GlobalDispatch<HyprlandToplevelExportManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<HyprlandToplevelExportManagerV1, ()> for Smallvil {
+impl Dispatch<HyprlandToplevelExportManagerV1, ()> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -139,7 +139,7 @@ impl Dispatch<HyprlandToplevelExportManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<HyprlandToplevelExportFrameV1, ToplevelExportFrameData> for Smallvil {
+impl Dispatch<HyprlandToplevelExportFrameV1, ToplevelExportFrameData> for Tide {
     fn request(
         state: &mut Self,
         client: &Client,
@@ -225,8 +225,8 @@ mod tests {
     }
 
     fn wire_dispatch(
-        event_loop: &mut EventLoop<'static, Smallvil>,
-        state: &mut Smallvil,
+        event_loop: &mut EventLoop<'static, Tide>,
+        state: &mut Tide,
         peer: &mut UnixStream,
     ) -> Vec<(u32, u16, Vec<u8>)> {
         event_loop.dispatch(Some(Duration::ZERO), state).unwrap();
@@ -261,7 +261,7 @@ mod tests {
     /// in TideWM -- fails its frame instead of erroring the client.
     #[test]
     fn global_is_offered_and_window_addresses_fail_cleanly() {
-        // Smallvil loads config and creates a Wayland listener: run in a child
+        // Tide loads config and creates a Wayland listener: run in a child
         // with private XDG directories, as layer_shell_test does.
         const CHILD: &str = "TIDEWM_TOPLEVEL_EXPORT_TEST_CHILD";
         if std::env::var_os(CHILD).is_none() {
@@ -304,7 +304,7 @@ mod tests {
         }
 
         let mut event_loop = EventLoop::try_new().unwrap();
-        let mut state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+        let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
         let (server, mut peer) = UnixStream::pair().unwrap();
         state
             .display_handle

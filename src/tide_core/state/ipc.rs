@@ -5,9 +5,9 @@ use smithay::reexports::calloop::{
     RegistrationToken,
 };
 
-use super::{engine_name, IpcSeenState, Smallvil};
+use super::{engine_name, IpcSeenState, Tide};
 
-/// IPC subscriber bookkeeping, grouped out of `Smallvil` (plan step 8a).
+/// IPC subscriber bookkeeping, grouped out of `Tide` (plan step 8a).
 pub(crate) struct IpcState {
     /// Long-lived IPC subscribe connections, keyed by a process-unique id
     /// assigned at subscribe time. Empty in the steady state where no
@@ -31,7 +31,7 @@ pub(crate) struct IpcState {
     pub(crate) next_subscriber_id: usize,
 }
 
-impl Smallvil {
+impl Tide {
     /// Broadcasts one state-change event to every matching IPC subscriber.
     /// The fast path (no subscribers connected) is a single `is_empty`
     /// check and return -- this is called from focus/workspace/map/unmap
@@ -269,7 +269,7 @@ impl Smallvil {
         let loop_handle = self.loop_handle.clone();
         match loop_handle.insert_source(
             Timer::from_duration(crate::ipc::FLUSH_INTERVAL),
-            |_, _, state: &mut Smallvil| {
+            |_, _, state: &mut Tide| {
                 state.flush_ipc_subscribers();
                 if state
                     .ipc
@@ -316,7 +316,7 @@ impl Smallvil {
         );
         let timer = self.loop_handle.insert_source(
             Timer::from_duration(timeout),
-            |_, _, state: &mut Smallvil| {
+            |_, _, state: &mut Tide| {
                 if let Some(pick) = state.ipc.pick.as_mut() {
                     pick.timer = None;
                 }

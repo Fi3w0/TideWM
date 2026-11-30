@@ -2,7 +2,7 @@
 //! the column width, dragging across it changes the window's share of a
 //! shared column. Scroll's counterpart to `tile_window_resize_grab.rs`.
 
-use crate::Smallvil;
+use crate::Tide;
 use smithay::{
     input::pointer::{
         AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
@@ -31,14 +31,14 @@ pub struct ScrollResizeStart {
 }
 
 pub struct ScrollResizeGrab {
-    start_data: PointerGrabStartData<Smallvil>,
+    start_data: PointerGrabStartData<Tide>,
     surface: WlSurface,
     start: ScrollResizeStart,
 }
 
 impl ScrollResizeGrab {
     pub fn start(
-        start_data: PointerGrabStartData<Smallvil>,
+        start_data: PointerGrabStartData<Tide>,
         surface: WlSurface,
         start: ScrollResizeStart,
     ) -> Self {
@@ -50,11 +50,11 @@ impl ScrollResizeGrab {
     }
 }
 
-impl PointerGrab<Smallvil> for ScrollResizeGrab {
+impl PointerGrab<Tide> for ScrollResizeGrab {
     fn motion(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         _focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
@@ -97,8 +97,8 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn relative_motion(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &RelativeMotionEvent,
     ) {
@@ -107,8 +107,8 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn button(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &ButtonEvent,
     ) {
         handle.button(data, event);
@@ -120,21 +120,21 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn axis(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         details: AxisFrame,
     ) {
         handle.axis(data, details)
     }
 
-    fn frame(&mut self, data: &mut Smallvil, handle: &mut PointerInnerHandle<'_, Smallvil>) {
+    fn frame(&mut self, data: &mut Tide, handle: &mut PointerInnerHandle<'_, Tide>) {
         handle.frame(data);
     }
 
     fn gesture_swipe_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeBeginEvent,
     ) {
         handle.gesture_swipe_begin(data, event)
@@ -142,8 +142,8 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn gesture_swipe_update(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeUpdateEvent,
     ) {
         handle.gesture_swipe_update(data, event)
@@ -151,8 +151,8 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn gesture_swipe_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureSwipeEndEvent,
     ) {
         handle.gesture_swipe_end(data, event)
@@ -160,8 +160,8 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn gesture_pinch_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchBeginEvent,
     ) {
         handle.gesture_pinch_begin(data, event)
@@ -169,8 +169,8 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn gesture_pinch_update(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchUpdateEvent,
     ) {
         handle.gesture_pinch_update(data, event)
@@ -178,8 +178,8 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn gesture_pinch_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GesturePinchEndEvent,
     ) {
         handle.gesture_pinch_end(data, event)
@@ -187,8 +187,8 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn gesture_hold_begin(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureHoldBeginEvent,
     ) {
         handle.gesture_hold_begin(data, event)
@@ -196,16 +196,16 @@ impl PointerGrab<Smallvil> for ScrollResizeGrab {
 
     fn gesture_hold_end(
         &mut self,
-        data: &mut Smallvil,
-        handle: &mut PointerInnerHandle<'_, Smallvil>,
+        data: &mut Tide,
+        handle: &mut PointerInnerHandle<'_, Tide>,
         event: &GestureHoldEndEvent,
     ) {
         handle.gesture_hold_end(data, event)
     }
 
-    fn start_data(&self) -> &PointerGrabStartData<Smallvil> {
+    fn start_data(&self) -> &PointerGrabStartData<Tide> {
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut Smallvil) {}
+    fn unset(&mut self, _data: &mut Tide) {}
 }

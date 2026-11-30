@@ -2520,7 +2520,7 @@ pub(crate) fn resolve(path: &Path) -> Result<ResolveResult, String> {
     resolve_with_lua(&lua, &TideInfo::default(), path)
 }
 
-/// `resolve` on a caller-owned Lua state: the runtime path (Smallvil's
+/// `resolve` on a caller-owned Lua state: the runtime path (Tide's
 /// session Lua) so `@name` globals and section tables persist after the
 /// load and stay queryable through `tidectl eval` and `on` handlers.
 /// The environment is re-installed on each call (fresh `tide`, fresh
