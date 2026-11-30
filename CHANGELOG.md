@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- New configs are much shorter. `config.wave` now holds only what people
+  usually change, each part with a short note and a link to the full docs.
+  Lines that only repeated a default are gone. Your existing config is
+  never rewritten.
 - Java apps no longer open as blank windows, and Qt apps run as Wayland
   apps (falling back to X11), without any `env { }` lines. TideWM only sets
   these when you have not; an empty value in `env { }` turns one off.

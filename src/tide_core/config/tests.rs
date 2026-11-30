@@ -3999,6 +3999,40 @@ fn default_layout_keybinds_parse_from_both_the_in_memory_and_written_defaults() 
 }
 
 #[test]
+fn generated_config_is_short_and_only_sets_what_differs() {
+    let active: Vec<&str> = DEFAULT_CONFIG_WAVE
+        .lines()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    for restated in [
+        "engine",
+        "gaps",
+        "layout",
+        "repeat_",
+        "focus_follows_mouse",
+        "viscosity",
+        "xwayland",
+        "terminal",
+        "water_effects",
+        "snap",
+        "depth",
+        "gpu",
+    ] {
+        assert!(
+            active.iter().all(|line| !line.starts_with(restated)),
+            "{restated} restates a default: {active:?}"
+        );
+    }
+    assert!(DEFAULT_CONFIG_WAVE
+        .contains("https://github.com/Fi3w0/TideWM/blob/master/DOCUMENTATION.md"));
+    assert!(DEFAULT_CONFIG_WAVE.lines().count() <= 90);
+    // The keys it does keep are the ones whose defaults differ.
+    let config = parse_default_config();
+    assert!(config.show_welcome_hint);
+}
+
+#[test]
 fn shipped_keybinds_open_installed_tools() {
     let config = parse_default_config();
     let find = |key: &str, mods: Mods| {

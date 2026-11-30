@@ -4,6 +4,23 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Short generated config (survey section 5, items 1 and 2).
+  `DEFAULT_CONFIG_WAVE` keeps only `include`s, `@mod`, `drag_modifier`,
+  `welcome_hint` (its Rust default is `false`) and an `input { touchpad }`
+  block; everything else is a commented example under a one or two line
+  note per section, with the DOCUMENTATION.md URL at the top, in the spirit
+  of Hyprland's generated `example/hyprland.lua` (written by
+  `src/config/lua/DefaultConfig.hpp`) and niri's
+  `resources/default-config.kdl`, but much shorter. Removed lines that
+  restated defaults: `terminal`, `engine`, `reload_toast`, `water_effects`,
+  `viscosity`, `depth { enabled = false }`, `gaps`, `layout`, the whole
+  `snap { }` block, `repeat_*`, `focus_follows_mouse`, `xwayland { enabled
+  path }` and `gpu { render exclude }`. The false claim that scale is
+  automatic now reads "Mode, scale and position are set automatically"
+  (auto scale and highest refresh land on a sibling branch), and the
+  `terminal` note matches `spawn-terminal`. New test
+  `generated_config_is_short_and_only_sets_what_differs`. Existing files
+  are still written only when missing (`load_with_error`).
 - Toolkit environment fallbacks (survey item A9).
   `session_defaults::TOOLKIT_FALLBACKS` adds
   `_JAVA_AWT_WM_NONREPARENTING=1` (labwc `docs/environment`, mango
