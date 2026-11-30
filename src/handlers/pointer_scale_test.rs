@@ -10,17 +10,21 @@ use super::pointer_fixture::{
     absolute_motions, count, run_isolated, string, Fixture, TestMotion, TestMouse, TestWheel,
     NEXT_ID, SURFACE, WL_POINTER, WL_POINTER_AXIS,
 };
-use smithay::{backend::input::InputEvent, output::Scale};
+use smithay::{
+    backend::input::InputEvent,
+    output::Scale,
+    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
+    utils::{Logical, Point},
+};
 
 const WL_POINTER_ENTER: u16 = 0;
 const WL_POINTER_LEAVE: u16 = 1;
 const PREFERRED_SCALE: u16 = 0;
 
-fn scale_change_reenters_the_pointer_surface() {
-    let (mut fixture, location) = Fixture::with_window();
-
-    // Bind wp_fractional_scale_manager_v1 and ask for the window's scale,
-    // as xwayland-satellite does for every X11 window.
+/// Binds wp_fractional_scale_manager_v1 and asks for the window's scale, as
+/// xwayland-satellite does for every X11 window. Returns the
+/// `wp_fractional_scale_v1` id and the events of that dispatch.
+fn bind_fractional_scale(fixture: &mut Fixture) -> (u32, Vec<(u32, u16, Vec<u8>)>) {
     let registry = NEXT_ID;
     let manager = NEXT_ID + 1;
     let fractional = NEXT_ID + 2;
@@ -42,10 +46,12 @@ fn scale_change_reenters_the_pointer_surface() {
     tail.extend_from_slice(&manager.to_ne_bytes());
     fixture.request(registry, 0, &[name], &tail);
     fixture.request(manager, 1, &[fractional, SURFACE], &[]);
-    fixture.dispatch();
+    (fractional, fixture.dispatch())
+}
 
-    // Bring the pointer into the window with real motion (it may already
-    // have entered when the window mapped under it).
+/// Brings the pointer into the window with real motion (it may already have
+/// entered when the window mapped under it).
+fn move_pointer_inside(fixture: &mut Fixture, location: Point<i32, Logical>) {
     let start = fixture.state.seat.get_pointer().unwrap().current_location();
     let target = (location.x as f64 + 300.0, location.y as f64 + 200.0);
     fixture
@@ -55,30 +61,25 @@ fn scale_change_reenters_the_pointer_surface() {
         });
     let entered = fixture.dispatch();
     assert_eq!(absolute_motions(&entered).len(), 1, "{entered:?}");
+}
 
-    // The output's scale changes under a still pointer.
-    let output = fixture.state.space.outputs().next().unwrap().clone();
-    output.change_current_state(None, None, Some(Scale::Fractional(1.25)), None);
-    let window = fixture.state.space.elements().next().unwrap().clone();
-    fixture.state.set_window_fractional_scale(&window, &output);
-    let events = fixture.dispatch();
-    let preferred: Vec<u32> = events
-        .iter()
-        .filter(|(object, opcode, _)| (*object, *opcode) == (fractional, PREFERRED_SCALE))
-        .map(|(_, _, body)| u32::from_ne_bytes(body[..4].try_into().unwrap()))
-        .collect();
-    assert_eq!(preferred, vec![150], "{events:?}");
+/// Exactly one leave, then one enter.
+fn assert_reentered_once(events: &[(u32, u16, Vec<u8>)]) {
+    assert_eq!(count(events, WL_POINTER, WL_POINTER_LEAVE), 1, "{events:?}");
+    assert_eq!(count(events, WL_POINTER, WL_POINTER_ENTER), 1, "{events:?}");
     let leave = events
         .iter()
         .position(|(object, opcode, _)| (*object, *opcode) == (WL_POINTER, WL_POINTER_LEAVE))
-        .expect("the client is left so it can be entered at the new scale");
+        .unwrap();
     let enter = events
         .iter()
         .position(|(object, opcode, _)| (*object, *opcode) == (WL_POINTER, WL_POINTER_ENTER))
-        .expect("and entered again");
+        .unwrap();
     assert!(leave < enter, "{events:?}");
+}
 
-    // Once re-entered, wheel steps add no leave, enter or motion again.
+/// Once re-entered, wheel steps add no leave, enter or motion again.
+fn assert_wheel_sends_no_reenter(fixture: &mut Fixture) {
     let mut events = Vec::new();
     for notch in [1, -1] {
         fixture
@@ -100,6 +101,77 @@ fn scale_change_reenters_the_pointer_surface() {
         "{events:?}"
     );
     assert!(absolute_motions(&events).is_empty(), "{events:?}");
+}
+
+fn scale_change_reenters_the_pointer_surface() {
+    let (mut fixture, location) = Fixture::with_window();
+    let (fractional, _) = bind_fractional_scale(&mut fixture);
+    move_pointer_inside(&mut fixture, location);
+
+    // The output's scale changes under a still pointer.
+    let output = fixture.state.space.outputs().next().unwrap().clone();
+    output.change_current_state(None, None, Some(Scale::Fractional(1.25)), None);
+    let window = fixture.state.space.elements().next().unwrap().clone();
+    fixture.state.set_window_fractional_scale(&window, &output);
+    let events = fixture.dispatch();
+    let preferred: Vec<u32> = events
+        .iter()
+        .filter(|(object, opcode, _)| (*object, *opcode) == (fractional, PREFERRED_SCALE))
+        .map(|(_, _, body)| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        .collect();
+    assert_eq!(preferred, vec![150], "{events:?}");
+    assert_reentered_once(&events);
+    assert_wheel_sends_no_reenter(&mut fixture);
+}
+
+/// The first preferred scale arrives while the pointer is already on the
+/// window: satellite copied its default scale at the enter.
+fn first_scale_reenters_the_pointer_surface() {
+    let (mut fixture, location) = Fixture::with_window();
+    move_pointer_inside(&mut fixture, location);
+    let (fractional, events) = bind_fractional_scale(&mut fixture);
+    assert_eq!(count(&events, fractional, PREFERRED_SCALE), 1, "{events:?}");
+    assert_reentered_once(&events);
+    assert_wheel_sends_no_reenter(&mut fixture);
+}
+
+/// The window under a still pointer goes fullscreen. A windowed/fullscreen
+/// toggle is what fixes a stale satellite pointer scale, by entering again.
+fn fullscreen_reenters_the_pointer_surface() {
+    let (mut fixture, location) = Fixture::with_window();
+    bind_fractional_scale(&mut fixture);
+    move_pointer_inside(&mut fixture, location);
+
+    // xdg_toplevel.set_fullscreen(null), then ack and commit the configure.
+    fixture.request(SURFACE + 2, 11, &[0], &[]);
+    let mut events = fixture.dispatch();
+    let serial = events
+        .iter()
+        .rev()
+        .find_map(|(object, opcode, body)| {
+            (*object == SURFACE + 1 && *opcode == 0)
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .expect("the fullscreen request is configured");
+    fixture.request(SURFACE + 1, 4, &[serial], &[]);
+    fixture.request(SURFACE, 6, &[], &[]);
+    events.extend(fixture.dispatch());
+    let window = fixture.state.space.elements().next().unwrap().clone();
+    let fullscreen = window.toplevel().unwrap().with_committed_state(|state| {
+        state.is_some_and(|state| state.states.contains(xdg_toplevel::State::Fullscreen))
+    });
+    assert!(fullscreen, "{events:?}");
+    assert_reentered_once(&events);
+
+    // Later commits of the same state re-enter nothing.
+    fixture.request(SURFACE, 6, &[], &[]);
+    let events = fixture.dispatch();
+    assert_eq!(
+        count(&events, WL_POINTER, WL_POINTER_LEAVE),
+        0,
+        "{events:?}"
+    );
+    assert_wheel_sends_no_reenter(&mut fixture);
 }
 
 #[test]
@@ -124,4 +196,52 @@ fn classic_scale_change_reenters_the_pointer_surface() {
         return;
     }
     scale_change_reenters_the_pointer_surface();
+}
+
+#[test]
+fn scroll_first_scale_reenters_the_pointer_surface() {
+    if run_isolated(
+        "TIDEWM_POINTER_FIRST_SCROLL_CHILD",
+        concat!(module_path!(), "::scroll_first_scale_reenters_the_pointer_surface"),
+        "engine = scroll\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nscroll {\n tile_proportion = 1.0\n}\nanimations {\n enabled = false\n}\n",
+    ) {
+        return;
+    }
+    first_scale_reenters_the_pointer_surface();
+}
+
+#[test]
+fn classic_first_scale_reenters_the_pointer_surface() {
+    if run_isolated(
+        "TIDEWM_POINTER_FIRST_CLASSIC_CHILD",
+        concat!(module_path!(), "::classic_first_scale_reenters_the_pointer_surface"),
+        "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\n",
+    ) {
+        return;
+    }
+    first_scale_reenters_the_pointer_surface();
+}
+
+#[test]
+fn scroll_fullscreen_reenters_the_pointer_surface() {
+    if run_isolated(
+        "TIDEWM_POINTER_FULLSCREEN_SCROLL_CHILD",
+        concat!(module_path!(), "::scroll_fullscreen_reenters_the_pointer_surface"),
+        "engine = scroll\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nscroll {\n tile_proportion = 1.0\n}\nanimations {\n enabled = false\n}\n",
+    ) {
+        return;
+    }
+    fullscreen_reenters_the_pointer_surface();
+}
+
+#[test]
+fn classic_fullscreen_reenters_the_pointer_surface() {
+    if run_isolated(
+        "TIDEWM_POINTER_FULLSCREEN_CLASSIC_CHILD",
+        concat!(module_path!(), "::classic_fullscreen_reenters_the_pointer_surface"),
+        "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\n",
+    ) {
+        return;
+    }
+    fullscreen_reenters_the_pointer_surface();
 }

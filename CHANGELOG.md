@@ -89,6 +89,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   cursor is. They could get coordinates at another scale (clicks missing
   buttons) until the window was re-entered, for example by toggling
   fullscreen.
+- X11 games that still clicked off-target on a fractional-scale monitor
+  (Dota 2 in fullscreen) now get the right scale on their own, without a
+  windowed and fullscreen toggle.
 - Switching from Ocean back to Classic can no longer make windows vanish
   when a Classic workspace already held windows. Ocean's windows now move to
   the next empty workspace on that monitor instead.
