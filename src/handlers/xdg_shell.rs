@@ -1781,7 +1781,7 @@ impl Tide {
         self.render.gpu.backdrop_textures.remove(surface);
         self.render.windows.glass_anim.remove(surface);
         self.render.windows.window_depths.remove(surface);
-        self.render.gpu.depth_schematics.remove(surface);
+        self.render.windows.depth_captured.remove(surface);
         self.expected_tiled_size.remove(surface);
         self.tiled_size_refusals.remove(surface);
         self.input.focus_history.retain(|s| s != surface);

@@ -1003,7 +1003,9 @@ impl Tide {
             return;
         };
         let pos = self.clamp_to_outputs(pointer.current_location());
-        let under = self.surface_under(pos);
+        let under = self
+            .surface_under(pos)
+            .filter(|(surface, _)| !self.depth_blocks_pointer(surface));
         // A locked pointer (wp_pointer_constraints) tells its client that only
         // relative motion follows until the lock ends. While the locked
         // surface is still under the pointer, re-sending the frozen lock
@@ -1136,6 +1138,7 @@ impl Tide {
         location: Point<f64, Logical>,
         time: smithay::backend::input::InputTime,
     ) {
+        let under = under.filter(|(surface, _)| !self.depth_blocks_pointer(surface));
         let grabbed = pointer.is_grabbed();
         // xwayland-satellite entered this surface at another preferred scale
         // (it changed while the pointer stayed inside, or arrived only after
@@ -1826,8 +1829,14 @@ impl Tide {
     /// exclusive-interactivity states are excluded.
     /// `under` is the surface the same motion event already hit-tested, so
     /// the layer check does not walk every placement a second time.
+    /// Depth also hooks in here: `wake = hover` wakes a sleeping window on
+    /// contact (even with focus-follows-mouse off), and `wake = click`
+    /// keeps hover focus off sleeping windows so only a click wakes them.
     pub fn focus_follows_mouse(&mut self, pos: Point<f64, Logical>, under: Option<&WlSurface>) {
-        if !self.config.input.focus_follows_mouse {
+        let follows = self.config.input.focus_follows_mouse;
+        let hover_wake =
+            self.depth_active() && self.config.depth.wake == crate::config::DepthWake::Hover;
+        if !follows && !hover_wake {
             return;
         }
         if self
@@ -1854,11 +1863,17 @@ impl Tide {
             .window_under(pos)
             .and_then(|(window, _)| window.toplevel().map(|t| t.wl_surface().clone()));
         let Some(surface) = surface else {
-            if self.config.input.unfocus_on_empty && self.focused_window_surface().is_some() {
+            if follows
+                && self.config.input.unfocus_on_empty
+                && self.focused_window_surface().is_some()
+            {
                 self.focus_window_from_pointer(None, SERIAL_COUNTER.next_serial());
             }
             return;
         };
+        if self.depth_pointer_over(&surface) || !follows {
+            return;
+        }
         let current = self.focused_window_surface();
         if current.as_ref() == Some(&surface) {
             return;

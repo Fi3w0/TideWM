@@ -356,7 +356,6 @@ impl Tide {
                     rounded_surface_program: None,
                     border_program: None,
                     ripple_program: None,
-                    depth_overlay_program: None,
                     workspace_transition_program: None,
                     depth_transition_program: None,
                     ocean_canvas_program: None,
@@ -371,7 +370,6 @@ impl Tide {
                     layer_alpha_masks: HashMap::new(),
                     layer_dim_buffers: HashMap::new(),
                     window_frame_snapshots: HashMap::new(),
-                    depth_schematics: HashMap::new(),
                 },
                 windows: RenderWindowsState {
                     window_opacity: HashMap::new(),
@@ -381,6 +379,8 @@ impl Tide {
                     glass_anim: HashMap::new(),
                     window_depths: HashMap::new(),
                     depth_last_tick: Instant::now(),
+                    depth_captured: HashMap::new(),
+                    depth_media: Default::default(),
                 },
                 presentation_visited: HashSet::new(),
                 motion: RenderMotionState {

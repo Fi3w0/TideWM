@@ -33,9 +33,9 @@ use spatial::{
 };
 pub use spatial::{
     BuoyancyConfig, ClassicDepthConfig, CompassConfig, CurrentsConfig, DepthBackgroundFit,
-    DepthConfig, FloatPhysicsConfig, FloatPhysicsTier, LayoutAlgorithm, MasterOrientation,
-    MinimapConfig, OceanConfig, SnapConfig, SpatialEngine, SpatialOwnership, SplitBias, SwayConfig,
-    SwimConfig, VesselsConfig, WorkspaceProjection,
+    DepthConfig, DepthLook, DepthWake, FloatPhysicsConfig, FloatPhysicsTier, LayoutAlgorithm,
+    MasterOrientation, MinimapConfig, OceanConfig, SnapConfig, SpatialEngine, SpatialOwnership,
+    SplitBias, SwayConfig, SwimConfig, VesselsConfig, WorkspaceProjection,
 };
 #[cfg(test)]
 pub use spatial::{OceanBookmarkConfig, OceanPanButton, OceanReefConfig};

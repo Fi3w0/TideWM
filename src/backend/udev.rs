@@ -167,8 +167,6 @@ smithay::backend::renderer::element::render_elements! {
     Border = crate::decoration::BorderElement,
     /// Impulse ripple above windows and below compositor chrome.
     Ripple = crate::ripple::RippleElement,
-    /// Cool-depth wash and urgent bioluminescent border.
-    DepthOverlay = crate::depth::DepthOverlayElement,
     /// Allocation-free vertical pressure wave for direct Classic depth moves.
     DepthTransition = crate::depth_transition::DepthTransitionElement,
     /// World-anchored Ocean reference grid behind windows and above wallpaper.
@@ -2111,7 +2109,6 @@ fn scanout_blocker_label(state: &Tide, output: &Output, element: &OutputRenderEl
         OutputRenderElements::WindowSnapshot(_) => "window-snapshot",
         OutputRenderElements::Border(_) => "border",
         OutputRenderElements::Ripple(_) => "ripple",
-        OutputRenderElements::DepthOverlay(_) => "depth-overlay",
         OutputRenderElements::DepthTransition(_) => "depth-transition",
         OutputRenderElements::OceanCanvas(_) => "ocean-canvas",
         OutputRenderElements::Caustics(_) => "caustics",

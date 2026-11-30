@@ -246,6 +246,98 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `Ctrl+Alt+Escape` rescue table bind `Super+Return` to it instead of
   `spawn:kitty`; the welcome card finds that bind first. Existing configs
   with `spawn:kitty` binds are unchanged.
+- Depth became a background-window screensaver with one sleep stage
+  (`WindowDepth` keeps `last_attention` and an `asleep` flag; `tier()` is
+  `0`/`1` for `depth-changed`). The old tiers, the cool-wash pixel shader
+  (`DepthOverlayElement`), the title-card `DepthSchematic` and its
+  `render.gpu.depth_schematics` cache are gone.
+  - Rest: `send_window_frames` (`state/session.rs`) skips sleeping windows,
+    and `send_depth_sleep_frames` (`state/depth_sleep.rs`) runs from the
+    Depth tick (both backends drive it at least once a second) with
+    `Window::send_frame(output, time, Some(999ms), |_, _| None)`. This is
+    niri's `Niri::send_throttle_frame_callbacks` (`src/niri.rs`, 1 s timer,
+    throttle minus 1 ms against aliasing); Smithay's
+    `send_frames_surface_tree` (`desktop/wayland/utils.rs`) keeps the shared
+    per-surface `SurfaceFrameThrottlingState`, so a client blocked in Mesa's
+    `dri2_wl_swap_buffers` throttle or Vulkan WSI FIFO still gets one
+    callback a second. `sync_depth_rest` sets or clears
+    `xdg_toplevel::State::Suspended` through `with_pending_state` +
+    `send_pending_configure` for the deep looks; Smithay 840be4e advertises
+    `xdg_wm_base` v7 and filters the state for clients below v6
+    (`wayland/shell/xdg/mod.rs`). It runs on every sleep change, from
+    `note_depth_attention` and after every settings change. Covering looks
+    also call Ebb's `RenderGpuState::trim_surface_cache(surface, false)`
+    (`state/ebb_trim.rs`, now `pub(super)`) instead of waiting for Ebb's
+    hidden delay.
+  - Busy windows (`depth_busy_windows`) count as attention like focus: any
+    idle inhibitor of the same client (`idle_inhibitors`), a capture in the
+    last 2 s (`queue_capture` stamps `render.windows.depth_captured` for
+    every per-window capture, screencast frames included), `fullscreen`, or
+    a pid in `MediaActivity::busy_pids`. Each stream chain (pid, then its
+    `/proc/<pid>/stat` parents) marks the nearest process that owns a
+    window, so a Chromium audio utility process marks the browser.
+  - `tide_core/media_activity.rs`: with the `screencast` feature a
+    `depth-media-watch` thread opens its own PipeWire core and registry
+    (the `pipewire` 0.10 API already used by `screencast/pipewire_thread.rs`),
+    tracks `pipewire.sec.pid` on `ObjectType::Client` globals alongside
+    binding nodes whose global `media.class` is `Stream/Output/Audio`,
+    `Stream/Input/Audio` or `Stream/Input/Video`, and records
+    `NodeInfoRef::state() == Running` with both `application.process.id` and
+    its client's `pipewire.sec.pid` (handling both `pipewire-pulse` and
+    sandboxed Flatpak clients). It sends pid chains over a calloop channel
+    only when the running set changes; nothing from `Tide` enters the thread.
+    It starts and stops with `depth.enabled` (`sync_media_watch` from the
+    tick), never runs in tests, and on a failed connect or a lost daemon logs
+    one warning and retries after 30 s. The portal backend's D-Bus caller is
+    xdg-desktop-portal, not the sharing app, so the sharing app is found
+    as a `Stream/Input/Video` consumer instead of by portal owner. Chromium
+    and Android use the same hold-offs: audible pages, WebRTC and capture
+    in `WebContentsImpl::CalculatePageVisibilityState` and Chrome's timer
+    throttling rules; Android's `mediaPlayback`, `microphone`, `camera`,
+    `phoneCall` and `mediaProjection` foreground services.
+  - Wake: `depth_wake_on_click` in the `PointerButton` press branch of
+    `input.rs` inserts the button into `suppressed_pointer_buttons` (the
+    pick flow's pattern), focuses the window, refreshes pointer focus and
+    returns, so neither press nor release reaches the client.
+    `depth_blocks_pointer` in `refresh_pointer_focus` and
+    `send_pointer_motion` (`state/focus.rs`) withholds pointer enter, motion
+    and scroll from sleeping windows under `wake = click` (sending
+    `wl_pointer.leave` when a hovered window falls asleep).
+    `focus_follows_mouse` asks `depth_pointer_over`: under `wake = click` it
+    leaves sleeping windows unfocused, under `wake = hover` it wakes them
+    even with focus-follows-mouse off. Keyboard focus still goes through
+    `reconcile_keyboard_focus` -> `note_depth_attention`.
+  - Looks: `depth::cover_fill` draws the window's own rounded shape with
+    the existing border program (an `Inside` border wide enough to leave no
+    hole, so path, `radius_offset` and antialiasing match the border).
+    `dim` and `last-frame` use a 0.45 black wash; `color` uses `color` or,
+    unset, the inactive border gradient. `desaturate` adds a `u_saturation`
+    uniform to the rounded-surface texture shader
+    (`RoundedSurfaceElement::with_saturation`). `image` reuses
+    `DepthBackground` and clips its `DepthImageElement` with the same
+    rounded-surface program (`clipped`). `append_windows` now draws a
+    sleeping window's look between its border and surface, and a covered
+    window keeps its border and shadow.
+  - Config: `enabled`, `after` (`sink_after_ms`, `delay_ms`), `wake`,
+    `look`, `color` (`schematic_color`), `image` (`background`), plus
+    `fit` (`background_fit`). Unset `look` with an image is `image`, so old
+    `background` blocks keep their artwork. `show_title`, the tier keys and
+    the wash/border/urgent colors are ignored with one warning. `set-depth`
+    takes `look`, `wake`, `color`, `image`/`background`, `fit`,
+    `sink_after_ms`/`after_ms`; `tidectl depth set` gained `--look`,
+    `--wake`, `--color`, `--image`, `--after-ms`. The `depth` query adds
+    `wake`, `look`, `look_set`, `color`, `asleep` and `media_streams`.
+  - Tests: `handlers/depth_sleep_test.rs` drives a raw xdg_wm_base v6
+    client (`Fixture::with_window_xdg`): sleeping sets `suspended`,
+    rendering sends no callback, the tick trickles exactly one per second,
+    hovering a sleeping window delivers no `wl_pointer.enter`/`motion` and
+    does not focus it, the waking click delivers no `wl_pointer.button` and
+    clears `suspended`, keyboard focus wakes and clears `suspended`,
+    `wake = hover` wakes on motion, `rule { depth = false }` keeps a window
+    awake, light (`dim`) vs deep (`last-frame`) looks gate `suspended`, and
+    an idle inhibitor, a capture, fullscreen and an injected audio stream
+    each keep the window awake. Config tests parse the new keys and an old
+    tiered block.
 - `wlr-output-management` now enumerates modes and switches modes and
   enabled state transactionally. Heads come from
   `Smallvil::output_head_states` (`state/output_heads.rs`): mapped outputs

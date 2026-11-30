@@ -740,29 +740,27 @@ fn depth_request(args: &[String]) -> Result<Value, String> {
         return Ok(json!({"request": "depth"}));
     }
     if args[0] != "set" || args.len() < 3 || args.len().is_multiple_of(2) {
-        return Err("usage: tidectl depth [set --enabled on|off --background PATH|none --fit cover|contain --title on|off --sink-after-ms N --tier-interval-ms N --max-tier N]".into());
+        return Err("usage: tidectl depth [set --enabled on|off --after-ms N --look dim|desaturate|last-frame|color|image --wake click|hover --color HEX|none --image PATH|none --fit cover|contain]".into());
     }
     let mut request = json!({"request": "set-depth"});
     for pair in args[1..].as_chunks::<2>().0 {
         let value = &pair[1];
         let (key, parsed) = match pair[0].as_str() {
-            "--enabled" | "--title" => {
-                let flag = match value.as_str() {
-                    "on" | "true" => true,
-                    "off" | "false" => false,
-                    _ => return Err(format!("{} expects on or off", pair[0])),
-                };
-                (
-                    if pair[0] == "--enabled" {
-                        "enabled"
-                    } else {
-                        "show_title"
-                    },
-                    json!(flag),
-                )
-            }
+            "--enabled" => match value.as_str() {
+                "on" | "true" => ("enabled", json!(true)),
+                "off" | "false" => ("enabled", json!(false)),
+                _ => return Err("--enabled expects on or off".into()),
+            },
             "--fit" if value == "cover" || value == "contain" => ("background_fit", json!(value)),
-            "--background" => {
+            "--wake" if value == "click" || value == "hover" => ("wake", json!(value)),
+            "--look"
+                if ["dim", "desaturate", "last-frame", "color", "image"]
+                    .contains(&value.as_str()) =>
+            {
+                ("look", json!(value))
+            }
+            "--color" => ("color", json!(value)),
+            "--image" | "--background" => {
                 let path = if value == "none"
                     || value.is_empty()
                     || value.starts_with("~/")
@@ -778,16 +776,11 @@ fn depth_request(args: &[String]) -> Result<Value, String> {
                 };
                 ("background", json!(path))
             }
-            "--sink-after-ms" | "--tier-interval-ms" | "--max-tier" => {
+            "--after-ms" | "--sink-after-ms" => {
                 let number = value
                     .parse::<u32>()
                     .map_err(|_| format!("{} expects an integer", pair[0]))?;
-                let key = match pair[0].as_str() {
-                    "--sink-after-ms" => "sink_after_ms",
-                    "--tier-interval-ms" => "tier_interval_ms",
-                    _ => "max_tier",
-                };
-                (key, json!(number))
+                ("sink_after_ms", json!(number))
             }
             other => return Err(format!("invalid depth option/value: {other} {value}")),
         };
@@ -1409,13 +1402,13 @@ QUERIES:
                         resolve a notification source; ambiguous matches fail
     keyboard-layouts     current XKB layout (`--json`: current_idx, names, codes)
     diagnostics         build, backend, engine and config state of the running compositor
-    depth                depth settings and shared-artwork resource state
+    depth                Depth settings, sleeping windows and artwork state
 
 DEPTH (live overrides; edit depth {{}} in config.wave to persist):
-    tidectl depth set --enabled on --background "/path/to/art.gif"
-    tidectl depth set --fit cover|contain --title on|off
-    tidectl depth set --background none
-    tidectl depth set --sink-after-ms 30000 --tier-interval-ms 30000 --max-tier 2
+    tidectl depth set --enabled on --after-ms 300000 --wake click|hover
+    tidectl depth set --look dim|desaturate|last-frame|color|image
+    tidectl depth set --color 1A2B3C|none --image "/path/to/art.png" --fit cover|contain
+    tidectl depth set --image none
 
 STREAMING:
     subscribe [event...]   long-lived: print one JSON line per event
@@ -1589,20 +1582,24 @@ mod tests {
             "on",
             "--fit",
             "contain",
-            "--title",
-            "off",
+            "--look",
+            "image",
+            "--wake",
+            "hover",
         ])
         .unwrap();
         assert_eq!(
             update,
             json!({"request":"set-depth", "background":"/tmp/art with spaces.gif",
-            "enabled":true, "background_fit":"contain", "show_title":false})
+            "enabled":true, "background_fit":"contain", "look":"image", "wake":"hover"})
         );
         for args in [
             &["depth", "set"][..],
             &["depth", "set", "--enabled", "maybe"],
             &["depth", "set", "--fit", "stretch"],
-            &["depth", "set", "--title", "on", "--title", "off"],
+            &["depth", "set", "--look", "dim", "--look", "color"],
+            &["depth", "set", "--look", "blur"],
+            &["depth", "set", "--wake", "never"],
             &["depth", "set", "--background"],
             &["depth", "typo"],
         ] {

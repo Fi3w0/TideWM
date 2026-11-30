@@ -457,6 +457,10 @@ impl XdgDecorationHandler for Tide {
 }
 
 #[cfg(test)]
+#[path = "depth_sleep_test.rs"]
+mod depth_sleep_test;
+
+#[cfg(test)]
 #[path = "idle_redraw_test.rs"]
 mod idle_redraw_test;
 

@@ -200,12 +200,15 @@ const MAX_BATCH_ACTIONS: usize = 128;
 #[derive(Deserialize, Debug, Default)]
 pub(crate) struct DepthUpdate {
     enabled: Option<bool>,
-    background: Option<String>,
-    background_fit: Option<config::DepthBackgroundFit>,
-    show_title: Option<bool>,
+    #[serde(alias = "after_ms")]
     sink_after_ms: Option<u32>,
-    tier_interval_ms: Option<u32>,
-    max_tier: Option<u8>,
+    wake: Option<config::DepthWake>,
+    look: Option<config::DepthLook>,
+    color: Option<String>,
+    #[serde(alias = "image")]
+    background: Option<String>,
+    #[serde(alias = "fit")]
+    background_fit: Option<config::DepthBackgroundFit>,
 }
 
 impl DepthUpdate {
@@ -214,20 +217,29 @@ impl DepthUpdate {
         current: &config::DepthConfig,
         base: &std::path::Path,
     ) -> Result<config::DepthConfig, String> {
-        if self.sink_after_ms.is_some_and(|v| v > 86_400_000)
-            || self
-                .tier_interval_ms
-                .is_some_and(|v| !(1..=86_400_000).contains(&v))
-            || self.max_tier.is_some_and(|v| !(1..=8).contains(&v))
-        {
-            return Err(
-                "depth timings must be within one day (interval >= 1ms), max_tier within 1..=8"
-                    .into(),
-            );
+        if self.sink_after_ms.is_some_and(|v| v > 86_400_000) {
+            return Err("depth after must be within one day".into());
         }
+        let color = match self.color.as_deref().map(config::DepthConfig::parse_color) {
+            Some(None) => return Err("depth color must be a hex color or none".into()),
+            Some(Some(color)) => Some(color),
+            None => None,
+        };
         let mut next = current.clone();
         if let Some(v) = self.enabled {
             next.enabled = v;
+        }
+        if let Some(v) = self.sink_after_ms {
+            next.sink_after_ms = v;
+        }
+        if let Some(v) = self.wake {
+            next.wake = v;
+        }
+        if let Some(v) = self.look {
+            next.look = Some(v);
+        }
+        if let Some(v) = color {
+            next.color = v;
         }
         if let Some(v) = self.background {
             next.background = if v.is_empty() || v == "none" {
@@ -238,18 +250,6 @@ impl DepthUpdate {
         }
         if let Some(v) = self.background_fit {
             next.background_fit = v;
-        }
-        if let Some(v) = self.show_title {
-            next.show_title = v;
-        }
-        if let Some(v) = self.sink_after_ms {
-            next.sink_after_ms = v;
-        }
-        if let Some(v) = self.tier_interval_ms {
-            next.tier_interval_ms = v;
-        }
-        if let Some(v) = self.max_tier {
-            next.max_tier = v;
         }
         Ok(next)
     }
@@ -1486,9 +1486,13 @@ pub(crate) fn depth_json(state: &Tide) -> serde_json::Value {
     json!({
         "enabled": cfg.enabled,
         "effective_enabled": cfg.enabled && state.config.water_effects,
+        "sink_after_ms": cfg.sink_after_ms, "wake": cfg.wake,
+        "look": cfg.effective_look(), "look_set": cfg.look.is_some(),
+        "color": cfg.color.map(|[r, g, b]| format!("{:02X}{:02X}{:02X}",
+            (r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8)),
         "background": cfg.background, "background_fit": cfg.background_fit,
-        "show_title": cfg.show_title, "sink_after_ms": cfg.sink_after_ms,
-        "tier_interval_ms": cfg.tier_interval_ms, "max_tier": cfg.max_tier,
+        "asleep": state.render.windows.window_depths.values().filter(|depth| depth.asleep()).count(),
+        "media_streams": state.render.windows.depth_media.stream_count(),
         "artwork": state.render.motion.depth_background.diagnostics(),
         "persistence": "live overrides last until config reload; edit depth {} to persist"
     })
@@ -2049,26 +2053,29 @@ mod tests {
     fn depth_updates_are_atomic_and_validate_types_ranges_and_path_expansion() {
         let original = config::DepthConfig::default();
         let update: DepthUpdate = serde_json::from_value(json!({
-            "enabled": true, "background": "art with spaces.gif",
-            "background_fit": "contain", "show_title": false,
-            "sink_after_ms": 100, "tier_interval_ms": 200, "max_tier": 3
+            "enabled": true, "image": "art with spaces.gif",
+            "fit": "contain", "look": "last-frame", "wake": "hover",
+            "color": "102030", "after_ms": 100,
+            // Old tier fields are accepted and ignored.
+            "show_title": false, "tier_interval_ms": 200, "max_tier": 3
         }))
         .unwrap();
         let next = update
             .apply(&original, std::path::Path::new("/tmp/config"))
             .unwrap();
         assert!(next.enabled);
-        assert!(!next.show_title);
+        assert_eq!(next.sink_after_ms, 100);
+        assert_eq!(next.look, Some(config::DepthLook::LastFrame));
+        assert_eq!(next.wake, config::DepthWake::Hover);
+        assert_eq!(next.color, Some([16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0]));
         assert_eq!(
             next.background,
             Some(PathBuf::from("/tmp/config/art with spaces.gif"))
         );
         assert_eq!(next.background_fit, config::DepthBackgroundFit::Contain);
-        assert_eq!(next.max_tier, 3);
         assert!(!original.enabled);
         for value in [
-            json!({"enabled":true,"max_tier":0}),
-            json!({"tier_interval_ms":0}),
+            json!({"enabled":true,"color":"not a color"}),
             json!({"sink_after_ms":86400001}),
         ] {
             let update: DepthUpdate = serde_json::from_value(value).unwrap();
@@ -2077,10 +2084,13 @@ mod tests {
                 .is_err());
             assert!(!original.enabled);
         }
-        assert!(serde_json::from_value::<Request>(
-            json!({"request":"set-depth","background_fit":"stretch"})
-        )
-        .is_err());
+        for bad in [
+            json!({"request":"set-depth","background_fit":"stretch"}),
+            json!({"request":"set-depth","look":"blur"}),
+            json!({"request":"set-depth","wake":"never"}),
+        ] {
+            assert!(serde_json::from_value::<Request>(bad).is_err());
+        }
         let clear: DepthUpdate = serde_json::from_value(json!({"background":"none"})).unwrap();
         assert!(clear
             .apply(&next, std::path::Path::new("/tmp"))

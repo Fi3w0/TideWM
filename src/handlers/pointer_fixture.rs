@@ -232,6 +232,12 @@ impl Fixture {
     /// (`WL_POINTER`) with a relative pointer (`RELATIVE_POINTER`), like
     /// Xwayland behind xwayland-satellite. Returns the window's location.
     pub fn with_window() -> (Self, Point<i32, Logical>) {
+        Self::with_window_xdg(1)
+    }
+
+    /// [`Self::with_window`] with `xdg_wm_base` bound at `xdg_version`,
+    /// for tests of states newer than version 1 (`suspended` needs 6).
+    pub fn with_window_xdg(xdg_version: u32) -> (Self, Point<i32, Logical>) {
         let mut event_loop = EventLoop::try_new().unwrap();
         let state = Tide::new(&mut event_loop, Display::new().unwrap());
         let (server, peer) = UnixStream::pair().unwrap();
@@ -292,7 +298,7 @@ impl Fixture {
             .collect();
         for (interface, id, version) in [
             ("wl_compositor", 3_u32, 4_u32),
-            ("xdg_wm_base", 4, 1),
+            ("xdg_wm_base", 4, xdg_version),
             ("wp_single_pixel_buffer_manager_v1", 5, 1),
             ("wp_viewporter", 6, 1),
             ("wl_seat", 7, 5),

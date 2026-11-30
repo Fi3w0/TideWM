@@ -527,6 +527,8 @@ impl Tide {
 
     /// Send frame callbacks only to windows which this output actually
     /// rendered. `placements` is that frame's scene from `render_placements`.
+    /// A window asleep under Depth gets none here; the Depth tick trickles
+    /// it one per second instead (`send_depth_sleep_frames`).
     pub(crate) fn send_window_frames(
         &self,
         output: &Output,
@@ -534,6 +536,12 @@ impl Tide {
         placements: &[crate::placement::PlacedWindow],
     ) {
         for placement in placements {
+            if placement
+                .surface()
+                .is_some_and(|surface| self.depth_asleep(surface))
+            {
+                continue;
+            }
             placement
                 .window
                 .send_frame(output, time, Some(Duration::ZERO), |_, _| {

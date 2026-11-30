@@ -305,6 +305,11 @@ impl Tide {
             return;
         }
         let output = capture.output.clone();
+        // A captured or screencast window must keep drawing: Depth treats
+        // it as busy while reads keep arriving.
+        if let Some(surface) = &capture.window {
+            self.note_depth_capture(surface);
+        }
         self.pending_captures.push(capture);
         self.request_output_redraw(&output);
     }

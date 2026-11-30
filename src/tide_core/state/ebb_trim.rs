@@ -23,7 +23,7 @@ use std::{
 impl RenderGpuState {
     /// Only rebuildable caches. Frame/close snapshots and client buffers are
     /// intentionally absent. Smithay queues GPU deletion on handle drop.
-    fn trim_surface_cache(&mut self, surface: &WlSurface, dead: bool) -> (usize, u64) {
+    pub(super) fn trim_surface_cache(&mut self, surface: &WlSurface, dead: bool) -> (usize, u64) {
         let mut entries = 0;
         let mut bytes = 0_u64;
         if let Some(cache) = self.backdrop_textures.remove(surface) {
@@ -33,9 +33,6 @@ impl RenderGpuState {
         if let Some(cache) = self.layer_alpha_masks.remove(surface) {
             entries += 1;
             bytes = bytes.saturating_add(cache.estimated_texture_bytes());
-        }
-        if self.depth_schematics.remove(surface).is_some() {
-            entries += 1;
         }
         if dead {
             if let Some(instance) = self.custom_shader_instances.remove(surface) {
@@ -135,7 +132,6 @@ impl Tide {
             .backdrop_textures
             .keys()
             .chain(self.render.gpu.layer_alpha_masks.keys())
-            .chain(self.render.gpu.depth_schematics.keys())
             .chain(
                 self.render
                     .gpu
@@ -269,7 +265,7 @@ impl Tide {
             }
             shrink!(self.render.gpu.backdrop_textures);
             shrink!(self.render.gpu.layer_alpha_masks);
-            shrink!(self.render.gpu.depth_schematics);
+            shrink!(self.render.windows.depth_captured);
             shrink!(self.render.gpu.custom_shader_instances);
             shrink!(self.render.gpu.window_frame_snapshots);
             shrink!(self.render.windows.window_opacity);
