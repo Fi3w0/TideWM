@@ -542,18 +542,21 @@ fn print_perf_summary(snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
             let scale = o.get("scale").and_then(Value::as_f64).unwrap_or(0.0);
             let w = o.get("logical_width").and_then(Value::as_i64).unwrap_or(0);
             let h = o.get("logical_height").and_then(Value::as_i64).unwrap_or(0);
-            let async_flips = o
-                .get("native_render")
-                .and_then(|r| r.get("async_flip"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let async_failed = o
-                .get("native_render")
-                .and_then(|r| r.get("async_flip_failed"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let native_count = |key: &str| {
+                o.get("native_render")
+                    .and_then(|r| r.get(key))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            };
+            let async_flips = native_count("async_flip");
+            let async_failed = native_count("async_flip_failed");
             let async_note = if async_flips > 0 || async_failed > 0 {
-                format!("  async_flips={async_flips} (rejected={async_failed})")
+                format!(
+                    "  async_flips={async_flips} (rejected={async_failed}, exits: cursor_moved={} cursor_image={} other={})",
+                    native_count("async_exit_cursor_moved"),
+                    native_count("async_exit_cursor_image"),
+                    native_count("async_exit_other"),
+                )
             } else {
                 String::new()
             };

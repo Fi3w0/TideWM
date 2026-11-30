@@ -5,6 +5,8 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use serde::Serialize;
+
+use super::async_flip::AsyncExitReason;
 use smithay::{
     backend::{
         drm::DrmDevice,
@@ -133,6 +135,8 @@ pub(crate) struct RenderSample {
     pub cursor_plane: bool,
     pub async_flip: bool,
     pub async_flip_failed: bool,
+    /// Set when an armed async scanout went back to `DrmCompositor`.
+    pub async_exit: Option<AsyncExitReason>,
     pub needs_sync: bool,
     pub fence_present: bool,
     pub fence_exportable: bool,
@@ -157,6 +161,12 @@ pub(crate) struct OutputRenderStats {
     cursor_plane: u64,
     async_flip: u64,
     async_flip_failed: u64,
+    /// Armed async scanout frames that went back to a synchronous
+    /// `DrmCompositor` frame, by reason. `async_flip_failed` counts DRM
+    /// rejections separately.
+    async_exit_cursor_moved: u64,
+    async_exit_cursor_image: u64,
+    async_exit_other: u64,
     needs_sync: u64,
     fence_present: u64,
     fence_exportable: u64,
@@ -210,6 +220,14 @@ impl OutputRenderStats {
             (&mut self.fence_exportable, sample.fence_exportable),
         ] {
             *counter = counter.saturating_add(u64::from(occurred));
+        }
+        if let Some(reason) = sample.async_exit {
+            let counter = match reason {
+                AsyncExitReason::CursorMoved => &mut self.async_exit_cursor_moved,
+                AsyncExitReason::CursorImage => &mut self.async_exit_cursor_image,
+                AsyncExitReason::Other => &mut self.async_exit_other,
+            };
+            *counter = counter.saturating_add(1);
         }
         if let Some(blocker) = sample.fullscreen {
             self.fullscreen_frames = self.fullscreen_frames.saturating_add(1);
@@ -338,6 +356,27 @@ mod tests {
             ScanoutBlocker::NotCovering
         );
         assert_eq!(check(&[wallpaper], &target), ScanoutBlocker::Missing);
+    }
+
+    #[test]
+    fn async_exits_are_counted_by_reason() {
+        let mut stats = OutputRenderStats::default();
+        for reason in [
+            Some(AsyncExitReason::CursorMoved),
+            Some(AsyncExitReason::CursorMoved),
+            Some(AsyncExitReason::CursorImage),
+            Some(AsyncExitReason::Other),
+            None,
+        ] {
+            stats.record(RenderSample {
+                async_exit: reason,
+                ..Default::default()
+            });
+        }
+        assert_eq!(stats.async_exit_cursor_moved, 2);
+        assert_eq!(stats.async_exit_cursor_image, 1);
+        assert_eq!(stats.async_exit_other, 1);
+        assert_eq!(stats.frames, 5);
     }
 
     #[test]

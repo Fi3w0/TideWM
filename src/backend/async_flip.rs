@@ -49,7 +49,7 @@ use smithay::{
             Resource, Weak,
         },
     },
-    utils::{Buffer as BufferCoords, Physical, Rectangle, Scale, Size, Transform},
+    utils::{Buffer as BufferCoords, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{compositor::with_states, dmabuf::get_dmabuf},
 };
 
@@ -101,7 +101,66 @@ pub(crate) enum ArmedCursor {
         id: Id,
         commit: CommitCounter,
         geometry: Rectangle<i32, Physical>,
+        /// `Element::location`, the point Smithay's `DrmCompositor` uses for
+        /// the cursor plane's `CRTC_X`/`CRTC_Y`.
+        location: Point<i32, Physical>,
     },
+}
+
+/// How the cursor changed between the armed snapshot and a candidate frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CursorChange {
+    Unchanged,
+    /// Same hardware cursor image (element, commit and size); only its
+    /// position differs. Carries the new plane location.
+    Moved(Point<i32, Physical>),
+    /// Image, commit, size or visibility changed. The cursor plane needs a
+    /// new buffer, which only a synchronous `DrmCompositor` frame provides.
+    Changed,
+}
+
+pub(crate) fn classify_cursor_change(armed: &ArmedCursor, now: &ArmedCursor) -> CursorChange {
+    match (armed, now) {
+        (ArmedCursor::Hidden, ArmedCursor::Hidden) => CursorChange::Unchanged,
+        (
+            ArmedCursor::HardwarePlane {
+                id: armed_id,
+                commit: armed_commit,
+                geometry: armed_geometry,
+                location: armed_location,
+            },
+            ArmedCursor::HardwarePlane {
+                id,
+                commit,
+                geometry,
+                location,
+            },
+        ) => {
+            if armed_id != id || armed_commit != commit || armed_geometry.size != geometry.size {
+                CursorChange::Changed
+            } else if armed_geometry.loc == geometry.loc && armed_location == location {
+                CursorChange::Unchanged
+            } else {
+                CursorChange::Moved(*location)
+            }
+        }
+        _ => CursorChange::Changed,
+    }
+}
+
+/// Why an armed async scanout went back to a synchronous `DrmCompositor`
+/// frame. Counted per output in `tidectl perf`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AsyncExitReason {
+    /// Same cursor image at a new position, and the position-only fast path
+    /// did not run (disabled, unsupported output transform, plane check or
+    /// ioctl failure).
+    CursorMoved,
+    /// Cursor image, commit, size or visibility changed, or the cursor fell
+    /// back to software composition.
+    CursorImage,
+    /// Anything else: scene, surface, geometry, buffer or tearing policy.
+    Other,
 }
 
 #[derive(Debug, Clone)]
@@ -145,7 +204,7 @@ pub(crate) enum AsyncFlipOutcome {
     },
     /// Frame is not eligible for async flip (scene/cursor/buffer unchanged or
     /// mismatched); caller should proceed with `DrmCompositor`.
-    NotEligible,
+    NotEligible(AsyncExitReason),
     /// DRM rejected the async atomic commit (e.g. `EINVAL` / `EBUSY`); caller
     /// should count the rejection and fall back to `DrmCompositor`.
     Rejected,
@@ -270,19 +329,23 @@ impl AsyncFlipState {
         cursor_snapshot: &ArmedCursor,
         take_feedback: impl FnOnce(&RenderElementStates) -> OutputPresentationFeedback,
     ) -> AsyncFlipOutcome {
+        use AsyncExitReason::{CursorImage, CursorMoved, Other};
         let Some(fb_id_prop) = self.primary_fb_id_prop else {
-            return AsyncFlipOutcome::NotEligible;
+            return AsyncFlipOutcome::NotEligible(Other);
         };
         if drm_surface.is_legacy() || drm_surface.commit_pending() || self.pending_flip.is_some() {
-            return AsyncFlipOutcome::NotEligible;
+            return AsyncFlipOutcome::NotEligible(Other);
         }
         let Some(armed) = self.armed.as_ref() else {
-            return AsyncFlipOutcome::NotEligible;
+            return AsyncFlipOutcome::NotEligible(Other);
         };
-        if armed.surface.upgrade().ok().as_ref() != Some(fullscreen_surface)
-            || &armed.cursor != cursor_snapshot
-        {
-            return AsyncFlipOutcome::NotEligible;
+        if armed.surface.upgrade().ok().as_ref() != Some(fullscreen_surface) {
+            return AsyncFlipOutcome::NotEligible(Other);
+        }
+        match classify_cursor_change(&armed.cursor, cursor_snapshot) {
+            CursorChange::Unchanged => {}
+            CursorChange::Moved(_) => return AsyncFlipOutcome::NotEligible(CursorMoved),
+            CursorChange::Changed => return AsyncFlipOutcome::NotEligible(CursorImage),
         }
 
         let target_id = Id::from_wayland_resource(fullscreen_surface);
@@ -293,25 +356,25 @@ impl AsyncFlipState {
         if scanout_blocker(elements, &target_id, output_phys, scale, cursor_id)
             != ScanoutBlocker::Clear
         {
-            return AsyncFlipOutcome::NotEligible;
+            return AsyncFlipOutcome::NotEligible(Other);
         }
 
         let Some(element) = elements.iter().find(|element| element.id() == &target_id) else {
-            return AsyncFlipOutcome::NotEligible;
+            return AsyncFlipOutcome::NotEligible(Other);
         };
         let current_commit = element.current_commit();
         let Some((buffer, dmabuf)) = surface_dmabuf(fullscreen_surface) else {
-            return AsyncFlipOutcome::NotEligible;
+            return AsyncFlipOutcome::NotEligible(Other);
         };
         let wl_buffer: &WlBuffer = &buffer;
         let Some(fb) = self.export_or_cached_fb(drm_surface, wl_buffer) else {
-            return AsyncFlipOutcome::NotEligible;
+            return AsyncFlipOutcome::NotEligible(Other);
         };
 
         let candidate_geometry =
             AsyncScanoutGeometry::from_element(element, scale, fb.format(), dmabuf.size());
         let Some(armed) = self.armed.as_ref() else {
-            return AsyncFlipOutcome::NotEligible;
+            return AsyncFlipOutcome::NotEligible(Other);
         };
         match check_armed_eligibility(
             armed,
@@ -319,11 +382,10 @@ impl AsyncFlipState {
             wl_buffer,
             current_commit,
             &candidate_geometry,
-            cursor_snapshot,
         ) {
             AsyncEligibility::Eligible => {}
             AsyncEligibility::SameBuffer | AsyncEligibility::FallbackToCompositor => {
-                return AsyncFlipOutcome::NotEligible;
+                return AsyncFlipOutcome::NotEligible(Other);
             }
         }
 
@@ -490,6 +552,7 @@ pub(crate) fn snapshot_cursor<E: Element>(
         id: first.id().clone(),
         commit: first.current_commit(),
         geometry: first.geometry(scale),
+        location: first.location(scale),
     })
 }
 
@@ -499,12 +562,12 @@ fn check_armed_eligibility(
     wl_buffer: &WlBuffer,
     current_commit: CommitCounter,
     candidate_geometry: &AsyncScanoutGeometry,
-    cursor: &ArmedCursor,
 ) -> AsyncEligibility {
     if armed.surface.upgrade().ok().as_ref() != Some(fullscreen_surface) {
         return AsyncEligibility::FallbackToCompositor;
     }
-    if &armed.cursor != cursor || &armed.geometry != candidate_geometry {
+    // The cursor is compared separately by `classify_cursor_change`.
+    if &armed.geometry != candidate_geometry {
         return AsyncEligibility::FallbackToCompositor;
     }
     if armed.last_commit == current_commit
@@ -600,6 +663,7 @@ mod tests {
                 id: cursor.id().clone(),
                 commit: cursor.current_commit(),
                 geometry: cursor.geometry(scale),
+                location: cursor.location(scale),
             })
         );
         // Drag-and-drop or multi-surface cursor trees exit async mode.
@@ -608,6 +672,68 @@ mod tests {
             None
         );
         assert_eq!(snapshot_cursor(&[non_cursor], scale, false, 1), None);
+    }
+
+    fn cursor_at(id: &Id, commit: CommitCounter, x: i32, y: i32, size: i32) -> ArmedCursor {
+        let element = SolidColorRenderElement::new(
+            id.clone(),
+            Rectangle::new((x, y).into(), (size, size).into()),
+            commit,
+            [1.0, 1.0, 1.0, 1.0],
+            Kind::Cursor,
+        );
+        snapshot_cursor(std::slice::from_ref(&element), Scale::from(1.0), false, 1)
+            .expect("single hardware cursor")
+    }
+
+    #[test]
+    fn cursor_change_splits_position_only_from_image_and_visibility_changes() {
+        let id = Id::new();
+        let commit = CommitCounter::default();
+        let armed = cursor_at(&id, commit, 100, 200, 24);
+
+        assert_eq!(
+            classify_cursor_change(&armed, &cursor_at(&id, commit, 100, 200, 24)),
+            CursorChange::Unchanged
+        );
+        assert_eq!(
+            classify_cursor_change(&ArmedCursor::Hidden, &ArmedCursor::Hidden),
+            CursorChange::Unchanged
+        );
+        // Same image at a new spot, including partly off the top-left edge.
+        assert_eq!(
+            classify_cursor_change(&armed, &cursor_at(&id, commit, 101, 199, 24)),
+            CursorChange::Moved((101, 199).into())
+        );
+        assert_eq!(
+            classify_cursor_change(&armed, &cursor_at(&id, commit, -5, -7, 24)),
+            CursorChange::Moved((-5, -7).into())
+        );
+        // A new commit (animated or hover cursor), a different surface, or a
+        // new size needs a fresh cursor buffer.
+        let mut next_commit = commit;
+        next_commit.increment();
+        assert_eq!(
+            classify_cursor_change(&armed, &cursor_at(&id, next_commit, 101, 199, 24)),
+            CursorChange::Changed
+        );
+        assert_eq!(
+            classify_cursor_change(&armed, &cursor_at(&Id::new(), commit, 100, 200, 24)),
+            CursorChange::Changed
+        );
+        assert_eq!(
+            classify_cursor_change(&armed, &cursor_at(&id, commit, 100, 200, 32)),
+            CursorChange::Changed
+        );
+        // Hiding or showing the cursor changes the plane's visibility.
+        assert_eq!(
+            classify_cursor_change(&armed, &ArmedCursor::Hidden),
+            CursorChange::Changed
+        );
+        assert_eq!(
+            classify_cursor_change(&ArmedCursor::Hidden, &armed),
+            CursorChange::Changed
+        );
     }
 
     #[test]

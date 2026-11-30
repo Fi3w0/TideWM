@@ -2295,66 +2295,73 @@ fn render_surface(
         cursor_surface_count,
     );
 
-    if tearing_requested && surface.async_state.is_armed() {
-        if let (Some(fs_surface), Some(output_phys), Some(cursor_snap)) = (
+    if surface.async_state.is_armed() {
+        use super::async_flip::AsyncExitReason;
+        sample.async_exit = match (
+            tearing_requested,
             fullscreen_surface.as_ref(),
             output_phys,
             cursor_snapshot.as_ref(),
         ) {
-            let queue_start = Instant::now();
-            match surface.async_state.try_async_flip(
-                surface.compositor.surface(),
-                &elements,
-                fs_surface,
-                output_phys,
-                output_scale_f64,
-                cursor_snap,
-                |states| state.take_presentation_feedback(output, states, &scene),
-            ) {
-                super::async_flip::AsyncFlipOutcome::Submitted {
-                    cursor_plane,
-                    render_states,
-                } => {
-                    sample.queue = Some(queue_start.elapsed());
-                    sample.submitted = true;
-                    sample.primary_scanout = true;
-                    sample.cursor_plane = cursor_plane;
-                    sample.async_flip = true;
-                    sample.fullscreen = Some(super::perf::ScanoutBlocker::Clear);
-                    surface.pending = true;
-                    surface.empty_frame_retry_pending = None;
-                    if let Some((render, scanout)) = &surface.dmabuf_feedback {
-                        state.send_native_dmabuf_feedback(
-                            output,
-                            &render_states,
-                            render,
-                            scanout,
-                            placements,
-                        );
+            (true, Some(_), Some(_), None) => Some(AsyncExitReason::CursorImage),
+            (true, Some(fs_surface), Some(output_phys), Some(cursor_snap)) => {
+                let queue_start = Instant::now();
+                match surface.async_state.try_async_flip(
+                    surface.compositor.surface(),
+                    &elements,
+                    fs_surface,
+                    output_phys,
+                    output_scale_f64,
+                    cursor_snap,
+                    |states| state.take_presentation_feedback(output, states, &scene),
+                ) {
+                    super::async_flip::AsyncFlipOutcome::Submitted {
+                        cursor_plane,
+                        render_states,
+                    } => {
+                        sample.queue = Some(queue_start.elapsed());
+                        sample.submitted = true;
+                        sample.primary_scanout = true;
+                        sample.cursor_plane = cursor_plane;
+                        sample.async_flip = true;
+                        sample.fullscreen = Some(super::perf::ScanoutBlocker::Clear);
+                        surface.pending = true;
+                        surface.empty_frame_retry_pending = None;
+                        if let Some((render, scanout)) = &surface.dmabuf_feedback {
+                            state.send_native_dmabuf_feedback(
+                                output,
+                                &render_states,
+                                render,
+                                scanout,
+                                placements,
+                            );
+                        }
+                        state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
+                        state.send_window_frames(output, state.start_time.elapsed(), placements);
+                        state.has_active_animation();
+                        if state.output_has_active_animation(output, placements) {
+                            surface.dirty = true;
+                        }
+                        sample.total = frame_start.elapsed();
+                        state.ebb.watch.frame(false);
+                        state
+                            .render
+                            .motion
+                            .native_render_stats
+                            .entry(output.clone())
+                            .or_default()
+                            .record(sample);
+                        return None;
                     }
-                    state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
-                    state.send_window_frames(output, state.start_time.elapsed(), placements);
-                    state.has_active_animation();
-                    if state.output_has_active_animation(output, placements) {
-                        surface.dirty = true;
+                    super::async_flip::AsyncFlipOutcome::Rejected => {
+                        sample.async_flip_failed = true;
+                        None
                     }
-                    sample.total = frame_start.elapsed();
-                    state.ebb.watch.frame(false);
-                    state
-                        .render
-                        .motion
-                        .native_render_stats
-                        .entry(output.clone())
-                        .or_default()
-                        .record(sample);
-                    return None;
+                    super::async_flip::AsyncFlipOutcome::NotEligible(reason) => Some(reason),
                 }
-                super::async_flip::AsyncFlipOutcome::Rejected => {
-                    sample.async_flip_failed = true;
-                }
-                super::async_flip::AsyncFlipOutcome::NotEligible => {}
             }
-        }
+            _ => Some(AsyncExitReason::Other),
+        };
     }
 
     if surface.async_state.prepare_for_compositor_frame() {
