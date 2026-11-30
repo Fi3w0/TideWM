@@ -72,6 +72,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `virtual_mode` check on creation and on config reload; a reload used to skip
   the edge and refresh limits (refresh `as i32` could go negative) and now
   keeps the running mode with a warning.
+- Window captures (screencopy, toplevel export, window screencasts) refuse
+  windows whose capture would exceed 16384 pixels per edge
+  (`window_capture_size`). A client can inflate its own bounding box, and
+  `w * 4` / `w * h * 4` wrapped in release and panicked in debug. The PipeWire
+  buffer sizes are computed in `u64` and saturate.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

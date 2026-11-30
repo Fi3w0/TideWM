@@ -323,8 +323,18 @@ fn run_connection(
                 pw::spa::param::ParamType::Buffers,
                 pw::spa::pod::property!(BuffersProperty(1), Int, 4i32),
                 pw::spa::pod::property!(BuffersProperty(2), Int, 1i32),
-                pw::spa::pod::property!(BuffersProperty(3), Int, (width * height * 4) as i32),
-                pw::spa::pod::property!(BuffersProperty(4), Int, (width * 4) as i32),
+                // Computed in u64: an overflow here would panic inside a C
+                // callback in debug builds. Real sizes are far below i32.
+                pw::spa::pod::property!(
+                    BuffersProperty(3),
+                    Int,
+                    i32::try_from(u64::from(width) * u64::from(height) * 4).unwrap_or(i32::MAX)
+                ),
+                pw::spa::pod::property!(
+                    BuffersProperty(4),
+                    Int,
+                    i32::try_from(u64::from(width) * 4).unwrap_or(i32::MAX)
+                ),
                 pw::spa::pod::property!(
                     BuffersProperty(6),
                     pw::spa::pod::Value::Choice(pw::spa::pod::ChoiceValue::Int(
