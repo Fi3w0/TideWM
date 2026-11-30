@@ -137,6 +137,41 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `handlers::pick_color_test` (real-protocol click is consumed, queues the
   right pixel, cancel, orphaned output, block rule), tidectl parsing and
   output, and IPC parsing.
+- Wave: `serialize_value` (reached through `_vardef`/`_leaf`, also from the
+  session VM that `tidectl eval` uses) recursed without a limit, so a
+  self-referencing table overflowed the compositor's stack. It now stops at
+  64 levels (`MAX_VALUE_DEPTH`), which also ends cycles. Every config Lua
+  state comes from `new_lua`, which wraps `load`/`loadfile`/`dofile` to text
+  mode and removes `string.dump`: Lua 5.4 does not verify bytecode, so a
+  crafted chunk could corrupt memory. Found by an external audit, verified
+  against the code.
+- `remove_layer_output` now also drops the departing layer's shader
+  assignment, `custom_shader_instances` entry and bypass mark. A layer client
+  that ignored `closed` kept one of the 128 global shader slots until it
+  destroyed its surface. Covered at the end of the wallpaper layer test.
+- Font paths from config are read like shader files: opened `O_NONBLOCK`,
+  regular files only, at most `MAX_FONT_BYTES`. A FIFO used to block the main
+  thread and `/dev/zero` read until memory ran out. Virtual outputs share one
+  `virtual_mode` check on creation and on config reload; a reload used to skip
+  the edge and refresh limits (refresh `as i32` could go negative) and now
+  keeps the running mode with a warning.
+- Window captures (screencopy, toplevel export, window screencasts) refuse
+  windows whose capture would exceed 16384 pixels per edge
+  (`window_capture_size`). A client can inflate its own bounding box, and
+  `w * 4` / `w * h * 4` wrapped in release and panicked in debug. The PipeWire
+  buffer sizes are computed in `u64` and saturate.
+- `migrate_classic_to_ocean` ignored `swallowed`: the hidden parent was
+  later restored into a Classic tree Ocean does not render, and the Ocean to
+  Classic migration could overwrite that tree. Entering Ocean now calls
+  `release_swallowed_windows`, which reattaches every parent beside its child
+  (the bookkeeping half of `restore_swallowed`, split out without the retile
+  and focus hand-back), like the depth deck recall right above it. Test:
+  `swallowed_parent_survives_the_ocean_round_trip`.
+- `wlr-output-management` head, mode and configuration-head objects and
+  `wlr-output-power-management` controls hold a `WeakOutput` and upgrade it
+  on use. A client that kept those objects after `finished`/`failed` pinned
+  one disconnected `Output` per hotplug until it disconnected. No protocol
+  test exists for these handlers yet; behavior for live outputs is unchanged.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

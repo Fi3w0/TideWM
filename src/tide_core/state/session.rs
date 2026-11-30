@@ -382,6 +382,14 @@ impl Smallvil {
             self.unmapped_layer_surfaces.remove(&surface);
             self.render.gpu.backdrop_textures.remove(&surface);
             self.render.gpu.layer_alpha_masks.remove(&surface);
+            // Shader instances count against a global budget; a client that
+            // ignores `closed` must not keep its slot (as on window unmap).
+            self.render
+                .windows
+                .layer_shader_assignments
+                .remove(&surface);
+            self.render.gpu.custom_shader_instances.remove(&surface);
+            self.render.gpu.custom_shader_bypassed.remove(&surface);
             self.forget_layer_focus(&surface);
         }
     }

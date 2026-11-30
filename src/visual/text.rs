@@ -150,10 +150,7 @@ pub(crate) fn font_from_path(path: Option<&str>) -> std::sync::Arc<Font> {
             .unwrap_or_else(|| path.into()),
         None => path.into(),
     };
-    let font = std::fs::metadata(&expanded)
-        .ok()
-        .filter(|meta| meta.len() <= MAX_FONT_BYTES)
-        .and_then(|_| std::fs::read(&expanded).ok())
+    let font = read_font_file(&expanded)
         .and_then(|bytes| Font::from_bytes(bytes, fontdue::FontSettings::default()).ok())
         .map(std::sync::Arc::new)
         .unwrap_or_else(|| {
@@ -165,6 +162,25 @@ pub(crate) fn font_from_path(path: Option<&str>) -> std::sync::Arc<Font> {
     }
     cache.push((path.to_string(), font.clone()));
     font
+}
+
+/// Reads a font without following the path into a FIFO or device (which
+/// report length 0 and would block or never end) and without trusting the
+/// metadata length: at most `MAX_FONT_BYTES` are accepted.
+fn read_font_file(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FONT_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_FONT_BYTES).then_some(bytes)
 }
 
 /// Source-over blend of a straight-alpha color onto premultiplied ARGB8888
@@ -307,5 +323,30 @@ mod tests {
         assert_eq!(checked_argb_len(0, 7), None);
         assert_eq!(checked_argb_len(-13, -7), None);
         assert_eq!(checked_argb_len(i32::MAX, 2), None);
+    }
+
+    #[test]
+    fn font_reads_refuse_fifos_and_devices_without_blocking() {
+        let dir = std::env::temp_dir().join(format!(
+            "tidewm-font-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("font.fifo");
+        let path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: `path` is a valid NUL-terminated string for the duration
+        // of the call; mkfifo only creates a filesystem node.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        // No writer ever opens the FIFO: a blocking read would hang here.
+        assert!(super::read_font_file(&fifo).is_none());
+        assert!(super::read_font_file(std::path::Path::new("/dev/zero")).is_none());
+        let regular = dir.join("font.ttf");
+        std::fs::write(&regular, b"not really a font").unwrap();
+        assert_eq!(
+            super::read_font_file(&regular).as_deref(),
+            Some(&b"not really a font"[..])
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

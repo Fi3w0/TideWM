@@ -39,6 +39,22 @@ const VIRTUAL_MAX_EDGE: i32 = 16384;
 /// Default virtual refresh, in millihertz.
 const VIRTUAL_DEFAULT_REFRESH_MHZ: u32 = 60_000;
 
+/// A virtual output's mode, checked the same way on creation and on a
+/// config reload: each edge within `1..=VIRTUAL_MAX_EDGE` and a refresh that
+/// fits `Mode`'s `i32` millihertz.
+fn virtual_mode(width: i32, height: i32, refresh_mhz: Option<u32>) -> Result<Mode, String> {
+    if !(1..=VIRTUAL_MAX_EDGE).contains(&width) || !(1..=VIRTUAL_MAX_EDGE).contains(&height) {
+        return Err(format!(
+            "mode {width}x{height} is outside 1..={VIRTUAL_MAX_EDGE} pixels per edge"
+        ));
+    }
+    let refresh = refresh_mhz.unwrap_or(VIRTUAL_DEFAULT_REFRESH_MHZ);
+    Ok(Mode {
+        size: (width, height).into(),
+        refresh: i32::try_from(refresh).map_err(|_| "refresh out of range".to_string())?,
+    })
+}
+
 /// Who owns a virtual output's lifetime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VirtualOutputOrigin {
@@ -92,16 +108,7 @@ impl Smallvil {
         if self.space.outputs().any(|output| output.name() == name) {
             return Err(format!("an output named {name} already exists"));
         }
-        if !(1..=VIRTUAL_MAX_EDGE).contains(&width) || !(1..=VIRTUAL_MAX_EDGE).contains(&height) {
-            return Err(format!(
-                "mode {width}x{height} is outside 1..={VIRTUAL_MAX_EDGE} pixels per edge"
-            ));
-        }
-        let refresh = refresh_mhz.unwrap_or(VIRTUAL_DEFAULT_REFRESH_MHZ);
-        let mode = Mode {
-            size: (width, height).into(),
-            refresh: i32::try_from(refresh).map_err(|_| "refresh out of range".to_string())?,
-        };
+        let mode = virtual_mode(width, height, refresh_mhz)?;
         let output_config = self
             .config
             .outputs
@@ -176,7 +183,7 @@ impl Smallvil {
             name,
             width,
             height,
-            refresh_mhz = refresh,
+            refresh_mhz = mode.refresh,
             scale,
             ?origin,
             "Virtual output created"
@@ -222,9 +229,24 @@ impl Smallvil {
             if let Some(existing) = self.virtual_outputs.get_mut(&config.name) {
                 existing.origin = VirtualOutputOrigin::Config;
                 let output = existing.output.clone();
-                let mode = Mode {
-                    size: (config.width, config.height).into(),
-                    refresh: refresh_mhz.unwrap_or(VIRTUAL_DEFAULT_REFRESH_MHZ) as i32,
+                // A reload gets the same checks as creation; a bad mode keeps
+                // the running one.
+                let mode =
+                    virtual_mode(config.width, config.height, refresh_mhz).and_then(|mode| {
+                        logical_output_size(
+                            mode.size,
+                            output.current_transform(),
+                            output.current_scale().fractional_scale(),
+                        )
+                        .map(|_| mode)
+                        .ok_or_else(|| "mode and scale do not fit the logical desktop".to_string())
+                    });
+                let mode = match mode {
+                    Ok(mode) => mode,
+                    Err(err) => {
+                        tracing::warn!(name = %config.name, %err, "Keeping the virtual output's current mode");
+                        continue;
+                    }
                 };
                 if output.current_mode() != Some(mode) {
                     output.change_current_state(Some(mode), None, None, None);

@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use smithay::output::{Output, Scale};
+use smithay::output::{Output, Scale, WeakOutput};
 use smithay::reexports::wayland_server::{
     backend::{ClientId, GlobalId},
     protocol::wl_output::Transform as WlTransform,
@@ -148,18 +148,18 @@ fn create_head_resources(
 ) -> Option<HeadResources> {
     let client = dh.get_client(manager.id()).ok()?;
     let head = client
-        .create_resource::<ZwlrOutputHeadV1, Output, Smallvil>(
+        .create_resource::<ZwlrOutputHeadV1, WeakOutput, Smallvil>(
             dh,
             manager.version(),
-            output.clone(),
+            output.downgrade(),
         )
         .ok()?;
     manager.head(&head);
     let mode = client
-        .create_resource::<ZwlrOutputModeV1, Output, Smallvil>(
+        .create_resource::<ZwlrOutputModeV1, WeakOutput, Smallvil>(
             dh,
             manager.version(),
-            output.clone(),
+            output.downgrade(),
         )
         .ok()?;
     head.mode(&mode);
@@ -293,13 +293,13 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputHeadV1, Output> for Smallvil {
+impl Dispatch<ZwlrOutputHeadV1, WeakOutput> for Smallvil {
     fn request(
         _state: &mut Self,
         _client: &Client,
         _resource: &ZwlrOutputHeadV1,
         _request: zwlr_output_head_v1::Request,
-        _data: &Output,
+        _data: &WeakOutput,
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
@@ -307,20 +307,25 @@ impl Dispatch<ZwlrOutputHeadV1, Output> for Smallvil {
         // `destroyed` cleanup below.
     }
 
-    fn destroyed(state: &mut Self, _client: ClientId, resource: &ZwlrOutputHeadV1, _data: &Output) {
+    fn destroyed(
+        state: &mut Self,
+        _client: ClientId,
+        resource: &ZwlrOutputHeadV1,
+        _data: &WeakOutput,
+    ) {
         for head in &mut state.wlr_output_management_state.heads {
             head.resources.retain(|r| &r.head != resource);
         }
     }
 }
 
-impl Dispatch<ZwlrOutputModeV1, Output> for Smallvil {
+impl Dispatch<ZwlrOutputModeV1, WeakOutput> for Smallvil {
     fn request(
         _state: &mut Self,
         _client: &Client,
         _resource: &ZwlrOutputModeV1,
         _request: zwlr_output_mode_v1::Request,
-        _data: &Output,
+        _data: &WeakOutput,
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
@@ -373,7 +378,7 @@ struct ConfigHeadData {
     /// request on the resulting resource is then a harmless no-op; the
     /// client sees the race play out as `cancelled` at apply/test time via
     /// the stale-serial check, same as any other hotplug race.
-    output: Option<Output>,
+    output: Option<WeakOutput>,
 }
 
 impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Smallvil {
@@ -390,12 +395,12 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Smallvil {
 
         match request {
             Request::EnableHead { id, head } => {
-                let output = head.data::<Output>().cloned();
+                let output = head.data::<WeakOutput>().and_then(WeakOutput::upgrade);
                 data_init.init(
                     id,
                     ConfigHeadData {
                         config: data.clone(),
-                        output: output.clone(),
+                        output: output.as_ref().map(Output::downgrade),
                     },
                 );
                 let Some(output) = output else {
@@ -415,7 +420,7 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for Smallvil {
                     .insert(output, HeadOp::Enabled(EnabledHeadConfig::default()));
             }
             Request::DisableHead { head } => {
-                let Some(output) = head.data::<Output>().cloned() else {
+                let Some(output) = head.data::<WeakOutput>().and_then(WeakOutput::upgrade) else {
                     return;
                 };
                 let mut inner = data.0.lock().unwrap();
@@ -449,11 +454,11 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Smallvil {
     ) {
         use zwlr_output_configuration_head_v1::{Error, Request};
 
-        let Some(output) = &data.output else {
+        let Some(output) = data.output.as_ref().and_then(WeakOutput::upgrade) else {
             return;
         };
         let mut inner = data.config.0.lock().unwrap();
-        let Some(HeadOp::Enabled(cfg)) = inner.ops.get_mut(output) else {
+        let Some(HeadOp::Enabled(cfg)) = inner.ops.get_mut(&output) else {
             return;
         };
 
@@ -463,7 +468,10 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Smallvil {
                     resource.post_error(Error::AlreadySet, "mode already set");
                     return;
                 }
-                if mode.data::<Output>() != Some(output) {
+                if !mode
+                    .data::<WeakOutput>()
+                    .is_some_and(|mode_output| mode_output == &output)
+                {
                     resource.post_error(Error::InvalidMode, "mode does not belong to this head");
                     return;
                 }

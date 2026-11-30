@@ -399,6 +399,9 @@ impl RenderElement<GlesRenderer> for FrostGlassElement {
         _cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
         if let Some((mask, _)) = &self.alpha_mask {
+            // SAFETY: `with_context` runs with this frame's GL context
+            // current; the mask texture is alive for the borrow and unit 1 is
+            // unbound again after the draw below.
             frame.with_context(|gl| unsafe {
                 gl.ActiveTexture(ffi::TEXTURE1);
                 gl.BindTexture(ffi::TEXTURE_2D, mask.tex_id());
@@ -477,6 +480,8 @@ impl RenderElement<GlesRenderer> for FrostGlassElement {
             ],
         );
         if self.alpha_mask.is_some() {
+            // SAFETY: same current context; this only restores texture unit 1
+            // to no texture and the active unit to 0.
             frame.with_context(|gl| unsafe {
                 gl.ActiveTexture(ffi::TEXTURE1);
                 gl.BindTexture(ffi::TEXTURE_2D, 0);

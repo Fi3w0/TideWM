@@ -25,6 +25,12 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   1234,567`, read at the monitor's real scale. Escape, another button or the
   timeout print nothing. Windows and layers with `block_capture` read as
   black.
+- A config or `tidectl eval` value that refers to itself, or nests very
+  deeply, is now an error instead of crashing TideWM. Config Lua only loads
+  source text, never precompiled bytecode.
+- A terminal hidden by window swallowing no longer disappears when you
+  switch to Ocean: it comes back beside the app it launched, since Ocean has
+  no swallowing.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 
