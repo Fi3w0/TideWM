@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Java apps no longer open as blank windows, and Qt apps run as Wayland
+  apps (falling back to X11), without any `env { }` lines. TideWM only sets
+  these when you have not; an empty value in `env { }` turns one off.
 - Touchpads now have tap to click, tap and drag, and disable while typing
   turned on out of the box. Set any of them to `false` in
   `input { touchpad { } }` to turn it off. Natural scrolling is unchanged.

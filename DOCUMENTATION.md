@@ -1498,6 +1498,8 @@ env {
 
 **Cursor theme and size.** When neither the login environment nor `env { }` sets `XCURSOR_THEME` or `XCURSOR_SIZE`, TideWM reads them at startup from `$XDG_CONFIG_HOME/gtk-3.0/settings.ini` (`gtk-cursor-theme-name`, `gtk-cursor-theme-size`), then KDE's `kcminputrc` (`[Mouse]`: `cursorTheme`, `cursorSize`), field by field, and otherwise uses the `default` theme at size 24. That is the cursor TideWM draws, and programs it starts (X11 apps through xwayland-satellite included) get `XCURSOR_SIZE` and, when a settings file names a theme, `XCURSOR_THEME`. Standalone sessions also publish them to systemd/D-Bus. Setting either key in `env { }` overrides the discovered value.
 
+**Toolkit fallbacks.** Programs TideWM starts also get `_JAVA_AWT_WM_NONREPARENTING=1` (Java apps otherwise open blank windows) and `QT_QPA_PLATFORM=wayland;xcb` (Qt apps use Wayland, or X11 when the Qt Wayland plugin is missing), but only when your login environment and `env { }` leave them unset. TideWM does not set `GDK_BACKEND`, `MOZ_ENABLE_WAYLAND` or `ELECTRON_OZONE_PLATFORM_HINT`. To keep one of the two unset, give it an empty value: `env { QT_QPA_PLATFORM = "" }`.
+
 ### `input { }`
 
 | Key | Type | Default | Notes |

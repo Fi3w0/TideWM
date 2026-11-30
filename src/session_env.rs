@@ -434,6 +434,13 @@ mod tests {
             ..ChildEnv::default()
         };
         state.update(&HashMap::new(), host);
+        // A toolkit fallback the login environment already sets is left
+        // alone, for TideWM's own lookups and for children.
+        let qt_host = |key: &str| (key == "QT_QPA_PLATFORM").then(|| "xcb".to_string());
+        assert_eq!(
+            state.lookup("QT_QPA_PLATFORM", qt_host).as_deref(),
+            Some("xcb")
+        );
         // The login environment wins over a default.
         assert_eq!(state.lookup("XCURSOR_SIZE", host).as_deref(), Some("32"));
         // Nothing else set: the default.

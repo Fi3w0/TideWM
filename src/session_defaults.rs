@@ -16,6 +16,21 @@ use std::path::{Path, PathBuf};
 /// use.
 pub const DEFAULT_CURSOR_SIZE: u32 = 24;
 
+/// Toolkit fallbacks, offered only when unset. Java AWT draws blank
+/// windows on non-reparenting window managers without the first (labwc
+/// `docs/environment`, mango `src/main.c` `setup()`, Plasma
+/// `startplasma.cpp` `setupWorkarounds()` set it);
+/// the second lets Qt apps use Wayland and fall back to X11 (driftwm
+/// `src/config/mod.rs` `TOOLKIT_DEFAULTS`, Hyprland's wiki). `GDK_BACKEND`,
+/// `MOZ_ENABLE_WAYLAND` and `ELECTRON_OZONE_PLATFORM_HINT` are left alone:
+/// a global `GDK_BACKEND` breaks the screencast portal (niri's wiki,
+/// Important Software), and current Firefox and Electron pick Wayland on
+/// their own.
+pub const TOOLKIT_FALLBACKS: &[(&str, &str)] = &[
+    ("_JAVA_AWT_WM_NONREPARENTING", "1"),
+    ("QT_QPA_PLATFORM", "wayland;xcb"),
+];
+
 /// Upper bound for a size read from a settings file; xcursor themes top
 /// out far below this.
 const MAX_CURSOR_SIZE: u32 = 512;
@@ -148,7 +163,13 @@ pub fn startup_defaults() -> Vec<(String, String)> {
     let found = config_home()
         .map(|home| discover_cursor(&home))
         .unwrap_or_default();
-    cursor_defaults(found)
+    let mut out = cursor_defaults(found);
+    out.extend(
+        TOOLKIT_FALLBACKS
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string())),
+    );
+    out
 }
 
 #[cfg(test)]
@@ -189,6 +210,21 @@ mod tests {
                 size: Some(48),
             }
         );
+    }
+
+    #[test]
+    fn toolkit_fallbacks_stay_narrow() {
+        let defaults = startup_defaults();
+        for (key, value) in TOOLKIT_FALLBACKS {
+            assert!(defaults.contains(&(key.to_string(), value.to_string())));
+        }
+        for key in [
+            "GDK_BACKEND",
+            "MOZ_ENABLE_WAYLAND",
+            "ELECTRON_OZONE_PLATFORM_HINT",
+        ] {
+            assert!(defaults.iter().all(|(k, _)| k != key), "{key}");
+        }
     }
 
     #[test]

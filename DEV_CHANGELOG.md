@@ -4,6 +4,20 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Toolkit environment fallbacks (survey item A9).
+  `session_defaults::TOOLKIT_FALLBACKS` adds
+  `_JAVA_AWT_WM_NONREPARENTING=1` (labwc `docs/environment`, mango
+  `src/main.c` `setup()`, Plasma `startkde/startplasma.cpp`
+  `setupWorkarounds()`) and `QT_QPA_PLATFORM=wayland;xcb` (driftwm
+  `src/config/mod.rs` `TOOLKIT_DEFAULTS`, Hyprland wiki `environment-variables.md`)
+  to the startup defaults. They ride the same `session_env` defaults
+  layer as the cursor values: never written to the process environment,
+  used only when neither the login environment nor `env { }` has the key,
+  and published to systemd/D-Bus by value on standalone sessions. An
+  empty `env { }` value removes the key for children. `GDK_BACKEND` is
+  deliberately not set (niri `docs/wiki/Important-Software.md`: it breaks
+  the screencast portal); `MOZ_ENABLE_WAYLAND` and
+  `ELECTRON_OZONE_PLATFORM_HINT` are left out too.
 - Touchpad defaults (survey item A5). `TouchpadConfig::tap_to_click()`,
   `tap_and_drag()` and `disable_while_typing()` resolve an unset key to
   `true`, and `input::apply_touchpad_config` always applies them (dwt only
