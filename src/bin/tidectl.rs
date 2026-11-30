@@ -1444,6 +1444,7 @@ DIAGNOSTICS:
 
 ACTIONS:
     Any action a `bind` accepts in config.wave works here too, e.g.:
+        spawn:<command>, spawn-terminal,
         close-window, toggle-floating, toggle-fullscreen, toggle-pin,
         toggle-scratchpad, move-to-scratchpad, toggle-pseudo-tile,
         toggle-float-ambient, toggle-float-anchor,

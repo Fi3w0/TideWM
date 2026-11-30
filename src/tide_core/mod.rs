@@ -17,6 +17,7 @@ pub(crate) mod redraw;
 pub(crate) mod scroll;
 pub(crate) mod snap;
 pub(crate) mod state;
+pub(crate) mod tools;
 pub(crate) mod wave;
 pub(crate) mod wave_fmt;
 pub(crate) mod waves;

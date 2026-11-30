@@ -273,10 +273,15 @@ struct WelcomeContent {
 impl WelcomeContent {
     fn new(terminal: &str, keybinds: &[Keybind], path: &std::path::Path) -> Self {
         let terminal = program_name(terminal);
-        let terminal_bind = keybinds.iter().find(|bind| {
-            matches!(&bind.action, Action::Spawn(cmd)
-                if terminal.is_some() && program_name(cmd) == terminal)
-        });
+        let terminal_bind = keybinds
+            .iter()
+            .find(|bind| matches!(bind.action, Action::SpawnTerminal))
+            .or_else(|| {
+                keybinds.iter().find(|bind| {
+                    matches!(&bind.action, Action::Spawn(cmd)
+                        if terminal.is_some() && program_name(cmd) == terminal)
+                })
+            });
         let find = |pred: fn(&Action) -> bool| keybinds.iter().find(|b| pred(&b.action));
         let label = |bind: Option<&Keybind>| bind.map(format_keybind).unwrap_or_default();
         let terminal_text = match terminal {
@@ -406,6 +411,20 @@ mod tests {
         assert_eq!(content.binds[1].0, "Super+Q");
         assert_eq!(content.binds[2].0, "Super+Shift+E");
         assert_eq!(content.config_path, "/etc/tide/config.wave");
+    }
+
+    #[test]
+    fn spawn_terminal_bind_is_the_terminal_row() {
+        let logo = crate::config::Mods {
+            logo: true,
+            ..Default::default()
+        };
+        let keybinds = vec![bind(logo, "Return", Action::SpawnTerminal)];
+        let content = WelcomeContent::new("foot", &keybinds, std::path::Path::new("/x"));
+        assert_eq!(
+            content.binds[0],
+            ("Super+Return".into(), "open terminal (foot)".into())
+        );
     }
 
     #[test]

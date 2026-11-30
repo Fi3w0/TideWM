@@ -3977,6 +3977,81 @@ fn default_layout_keybinds_parse_from_both_the_in_memory_and_written_defaults() 
 }
 
 #[test]
+fn shipped_keybinds_open_installed_tools() {
+    let config = parse_default_config();
+    let find = |key: &str, mods: Mods| {
+        config
+            .keybinds
+            .iter()
+            .find(|b| {
+                b.keysym == xkb::keysym_from_name(key, xkb::KEYSYM_CASE_INSENSITIVE)
+                    && b.mods == mods
+            })
+            .map(|b| &b.action)
+    };
+    let logo = Mods {
+        logo: true,
+        ..Default::default()
+    };
+    assert!(matches!(find("Return", logo), Some(Action::SpawnTerminal)));
+    assert!(crate::tools::TERMINALS
+        .iter()
+        .any(|t| config.terminal == *t));
+
+    let spawned = |key: &str, mods: Mods| match find(key, mods) {
+        Some(Action::Spawn(cmd)) => cmd.clone(),
+        other => panic!("{key} should spawn a tool, got {other:?}"),
+    };
+    let launcher = spawned("d", logo);
+    assert!(
+        [
+            "fuzzel",
+            "wofi --show drun",
+            "rofi -show drun",
+            "tofi-drun --drun-launch=true",
+            "bemenu-run",
+            "wmenu-run"
+        ]
+        .contains(&launcher.as_str()),
+        "{launcher}"
+    );
+    let none = Mods::default();
+    let raise = spawned("XF86AudioRaiseVolume", none);
+    assert!(
+        raise == "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"
+            || raise == "pactl set-sink-volume @DEFAULT_SINK@ +5%",
+        "{raise}"
+    );
+    assert!(spawned("XF86AudioMute", none).ends_with("toggle"));
+    assert_eq!(
+        spawned("XF86MonBrightnessDown", none),
+        "brightnessctl set 5%-"
+    );
+    assert_eq!(spawned("Print", none), "grim");
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        spawned("Print", shift),
+        "sh -c 'grim -g \"$(slurp)\" - | wl-copy'"
+    );
+    // The rescue table opens a terminal the same way.
+    assert!(config
+        .rescue_keybinds
+        .iter()
+        .any(|b| matches!(b.action, Action::SpawnTerminal)));
+}
+
+#[test]
+fn terminal_key_overrides_the_detected_terminal() {
+    let entries = wave_entries("terminal = foot\n");
+    assert_eq!(Config::from_raw(lower_entries(&entries)).0.terminal, "foot");
+    let detected = Config::from_raw(RawConfig::default()).0.terminal;
+    assert!(crate::tools::TERMINALS.contains(&detected.as_str()));
+}
+
+#[test]
 fn shipped_default_keybinds_never_trip_the_footgun_lint() {
     // The default config itself must stay clean, or every fresh
     // install would show the new warning panel on first boot.

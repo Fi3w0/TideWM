@@ -3117,8 +3117,19 @@ impl Smallvil {
 
     pub(crate) fn run_action(&mut self, action: Action) {
         match action {
+            Action::SpawnTerminal => {
+                let terminal = self.config.terminal.clone();
+                self.run_action(Action::Spawn(terminal));
+            }
             Action::Spawn(cmd) => {
                 if let Err(err) = crate::spawn(&cmd) {
+                    // A shipped bind whose whole tool list is missing (no
+                    // launcher, no brightnessctl on a desktop) does nothing.
+                    if err.kind() == std::io::ErrorKind::NotFound
+                        && crate::tools::quiet_missing(&cmd)
+                    {
+                        return;
+                    }
                     tracing::warn!(%err, cmd, "Failed to spawn command");
                     let message = crate::text::bounded_prefixed(
                         "Failed to spawn: ",

@@ -136,6 +136,9 @@ pub enum ColumnAction {
 #[derive(Debug, Clone)]
 pub enum Action {
     Spawn(String),
+    /// Opens the `terminal` key's program, or the first installed terminal
+    /// when the key is unset (`spawn-terminal`).
+    SpawnTerminal,
     CloseWindow,
     ToggleFloating,
     ToggleFullscreen,
@@ -756,6 +759,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "ocean-center-focused" => Some(Action::OceanCenterFocused),
         "ocean-dredge-window" | "dredge-window" => Some(Action::OceanDredgeWindow),
         "ocean-surface-window" | "surface-window" => Some(Action::OceanSurfaceWindow),
+        "spawn-terminal" => Some(Action::SpawnTerminal),
         "close-window" => Some(Action::CloseWindow),
         "toggle-floating" => Some(Action::ToggleFloating),
         "toggle-fullscreen" => Some(Action::ToggleFullscreen),

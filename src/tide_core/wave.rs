@@ -1762,25 +1762,6 @@ impl mlua::UserData for ColorValue {
     }
 }
 
-/// Does `candidate` resolve to an executable file, directly or via `$PATH`?
-fn path_has_exec(candidate: &str) -> bool {
-    let check = |p: &Path| {
-        p.is_file() && {
-            use std::os::unix::fs::PermissionsExt;
-            p.metadata()
-                .map(|m| m.permissions().mode() & 0o111 != 0)
-                .unwrap_or(false)
-        }
-    };
-    if candidate.contains('/') {
-        return check(Path::new(candidate));
-    }
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&paths).any(|dir| check(&dir.join(candidate)))
-}
-
 /// One capture sink holds the entries produced while a `_block` builder
 /// runs; the stack holds one sink per open block.
 type EntrySink = Rc<RefCell<Vec<Entry>>>;
@@ -2023,14 +2004,11 @@ fn install_env(
                         "wave(...) needs at least one candidate",
                     ));
                 }
-                let mut found = None;
-                for c in candidates.iter() {
-                    if path_has_exec(c) {
-                        found = Some(c.clone());
-                        break;
-                    }
-                }
-                Ok(found.unwrap_or_else(|| candidates.last().cloned().unwrap()))
+                // A candidate may be a whole command (`wofi --show drun`):
+                // its program decides. Nothing installed falls back to the
+                // last candidate, which `tools` remembers so a bind using it
+                // stays quiet when pressed.
+                Ok(crate::tools::first_installed(&candidates[..]).unwrap_or_default())
             })
             .map_err(|e| e.to_string())?,
         )

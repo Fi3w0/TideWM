@@ -4,6 +4,32 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Shipped keybinds work without editing (survey item A3). The generated
+  `keybinds.wave` (`config/defaults.rs`) binds `$mod+D`, the
+  `XF86Audio{Raise,Lower}Volume`/`XF86AudioMute`,
+  `XF86MonBrightness{Up,Down}`, `Print` and `Shift+Print` keys uncommented,
+  each through `wave()`: launcher fuzzel, wofi, rofi, tofi-drun, bemenu-run,
+  wmenu-run; volume wpctl then pactl; brightness brightnessctl; `Print`
+  runs `grim` and `Shift+Print` runs `grim -g "$(slurp)" - | wl-copy` through
+  `sh -c`. Tool choice and key set follow sway's `config.in` (`$term`,
+  `$menu`, the "Utilities" section's XF86 and `Print` binds) and niri's
+  `resources/default-config.kdl` (terminal, launcher and media binds).
+  The launcher bind uses the quoted expression form because a bare `--`
+  starts a Wave comment.
+- `wave()` (`wave.rs`, now backed by the new `tide_core/tools.rs`) accepts
+  candidates with arguments: the whole candidate is checked first, as
+  before, then its first word. When no candidate is installed it still
+  returns the last one and records its program in a process-wide set;
+  `Smallvil::run_action` treats a `NotFound` spawn of a recorded program as
+  "tool missing", logs it once at debug level and returns without the
+  error toast. Hand-typed programs that fail keep the warning and toast.
+- New `spawn-terminal` action (`Action::SpawnTerminal`) runs
+  `Config::terminal`, which is the `terminal` key or, when unset or blank,
+  `tools::detect_terminal()` (kitty, alacritty, foot, wezterm, ghostty,
+  konsole, gnome-terminal, xterm). `RawConfig::default()` and therefore the
+  `Ctrl+Alt+Escape` rescue table bind `Super+Return` to it instead of
+  `spawn:kitty`; the welcome card finds that bind first. Existing configs
+  with `spawn:kitty` binds are unchanged.
 - `wlr-output-management` now enumerates modes and switches modes and
   enabled state transactionally. Heads come from
   `Smallvil::output_head_states` (`state/output_heads.rs`): mapped outputs

@@ -132,16 +132,17 @@ gpu {
 /// `RawConfig::default()` is the ultimate hard fallback used when no
 /// config exists at all or parsing fails outright, so the two must never
 /// silently diverge.
-pub(super) const DEFAULT_KEYBINDS_WAVE: &str = r#"# Keybinds. Everything below hangs off @mod (config.wave), so rebinding
-# your primary modifier is a one-line change, not a find-and-replace.
+pub(super) const DEFAULT_KEYBINDS_WAVE: &str = r#"# Keybinds. bind <keys> { <action> }. $mod is set in config.wave.
+# Every action: https://github.com/Fi3w0/TideWM/blob/master/DOCUMENTATION.md#action-strings
 
 # ~~~~~~~~~~~~~~~~~ apps ~~~~~~~~~~~~~~~~~
 
-bind $mod+Return  { spawn:kitty }
-
-# Most setups also want a launcher and a file manager, but both assume a
-# tool this config can't verify you have installed -- uncomment yours:
-# bind $mod+D  { "spawn:wofi --show drun" }
+# Each program bind runs the first tool of its list that is installed. With
+# none installed the bind does nothing. Put your own command in to change it.
+# spawn-terminal opens `terminal` from config.wave, or the first one installed.
+bind $mod+Return  { spawn-terminal }
+# Quoted here because a bare `--` starts a comment.
+bind $mod+D  { "spawn:" .. wave("fuzzel", "wofi --show drun", "rofi -show drun", "tofi-drun --drun-launch=true", "bemenu-run", "wmenu-run") }
 # bind $mod+E  { spawn:thunar }
 
 # ~~~~~~~~~~~~~~~~~ windows ~~~~~~~~~~~~~~~~~
@@ -239,14 +240,16 @@ mode nav {
 # bind $mod+Ctrl+Shift+D  { ocean-dredge-window }
 # bind $mod+Ctrl+Shift+U  { ocean-surface-window }
 
-# ~~~~~~~~~~~~~~~~~ media keys ~~~~~~~~~~~~~~~~~
+# ~~~~~~~~~~~~~~~~~ media keys and screenshots ~~~~~~~~~~~~~~~~~
 
-# Commented out since they assume tools this config can't verify you have
-# installed.
-# bind Print  { "spawn:grim ~/screenshot.png" }
-# bind XF86AudioRaiseVolume { spawn:pactl set-sink-volume @DEFAULT_SINK@ +5% }
-# bind XF86AudioLowerVolume { spawn:pactl set-sink-volume @DEFAULT_SINK@ -5% }
-# bind XF86AudioMute { spawn:pactl set-sink-mute @DEFAULT_SINK@ toggle }
-# bind XF86MonBrightnessUp { spawn:brightnessctl set 10%+ }
-# bind XF86MonBrightnessDown { spawn:brightnessctl set 10%- }
+bind XF86AudioRaiseVolume  { spawn:$wave(wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+, pactl set-sink-volume @DEFAULT_SINK@ +5%) }
+bind XF86AudioLowerVolume  { spawn:$wave(wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-, pactl set-sink-volume @DEFAULT_SINK@ -5%) }
+bind XF86AudioMute  { spawn:$wave(wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle, pactl set-sink-mute @DEFAULT_SINK@ toggle) }
+bind XF86MonBrightnessUp  { spawn:$wave(brightnessctl set 5%+) }
+bind XF86MonBrightnessDown  { spawn:$wave(brightnessctl set 5%-) }
+
+# Print saves the whole screen to your Pictures folder (grim). Shift+Print
+# copies a selected area to the clipboard (grim, slurp and wl-copy).
+bind Print  { spawn:$wave(grim) }
+bind Shift+Print  { "spawn:sh -c 'grim -g \"$(slurp)\" - | wl-copy'" }
 "#;

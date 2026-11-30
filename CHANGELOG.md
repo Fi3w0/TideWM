@@ -4,6 +4,12 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- New configs come with working keys for a terminal (`Super+Return`), an app
+  launcher (`Super+D`), volume, screen brightness and screenshots (`Print`
+  saves the screen, `Shift+Print` copies an area). Each one uses the first
+  matching tool you have installed and does nothing if you have none. The
+  `terminal` setting now really picks what `Super+Return` opens; leave it out
+  and TideWM finds a terminal for you.
 - `wlr-randr`, `kanshi` and `wdisplays` can now list every mode a monitor
   offers, switch modes, and turn monitors off and on. A change that fails
   puts every monitor back the way it was. Reloading the config applies
