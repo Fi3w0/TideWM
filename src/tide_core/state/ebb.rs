@@ -2,7 +2,7 @@
 use super::{SessionLock, Smallvil};
 use crate::{
     ebb::{Leftover, Sample},
-    ipc::{read_self_proc, tide_texture_estimate, IpcEvent},
+    ipc::{tide_texture_estimate, IpcEvent},
 };
 use smithay::{reexports::wayland_server::Resource, utils::IsAlive};
 use std::time::Instant;
@@ -10,6 +10,10 @@ use std::time::Instant;
 /// Bounds the per-app report whatever the client count or their strings.
 const APP_REPORT_LIMIT: usize = 32;
 const APP_NAME_LIMIT: usize = 96;
+
+fn elapsed_us(started: Instant) -> u64 {
+    started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64
+}
 
 /// Pixels of every buffer attached in `surface`'s tree, at 4 bytes each.
 fn attached_buffer_bytes(
@@ -50,6 +54,10 @@ impl Smallvil {
         if self.ebb.watch.pressure_event_due(now) {
             self.emit_ebb_pressure();
         }
+        // The worker is still reading for the last sample.
+        if self.ebb.pending.is_some() {
+            return;
+        }
         let interval = u64::from(self.config.ebb.check_every_ms).div_ceil(1000);
         if self
             .ebb
@@ -74,12 +82,7 @@ impl Smallvil {
             return;
         }
         let started = Instant::now();
-        let pss_bytes = read_self_proc().map(|(pss, _, _)| pss.saturating_mul(1024));
         let texture_bytes = tide_texture_estimate(self).tide_texture_estimate_bytes;
-        let fd_count = std::fs::read_dir("/proc/self/fd").ok().and_then(|mut fds| {
-            fds.try_fold(0_u64, |count, entry| entry.map(|_| count + 1))
-                .ok()
-        });
         let meminfo = std::fs::read_to_string("/proc/meminfo").ok();
         let system_available_bytes = meminfo
             .as_deref()
@@ -120,12 +123,11 @@ impl Smallvil {
                 self.ebb.trim.pressure_pending = true;
             }
         }
-        let cost_us = started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
-        let sample = Sample {
+        let mut sample = Sample {
             uptime_secs: now,
-            pss_bytes,
+            pss_bytes: None,
             texture_bytes,
-            fd_count,
+            fd_count: None,
             system_available_bytes,
             pressure_some_avg10,
             windows: self.foreign_toplevel_numeric_ids.len(),
@@ -134,10 +136,53 @@ impl Smallvil {
             leftover_count: leftovers.iter().map(|entry| entry.count).sum(),
             leftovers,
             activity: Some(self.ebb.watch.take(now)),
-            cost_us,
+            cost_us: elapsed_us(started),
         };
+        // PSS and the open-file count are the costly reads (the rollup walks
+        // every mapping). The worker takes them off the main loop and the
+        // sample is recorded when its reading arrives.
+        if self.ebb.probe.as_ref().is_some_and(|probe| probe.request()) {
+            self.ebb.pending = Some(crate::ebb::probe::Pending {
+                sample,
+                screens_off,
+            });
+            return;
+        }
+        if self.ebb.probe.take().is_some() {
+            tracing::debug!("Ebb probe thread stopped; sampling inline");
+        }
+        let reading = crate::ebb::probe::read();
+        sample.cost_us = sample.cost_us.saturating_add(reading.cost_us);
+        self.ebb_record_sample(sample, reading, screens_off);
+    }
+
+    /// Starts the kernel-read worker. Without it (tests, or a failed spawn)
+    /// samples make the same reads inline.
+    pub(crate) fn ebb_start_probe(&mut self) {
+        match crate::ebb::probe::Probe::start(&self.loop_handle, |reading, state: &mut Smallvil| {
+            if let Some(pending) = state.ebb.pending.take() {
+                state.ebb_record_sample(pending.sample, reading, pending.screens_off);
+            }
+        }) {
+            Ok(probe) => self.ebb.probe = Some(probe),
+            Err(error) => tracing::debug!(%error, "Ebb probe thread unavailable; sampling inline"),
+        }
+    }
+
+    /// Completes a sample with its kernel reading. `cost_us` is main-loop
+    /// time, so it includes the reads only when they ran inline; `record`
+    /// adds its own history and trend work.
+    fn ebb_record_sample(
+        &mut self,
+        mut sample: Sample,
+        reading: crate::ebb::probe::KernelReading,
+        screens_off: bool,
+    ) {
+        sample.pss_bytes = reading.pss_bytes;
+        sample.fd_count = reading.fd_count;
+        self.ebb.last_read_cost_us = reading.cost_us;
         self.ebb
-            .caps_allow_trim(&self.config.ebb, pss_bytes, texture_bytes);
+            .caps_allow_trim(&self.config.ebb, sample.pss_bytes, sample.texture_bytes);
         let warnings = self.ebb.record(
             sample,
             u64::from(self.config.ebb.leak_window_ms).div_ceil(1000),

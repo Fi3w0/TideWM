@@ -6,7 +6,7 @@ use crate::{
         pressure::PressureWatch,
         trim::{self, PassKind, PassReport},
     },
-    ipc::{read_self_proc, tide_texture_estimate},
+    ipc::tide_texture_estimate,
 };
 use smithay::{
     desktop::layer_map_for_output,
@@ -206,7 +206,11 @@ impl Smallvil {
             candidates.rotate_left(rotate);
         }
         let textures = tide_texture_estimate(self).tide_texture_estimate_bytes;
-        let pss = read_self_proc().map(|(pss, _, _)| pss.saturating_mul(1024));
+        // PSS only feeds the `ram_cap` gate, which ignores it when unset.
+        // Skipping the page-table walk then leaves the gate's answer unchanged.
+        let pss = config
+            .ram_cap
+            .and_then(|_| crate::ebb::probe::read_self_pss_bytes());
         let audit_only = self.ebb.trim.requested.is_none()
             && kind == PassKind::Light
             && self.input.last_activity.elapsed().as_millis() < u128::from(config.light_after_ms)

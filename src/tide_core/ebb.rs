@@ -1,5 +1,6 @@
 //! Bounded, report-only resource monitoring. Owners still clean up on destruction.
 pub(crate) mod pressure;
+pub(crate) mod probe;
 pub(crate) mod trim;
 pub(crate) mod watch;
 use serde::Serialize;
@@ -72,6 +73,11 @@ pub(crate) struct Ebb {
     cap_settings: [Option<u64>; 3],
     cap_active: [bool; 3],
     pub trim_blocked: bool,
+    /// Kernel-read worker; `None` reads inline (tests, or a failed spawn).
+    pub probe: Option<probe::Probe>,
+    /// Set while the worker reads for this sample; no new sample starts.
+    pub pending: Option<probe::Pending>,
+    pub last_read_cost_us: u64,
 }
 
 impl Ebb {
@@ -211,8 +217,9 @@ impl Ebb {
             ));
         }
         // Include history maintenance and trend checks, as well as the
-        // kernel reads and owner audit timed by the caller. Notification
-        // rendering is exceptional and is not part of normal sampling.
+        // owner audit (and kernel reads when they ran inline) timed by the
+        // caller. Notification rendering is exceptional and is not part of
+        // normal sampling.
         let sample = self.recent.back_mut().unwrap();
         sample.cost_us = sample.cost_us.saturating_add(
             record_started
@@ -315,6 +322,8 @@ impl Ebb {
                 "events": self.watch.pressure_events,
                 "last_event_uptime_secs": self.watch.last_pressure_event_secs,
                 "event_cooldown_secs": watch::PRESSURE_EVENT_COOLDOWN_SECS },
+            "kernel_reads": { "thread": if self.probe.is_some() { "worker" } else { "main" },
+                "last_cost_us": self.last_read_cost_us },
             "heap_trim": { "supported": cfg!(target_env = "gnu"), "calls": self.trim_calls,
                 "released_calls": self.trim_released, "last_cost_us": self.last_trim_cost_us,
                 "blocked": self.trim_blocked },
@@ -585,6 +594,28 @@ mod tests {
         assert!(ebb.caps_allow_trim(&config, None, 100));
         config.mode = crate::config::EbbMode::Off;
         assert!(!ebb.caps_allow_trim(&config, Some(1000), 1000));
+    }
+
+    /// Maintenance skips the PSS read without `ram_cap`; the gate must give
+    /// the same answer whatever PSS would have been.
+    #[test]
+    fn caps_ignore_pss_without_a_ram_cap() {
+        for (cache_cap, vram_cap) in [(None, None), (Some(100), None), (None, Some(100))] {
+            let config = crate::config::EbbConfig {
+                cache_cap,
+                vram_cap,
+                ..Default::default()
+            };
+            for textures in [0, 95, 100, 200] {
+                let mut read = Ebb::default();
+                let mut skipped = Ebb::default();
+                assert_eq!(
+                    read.caps_allow_trim(&config, Some(u64::MAX), textures),
+                    skipped.caps_allow_trim(&config, None, textures),
+                );
+                assert_eq!(read.cap_active, skipped.cap_active);
+            }
+        }
     }
 
     #[test]

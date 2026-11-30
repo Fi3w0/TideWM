@@ -295,6 +295,37 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `handlers::idle_redraw_test` (an idle mapped window in Classic, Scroll and
   Ocean gets no redraw request or active animation from four maintenance
   ticks).
+- Ebb sample cost, measured nested (release, NVIDIA winit, three kitty with
+  the blur shader plus dolphin, 26 samples): `/proc/self/smaps_rollup` took a
+  median 1,373 µs (max 3,909) of a 1,498 µs sample (max 4,097); every other
+  step was under 70 µs. Each light or deep pass read the rollup again (median
+  1,416 µs, 19 passes), and both reads also read `/proc/self/status` for a
+  thread count Ebb drops. Ebb now reads PSS through
+  `ebb::probe::read_self_pss_bytes` (rollup only), and `ebb_maintain` reads it
+  only when `ram_cap` is set, the one gate that uses it (`caps_allow_trim`
+  ignores PSS without it; `caps_ignore_pss_without_a_ram_cap` checks that).
+  htop does the same: `LinuxProcessTable_readSmapsFile` in
+  `linux/LinuxProcessTable.c` opens `smaps_rollup` only when a PSS column is
+  shown. Sample data is unchanged.
+- The rollup walk is the sample's real cost, so it now runs off the main loop.
+  `ebb::probe::Probe` owns one idle thread (`tidewm-ebb-probe`) that blocks on
+  an `mpsc` request, reads PSS and the `/proc/self/fd` count (`probe::read`,
+  the same calls the inline path makes; `/proc/self` names the whole process
+  from any thread) and posts a plain `KernelReading` through a calloop
+  channel, the pattern of niri's config watcher (`src/utils/watcher.rs`,
+  `Watcher::new`). `ebb_tick` does the main-loop half (texture estimate,
+  meminfo, PSI, leftovers, hidden clocks, activity) at tick time, parks the
+  sample in `Ebb::pending` and returns; the channel callback fills the two
+  fields and runs `ebb_record_sample` (caps, history, findings). No new sample
+  starts while one is pending. `main.rs` starts the probe after backend init;
+  test fixtures and a failed spawn keep the inline path, which a send failure
+  also falls back to. `cost_us` and the `sample-cost` finding keep their
+  2 ms threshold and now measure main-loop time only. Stats gain
+  `kernel_reads { thread, last_cost_us }`. Nested, same setup, 22 samples:
+  main-loop cost median 58 µs (max 110) against 1,498 µs (max 4,097); the
+  worker's read took a median 1,124 µs (max 2,014). The thread adds one idle
+  stack to PSS. Tests: `worker_answers_each_request_on_the_loop_thread`,
+  `ebb_worker_reads_finish_the_sample_on_the_event_loop`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

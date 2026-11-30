@@ -775,6 +775,52 @@ fn ebb_reports_dead_handles_but_accepts_hidden_live_windows() {
 }
 
 #[test]
+fn ebb_worker_reads_finish_the_sample_on_the_event_loop() {
+    if run_isolated(
+        "ebb_worker_reads_finish_the_sample_on_the_event_loop",
+        ROUND_TRIP_CONFIG,
+        "ebb worker sample checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    map(&mut f, "a");
+    f.state.ebb_tick(false);
+    let inline = f.state.ebb.recent.back().unwrap().clone();
+    assert_eq!(f.state.ebb.recent.len(), 1);
+
+    f.state.ebb_start_probe();
+    assert!(f.state.ebb.probe.is_some());
+    f.state.ebb.last_sample_secs = None;
+    f.state.ebb_tick(false);
+    // The main-loop half is done; the sample waits for its kernel reading
+    // and a second tick does not start another one.
+    assert!(f.state.ebb.pending.is_some());
+    assert_eq!(f.state.ebb.recent.len(), 1);
+    f.state.ebb.last_sample_secs = None;
+    f.state.ebb_tick(false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while f.state.ebb.pending.is_some() && std::time::Instant::now() < deadline {
+        f.event_loop
+            .dispatch(Some(Duration::from_millis(50)), &mut f.state)
+            .unwrap();
+    }
+    assert!(f.state.ebb.pending.is_none());
+    assert_eq!(f.state.ebb.recent.len(), 2);
+    let worker = f.state.ebb.recent.back().unwrap();
+    // Same fields, filled from the same /proc files as the inline sample.
+    assert!(worker.pss_bytes.is_some() && inline.pss_bytes.is_some());
+    assert!(worker.fd_count.is_some() && inline.fd_count.is_some());
+    assert_eq!(worker.windows, inline.windows);
+    assert_eq!(worker.texture_bytes, inline.texture_bytes);
+    assert_eq!(
+        f.state.ebb.stats(&f.state.config.ebb)["kernel_reads"]["thread"],
+        "worker"
+    );
+    println!("ebb worker sample checked");
+}
+
+#[test]
 fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
     if run_isolated(
         "pick_window_answers_the_next_click_and_never_outlives_its_client",
