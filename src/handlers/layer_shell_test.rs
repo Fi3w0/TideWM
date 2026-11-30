@@ -442,6 +442,22 @@ fn wallpaper_frames_preserve_drag_and_exclusive_zone_changes_retile() {
     if let Some(node) = std::env::var_os("TIDEWM_SYNC_TEST_NODE") {
         native_syncobj_commit_lifecycle(&mut fixture, &surface, &node);
     }
+
+    // A layer client may ignore `closed` when its monitor leaves. Its custom
+    // shader slot (one of a global budget) must still be released.
+    let layer = smithay::desktop::layer_map_for_output(&outputs[0])
+        .layers()
+        .next()
+        .map(|layer| layer.wl_surface().clone())
+        .expect("the wallpaper layer is mapped on the first output");
+    let gpu = &mut fixture.state.render.gpu;
+    gpu.custom_shader_instances
+        .insert(layer.clone(), crate::shader_effect::ShaderInstance::new());
+    gpu.custom_shader_bypassed.insert(layer.clone());
+    fixture.state.disconnect_output(&outputs[0]);
+    let gpu = &fixture.state.render.gpu;
+    assert!(!gpu.custom_shader_instances.contains_key(&layer));
+    assert!(!gpu.custom_shader_bypassed.contains(&layer));
 }
 
 fn native_syncobj_commit_lifecycle(

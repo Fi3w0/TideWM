@@ -62,6 +62,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
   mode and removes `string.dump`: Lua 5.4 does not verify bytecode, so a
   crafted chunk could corrupt memory. Found by an external audit, verified
   against the code.
+- `remove_layer_output` now also drops the departing layer's shader
+  assignment, `custom_shader_instances` entry and bypass mark. A layer client
+  that ignored `closed` kept one of the 128 global shader slots until it
+  destroyed its surface. Covered at the end of the wallpaper layer test.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
