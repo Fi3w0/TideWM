@@ -165,6 +165,9 @@ pub(crate) struct OutputRenderStats {
     cursor_plane: u64,
     async_flip: u64,
     async_flip_failed: u64,
+    /// Estimated-VBlank timers after an empty frame that found nothing to
+    /// render, so the output went idle without another empty frame.
+    estimated_vblank_idle: u64,
     /// Armed async scanout frames that went back to a synchronous
     /// `DrmCompositor` frame, by reason. `async_flip_failed` counts DRM
     /// rejections separately.
@@ -209,6 +212,10 @@ impl OutputRenderStats {
     pub fn record_backdrops(&mut self, rendered: usize, skipped: usize) {
         self.backdrop_rendered = self.backdrop_rendered.saturating_add(rendered as u64);
         self.backdrop_skipped = self.backdrop_skipped.saturating_add(skipped as u64);
+    }
+
+    pub fn record_idle_estimated_vblank(&mut self) {
+        self.estimated_vblank_idle = self.estimated_vblank_idle.saturating_add(1);
     }
 
     pub fn record_shader_updates(&mut self, updates: u64) {
