@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- X11 apps (Steam, Chromium and Electron apps, Qt 6) now draw at the largest
+  monitor scale, so on a 1.25 monitor they match Wayland apps instead of
+  looking 20% smaller. Apps that read the scale at startup need a restart
+  after a scale change. `xwayland { pin_x11_scale = false }` turns it off.
 - Fullscreen windows scanning out directly on native DRM atomic outputs can
   now present with tearing (async page flips). Opt in globally with
   `allow_tearing = true`, per monitor in `output { allow_tearing = ... }`, or

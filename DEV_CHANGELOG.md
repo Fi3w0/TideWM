@@ -4,6 +4,70 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Pinned one X11 UI scale, the largest output scale, by default
+  (`src/xwayland_settings.rs`, `src/xwayland_settings/{helper,values}.rs`;
+  `xwayland { pin_x11_scale = true }`). xwayland-satellite 0.8.3 publishes the
+  smallest output scale (`src/server/mod.rs` global scale, then
+  `src/xstate/settings.rs` `XState::update_global_scale`), so DPI-aware X11
+  apps drew at 1x on a 1.0 plus 1.25 desk. The maximum follows KWin
+  (`src/workspace.cpp` `Workspace::updateXwaylandScale`) and Plasma's
+  `Xft.dpi = 96 * scale` (`startkde/kded-x11/configurator/configurator.cpp`
+  `Configurator::sync`, plasma-workspace). Hyprland's
+  `xwayland:force_zero_scaling` (`src/desktop/view/window/X11Backend.cpp`
+  `CX11Backend::surfaceScale`) gives the same native-pixel windows satellite
+  does and publishes no DPI, which is the gap this closes.
+  - `Smallvil::sync_x11_settings` runs after every loop dispatch: it takes
+    the max `fractional_scale()` of the mapped outputs (none keeps the last
+    value), starts a helper child on satellite's display when satellite runs
+    and the option is on, and writes a new scale line to its stdin only when
+    the resulting DPI values change. It stops the helper (closes stdin) when
+    the option goes off or satellite's pid or display changes, and SIGCHLD
+    restarts a helper that lost its connection (3 times per satellite). An X
+    error (exit 3) disables it for that satellite with one warning. DISPLAY
+    comes from `Smallvil::xwayland_display` through `child_command`, never
+    the process environment.
+  - The helper is TideWM re-executed with `--x11-settings-helper`, like the
+    overlay observer, and reuses its `connect_with_retry`, its 500 ms wait for
+    an Xwayland reset, and the PDEATHSIG hook (now
+    `x11_overlay::die_with_parent`, no new `unsafe`). Selection takeover
+    follows xsettingsd: a 1x1 override-redirect window, a `_NET_WM_NAME`
+    change for a server timestamp (`settings_manager.cc`
+    `SettingsManager::CreateWindow`), then `GrabServer`, `SetSelectionOwner`
+    on `_XSETTINGS_S<screen>`, `UngrabServer`, an owner check and a `MANAGER`
+    client message on the root (`SettingsManager::ManageScreen`). It skips
+    xsettingsd's wait for the old owner's `DestroyNotify` because satellite
+    never destroys its settings window; satellite reacquires the selection
+    only on `SelectionClientClose` or `SelectionWindowDestroy` (its
+    `src/xstate/selection.rs` XFixes `SelectionNotify` arm), so closing the
+    helper's connection hands XSETTINGS back. A later `SelectionClear` means
+    another manager took over and the helper leaves XSETTINGS alone.
+  - Values match satellite's `Settings::set_scale`: `Xft/DPI` =
+    round(scale * 96 * 1024), `Gdk/WindowScalingFactor` = integer part (at
+    least 1 for scales below 1), `Gdk/UnscaledDPI` = `Xft/DPI` divided by it,
+    and `Xft.dpi` = round(`Xft/DPI` / 1024). The property is encoded LSBFirst
+    in the XSETTINGS 0.5 layout (satellite `Settings::as_data`, xsettingsd
+    `Setting::Write`), sorted by name, and a setting keeps its last-change
+    serial when its value did not change (xsettingsd
+    `Setting::UpdateSerial`).
+  - `Xft.dpi` lives in the root `RESOURCE_MANAGER`. The rewrite is
+    satellite's `update_xft_dpi_resource` (`src/xstate/xresources.rs`) as a
+    pure function, keeping other lines; satellite sets no `Xcursor.size`, so
+    neither does TideWM. The helper selects `PropertyChange` on the root and
+    writes its value back whenever the database holds another `Xft.dpi`,
+    remembering that value and restoring it on a clean stop. A `stopping`
+    flag keeps the root `PropertyNotify` of the restore from being answered
+    with one more reassert.
+  - Tests: XSETTINGS byte layout and serials, scale values against
+    satellite's, `RESOURCE_MANAGER` replace, add, collapse and remove, max
+    resolution, helper scale-line parsing, config toggle. Nested (release
+    build, copied config, satellite on its own display): `Xft.dpi` 120 and
+    the TideWM-owned `_XSETTINGS_S0` holding `Xft/DPI` 122880,
+    `Gdk/WindowScalingFactor` 1, `Gdk/UnscaledDPI` 122880 at output scale
+    1.25; an outside rewrite to 96 was reasserted to 120 with the other
+    resource line kept; `pin_x11_scale = false` on hot reload handed
+    XSETTINGS back to satellite (its pre-surface value: 196608, the rounded
+    up integer `wl_output.scale` 2).
+
 - Added a native DRM atomic async page-flip fast path (`src/backend/async_flip.rs`)
   beside Smithay's `DrmCompositor`. After a synchronous fullscreen direct-scanout
   frame establishes the primary plane configuration, matching subsequent frames
