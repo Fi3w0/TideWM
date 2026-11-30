@@ -84,6 +84,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
   (the bookkeeping half of `restore_swallowed`, split out without the retile
   and focus hand-back), like the depth deck recall right above it. Test:
   `swallowed_parent_survives_the_ocean_round_trip`.
+- `wlr-output-management` head, mode and configuration-head objects and
+  `wlr-output-power-management` controls hold a `WeakOutput` and upgrade it
+  on use. A client that kept those objects after `finished`/`failed` pinned
+  one disconnected `Output` per hotplug until it disconnected. No protocol
+  test exists for these handlers yet; behavior for live outputs is unchanged.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use smithay::output::Output;
+use smithay::output::{Output, WeakOutput};
 use smithay::reexports::wayland_server::{
     backend::{ClientId, GlobalId},
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
@@ -30,7 +30,9 @@ use crate::Smallvil;
 /// `wl_output` passed to `get_output_power` didn't resolve to a live
 /// `Output` (a stale/foreign resource) -- the control was already sent
 /// `failed` at creation, so every request on it is a harmless no-op.
-struct ControlData(Option<Output>);
+/// Weak, so a client that keeps the object after `failed` does not keep a
+/// disconnected output alive.
+struct ControlData(Option<WeakOutput>);
 
 pub struct WlrOutputPowerManagementState {
     #[allow(dead_code)]
@@ -144,7 +146,8 @@ impl Dispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
         match request {
             zwlr_output_power_manager_v1::Request::GetOutputPower { id, output } => {
                 let target = Output::from_resource(&output);
-                let control = data_init.init(id, ControlData(target.clone()));
+                let control =
+                    data_init.init(id, ControlData(target.as_ref().map(Output::downgrade)));
                 match target {
                     Some(output) => {
                         let on = state.wlr_output_power_management_state.is_on(&output);
@@ -177,7 +180,9 @@ impl Dispatch<ZwlrOutputPowerV1, ControlData> for Smallvil {
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
-        let Some(output) = &data.0 else { return };
+        let Some(output) = data.0.as_ref().and_then(WeakOutput::upgrade) else {
+            return;
+        };
 
         match request {
             zwlr_output_power_v1::Request::SetMode { mode } => {
@@ -190,12 +195,14 @@ impl Dispatch<ZwlrOutputPowerV1, ControlData> for Smallvil {
                 };
                 let want_on = matches!(mode, Mode::On);
                 let applied = match &mut state.set_output_power {
-                    Some(hook) => hook(output, want_on),
+                    Some(hook) => hook(&output, want_on),
                     // No backend hook (winit): logical-only, always succeeds.
                     None => true,
                 };
                 if applied {
-                    state.wlr_output_power_management_state.set(output, want_on);
+                    state
+                        .wlr_output_power_management_state
+                        .set(&output, want_on);
                 } else {
                     resource.failed();
                 }
