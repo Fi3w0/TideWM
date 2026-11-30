@@ -477,6 +477,10 @@ mod pointer_lock_test;
 mod pointer_wheel_test;
 
 #[cfg(test)]
+#[path = "pointer_scale_test.rs"]
+mod pointer_scale_test;
+
+#[cfg(test)]
 #[path = "virtual_output_test.rs"]
 mod virtual_output_test;
 
@@ -689,6 +693,10 @@ impl FractionalScaleHandler for Smallvil {
                 self.mapped_toplevel_window(&root)
                     .and_then(|window| self.output_for_window(&window))
             })
+            // An unmapped window will map on the primary output (see the
+            // first-map path in xdg_shell). Guessing another output's scale
+            // here means a second preferred-scale event right after mapping.
+            .or_else(|| self.primary_output())
             .or_else(|| self.physical_outputs().next().cloned())
             .or_else(|| self.space.outputs().next().cloned());
         let Some(output) = output else {

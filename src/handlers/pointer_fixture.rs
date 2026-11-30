@@ -169,7 +169,7 @@ impl InputBackend for TestMouse {
     type SpecialEvent = ();
 }
 
-fn string(value: &str) -> Vec<u8> {
+pub(super) fn string(value: &str) -> Vec<u8> {
     let mut bytes = ((value.len() + 1) as u32).to_ne_bytes().to_vec();
     bytes.extend_from_slice(value.as_bytes());
     bytes.push(0);

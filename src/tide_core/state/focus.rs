@@ -35,13 +35,31 @@ use super::{
     PopupGrabState, SessionLock, Smallvil,
 };
 
-/// What one `wl_pointer.motion` told its client: the surface, the
-/// surface-local position and the camera scale it was converted with.
-pub(crate) type PointerContents = (
-    smithay::reexports::wayland_server::Weak<WlSurface>,
-    Point<f64, Logical>,
-    f64,
-);
+/// What the pointer focus last heard, recorded by `send_pointer_motion`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PointerContents {
+    surface: smithay::reexports::wayland_server::Weak<WlSurface>,
+    /// Surface-local position.
+    local: Point<f64, Logical>,
+    /// The Ocean camera scale the position was converted with.
+    view_scale: f64,
+    /// The surface's `wp_fractional_scale` preferred scale. xwayland-satellite
+    /// copies it onto the pointer on enter and scales every later motion by
+    /// that copy, so a change while the pointer is inside needs a new enter.
+    preferred_scale: Option<f64>,
+    /// Smithay's enter serial after the send. Another one means something
+    /// else entered the client since (a grab restoring focus), so the record
+    /// no longer describes what the client knows.
+    enter: Option<smithay::utils::Serial>,
+}
+
+/// The preferred scale last sent to `surface` through `wp_fractional_scale`,
+/// if the client bound it.
+fn preferred_fractional_scale(surface: &WlSurface) -> Option<f64> {
+    smithay::wayland::compositor::with_states(surface, |states| {
+        with_fractional_scale(states, |fractional| fractional.preferred_scale())
+    })
+}
 
 /// Focus authority, key and bind state, pointer grabs and gestures, cursor
 /// and input devices (plan step 8e). `reconcile_keyboard_focus` stays the
@@ -954,7 +972,7 @@ impl Smallvil {
 
     /// Queue a pointer-target refresh after a camera change. The refresh
     /// reads the pointer handle, so it must run outside a grab callback.
-    pub(crate) fn queue_pointer_focus_refresh(&mut self) {
+    pub(crate) fn queue_pointer_focus_refresh(&self) {
         self.loop_handle.insert_idle(|state| {
             state.refresh_pointer_focus();
         });
@@ -1005,7 +1023,8 @@ impl Smallvil {
         // click grab that kept another surface, has changed what it knows.
         if let Some(hit) = under.as_ref() {
             if pointer.current_focus().as_ref() == Some(&hit.0)
-                && self.input.pointer_contents == Some(self.pointer_contents(pos, hit))
+                && self.input.pointer_contents
+                    == Some(self.pointer_contents(pos, hit, pointer.last_enter()))
             {
                 return;
             }
@@ -1025,12 +1044,15 @@ impl Smallvil {
         &self,
         location: Point<f64, Logical>,
         (surface, origin): &(WlSurface, Point<f64, Logical>),
+        enter: Option<smithay::utils::Serial>,
     ) -> PointerContents {
-        (
-            surface.downgrade(),
-            location - *origin,
-            self.pointer_view_scale_for_surface(surface),
-        )
+        PointerContents {
+            surface: surface.downgrade(),
+            local: location - *origin,
+            view_scale: self.pointer_view_scale_for_surface(surface),
+            preferred_scale: preferred_fractional_scale(surface),
+            enter,
+        }
     }
 
     /// Sends `wl_pointer.motion` (no frame) to whatever is `under`
@@ -1044,13 +1066,37 @@ impl Smallvil {
         location: Point<f64, Logical>,
         time: smithay::backend::input::InputTime,
     ) {
+        let grabbed = pointer.is_grabbed();
+        // The client entered this surface at another preferred scale (it
+        // changed while the pointer stayed inside, or arrived only after the
+        // enter). Leave first so the motion below is a fresh enter that
+        // carries the current scale; xwayland-satellite only reads it there.
+        if let (false, Some((surface, _)), Some(previous)) = (
+            grabbed,
+            under.as_ref(),
+            self.input.pointer_contents.as_ref(),
+        ) {
+            if pointer.current_focus().as_ref() == Some(surface)
+                && previous.surface == surface.downgrade()
+                && previous.enter == pointer.last_enter()
+                && previous.preferred_scale != preferred_fractional_scale(surface)
+            {
+                pointer.motion(
+                    self,
+                    None,
+                    &MotionEvent {
+                        location,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time,
+                    },
+                );
+                pointer.frame(self);
+            }
+        }
+        let focus_surface = under.as_ref().map(|(surface, _)| surface.clone());
         // A grab decides what the client hears (a click grab keeps the
         // pressed surface and its origin from the press), so record nothing.
-        let contents = under
-            .as_ref()
-            .filter(|_| !pointer.is_grabbed())
-            .map(|hit| self.pointer_contents(location, hit));
-        let focus_surface = under.as_ref().map(|(surface, _)| surface.clone());
+        let record = under.clone().filter(|_| !grabbed);
         let previous = focus_surface
             .as_ref()
             .and_then(|surface| self.apply_pointer_client_scale(surface));
@@ -1066,7 +1112,9 @@ impl Smallvil {
         if let (Some(surface), Some(previous)) = (focus_surface.as_ref(), previous) {
             self.restore_pointer_client_scale(surface, previous);
         }
-        self.input.pointer_contents = contents;
+        let enter = pointer.last_enter();
+        self.input.pointer_contents =
+            record.map(|hit| self.pointer_contents(location, &hit, enter));
     }
 
     /// The retained visible window underneath any layer focus. Used only for
@@ -1274,11 +1322,18 @@ impl Smallvil {
     /// actually changes.
     pub(crate) fn set_window_fractional_scale(&self, window: &Window, output: &Output) {
         let scale = output.current_scale().fractional_scale();
+        let mut changed = false;
         window.with_surfaces(|_, states| {
             with_fractional_scale(states, |fractional| {
+                changed |= fractional.preferred_scale() != Some(scale);
                 fractional.set_preferred_scale(scale);
             });
         });
+        // A client under a still pointer must be entered again to see the
+        // new scale (see `PointerContents::preferred_scale`).
+        if changed {
+            self.queue_pointer_focus_refresh();
+        }
     }
 
     /// Same as `set_window_fractional_scale` for a layer-shell surface.

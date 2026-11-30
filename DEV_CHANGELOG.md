@@ -179,6 +179,22 @@ Every TideWM release in full technical detail, newest first. For a short summary
   taken and only for queries, so actions, `spawn` and `batch` keep their own
   trailing words (`tidectl spawn make -j`). Added the `diagnostics` CLI query
   for the existing IPC request; extra arguments are rejected.
+- xwayland-satellite (0.8.3 and upstream `main`) copies a surface's
+  `wp_fractional_scale` preferred scale onto the pointer on `wl_pointer.enter`
+  (`src/server/event.rs`, `cmd.insert(target, (*scale,))`) and multiplies every
+  later motion by that copy; a later `preferred_scale` only updates the surface.
+  TideWM first sent new windows the first physical output's scale and the real
+  one after mapping, so an X11 window entered in between (a fullscreen game
+  mapping under the pointer) got coordinates scaled by 1.0 on a 1.25 output.
+  `PointerContents` is now a struct that also records the preferred scale and
+  Smithay's enter serial; `send_pointer_motion` sends a leave first when the
+  focused surface's preferred scale changed since it was entered, and
+  `set_window_fractional_scale` queues a pointer refresh when it changes a
+  scale. `new_fractional_scale` guesses `primary_output()` (where first-map
+  places windows) before the first physical output. A record whose enter serial
+  no longer matches (a grab restoring focus with its own enter) is not trusted.
+  Test: `handlers::pointer_scale_test` (Classic, Scroll), red against the old
+  code.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
