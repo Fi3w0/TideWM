@@ -89,6 +89,19 @@ Every TideWM release in full technical detail, newest first. For a short summary
   on use. A client that kept those objects after `finished`/`failed` pinned
   one disconnected `Output` per hotplug until it disconnected. No protocol
   test exists for these handlers yet; behavior for live outputs is unchanged.
+- `DISPLAY` (from `xwayland::setup`) and `TIDEWM_SOCKET` (from `ipc::init`)
+  are no longer written with `set_var` after helper threads exist, and the
+  SIGCHLD handler no longer calls `remove_var("DISPLAY")` when
+  xwayland-satellite exits. Both now live in the `session_env` child overlay
+  (`set_runtime`, `clear_runtime`) and reach every child through
+  `child_command`'s `apply_to`; a cleared value is removed from the child so
+  a nested session never falls back to the host's `DISPLAY`. Precedence
+  follows niri's `spawn_sync` (src/utils/spawning.rs, `CHILD_DISPLAY` then
+  `CHILD_ENV`): the current `env { }` config wins, then these runtime
+  values, then restored baselines and the process environment. TideWM's own
+  readers go through `session_env::get`. Tests:
+  `runtime_values_reach_children_without_touching_the_process`,
+  `runtime_values_sit_between_the_config_and_the_process`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

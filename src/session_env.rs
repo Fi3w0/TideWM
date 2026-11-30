@@ -4,9 +4,13 @@
 //! thread exists. After that, `set_var` would race other threads' `getenv`,
 //! so later changes are tracked here and applied to each spawned child
 //! instead. TideWM's own readers (the cursor theme) go through [`get`].
+//! Values TideWM learns only after threads exist (`DISPLAY` from
+//! xwayland-satellite, `TIDEWM_SOCKET` from IPC) live here too, through
+//! [`set_runtime`] and [`clear_runtime`].
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::{OsStr, OsString},
     process::Command,
     sync::{Mutex, MutexGuard},
 };
@@ -49,6 +53,9 @@ struct ChildEnv {
     restored: HashMap<String, String>,
     /// Keys children must not inherit from the process environment.
     unset: HashSet<String>,
+    /// Values TideWM itself owns and changes after threads exist
+    /// (`DISPLAY`, `TIDEWM_SOCKET`). `None` means removed for children.
+    runtime: HashMap<String, Option<OsString>>,
 }
 
 impl ChildEnv {
@@ -106,6 +113,23 @@ impl ChildEnv {
     }
 }
 
+impl ChildEnv {
+    /// What a child spawned now sees for `key`. The current config wins,
+    /// then TideWM's runtime values, then what the config left behind, then
+    /// the process environment. Same order as niri's `spawn_sync`
+    /// (src/utils/spawning.rs): `CHILD_DISPLAY` first, the user's
+    /// `environment {}` applied over it.
+    fn lookup(&self, key: &str, process: impl Fn(&str) -> Option<String>) -> Option<String> {
+        if let Some(value) = self.set.get(key) {
+            return Some(value.clone());
+        }
+        match self.runtime.get(key) {
+            Some(value) => value.clone().and_then(|value| value.into_string().ok()),
+            None => self.effective(key, process),
+        }
+    }
+}
+
 fn process_var(key: &str) -> Option<String> {
     std::env::var(key).ok()
 }
@@ -137,7 +161,11 @@ pub fn apply_startup(env: &HashMap<String, String>) {
     for (key, value) in &env {
         std::env::set_var(key, value);
     }
-    *lock() = Some(state);
+    let mut current = lock();
+    if let Some(previous) = current.take() {
+        state.runtime = previous.runtime;
+    }
+    *current = Some(state);
 }
 
 /// Reload: makes `env` the environment for children spawned from now on and
@@ -153,19 +181,44 @@ pub fn update(env: &HashMap<String, String>) -> EnvChange {
 /// environment.
 pub fn get(key: &str) -> Option<String> {
     match lock().as_ref() {
-        Some(state) => state.effective(key, process_var),
+        Some(state) => state.lookup(key, process_var),
         None => process_var(key),
     }
 }
 
-/// Applies reload-time changes to a child before it is spawned.
+/// Sets a value TideWM owns at runtime (`DISPLAY`, `TIDEWM_SOCKET`) for
+/// every child spawned from now on.
+pub fn set_runtime(key: &str, value: impl AsRef<OsStr>) {
+    lock()
+        .get_or_insert_with(ChildEnv::default)
+        .runtime
+        .insert(key.to_string(), Some(value.as_ref().to_os_string()));
+}
+
+/// Removes a runtime value: children spawned from now on do not inherit
+/// `key` at all, not even from the process environment.
+pub fn clear_runtime(key: &str) {
+    lock()
+        .get_or_insert_with(ChildEnv::default)
+        .runtime
+        .insert(key.to_string(), None);
+}
+
+/// Applies reload-time changes and runtime values to a child before it is
+/// spawned, in [`ChildEnv::lookup`] order (later writes win).
 pub fn apply_to(command: &mut Command) {
     if let Some(state) = lock().as_ref() {
         command.envs(&state.restored);
-        command.envs(&state.set);
         for key in &state.unset {
             command.env_remove(key);
         }
+        for (key, value) in &state.runtime {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        command.envs(&state.set);
     }
 }
 
@@ -252,6 +305,56 @@ mod tests {
             state.effective("XCURSOR_THEME", process).as_deref(),
             Some("Adwaita")
         );
+    }
+
+    #[test]
+    fn runtime_values_sit_between_the_config_and_the_process() {
+        // A nested session starts with the host's DISPLAY.
+        let host = |key: &str| (key == "DISPLAY").then(|| ":0".to_string());
+        let mut state = ChildEnv::default();
+        state.runtime.insert("DISPLAY".into(), Some(":1".into()));
+        assert_eq!(state.lookup("DISPLAY", host).as_deref(), Some(":1"));
+
+        // An explicit `env { DISPLAY = ... }` still wins, as in niri.
+        state.update(&env(&[("DISPLAY", ":9")]), host);
+        assert_eq!(state.lookup("DISPLAY", host).as_deref(), Some(":9"));
+
+        // Dropping it from the config restores the host value as baseline,
+        // but TideWM's own display still wins over that.
+        state.update(&HashMap::new(), host);
+        assert_eq!(state.lookup("DISPLAY", host).as_deref(), Some(":1"));
+
+        // Once TideWM's value is gone, children must not fall back to the
+        // host's DISPLAY.
+        state.runtime.insert("DISPLAY".into(), None);
+        assert_eq!(state.lookup("DISPLAY", host), None);
+    }
+
+    #[test]
+    fn runtime_values_reach_children_without_touching_the_process() {
+        const KEY: &str = "TIDEWM_TEST_RUNTIME_SOCKET";
+        let key = std::ffi::OsStr::new(KEY);
+        let child_value = || {
+            let mut command = Command::new("true");
+            apply_to(&mut command);
+            command
+                .get_envs()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        };
+
+        set_runtime(KEY, "/run/user/1000/tidewm-test.sock");
+        assert_eq!(
+            child_value(),
+            Some(Some("/run/user/1000/tidewm-test.sock".into()))
+        );
+        assert_eq!(get(KEY).as_deref(), Some("/run/user/1000/tidewm-test.sock"));
+        assert!(std::env::var_os(KEY).is_none());
+
+        clear_runtime(KEY);
+        assert_eq!(child_value(), Some(None));
+        assert_eq!(get(KEY), None);
+        assert!(std::env::var_os(KEY).is_none());
     }
 
     #[test]
