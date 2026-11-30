@@ -3780,7 +3780,7 @@ fn depth_artwork_paths_are_watched_and_relative_to_main_config() {
     let path = main.parent().unwrap().join("art with spaces.gif");
     assert_eq!(config.depth.background, Some(path.clone()));
     assert_eq!(config.depth.background_fit, DepthBackgroundFit::Contain);
-    assert!(!config.depth.show_title);
+    assert_eq!(config.depth.effective_look(), DepthLook::Image);
     assert!(config.source_paths.contains(&path));
     let entries = wave_entries("depth {\n background = none\n}\n");
     assert!(Config::from_raw(lower_entries(&entries))
@@ -3791,13 +3791,57 @@ fn depth_artwork_paths_are_watched_and_relative_to_main_config() {
 }
 
 #[test]
-fn depth_block_parses_every_tuning_knob() {
+fn depth_block_parses_the_simple_keys() {
     let entries = wave_entries(
         "depth {\n\
-             enabled = false\n\
-             sink_after_ms = 1200\n\
-             tier_interval_ms = 800\n\
-             max_tier = 4\n\
+             enabled = true\n\
+             after = 5m\n\
+             wake = hover\n\
+             look = last-frame\n\
+             color = 102030\n\
+             image = \"/tmp/art.png\"\n\
+             fit = contain\n\
+             }\n",
+    );
+    let depth = Config::from_raw(lower_entries(&entries)).0.depth;
+    assert!(depth.enabled);
+    assert_eq!(depth.sink_after_ms, 300_000);
+    assert_eq!(depth.wake, DepthWake::Hover);
+    assert_eq!(depth.look, Some(DepthLook::LastFrame));
+    assert_eq!(depth.effective_look(), DepthLook::LastFrame);
+    assert_eq!(
+        depth.color,
+        Some([16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0])
+    );
+    assert_eq!(depth.background, Some(PathBuf::from("/tmp/art.png")));
+    assert_eq!(depth.background_fit, DepthBackgroundFit::Contain);
+    for (value, look) in [
+        ("dim", DepthLook::Dim),
+        ("desaturate", DepthLook::Desaturate),
+        ("last_frame", DepthLook::LastFrame),
+        ("color", DepthLook::Color),
+        ("image", DepthLook::Image),
+    ] {
+        let entries = wave_entries(&format!("depth {{\n look = {value}\n}}\n"));
+        let depth = Config::from_raw(lower_entries(&entries)).0.depth;
+        assert_eq!(depth.look, Some(look), "{value}");
+    }
+}
+
+/// The owner's block from before the screensaver model, verbatim: it must
+/// keep parsing, its artwork must become the `image` look, and the old
+/// tier keys must not leak into the new model.
+#[test]
+fn old_tiered_depth_block_still_parses_into_the_new_model() {
+    let entries = wave_entries(
+        "depth {\n\
+             enabled = true\n\
+             background = \"/home/user/Downloads/art.jpg\"\n\
+             background_fit = contain\n\
+             sink_after_ms = 10000ms\n\
+             show_title = false\n\
+             max_tier = 2\n\
+             tier_interval_ms = 1ms\n\
              tier_one_alpha = 0.61\n\
              cool_color = 123456\n\
              cool_alpha = 0.33\n\
@@ -3809,24 +3853,21 @@ fn depth_block_parses_every_tuning_knob() {
              }\n",
     );
     let depth = Config::from_raw(lower_entries(&entries)).0.depth;
-    assert!(!depth.enabled);
-    assert_eq!(depth.sink_after_ms, 1200);
-    assert_eq!(depth.tier_interval_ms, 800);
-    assert_eq!(depth.max_tier, 4);
-    assert_eq!(depth.tier_one_alpha, 0.61);
-    assert_eq!(depth.cool_color, [18.0 / 255.0, 52.0 / 255.0, 86.0 / 255.0]);
-    assert_eq!(depth.cool_alpha, 0.33);
+    assert!(depth.enabled);
+    assert_eq!(depth.sink_after_ms, 10_000);
+    assert_eq!(depth.look, None);
+    assert_eq!(depth.effective_look(), DepthLook::Image);
     assert_eq!(
-        depth.schematic_color,
-        [16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0]
+        depth.background,
+        Some(PathBuf::from("/home/user/Downloads/art.jpg"))
     );
-    assert_eq!(depth.schematic_alpha, 0.75);
+    assert_eq!(depth.background_fit, DepthBackgroundFit::Contain);
+    // `schematic_color` was the card color; it is now the cover color.
     assert_eq!(
-        depth.border_color,
-        [170.0 / 255.0, 187.0 / 255.0, 204.0 / 255.0]
+        depth.color,
+        Some([16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0])
     );
-    assert_eq!(depth.urgent_color, [1.0, 238.0 / 255.0, 221.0 / 255.0]);
-    assert_eq!(depth.urgent_alpha, 0.84);
+    assert_eq!(depth.wake, DepthWake::Click);
 }
 
 #[test]
@@ -3850,12 +3891,9 @@ fn depth_defaults_match_generated_config() {
         let depth = config.depth;
         assert!(!depth.enabled);
         assert_eq!(depth.sink_after_ms, 30_000);
-        assert_eq!(depth.tier_interval_ms, 30_000);
-        assert_eq!(depth.max_tier, 2);
-        assert_eq!(depth.tier_one_alpha, 0.78);
-        assert_eq!(depth.cool_alpha, 0.24);
-        assert_eq!(depth.schematic_alpha, 0.9);
-        assert_eq!(depth.urgent_alpha, 0.95);
+        assert_eq!(depth.wake, DepthWake::Click);
+        assert_eq!(depth.effective_look(), DepthLook::Dim);
+        assert_eq!(depth.color, None);
     }
 }
 

@@ -281,7 +281,6 @@ impl Tide {
                         .get(surface)
                         .map(|instance| instance.target_bytes())
                         .filter(|bytes| *bytes > 0),
-                    gpu.depth_schematics.contains_key(surface).then_some(0),
                 ]
                 .into_iter()
                 .flatten()
@@ -395,10 +394,6 @@ impl Tide {
             self.render.gpu.custom_shader_instances
         );
         surfaces!(
-            "render.gpu.depth_schematics",
-            self.render.gpu.depth_schematics
-        );
-        surfaces!(
             "render.gpu.window_frame_snapshots",
             self.render.gpu.window_frame_snapshots
         );
@@ -428,6 +423,10 @@ impl Tide {
         surfaces!(
             "render.windows.window_depths",
             self.render.windows.window_depths
+        );
+        surfaces!(
+            "render.windows.depth_captured",
+            self.render.windows.depth_captured
         );
         surfaces!(
             "render.motion.window_open_animations",

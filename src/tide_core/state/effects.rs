@@ -474,7 +474,10 @@ impl Tide {
             .unwrap_or(base)
     }
 
-    fn border_config_for_surface(&self, surface: &WlSurface) -> crate::config::BorderConfig {
+    pub(super) fn border_config_for_surface(
+        &self,
+        surface: &WlSurface,
+    ) -> crate::config::BorderConfig {
         if self.is_x11_overlay(surface) {
             let mut config = self.config.border.clone();
             config.enabled = false;
@@ -516,6 +519,8 @@ impl Tide {
 
     pub(super) fn rounding_or_cascade_shader_possible(&self) -> bool {
         self.rounding_possible()
+            || (self.depth_active()
+                && self.config.depth.effective_look() == crate::config::DepthLook::Desaturate)
             || !self.render.motion.cascade_window_animations.is_empty()
             || self
                 .render
@@ -762,12 +767,7 @@ impl Tide {
             .filter(|placement| placement.replacement_eligible())
             .filter_map(|placement| {
                 let surface = placement.surface()?;
-                (self
-                    .render
-                    .windows
-                    .window_depths
-                    .get(surface)
-                    .is_none_or(|depth| depth.tier() < 2)
+                (!self.depth_covers(surface)
                     && self.backdrop_effect_for_surface(surface, placement.is_fullscreen()))
                 .then(|| surface.clone())
             })
@@ -1231,12 +1231,7 @@ impl Tide {
             .filter(|placement| placement.replacement_eligible())
             .filter_map(|placement| {
                 let surface = placement.surface()?;
-                (self
-                    .render
-                    .windows
-                    .window_depths
-                    .get(surface)
-                    .is_none_or(|depth| depth.tier() < 2)
+                (!self.depth_covers(surface)
                     && self.backdrop_effect_for_surface(surface, placement.is_fullscreen())
                     && self.render.gpu.backdrop_textures.contains_key(surface))
                 .then(|| surface.clone())

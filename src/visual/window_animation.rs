@@ -447,6 +447,7 @@ impl RenderElement<GlesRenderer> for WindowSnapshotElement {
                         1.0,
                         self.input_to_geometry,
                         Some(*sample),
+                        1.0,
                     )
                 });
                 frame.render_texture_from_to(

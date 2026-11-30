@@ -58,6 +58,7 @@ uniform float u_cascade_active;
 uniform float u_cascade_progress;
 uniform float u_cascade_direction;
 uniform float u_cascade_preset;
+uniform float u_saturation;
 "#;
 
 const ROUNDED_SURFACE_FRAGMENT_SHADER_BODY: &str = r#"
@@ -187,6 +188,9 @@ void main() {
             color = water + color * (1.0 - water.a);
         }
     }
+    // Depth `desaturate`: 1.0 leaves the color untouched.
+    float luma = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+    color.rgb = mix(vec3(luma), color.rgb, u_saturation);
     color *= alpha;
 #if defined(DEBUG_FLAGS)
     if (tint == 1.0)
@@ -295,6 +299,7 @@ pub fn rounded_surface_program(
         UniformName::new("u_cascade_progress", UniformType::_1f),
         UniformName::new("u_cascade_direction", UniformType::_1f),
         UniformName::new("u_cascade_preset", UniformType::_1f),
+        UniformName::new("u_saturation", UniformType::_1f),
     ];
     let shader = rounded_surface_fragment_shader();
     match renderer.compile_custom_texture_shader(&shader, &uniforms) {
@@ -408,6 +413,7 @@ pub(crate) fn window_surface_uniforms(
     antialias: f32,
     input_to_geometry: Mat3,
     cascade: Option<CascadeSample>,
+    saturation: f32,
 ) -> Vec<Uniform<'static>> {
     let geo_size = [geometry_size.w.max(1) as f32, geometry_size.h.max(1) as f32];
     vec![
@@ -432,6 +438,7 @@ pub(crate) fn window_surface_uniforms(
             "u_cascade_preset",
             cascade.map(CascadeSample::preset_uniform).unwrap_or(0.0),
         ),
+        Uniform::new("u_saturation", saturation),
     ]
 }
 
@@ -447,6 +454,7 @@ pub struct RoundedSurfaceElement {
     antialias: f32,
     scale: Scale<f64>,
     cascade: Option<CascadeSample>,
+    saturation: f32,
 }
 
 impl RoundedSurfaceElement {
@@ -485,7 +493,17 @@ impl RoundedSurfaceElement {
             antialias,
             scale,
             cascade,
+            saturation: 1.0,
         }
+    }
+
+    /// Greys the surface for Depth `look = desaturate`; `1.0` is unchanged.
+    pub fn with_saturation(mut self, saturation: f32) -> Self {
+        if saturation != self.saturation {
+            self.id = self.id.namespaced(saturation.to_bits() as usize);
+            self.saturation = saturation;
+        }
+        self
     }
 
     fn uniforms(&self) -> Vec<Uniform<'static>> {
@@ -497,6 +515,7 @@ impl RoundedSurfaceElement {
             self.antialias,
             matrix,
             self.cascade,
+            self.saturation,
         )
     }
 }

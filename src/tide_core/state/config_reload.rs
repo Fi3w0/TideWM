@@ -540,14 +540,11 @@ impl Tide {
                     if !ordinary_close && !cascade_close {
                         self.render.gpu.window_frame_snapshots.clear();
                     }
-                    self.render.gpu.depth_schematics.clear();
                     self.render.motion.depth_background.reset();
                     for depth in self.render.windows.window_depths.values_mut() {
                         depth.artwork_id = smithay::backend::renderer::element::Id::new();
                     }
-                    self.render.windows.depth_last_tick =
-                        Instant::now() - Duration::from_millis(100);
-                    self.update_window_depths();
+                    self.refresh_depth_after_settings();
                     let any_workspace_animation = (self.config.water_effects
                         && self.config.workspace_transition.enabled)
                         || (self.config.animations.enabled

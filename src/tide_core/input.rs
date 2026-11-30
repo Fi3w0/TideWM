@@ -1790,6 +1790,22 @@ impl Tide {
 
                     let under = self.window_under(pointer.current_location());
 
+                    // Depth `wake = click`: the first press on a sleeping
+                    // window wakes and focuses it and never reaches the app,
+                    // the same consumed-press pattern as `pick-window`.
+                    if let Some(surface) = under
+                        .as_ref()
+                        .and_then(|(window, _)| window.toplevel())
+                        .map(|toplevel| toplevel.wl_surface().clone())
+                    {
+                        if self.depth_wake_on_click(&surface) {
+                            self.input.suppressed_pointer_buttons.insert(button);
+                            self.focus_window_from_pointer(Some(surface), serial);
+                            self.refresh_pointer_focus();
+                            return;
+                        }
+                    }
+
                     // Modifier-drag moves/resizes floaters and drag-swaps tiles.
                     // Use physically held modifiers rather than XKB effective
                     // state, which can include latched, locked, or stale host
