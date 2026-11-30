@@ -10,7 +10,7 @@ use smithay::{
     utils::{Logical, Point, Rectangle, Scale},
 };
 
-use super::{FloatBodyContext, FocusOrigin, RippleLayers, SessionLock, Smallvil};
+use super::{FloatBodyContext, FocusOrigin, RippleLayers, SessionLock, Tide};
 
 /// Render-only floating-window motion: physics, buoyancy, currents, sway and viscosity (plan step 8b).
 pub(crate) struct FloatPhysicsState {
@@ -71,7 +71,7 @@ pub(crate) struct FloatPhysicsState {
     pub(crate) buoyancy_camera_was_moving: bool,
 }
 
-impl Smallvil {
+impl Tide {
     /// Whether continuous lateral swim is active: the master water toggle
     /// and the swim toggle both on. Off falls back to the ordinary discrete
     /// workspace switch, and the camera offset collapses to zero.

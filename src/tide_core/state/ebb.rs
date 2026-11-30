@@ -1,5 +1,5 @@
 //! Integrate Ebb at maintenance boundaries, never during a frame or grab callback.
-use super::{SessionLock, Smallvil};
+use super::{SessionLock, Tide};
 use crate::{
     ebb::{Leftover, Sample},
     ipc::{read_self_proc, tide_texture_estimate, IpcEvent},
@@ -38,7 +38,7 @@ fn attached_buffer_bytes(
     pixels.saturating_mul(4)
 }
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn ebb_tick(&mut self, screens_off: bool) {
         self.ebb_refresh_pressure();
         let now = self.start_time.elapsed().as_secs();

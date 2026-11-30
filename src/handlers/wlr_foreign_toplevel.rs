@@ -33,7 +33,7 @@ use wayland_protocols_wlr::foreign_toplevel::v1::server::{
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Per-toplevel state, shared between the compositor and every bound client's
 /// handle resource. Arc<Mutex> because wayland-server requires resource data
@@ -203,7 +203,7 @@ impl WlrForeignToplevelState {
     /// (the highest wayland-protocols-wlr 0.3.12 advertises; matches what
     /// waybar and ags bind).
     pub fn new(dh: &DisplayHandle) -> Self {
-        let global = dh.create_global::<Smallvil, ZwlrForeignToplevelManagerV1, ()>(3, ());
+        let global = dh.create_global::<Tide, ZwlrForeignToplevelManagerV1, ()>(3, ());
         Self {
             global,
             instances: Vec::new(),
@@ -222,7 +222,7 @@ impl WlrForeignToplevelState {
             let Ok(client) = self.dh.get_client(instance.id()) else {
                 continue;
             };
-            let Ok(toplevel) = client.create_resource::<ZwlrForeignToplevelHandleV1, _, Smallvil>(
+            let Ok(toplevel) = client.create_resource::<ZwlrForeignToplevelHandleV1, _, Tide>(
                 &self.dh,
                 instance.version(),
                 handle.clone(),
@@ -247,10 +247,10 @@ impl WlrForeignToplevelState {
     }
 }
 
-// --- Protocol dispatch (impls on Smallvil directly, matching the pattern
+// --- Protocol dispatch (impls on Tide directly, matching the pattern
 //     handlers/screencopy.rs uses -- no separate dispatch target). ---
 
-impl GlobalDispatch<ZwlrForeignToplevelManagerV1, ()> for Smallvil {
+impl GlobalDispatch<ZwlrForeignToplevelManagerV1, ()> for Tide {
     fn can_view(client: Client, _data: &()) -> bool {
         crate::state::trusted_client(&client)
     }
@@ -273,7 +273,7 @@ impl GlobalDispatch<ZwlrForeignToplevelManagerV1, ()> for Smallvil {
             let Ok(client) = wlr_state.dh.get_client(instance.id()) else {
                 continue;
             };
-            let Ok(toplevel) = client.create_resource::<ZwlrForeignToplevelHandleV1, _, Smallvil>(
+            let Ok(toplevel) = client.create_resource::<ZwlrForeignToplevelHandleV1, _, Tide>(
                 &wlr_state.dh,
                 instance.version(),
                 handle.clone(),
@@ -287,7 +287,7 @@ impl GlobalDispatch<ZwlrForeignToplevelManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Smallvil {
+impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -323,7 +323,7 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Smallvil {
 /// Per-handle requests. The handle's data is the shared `WlrForeignToplevelHandle`,
 /// which we map back to its `WlSurface` via `state.wlr_foreign_toplevels` so
 /// the underlying window can be operated on.
-impl Smallvil {
+impl Tide {
     /// The mapped surface a client's `zwlr_foreign_toplevel_handle_v1`
     /// stands for, or `None` once that toplevel has closed. Other protocols
     /// that address windows by this handle (hyprland-toplevel-export) share
@@ -339,7 +339,7 @@ impl Smallvil {
     }
 }
 
-impl Dispatch<ZwlrForeignToplevelHandleV1, WlrForeignToplevelHandle> for Smallvil {
+impl Dispatch<ZwlrForeignToplevelHandleV1, WlrForeignToplevelHandle> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -401,7 +401,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WlrForeignToplevelHandle> for Smallvi
                         .and_then(|w| w.toplevel())
                         .cloned()
                     {
-                        Smallvil::maximize_request(state, toplevel);
+                        Tide::maximize_request(state, toplevel);
                     }
                 }
             }
@@ -413,7 +413,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WlrForeignToplevelHandle> for Smallvi
                         .and_then(|w| w.toplevel())
                         .cloned()
                     {
-                        Smallvil::unmaximize_request(state, toplevel);
+                        Tide::unmaximize_request(state, toplevel);
                     }
                 }
             }
@@ -425,7 +425,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WlrForeignToplevelHandle> for Smallvi
                         .and_then(|w| w.toplevel())
                         .cloned()
                     {
-                        Smallvil::fullscreen_request(state, toplevel, None);
+                        Tide::fullscreen_request(state, toplevel, None);
                     }
                 }
             }
@@ -437,7 +437,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WlrForeignToplevelHandle> for Smallvi
                         .and_then(|w| w.toplevel())
                         .cloned()
                     {
-                        Smallvil::unfullscreen_request(state, toplevel);
+                        Tide::unfullscreen_request(state, toplevel);
                     }
                 }
             }

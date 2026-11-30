@@ -6,9 +6,9 @@ use smithay::{
 
 use crate::config::Direction;
 
-use super::{clamp_rect_visible, is_scratchpad_workspace, Smallvil};
+use super::{clamp_rect_visible, is_scratchpad_workspace, Tide};
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn move_column_to_monitor_direction(&mut self, direction: Direction) {
         let Some(from) = self
             .focused_window_surface()

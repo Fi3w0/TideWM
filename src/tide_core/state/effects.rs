@@ -15,9 +15,9 @@ use smithay::{
     wayland::shell::wlr_layer::Layer as WlrLayer,
 };
 
-use super::{selected_glass_mode, surface_shader, KeyboardFocusTarget, SessionLock, Smallvil};
+use super::{selected_glass_mode, surface_shader, KeyboardFocusTarget, SessionLock, Tide};
 
-impl Smallvil {
+impl Tide {
     pub(crate) fn screencast_picker_element(
         &self,
         output: &Output,

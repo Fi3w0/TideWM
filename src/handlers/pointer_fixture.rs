@@ -2,7 +2,7 @@
 //! socket pair, a minimal mouse input backend, and one mapped toplevel that
 //! binds `wl_pointer`, `zwp_relative_pointer_v1` and pointer constraints.
 
-use crate::{state::ClientState, Smallvil};
+use crate::{state::ClientState, Tide};
 use smithay::{
     backend::input::{
         Axis, AxisRelativeDirection, AxisSource, ButtonState, Device, DeviceCapability, Event,
@@ -180,8 +180,8 @@ pub(super) fn string(value: &str) -> Vec<u8> {
 }
 
 pub(super) struct Fixture {
-    pub event_loop: EventLoop<'static, Smallvil>,
-    pub state: Smallvil,
+    pub event_loop: EventLoop<'static, Tide>,
+    pub state: Tide,
     pub peer: UnixStream,
 }
 
@@ -233,7 +233,7 @@ impl Fixture {
     /// Xwayland behind xwayland-satellite. Returns the window's location.
     pub fn with_window() -> (Self, Point<i32, Logical>) {
         let mut event_loop = EventLoop::try_new().unwrap();
-        let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+        let state = Tide::new(&mut event_loop, Display::new().unwrap());
         let (server, peer) = UnixStream::pair().unwrap();
         state
             .display_handle

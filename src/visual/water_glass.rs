@@ -228,7 +228,7 @@ pub struct WaterGlassElement {
     antialias: f32,
     opacity: f32,
     /// Wave phase in radians and distortion-strength multiplier for this
-    /// frame, resolved by `Smallvil::glass_frame_elements` from
+    /// frame, resolved by `Tide::glass_frame_elements` from
     /// `config::WaterGlassConfig` plus the window's animation state.
     phase: f32,
     amp: f32,

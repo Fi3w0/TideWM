@@ -2,7 +2,7 @@
 //!
 //! The Unix adapter invokes its handlers on another thread. Consequently
 //! those handlers only ever read this small, owned snapshot; they never hold
-//! a `Smallvil` reference or call into Smithay. The compositor refreshes the
+//! a `Tide` reference or call into Smithay. The compositor refreshes the
 //! snapshot on a short coalescing timer after it marks a frame dirty, so
 //! high-rate pointer motion cannot create matching cross-thread work.
 

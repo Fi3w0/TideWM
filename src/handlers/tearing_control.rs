@@ -15,7 +15,7 @@ use smithay::reexports::wayland_server::{
 };
 use smithay::wayland::compositor::{self, Cacheable};
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Double-buffered per-surface presentation hint. Lives in the surface's
 /// own `cached_state`, so it needs no lifecycle hook -- it is dropped along
@@ -90,7 +90,7 @@ impl TearingControlUserData {
     }
 }
 
-impl GlobalDispatch<WpTearingControlManagerV1, ()> for Smallvil {
+impl GlobalDispatch<WpTearingControlManagerV1, ()> for Tide {
     fn bind(
         _state: &mut Self,
         _dh: &DisplayHandle,
@@ -103,7 +103,7 @@ impl GlobalDispatch<WpTearingControlManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<WpTearingControlManagerV1, ()> for Smallvil {
+impl Dispatch<WpTearingControlManagerV1, ()> for Tide {
     fn request(
         _state: &mut Self,
         _client: &Client,
@@ -142,7 +142,7 @@ impl Dispatch<WpTearingControlManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<WpTearingControlV1, TearingControlUserData> for Smallvil {
+impl Dispatch<WpTearingControlV1, TearingControlUserData> for Tide {
     fn request(
         _state: &mut Self,
         _client: &Client,

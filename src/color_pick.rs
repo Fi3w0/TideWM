@@ -26,7 +26,7 @@ use crate::{
     capture::{CaptureCompletion, PendingCapture},
     ipc::WindowPick,
     state::SessionLock,
-    Smallvil,
+    Tide,
 };
 
 /// Opaque black, what capture shows in place of `block_capture` content.
@@ -145,7 +145,7 @@ pub(crate) fn read_sample(
     }
 }
 
-impl Smallvil {
+impl Tide {
     /// Answers a clicked `pick-color` at global logical `position`: null off
     /// every output, black over `block_capture` content, otherwise the pixel
     /// from a one-pixel capture of the output under the pointer.

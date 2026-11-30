@@ -4,7 +4,7 @@
 //! `wlr_output_management.rs` -- no Smithay module for it.
 //!
 //! Real DRM CRTC power control only exists on the udev backend
-//! (`Smallvil::set_output_power`, installed by `backend::udev::init_udev`
+//! (`Tide::set_output_power`, installed by `backend::udev::init_udev`
 //! once its device `Rc` exists, `None` under winit). A nested winit output
 //! has no real display to power down, so a request there is tracked as
 //! logical bookkeeping only and always succeeds -- the `mode` event
@@ -24,7 +24,7 @@ use wayland_protocols_wlr::output_power_management::v1::server::{
     zwlr_output_power_v1::{self, Mode, ZwlrOutputPowerV1},
 };
 
-use crate::Smallvil;
+use crate::Tide;
 
 /// Per-(output, client) control resource's user data. `None` means the
 /// `wl_output` passed to `get_output_power` didn't resolve to a live
@@ -52,7 +52,7 @@ pub struct WlrOutputPowerManagementState {
 
 impl WlrOutputPowerManagementState {
     pub fn new(dh: &DisplayHandle) -> Self {
-        let global = dh.create_global::<Smallvil, ZwlrOutputPowerManagerV1, ()>(1, ());
+        let global = dh.create_global::<Tide, ZwlrOutputPowerManagerV1, ()>(1, ());
         Self {
             global,
             power: HashMap::new(),
@@ -66,7 +66,7 @@ impl WlrOutputPowerManagementState {
 
     /// Records `output`'s tracked power state and broadcasts it to every
     /// client watching that output -- the two steps `SetMode` below and
-    /// `Smallvil::toggle_dpms` (the bindable `toggle-dpms` action, Phase N
+    /// `Tide::toggle_dpms` (the bindable `toggle-dpms` action, Phase N
     /// tier 2) both need, factored out so there's one place that does them
     /// together rather than two copies drifting apart.
     pub fn set(&mut self, output: &Output, on: bool) {
@@ -116,7 +116,7 @@ impl WlrOutputPowerManagementState {
     }
 }
 
-impl GlobalDispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
+impl GlobalDispatch<ZwlrOutputPowerManagerV1, ()> for Tide {
     fn can_view(client: Client, _data: &()) -> bool {
         crate::state::trusted_client(&client)
     }
@@ -133,7 +133,7 @@ impl GlobalDispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
+impl Dispatch<ZwlrOutputPowerManagerV1, ()> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -170,7 +170,7 @@ impl Dispatch<ZwlrOutputPowerManagerV1, ()> for Smallvil {
     }
 }
 
-impl Dispatch<ZwlrOutputPowerV1, ControlData> for Smallvil {
+impl Dispatch<ZwlrOutputPowerV1, ControlData> for Tide {
     fn request(
         state: &mut Self,
         _client: &Client,

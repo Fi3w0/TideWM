@@ -28,7 +28,7 @@ use crate::{
         },
         ClientState,
     },
-    Smallvil,
+    Tide,
 };
 
 type Events = Vec<(u32, u16, Vec<u8>)>;
@@ -77,7 +77,7 @@ struct FakeDrm {
 
 struct FakeBackend(Rc<RefCell<FakeDrm>>);
 
-fn publish(drm: &Rc<RefCell<FakeDrm>>, state: &mut Smallvil) {
+fn publish(drm: &Rc<RefCell<FakeDrm>>, state: &mut Tide) {
     let mut heads: Vec<DisabledHead> = {
         let drm = drm.borrow();
         drm.catalogue
@@ -123,12 +123,7 @@ impl OutputBackend for FakeBackend {
             .ok_or_else(|| "mode not offered".into())
     }
 
-    fn enable(
-        &mut self,
-        state: &mut Smallvil,
-        name: &str,
-        setup: OutputSetup,
-    ) -> Result<(), String> {
+    fn enable(&mut self, state: &mut Tide, name: &str, setup: OutputSetup) -> Result<(), String> {
         let modes = self
             .0
             .borrow()
@@ -159,7 +154,7 @@ impl OutputBackend for FakeBackend {
         Ok(())
     }
 
-    fn disable(&mut self, state: &mut Smallvil, output: &Output) -> Result<(), String> {
+    fn disable(&mut self, state: &mut Tide, output: &Output) -> Result<(), String> {
         let global = self
             .0
             .borrow_mut()
@@ -354,7 +349,7 @@ fn output_configurations_are_transactions() {
     }
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let mut state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle

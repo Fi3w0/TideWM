@@ -2,7 +2,7 @@
 //! simulated outputs; no native seat. Pins the transition invariants in
 //! `.hermes/worklogs/spatial-invariants.md`.
 use super::floating_placement_test::{string, Fixture};
-use crate::{config::SpatialEngine, state::ClientState, Smallvil};
+use crate::{config::SpatialEngine, state::ClientState, Tide};
 use smithay::{
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
@@ -45,7 +45,7 @@ struct Membership {
     group: Option<Vec<String>>,
 }
 
-fn owners(state: &Smallvil, surface: &WlSurface) -> Vec<Owner> {
+fn owners(state: &Tide, surface: &WlSurface) -> Vec<Owner> {
     let mut found = Vec::new();
     if state.spatial.workspaces.layout.contains(surface) {
         found.push(Owner::Tiled {
@@ -87,7 +87,7 @@ fn owners(state: &Smallvil, surface: &WlSurface) -> Vec<Owner> {
     found
 }
 
-fn snapshot(state: &Smallvil, windows: &[(&str, WlSurface)]) -> BTreeMap<String, Membership> {
+fn snapshot(state: &Tide, windows: &[(&str, WlSurface)]) -> BTreeMap<String, Membership> {
     windows
         .iter()
         .map(|(name, surface)| {
@@ -192,7 +192,7 @@ pub(super) fn run_isolated_in(module: &str, test: &str, config: &str, marker: &s
 /// client.
 pub(super) fn two_output_fixture() -> Fixture {
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -233,7 +233,7 @@ pub(super) fn two_output_fixture() -> Fixture {
             Some(Scale::Integer(1)),
             None,
         );
-        o.create_global::<Smallvil>(&f.state.display_handle);
+        o.create_global::<Tide>(&f.state.display_handle);
         f.state.space.map_output(&o, (i as i32 * 1200, 0));
     }
     f.state.retile();
@@ -675,8 +675,8 @@ fn refused_engine_switch_keeps_the_request_and_retries_on_reload() {
     ) {
         return;
     }
-    let mut event_loop: EventLoop<'static, Smallvil> = EventLoop::try_new().unwrap();
-    let mut state = Smallvil::new(&mut event_loop, Display::new().unwrap());
+    let mut event_loop: EventLoop<'static, Tide> = EventLoop::try_new().unwrap();
+    let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
     let config = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap())
         .join("tidewm/config.wave");
     std::fs::write(

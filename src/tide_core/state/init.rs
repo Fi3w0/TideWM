@@ -63,7 +63,7 @@ use super::{
     render::{RenderGpuState, RenderMotionState, RenderState, RenderWindowsState},
     trusted_client,
     workspace::WorkspaceState,
-    ClientState, KeyboardFocusTarget, SessionLock, Smallvil, SpatialState,
+    ClientState, KeyboardFocusTarget, SessionLock, SpatialState, Tide,
 };
 
 use smithay::{
@@ -75,8 +75,8 @@ use smithay::{
     wayland::socket::ListeningSocketSource,
 };
 
-impl Smallvil {
-    pub fn new(event_loop: &mut EventLoop<'static, Smallvil>, display: Display<Self>) -> Self {
+impl Tide {
+    pub fn new(event_loop: &mut EventLoop<'static, Tide>, display: Display<Self>) -> Self {
         let start_time = std::time::Instant::now();
         let config_lua =
             crate::wave::new_lua().expect("creating the config Lua state must not fail");
@@ -234,7 +234,7 @@ impl Smallvil {
         let (depth_wake, depth_source) =
             smithay::reexports::calloop::ping::make_ping().expect("creating depth artwork wakeup");
         loop_handle
-            .insert_source(depth_source, |(), _, state: &mut Smallvil| {
+            .insert_source(depth_source, |(), _, state: &mut Tide| {
                 state.poll_depth_background();
             })
             .expect("registering depth artwork wakeup");
@@ -526,10 +526,7 @@ impl Smallvil {
         }
     }
 
-    fn init_wayland_listener(
-        display: Display<Smallvil>,
-        event_loop: &mut EventLoop<Smallvil>,
-    ) -> OsString {
+    fn init_wayland_listener(display: Display<Tide>, event_loop: &mut EventLoop<Tide>) -> OsString {
         // Creates a new listening socket, automatically choosing the next available `wayland` socket name.
         let listening_socket = ListeningSocketSource::new_auto().unwrap();
 
@@ -542,7 +539,7 @@ impl Smallvil {
         let (disconnect_sender, disconnect_source) =
             smithay::reexports::calloop::channel::channel();
         loop_handle
-            .insert_source(disconnect_source, |event, _, state: &mut Smallvil| {
+            .insert_source(disconnect_source, |event, _, state: &mut Tide| {
                 if let smithay::reexports::calloop::channel::Event::Msg(client_id) = event {
                     state.handle_client_disconnect(client_id);
                 }

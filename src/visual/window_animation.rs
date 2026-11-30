@@ -467,7 +467,7 @@ impl RenderElement<GlesRenderer> for WindowSnapshotElement {
 }
 
 /// A detached window with a bounded last-frame GPU snapshot. State is
-/// pruned through `Smallvil::has_active_animation`.
+/// pruned through `Tide::has_active_animation`.
 pub struct ClosingWindowAnimation {
     pub surface: WlSurface,
     pub snapshot: WindowFrameSnapshot,
