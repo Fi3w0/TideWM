@@ -77,6 +77,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
   (`window_capture_size`). A client can inflate its own bounding box, and
   `w * 4` / `w * h * 4` wrapped in release and panicked in debug. The PipeWire
   buffer sizes are computed in `u64` and saturate.
+- `migrate_classic_to_ocean` ignored `swallowed`: the hidden parent was
+  later restored into a Classic tree Ocean does not render, and the Ocean to
+  Classic migration could overwrite that tree. Entering Ocean now calls
+  `release_swallowed_windows`, which reattaches every parent beside its child
+  (the bookkeeping half of `restore_swallowed`, split out without the retile
+  and focus hand-back), like the depth deck recall right above it. Test:
+  `swallowed_parent_survives_the_ocean_round_trip`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

@@ -1794,6 +1794,35 @@ impl Smallvil {
         let Some(entry) = self.swallowed.remove(surface) else {
             return;
         };
+        let parent = entry.surface.clone();
+        self.reattach_swallowed(surface, entry);
+        // Hand focus back to the restored window if the closing child had
+        // it, through the normal focus authority -- which requires the
+        // window to be visible first, hence the retile (pure `Space`
+        // bookkeeping; the caller's own later retile is idempotent).
+        if self.focused_window_surface().as_ref() == Some(surface) {
+            self.retile();
+            self.focus_window(Some(parent), SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    /// Puts every swallowed parent back into the layout beside its child
+    /// and forgets the swallow. Ocean has no swallowing, so entering it
+    /// releases them first and the tree migration carries both windows;
+    /// otherwise a parent stays hidden in a Classic tree Ocean never draws.
+    pub(crate) fn release_swallowed_windows(&mut self) {
+        let children: Vec<WlSurface> = self.swallowed.keys().cloned().collect();
+        for child in children {
+            if let Some(entry) = self.swallowed.remove(&child) {
+                self.reattach_swallowed(&child, entry);
+            }
+        }
+    }
+
+    /// Reinserts a swallowed parent into the layout next to `surface` (the
+    /// child that hid it) and restores the per-window state that hiding
+    /// cleared. No retile or focus change.
+    fn reattach_swallowed(&mut self, surface: &WlSurface, entry: crate::state::SwallowedWindow) {
         let child_owner = self
             .spatial
             .workspaces
@@ -1844,14 +1873,6 @@ impl Smallvil {
             .window_depths
             .insert(entry.surface.clone(), crate::depth::WindowDepth::new());
         self.announce_foreign_toplevel(&entry.surface);
-        // Hand focus back to the restored window if the closing child had
-        // it, through the normal focus authority -- which requires the
-        // window to be visible first, hence the retile (pure `Space`
-        // bookkeeping; the caller's own later retile is idempotent).
-        if self.focused_window_surface().as_ref() == Some(surface) {
-            self.retile();
-            self.focus_window(Some(entry.surface), SERIAL_COUNTER.next_serial());
-        }
     }
 
     /// The visible tiled window on (`output`, `workspace`) that `child`

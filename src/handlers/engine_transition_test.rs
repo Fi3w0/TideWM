@@ -457,6 +457,54 @@ rule {
 }
 "#;
 
+/// A swallowed parent is hidden outside every engine. Entering Ocean, which
+/// has no swallowing, must bring it back beside its child instead of leaving
+/// it in a Classic tree Ocean never draws, and the way back must keep it.
+#[test]
+fn swallowed_parent_survives_the_ocean_round_trip() {
+    if run_isolated(
+        "swallowed_parent_survives_the_ocean_round_trip",
+        ROUND_TRIP_CONFIG,
+        "swallow transitions checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let parent = map(&mut f, "a");
+    let child = map(&mut f, "a");
+    // Hide the parent exactly as a `swallow = true` rule does.
+    let hidden = f.state.detach_mapped_toplevel(&parent).unwrap();
+    f.state.swallowed.insert(
+        child.clone(),
+        crate::state::SwallowedWindow {
+            surface: parent.clone(),
+            window: hidden,
+            output: "A".into(),
+            workspace: 1,
+        },
+    );
+    f.state.retile();
+    f.dispatch();
+    let windows = vec![("parent", parent.clone()), ("child", child.clone())];
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Ocean));
+    f.dispatch();
+    assert!(f.state.swallowed.is_empty(), "Ocean keeps no swallow");
+    let ocean = snapshot(&f.state, &windows);
+    assert_eq!(ocean["parent"].owner, Owner::OceanTiled);
+    assert_eq!(ocean["child"].owner, Owner::OceanTiled);
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+    let classic = snapshot(&f.state, &windows);
+    assert!(
+        matches!(classic["parent"].owner, Owner::Tiled { .. }),
+        "{:?}",
+        classic["parent"].owner
+    );
+    println!("swallow transitions checked");
+}
+
 #[test]
 fn scratchpads_and_floating_stacking_survive_engine_changes() {
     if run_isolated(

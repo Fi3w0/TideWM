@@ -730,6 +730,9 @@ impl Smallvil {
         }
         self.depth_deck_overlay = None;
         self.spatial.workspaces.classic_depth.close();
+        // Swallowed parents have no Ocean counterpart either: put them back
+        // beside their children so the tree move carries them.
+        self.release_swallowed_windows();
 
         let output_viewports: Vec<(String, Rectangle<i32, Logical>)> = self
             .space
