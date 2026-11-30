@@ -23,7 +23,8 @@ mod values;
 
 use std::{
     io::Write,
-    process::{Child, ChildStdin, Stdio},
+    process::{Child, ChildStdin, ExitStatus, Stdio},
+    time::{Duration, Instant},
 };
 
 use crate::Tide;
@@ -31,8 +32,12 @@ use crate::Tide;
 /// Internal argv marker used to re-exec TideWM as the settings helper.
 pub(crate) const HELPER_FLAG: &str = "--x11-settings-helper";
 
-/// Helper restarts allowed per satellite instance after a lost connection.
+/// Helper restarts allowed per satellite instance after a failed start or
+/// unexpected exit.
 const MAX_RESTARTS: u32 = 3;
+
+/// Minimum wait between helper start attempts after a failure or exit.
+const RESTART_BACKOFF: Duration = Duration::from_secs(3);
 
 /// Runs the helper process. Invoked only through [`HELPER_FLAG`].
 pub(crate) fn run_helper() -> i32 {
@@ -50,7 +55,9 @@ pub(crate) fn x11_scale(scales: impl IntoIterator<Item = f64>) -> Option<f64> {
 
 struct Helper {
     child: Child,
-    stdin: ChildStdin,
+    /// `None` once writing to stdin failed and we are waiting for `reap` to
+    /// collect the child's exit status.
+    stdin: Option<ChildStdin>,
     sent: values::DpiValues,
 }
 
@@ -69,17 +76,31 @@ pub(crate) struct X11SettingsState {
     /// Set after an X error or too many restarts; cleared for a new
     /// satellite or when the option is turned off and on again.
     gave_up: bool,
+    /// Earliest time the next start attempt may run after a failure or exit.
+    retry_after: Option<Instant>,
 }
 
 impl X11SettingsState {
     /// Brings the helper in line with satellite and the wanted scale. Cheap
     /// when nothing changed, so it runs after every loop dispatch.
     fn sync(&mut self, satellite: Option<Satellite>, enabled: bool, scale: Option<f64>) {
+        self.sync_at(satellite, enabled, scale, Instant::now(), start);
+    }
+
+    fn sync_at(
+        &mut self,
+        satellite: Option<Satellite>,
+        enabled: bool,
+        scale: Option<f64>,
+        now: Instant,
+        starter: impl FnOnce(&str, f64) -> Option<Helper>,
+    ) {
         if self.satellite != satellite {
             self.stop();
             self.satellite = satellite;
             self.restarts = 0;
             self.gave_up = false;
+            self.retry_after = None;
         }
         let Some(display) = self.satellite.as_ref().map(|s| s.display.clone()) else {
             return;
@@ -88,14 +109,35 @@ impl X11SettingsState {
             self.stop();
             self.restarts = 0;
             self.gave_up = false;
+            self.retry_after = None;
             return;
         }
         let Some(scale) = scale else {
             return;
         };
+        if self
+            .helper
+            .as_ref()
+            .is_some_and(|helper| helper.stdin.is_none())
+        {
+            self.reap_at(now);
+            if self.helper.is_some() {
+                return;
+            }
+        }
         let Some(helper) = self.helper.as_mut() else {
-            if !self.gave_up {
-                self.helper = start(&display, scale);
+            if self.gave_up || self.retry_after.is_some_and(|deadline| now < deadline) {
+                return;
+            }
+            match starter(&display, scale) {
+                Some(helper) => {
+                    let failed_write = helper.stdin.is_none();
+                    self.helper = Some(helper);
+                    if failed_write {
+                        self.reap_at(now);
+                    }
+                }
+                None => self.record_failure(now, None),
             }
             return;
         };
@@ -103,17 +145,30 @@ impl X11SettingsState {
         if helper.sent == values {
             return;
         }
-        if let Err(err) = writeln!(helper.stdin, "{scale}") {
-            tracing::debug!(%err, "X11 settings helper stopped reading");
-            self.stop();
-            return;
+        let write_result = helper
+            .stdin
+            .as_mut()
+            .map(|stdin| writeln!(stdin, "{scale}"));
+        match write_result {
+            Some(Ok(())) => {
+                helper.sent = values;
+                tracing::debug!(scale, "X11 apps scale updated");
+            }
+            Some(Err(err)) => {
+                tracing::debug!(%err, "X11 settings helper stopped reading");
+                helper.stdin = None;
+                self.reap_at(now);
+            }
+            None => {}
         }
-        helper.sent = values;
-        tracing::debug!(scale, "X11 apps scale updated");
     }
 
     /// SIGCHLD: notices a helper that exited on its own.
     fn reap(&mut self) {
+        self.reap_at(Instant::now());
+    }
+
+    fn reap_at(&mut self, now: Instant) {
         let Some(helper) = self.helper.as_mut() else {
             return;
         };
@@ -126,23 +181,36 @@ impl X11SettingsState {
             }
         };
         self.helper = None;
+        self.handle_exit(status, now);
+    }
+
+    fn handle_exit(&mut self, status: ExitStatus, now: Instant) {
         match status.code() {
-            Some(helper::EXIT_OK) => {}
             Some(helper::EXIT_X_ERROR) => {
                 tracing::warn!("X11 settings helper hit an X error; X11 apps keep satellite's DPI");
                 self.gave_up = true;
+                self.retry_after = None;
             }
-            _ if self.restarts >= MAX_RESTARTS => {
-                tracing::warn!(
-                    ?status,
-                    "X11 settings helper keeps exiting; X11 apps keep satellite's DPI"
-                );
-                self.gave_up = true;
-            }
-            _ => {
-                self.restarts += 1;
-                tracing::debug!(?status, "X11 settings helper exited; restarting it");
-            }
+            _ => self.record_failure(now, Some(status)),
+        }
+    }
+
+    fn record_failure(&mut self, now: Instant, status: Option<ExitStatus>) {
+        if self.restarts >= MAX_RESTARTS {
+            tracing::warn!(
+                ?status,
+                "X11 settings helper keeps failing; X11 apps keep satellite's DPI"
+            );
+            self.gave_up = true;
+            self.retry_after = None;
+        } else {
+            self.restarts += 1;
+            self.retry_after = Some(now + RESTART_BACKOFF);
+            tracing::debug!(
+                ?status,
+                restarts = self.restarts,
+                "X11 settings helper failed; backing off before restart"
+            );
         }
     }
 
@@ -181,14 +249,21 @@ fn start(display_name: &str, scale: f64) -> Option<Helper> {
     };
     let Some(mut stdin) = child.stdin.take() else {
         let _ = child.kill();
-        crate::track_child(child);
-        return None;
+        return Some(Helper {
+            child,
+            stdin: None,
+            sent: values::DpiValues::for_scale(scale),
+        });
     };
     if let Err(err) = writeln!(stdin, "{scale}") {
         tracing::warn!(%err, "Could not reach the X11 settings helper");
+        drop(stdin);
         let _ = child.kill();
-        crate::track_child(child);
-        return None;
+        return Some(Helper {
+            child,
+            stdin: None,
+            sent: values::DpiValues::for_scale(scale),
+        });
     }
     tracing::info!(
         pid = child.id(),
@@ -198,7 +273,7 @@ fn start(display_name: &str, scale: f64) -> Option<Helper> {
     );
     Some(Helper {
         child,
-        stdin,
+        stdin: Some(stdin),
         sent: values::DpiValues::for_scale(scale),
     })
 }
@@ -254,5 +329,82 @@ mod tests {
         state.sync(Some(satellite.clone()), false, Some(1.25));
         assert!(state.helper.is_none());
         assert_eq!(state.satellite, Some(satellite));
+    }
+
+    #[test]
+    fn failed_starts_back_off_and_give_up_after_max_restarts() {
+        let mut state = X11SettingsState::default();
+        let satellite = Satellite {
+            pid: 42,
+            display: ":tidewm-test".into(),
+        };
+        let mut now = Instant::now();
+        let mut attempts = 0;
+
+        for expected in 1..=MAX_RESTARTS {
+            state.sync_at(Some(satellite.clone()), true, Some(1.25), now, |_, _| {
+                attempts += 1;
+                None
+            });
+            assert_eq!(attempts, expected);
+            assert_eq!(state.restarts, expected);
+            assert!(!state.gave_up);
+
+            // Within the backoff window no retry happens.
+            state.sync_at(
+                Some(satellite.clone()),
+                true,
+                Some(1.25),
+                now + Duration::from_secs(1),
+                |_, _| {
+                    attempts += 1;
+                    None
+                },
+            );
+            assert_eq!(attempts, expected);
+
+            now += RESTART_BACKOFF;
+        }
+
+        // One more failure exhausts MAX_RESTARTS and gives up.
+        state.sync_at(Some(satellite.clone()), true, Some(1.25), now, |_, _| {
+            attempts += 1;
+            None
+        });
+        assert_eq!(attempts, MAX_RESTARTS + 1);
+        assert!(state.gave_up);
+
+        now += RESTART_BACKOFF;
+        state.sync_at(Some(satellite.clone()), true, Some(1.25), now, |_, _| {
+            attempts += 1;
+            None
+        });
+        assert_eq!(attempts, MAX_RESTARTS + 1);
+    }
+
+    #[test]
+    fn unexpected_exit_ok_counts_against_restarts_and_backs_off() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut state = X11SettingsState::default();
+        let now = Instant::now();
+        let ok_status = ExitStatus::from_raw(0);
+
+        for expected in 1..=MAX_RESTARTS {
+            state.handle_exit(ok_status, now);
+            assert_eq!(state.restarts, expected);
+            assert!(!state.gave_up);
+            assert_eq!(state.retry_after, Some(now + RESTART_BACKOFF));
+        }
+
+        state.handle_exit(ok_status, now);
+        assert!(state.gave_up);
+        assert!(state.retry_after.is_none());
+
+        // An X error gives up immediately without waiting for MAX_RESTARTS.
+        let mut x_err_state = X11SettingsState::default();
+        x_err_state.handle_exit(ExitStatus::from_raw(helper::EXIT_X_ERROR << 8), now);
+        assert!(x_err_state.gave_up);
+        assert!(x_err_state.retry_after.is_none());
     }
 }

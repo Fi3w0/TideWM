@@ -160,8 +160,23 @@ impl Tide {
     /// samples make the same reads inline.
     pub(crate) fn ebb_start_probe(&mut self) {
         match crate::ebb::probe::Probe::start(&self.loop_handle, |reading, state: &mut Tide| {
-            if let Some(pending) = state.ebb.pending.take() {
-                state.ebb_record_sample(pending.sample, reading, pending.screens_off);
+            match reading {
+                Some(reading) => {
+                    if let Some(pending) = state.ebb.pending.take() {
+                        state.ebb_record_sample(pending.sample, reading, pending.screens_off);
+                    }
+                }
+                None => {
+                    if state.ebb.probe.take().is_some() {
+                        tracing::debug!("Ebb probe thread stopped; sampling inline");
+                    }
+                    if let Some(pending) = state.ebb.pending.take() {
+                        let mut sample = pending.sample;
+                        let reading = crate::ebb::probe::read();
+                        sample.cost_us = sample.cost_us.saturating_add(reading.cost_us);
+                        state.ebb_record_sample(sample, reading, pending.screens_off);
+                    }
+                }
             }
         }) {
             Ok(probe) => self.ebb.probe = Some(probe),

@@ -74,7 +74,12 @@ impl ChildEnv {
             self.baseline
                 .entry(key.clone())
                 .or_insert_with(|| process(key));
-            if self.visible(key, &process).as_deref() != Some(value.as_str()) {
+            let previous = self.visible(key, &process);
+            if self.removes_default(key, value) {
+                if previous.is_some() {
+                    change.unset.push(key.clone());
+                }
+            } else if previous.as_deref() != Some(value.as_str()) {
                 change.set.push((key.clone(), value.clone()));
             }
             self.unset.remove(key);
@@ -89,17 +94,28 @@ impl ChildEnv {
             .cloned()
             .collect();
         for key in removed {
+            let previous = self.visible(&key, &process);
             self.set.remove(&key);
             match self.baseline.get(&key).cloned().flatten() {
                 Some(original) => {
-                    change.set.push((key.clone(), original.clone()));
+                    if previous.as_deref() != Some(original.as_str()) {
+                        change.set.push((key.clone(), original.clone()));
+                    }
                     self.restored.insert(key, original);
                 }
                 None => {
                     // Back to TideWM's own default, if it has one.
                     match self.defaults.get(&key) {
-                        Some(default) => change.set.push((key.clone(), default.clone())),
-                        None => change.unset.push(key.clone()),
+                        Some(default) => {
+                            if previous.as_deref() != Some(default.as_str()) {
+                                change.set.push((key.clone(), default.clone()));
+                            }
+                        }
+                        None => {
+                            if previous.is_some() {
+                                change.unset.push(key.clone());
+                            }
+                        }
                     }
                     self.unset.insert(key);
                 }
@@ -123,6 +139,9 @@ impl ChildEnv {
 
     /// [`Self::effective`] with TideWM's default underneath.
     fn visible(&self, key: &str, process: impl Fn(&str) -> Option<String>) -> Option<String> {
+        if let Some(value) = self.set.get(key) {
+            return (!self.removes_default(key, value)).then(|| value.clone());
+        }
         self.effective(key, process)
             .or_else(|| self.defaults.get(key).cloned())
     }
@@ -449,16 +468,30 @@ mod tests {
             Some("breeze_cursors")
         );
 
-        // The config wins over both, and an empty value removes a default.
-        state.update(
+        // The config wins over both, and an empty value removes a default
+        // (reported as an unset, not an empty export).
+        let change = state.update(
             &env(&[("XCURSOR_THEME", "Adwaita"), ("QT_QPA_PLATFORM", "")]),
             host,
         );
+        assert_eq!(
+            change.set,
+            vec![("XCURSOR_THEME".to_string(), "Adwaita".to_string())]
+        );
+        assert_eq!(change.unset, vec!["QT_QPA_PLATFORM".to_string()]);
         assert_eq!(
             state.lookup("XCURSOR_THEME", host).as_deref(),
             Some("Adwaita")
         );
         assert_eq!(state.lookup("QT_QPA_PLATFORM", host), None);
+
+        // Reloading the same empty override reports no further change.
+        assert!(state
+            .update(
+                &env(&[("XCURSOR_THEME", "Adwaita"), ("QT_QPA_PLATFORM", "")]),
+                host,
+            )
+            .is_empty());
 
         // Dropping the config key returns to the default, and the reload
         // reports that value instead of an unset.
