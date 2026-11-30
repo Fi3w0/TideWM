@@ -703,6 +703,56 @@ fn adaptive_sync_parses_global_and_per_output_with_aliases() {
 }
 
 #[test]
+fn allow_tearing_parses_global_output_and_rule_policies() {
+    let default = parse_default_config();
+    assert!(!default.allow_tearing);
+
+    let entries = wave_entries(
+        r#"
+        allow_tearing = true
+        output HDMI-A-2 {
+            allow_tearing = false
+        }
+        rule {
+            app_id = cs2
+            allow_tearing = force
+        }
+        rule {
+            app_id = mpv
+            allow_tearing = false
+        }
+        rule {
+            app_id = glxgears
+            allow_tearing = true
+        }
+        "#,
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert!(config.allow_tearing);
+    assert_eq!(config.outputs[0].allow_tearing, Some(false));
+    assert_eq!(
+        config.resolve_window_rules(facts_for("cs2")).allow_tearing,
+        Some(TearingPolicy::Force)
+    );
+    assert_eq!(
+        config.resolve_window_rules(facts_for("mpv")).allow_tearing,
+        Some(TearingPolicy::Deny)
+    );
+    assert_eq!(
+        config
+            .resolve_window_rules(facts_for("glxgears"))
+            .allow_tearing,
+        Some(TearingPolicy::Allow)
+    );
+    assert_eq!(
+        config
+            .resolve_window_rules(facts_for("other"))
+            .allow_tearing,
+        None
+    );
+}
+
+#[test]
 fn shared_numeric_lowering_rejects_non_finite_values() {
     let mut required = 0.75;
     set_f64(&mut required, "scale", "NaN");
@@ -1126,6 +1176,7 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         gaps: 0,
         default_layout: LayoutAlgorithm::Bsp,
         adaptive_sync: AdaptiveSync::Off,
+        allow_tearing: false,
         master_orientation: MasterOrientation::Left,
         bsp_split_bias: SplitBias::Auto,
         pseudo_tile_scale: 0.7,

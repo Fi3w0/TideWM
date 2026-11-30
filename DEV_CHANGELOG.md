@@ -2,6 +2,27 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- Added a native DRM atomic async page-flip fast path (`src/backend/async_flip.rs`)
+  beside Smithay's `DrmCompositor`. After a synchronous fullscreen direct-scanout
+  frame establishes the primary plane configuration, matching subsequent frames
+  from the same client export their `wl_buffer` through a bounded cache backed
+  by `GbmFramebufferExporter` (`use_opaque = true`, matched to the selected
+  render node) and submit a minimal `FB_ID`-only `AtomicModeReq` with
+  `NONBLOCK | PAGE_FLIP_EVENT | PAGE_FLIP_ASYNC`.
+- Kept scanned-out client `Buffer` wrappers (and explicit-sync release points)
+  alive across async VBlanks and across handoff back to `DrmCompositor` until
+  the next synchronous VBlank completes; `DrmCompositor::reset_state()` runs on
+  exit so reused client buffers are never skipped. Permanent DRM rejections
+  latch per `(surface, geometry, vrr)` state and fall back cleanly to vsync
+  without per-frame retry loops; VRR remains as configured.
+- Added global `allow_tearing` (default `false`), per-output
+  `output { allow_tearing = true|false }`, and per-app
+  `rule { allow_tearing = true|false|force }` config options wired to
+  `wp_tearing_control_v1`. Added `async_flip` and `async_flip_failed` counters
+  to `tidectl perf`.
+
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
 - In Scroll, pointer hit-testing and coordinate delivery now match the per-axis

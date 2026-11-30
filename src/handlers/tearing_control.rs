@@ -1,7 +1,6 @@
 //! Tracks wp-tearing-control-v1 hints in double-buffered surface state.
-//! The hints are not yet honored by KMS because the pinned Smithay API does
-//! not expose async-flip flags to `DrmCompositor`; no config toggle is exposed
-//! until the backend can apply it.
+//! The native udev backend reads the committed hint through
+//! `surface_requests_tearing` when evaluating fullscreen async page flips.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -34,11 +33,23 @@ impl Default for TearingSurfaceCachedState {
     }
 }
 
-#[allow(dead_code)] // read once a DRM async-flip path exists; see module doc comment
 impl TearingSurfaceCachedState {
     pub(crate) fn hint(&self) -> PresentationHint {
         self.hint
     }
+}
+
+/// Whether the client's committed `wp_tearing_control_v1` state requests
+/// asynchronous (tearing) presentation on `surface`.
+pub(crate) fn surface_requests_tearing(surface: &WlSurface) -> bool {
+    compositor::with_states(surface, |states| {
+        states
+            .cached_state
+            .get::<TearingSurfaceCachedState>()
+            .current()
+            .hint()
+            == PresentationHint::Async
+    })
 }
 
 impl Cacheable for TearingSurfaceCachedState {

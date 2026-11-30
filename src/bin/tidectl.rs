@@ -542,14 +542,30 @@ fn print_perf_summary(snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
             let scale = o.get("scale").and_then(Value::as_f64).unwrap_or(0.0);
             let w = o.get("logical_width").and_then(Value::as_i64).unwrap_or(0);
             let h = o.get("logical_height").and_then(Value::as_i64).unwrap_or(0);
+            let async_flips = o
+                .get("native_render")
+                .and_then(|r| r.get("async_flip"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let async_failed = o
+                .get("native_render")
+                .and_then(|r| r.get("async_flip_failed"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let async_note = if async_flips > 0 || async_failed > 0 {
+                format!("  async_flips={async_flips} (rejected={async_failed})")
+            } else {
+                String::new()
+            };
             println!(
-                "  output {}: {}x{} @ {:.1} Hz  scale {:.2}  {}",
+                "  output {}: {}x{} @ {:.1} Hz  scale {:.2}  {}{}",
                 o.get("name").and_then(Value::as_str).unwrap_or("?"),
                 w,
                 h,
                 hz,
                 scale,
                 o.get("transform").and_then(Value::as_str).unwrap_or("?"),
+                async_note,
             );
         }
     }

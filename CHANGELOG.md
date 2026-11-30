@@ -2,6 +2,13 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- Fullscreen windows scanning out directly on native DRM atomic outputs can
+  now present with tearing (async page flips). Opt in globally with
+  `allow_tearing = true`, per monitor in `output { allow_tearing = ... }`, or
+  per app in `rule { allow_tearing = true | false | force }`.
+
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 
 - In Scroll, pointer coordinates stay aligned with a resizing window while its

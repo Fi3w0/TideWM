@@ -1,5 +1,25 @@
 use super::*;
 
+/// Per-window fullscreen tearing policy inside `rule { allow_tearing = ... }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TearingPolicy {
+    /// Honor the client's `wp_tearing_control_v1` async presentation hint.
+    Allow,
+    /// Never tear for this window.
+    Deny,
+    /// Allow fullscreen direct-scanout tearing even without a client async hint.
+    Force,
+}
+
+pub(super) fn parse_tearing_policy(value: &str) -> Option<TearingPolicy> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "on" | "allow" => Some(TearingPolicy::Allow),
+        "false" | "off" | "deny" => Some(TearingPolicy::Deny),
+        "force" | "always" => Some(TearingPolicy::Force),
+        _ => None,
+    }
+}
+
 /// Match facts `resolve_window_rules` needs for one window, bundled so the
 /// function stays under clippy's argument-count lint as match criteria
 /// (initial_class/initial_title/at_startup) keep growing. Same facts
@@ -156,6 +176,12 @@ pub struct WindowRule {
     /// Per-app drag/keyboard snap opt-out or reaffirmation. Unset inherits
     /// the workspace rule; the global `snap.enabled` value is the master.
     pub snap: Option<bool>,
+    /// Per-app fullscreen tearing policy. `Allow` honors `wp_tearing_control_v1`
+    /// even if global `allow_tearing` is off; `Deny` blocks tearing for this
+    /// app; `Force` allows fullscreen direct-scanout tearing even without a
+    /// client async hint. An explicit per-output `allow_tearing = false` still
+    /// disables tearing on that monitor.
+    pub allow_tearing: Option<TearingPolicy>,
     /// Suppresses the automatic focus-on-map a newly-mapped window
     /// normally gets (niri's `open-focused false`) -- useful for a
     /// background/scanner-style app that shouldn't steal focus from
@@ -669,6 +695,13 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                 "pin" => set_bool(&mut rule.pin, key, value),
                 "tile" => set_bool(&mut rule.tile, key, value),
                 "snap" => set_opt_bool(&mut rule.snap, key, value),
+                "allow_tearing" => match parse_tearing_policy(value) {
+                    Some(policy) => rule.allow_tearing = Some(policy),
+                    None => tracing::warn!(
+                        value,
+                        "Expected rule allow_tearing: true/false/force, ignoring"
+                    ),
+                },
                 "no_focus" => set_bool(&mut rule.no_focus, key, value),
                 "maximize" => set_bool(&mut rule.maximize, key, value),
                 "fullscreen" => set_bool(&mut rule.fullscreen, key, value),

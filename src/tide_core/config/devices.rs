@@ -213,6 +213,9 @@ pub struct OutputConfig {
     /// Per-output adaptive-sync override; `None` falls back to the global
     /// `adaptive_sync`. See `AdaptiveSync`'s own doc for current scope.
     pub adaptive_sync: Option<AdaptiveSync>,
+    /// Per-output tearing override; `None` falls back to global `allow_tearing`.
+    /// Setting `Some(false)` also suppresses tearing rules on this monitor.
+    pub allow_tearing: Option<bool>,
 }
 
 impl Default for OutputConfig {
@@ -226,6 +229,7 @@ impl Default for OutputConfig {
             transform: OutputTransformConfig::default(),
             gaps: None,
             adaptive_sync: None,
+            allow_tearing: None,
         }
     }
 }
@@ -727,6 +731,7 @@ pub(super) fn lower_output_block(header: &str, body: &[waves::Entry]) -> OutputC
                     "Expected output adaptive_sync: off on on-demand, ignoring"
                 ),
             },
+            "allow_tearing" => set_opt_bool(&mut cfg.allow_tearing, key, value),
             other => tracing::warn!(key = %other, "Unknown key in `output` block, ignoring"),
         }
     }

@@ -1,0 +1,713 @@
+//! Raw drm-rs atomic async page-flip fast path beside Smithay's `DrmCompositor`.
+//!
+//! Linux DRM atomic async commits (`DRM_MODE_PAGE_FLIP_ASYNC`) may only update
+//! `FB_ID` on the primary plane while keeping format, modifier, crop,
+//! destination geometry, transform, and every other plane unchanged. To honor
+//! that contract without modifying Smithay:
+//!
+//! 1. A synchronous `DrmCompositor` direct-scanout frame arms this state with
+//!    the exact surface, geometry, format/modifier, and cursor-plane snapshot
+//!    already programmed on the CRTC.
+//! 2. Subsequent fullscreen frames from the same client with matching geometry
+//!    and unchanged cursor state export their new `wl_buffer` via the same
+//!    render-node-filtered `GbmFramebufferExporter` and submit a minimal
+//!    `FB_ID`-only atomic commit (`NONBLOCK | PAGE_FLIP_EVENT | PAGE_FLIP_ASYNC`).
+//! 3. Any rejection, scene change, cursor motion, or mode/VRR change exits back
+//!    to `DrmCompositor`, holding the last async-flipped buffer alive until
+//!    `DrmCompositor`'s next synchronous VBlank completes and resetting
+//!    `DrmCompositor` state so reused client buffers are never skipped.
+
+use std::sync::Arc;
+
+use smithay::{
+    backend::{
+        allocator::{dmabuf::Dmabuf, gbm::GbmDevice, Buffer as AllocatorBuffer, Format},
+        drm::{
+            exporter::{
+                gbm::{GbmFramebufferExporter, NodeFilter},
+                ExportBuffer, ExportFramebuffer,
+            },
+            gbm::GbmFramebuffer,
+            DrmDeviceFd, DrmNode, DrmSurface, Framebuffer,
+        },
+        renderer::{
+            element::{
+                Element, Id, Kind, RenderElementPresentationState, RenderElementState,
+                RenderElementStates,
+            },
+            utils::{Buffer as WaylandBuffer, CommitCounter, RendererSurfaceStateUserData},
+        },
+    },
+    desktop::utils::OutputPresentationFeedback,
+    reexports::{
+        drm::control::{
+            atomic::AtomicModeReq, framebuffer, property, AtomicCommitFlags,
+            Device as ControlDevice,
+        },
+        wayland_server::{
+            protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+            Resource, Weak,
+        },
+    },
+    utils::{Buffer as BufferCoords, Physical, Rectangle, Scale, Size, Transform},
+    wayland::{compositor::with_states, dmabuf::get_dmabuf},
+};
+
+use super::perf::{scanout_blocker, ScanoutBlocker};
+
+const MAX_CACHED_FBS: usize = 8;
+
+/// Exact primary-plane geometry and format established by the arming
+/// synchronous `DrmCompositor` scanout frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AsyncScanoutGeometry {
+    pub format: Format,
+    pub buffer_size: Size<i32, BufferCoords>,
+    pub transform: Transform,
+    pub src_bits: [u64; 4],
+    pub dst: Rectangle<i32, Physical>,
+}
+
+impl AsyncScanoutGeometry {
+    pub(crate) fn from_element<E: Element>(
+        element: &E,
+        scale: Scale<f64>,
+        format: Format,
+        buffer_size: Size<i32, BufferCoords>,
+    ) -> Self {
+        let src = element.src();
+        Self {
+            format,
+            buffer_size,
+            transform: element.transform(),
+            src_bits: [
+                src.loc.x.to_bits(),
+                src.loc.y.to_bits(),
+                src.size.w.to_bits(),
+                src.size.h.to_bits(),
+            ],
+            dst: element.geometry(scale),
+        }
+    }
+}
+
+/// Snapshot of cursor-plane state during an armed fullscreen scanout. Any
+/// cursor movement, appearance, disappearance, or image change invalidates the
+/// match so one synchronous `DrmCompositor` frame updates the cursor plane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ArmedCursor {
+    Hidden,
+    HardwarePlane {
+        id: Id,
+        commit: CommitCounter,
+        geometry: Rectangle<i32, Physical>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ArmedScanout {
+    pub surface: Weak<WlSurface>,
+    pub geometry: AsyncScanoutGeometry,
+    pub last_buffer: Weak<WlBuffer>,
+    pub last_commit: CommitCounter,
+    pub cursor: ArmedCursor,
+}
+
+/// Pure eligibility verdict for one candidate frame against an armed scanout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AsyncEligibility {
+    Eligible,
+    /// Same client buffer/commit as already displayed; let `DrmCompositor`
+    /// observe an empty frame rather than re-flipping identical content.
+    SameBuffer,
+    /// Scene, cursor, surface, or geometry changed; exit async mode cleanly.
+    FallbackToCompositor,
+}
+
+struct PresentedAsyncFrame {
+    /// Retains both the `wl_buffer` and any explicit-sync release point until
+    /// another framebuffer has taken over the primary plane.
+    _buffer: WaylandBuffer,
+    _fb: Arc<GbmFramebuffer>,
+}
+
+pub(crate) struct PendingAsyncFlip {
+    frame: PresentedAsyncFrame,
+    pub feedback: OutputPresentationFeedback,
+}
+
+pub(crate) enum AsyncFlipOutcome {
+    /// Minimal atomic `FB_ID` async flip succeeded and will produce a VBlank
+    /// page-flip completion event.
+    Submitted {
+        cursor_plane: bool,
+        render_states: RenderElementStates,
+    },
+    /// Frame is not eligible for async flip (scene/cursor/buffer unchanged or
+    /// mismatched); caller should proceed with `DrmCompositor`.
+    NotEligible,
+    /// DRM rejected the async atomic commit (e.g. `EINVAL` / `EBUSY`); caller
+    /// should count the rejection and fall back to `DrmCompositor`.
+    Rejected,
+}
+
+pub(crate) struct AsyncFlipState {
+    primary_fb_id_prop: Option<property::Handle>,
+    exporter: GbmFramebufferExporter<DrmDeviceFd>,
+    fb_cache: Vec<(Weak<WlBuffer>, Arc<GbmFramebuffer>)>,
+    pending_arm: Option<ArmedScanout>,
+    armed: Option<ArmedScanout>,
+    pending_flip: Option<PendingAsyncFlip>,
+    current_scanout: Option<PresentedAsyncFrame>,
+    handoff_hold: Option<PresentedAsyncFrame>,
+    needs_compositor_reset: bool,
+    /// Suppresses repeated rejection ioctls while the same surface, geometry,
+    /// and VRR state remain active after a non-EBUSY DRM error.
+    rejected_for: Option<(Weak<WlSurface>, AsyncScanoutGeometry, bool)>,
+    logged_rejection: bool,
+}
+
+impl AsyncFlipState {
+    pub(crate) fn new(
+        drm_surface: &DrmSurface,
+        gbm: GbmDevice<DrmDeviceFd>,
+        render_node: DrmNode,
+    ) -> Self {
+        let primary_fb_id_prop = if drm_surface.is_legacy() {
+            None
+        } else {
+            lookup_primary_fb_id_prop(drm_surface)
+        };
+        Self {
+            primary_fb_id_prop,
+            exporter: GbmFramebufferExporter::new(gbm, NodeFilter::Node(render_node)),
+            fb_cache: Vec::new(),
+            pending_arm: None,
+            armed: None,
+            pending_flip: None,
+            current_scanout: None,
+            handoff_hold: None,
+            needs_compositor_reset: false,
+            rejected_for: None,
+            logged_rejection: false,
+        }
+    }
+
+    pub(crate) fn is_armed(&self) -> bool {
+        self.armed.is_some()
+    }
+
+    /// Record arming metadata for a synchronous `DrmCompositor` direct-scanout
+    /// frame that was just queued. Promoted to active `armed` when its VBlank
+    /// completes.
+    pub(crate) fn note_sync_scanout_queued(&mut self, armed: Option<ArmedScanout>) {
+        self.pending_arm = armed;
+    }
+
+    /// Clear any unpromoted arming metadata when `queue_frame` fails or returns
+    /// `EmptyFrame`.
+    pub(crate) fn clear_pending_arm(&mut self) {
+        self.pending_arm = None;
+    }
+
+    /// Complete a raw drm-rs async flip on `DrmEvent::VBlank(crtc)`.
+    /// Returns the `OutputPresentationFeedback` if this VBlank belonged to an
+    /// async flip (in which case the caller must NOT call
+    /// `compositor.frame_submitted()`).
+    pub(crate) fn on_async_vblank(&mut self) -> Option<OutputPresentationFeedback> {
+        let pending = self.pending_flip.take()?;
+        self.current_scanout = Some(pending.frame);
+        Some(pending.feedback)
+    }
+
+    /// Notify that a synchronous `DrmCompositor` VBlank completed via
+    /// `compositor.frame_submitted()`. Drops any buffer held across the handoff
+    /// and promotes any freshly scanned-out fullscreen frame to armed.
+    pub(crate) fn on_compositor_vblank(&mut self) {
+        self.handoff_hold = None;
+        self.armed = self.pending_arm.take();
+        if self.armed.is_none() {
+            self.logged_rejection = false;
+        }
+    }
+
+    /// Prepare to hand control back to `DrmCompositor` for a synchronous frame.
+    /// Moves the currently scanned-out async buffer into `handoff_hold` (kept
+    /// alive until `DrmCompositor`'s next VBlank) and returns `true` when the
+    /// caller must call `compositor.reset_state()` first.
+    pub(crate) fn prepare_for_compositor_frame(&mut self) -> bool {
+        self.armed = None;
+        self.pending_arm = None;
+        if let Some(current) = self.current_scanout.take() {
+            self.handoff_hold = Some(current);
+        }
+        std::mem::take(&mut self.needs_compositor_reset)
+    }
+
+    /// Full teardown on DPMS off, VT switch, or surface reset.
+    pub(crate) fn reset_all(&mut self) {
+        self.pending_arm = None;
+        self.armed = None;
+        self.pending_flip = None;
+        self.current_scanout = None;
+        self.handoff_hold = None;
+        self.fb_cache.clear();
+        self.needs_compositor_reset = false;
+        self.rejected_for = None;
+        self.logged_rejection = false;
+    }
+
+    /// Attempt to present the next frame of an armed fullscreen direct-scanout
+    /// window via a minimal raw drm-rs atomic async flip (`FB_ID` only).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_async_flip<E: Element>(
+        &mut self,
+        drm_surface: &DrmSurface,
+        elements: &[E],
+        fullscreen_surface: &WlSurface,
+        output_phys: Rectangle<i32, Physical>,
+        scale: Scale<f64>,
+        cursor_snapshot: &ArmedCursor,
+        take_feedback: impl FnOnce(&RenderElementStates) -> OutputPresentationFeedback,
+    ) -> AsyncFlipOutcome {
+        let Some(fb_id_prop) = self.primary_fb_id_prop else {
+            return AsyncFlipOutcome::NotEligible;
+        };
+        if drm_surface.is_legacy() || drm_surface.commit_pending() || self.pending_flip.is_some() {
+            return AsyncFlipOutcome::NotEligible;
+        }
+        let Some(armed) = self.armed.as_ref() else {
+            return AsyncFlipOutcome::NotEligible;
+        };
+        if armed.surface.upgrade().ok().as_ref() != Some(fullscreen_surface)
+            || &armed.cursor != cursor_snapshot
+        {
+            return AsyncFlipOutcome::NotEligible;
+        }
+
+        let target_id = Id::from_wayland_resource(fullscreen_surface);
+        let cursor_id = match cursor_snapshot {
+            ArmedCursor::Hidden => None,
+            ArmedCursor::HardwarePlane { id, .. } => Some(id),
+        };
+        if scanout_blocker(elements, &target_id, output_phys, scale, cursor_id)
+            != ScanoutBlocker::Clear
+        {
+            return AsyncFlipOutcome::NotEligible;
+        }
+
+        let Some(element) = elements.iter().find(|element| element.id() == &target_id) else {
+            return AsyncFlipOutcome::NotEligible;
+        };
+        let current_commit = element.current_commit();
+        let Some((buffer, dmabuf)) = surface_dmabuf(fullscreen_surface) else {
+            return AsyncFlipOutcome::NotEligible;
+        };
+        let wl_buffer: &WlBuffer = &buffer;
+        let Some(fb) = self.export_or_cached_fb(drm_surface, wl_buffer) else {
+            return AsyncFlipOutcome::NotEligible;
+        };
+
+        let candidate_geometry =
+            AsyncScanoutGeometry::from_element(element, scale, fb.format(), dmabuf.size());
+        let Some(armed) = self.armed.as_ref() else {
+            return AsyncFlipOutcome::NotEligible;
+        };
+        match check_armed_eligibility(
+            armed,
+            fullscreen_surface,
+            wl_buffer,
+            current_commit,
+            &candidate_geometry,
+            cursor_snapshot,
+        ) {
+            AsyncEligibility::Eligible => {}
+            AsyncEligibility::SameBuffer | AsyncEligibility::FallbackToCompositor => {
+                return AsyncFlipOutcome::NotEligible;
+            }
+        }
+
+        let fb_handle: framebuffer::Handle = *fb.as_ref().as_ref();
+        let mut req = AtomicModeReq::new();
+        req.add_property(
+            drm_surface.plane(),
+            fb_id_prop,
+            property::Value::Framebuffer(Some(fb_handle)),
+        );
+        let flags = AtomicCommitFlags::NONBLOCK
+            | AtomicCommitFlags::PAGE_FLIP_EVENT
+            | AtomicCommitFlags::PAGE_FLIP_ASYNC;
+        match drm_surface.atomic_commit(flags, req) {
+            Ok(()) => {
+                let area = output_phys
+                    .size
+                    .w
+                    .max(0)
+                    .saturating_mul(output_phys.size.h.max(0)) as usize;
+                let mut render_states = RenderElementStates::default();
+                render_states.states.insert(
+                    target_id,
+                    RenderElementState {
+                        visible_area: area,
+                        presentation_state: RenderElementPresentationState::ZeroCopy,
+                        needs_capture: false,
+                    },
+                );
+                let feedback = take_feedback(&render_states);
+                let cursor_plane = matches!(cursor_snapshot, ArmedCursor::HardwarePlane { .. });
+                if let Some(armed) = self.armed.as_mut() {
+                    armed.last_buffer = wl_buffer.downgrade();
+                    armed.last_commit = current_commit;
+                }
+                self.pending_flip = Some(PendingAsyncFlip {
+                    frame: PresentedAsyncFrame {
+                        _buffer: buffer,
+                        _fb: fb,
+                    },
+                    feedback,
+                });
+                self.needs_compositor_reset = true;
+                self.rejected_for = None;
+                self.logged_rejection = false;
+                AsyncFlipOutcome::Submitted {
+                    cursor_plane,
+                    render_states,
+                }
+            }
+            Err(error) => {
+                if is_permanent_async_rejection(&error) {
+                    self.rejected_for = Some((
+                        fullscreen_surface.downgrade(),
+                        candidate_geometry,
+                        drm_surface.vrr_enabled(),
+                    ));
+                }
+                if !self.logged_rejection {
+                    tracing::debug!(
+                        %error,
+                        crtc = ?drm_surface.crtc(),
+                        "DRM rejected atomic async page flip; falling back to vsync"
+                    );
+                    self.logged_rejection = true;
+                }
+                AsyncFlipOutcome::Rejected
+            }
+        }
+    }
+
+    /// Build arming metadata after a synchronous `DrmCompositor` direct-scanout
+    /// frame succeeds for `fullscreen_surface`.
+    pub(crate) fn build_armed_scanout<E: Element>(
+        &mut self,
+        drm_surface: &DrmSurface,
+        element: &E,
+        fullscreen_surface: &WlSurface,
+        scale: Scale<f64>,
+        cursor: ArmedCursor,
+    ) -> Option<ArmedScanout> {
+        self.primary_fb_id_prop?;
+        let (buffer, dmabuf) = surface_dmabuf(fullscreen_surface)?;
+        let wl_buffer: &WlBuffer = &buffer;
+        let fb = self.export_or_cached_fb(drm_surface, wl_buffer)?;
+        let geometry =
+            AsyncScanoutGeometry::from_element(element, scale, fb.format(), dmabuf.size());
+        let vrr_enabled = drm_surface.vrr_enabled();
+        if let Some((ref rejected_surf, ref rejected_geo, rejected_vrr)) = self.rejected_for {
+            if rejected_surf.upgrade().ok().as_ref() == Some(fullscreen_surface)
+                && rejected_geo == &geometry
+                && rejected_vrr == vrr_enabled
+            {
+                return None;
+            }
+            self.rejected_for = None;
+            self.logged_rejection = false;
+        }
+        Some(ArmedScanout {
+            surface: fullscreen_surface.downgrade(),
+            geometry,
+            last_buffer: wl_buffer.downgrade(),
+            last_commit: element.current_commit(),
+            cursor,
+        })
+    }
+
+    fn export_or_cached_fb(
+        &mut self,
+        drm_surface: &DrmSurface,
+        wl_buffer: &WlBuffer,
+    ) -> Option<Arc<GbmFramebuffer>> {
+        self.fb_cache.retain(|(weak, _)| weak.is_alive());
+        if let Some((_, fb)) = self
+            .fb_cache
+            .iter()
+            .find(|(weak, _)| weak.upgrade().ok().as_ref() == Some(wl_buffer))
+        {
+            return Some(Arc::clone(fb));
+        }
+        let export = ExportBuffer::Wayland(wl_buffer);
+        if !self.exporter.can_add_framebuffer(&export) {
+            return None;
+        }
+        // Primary-plane direct scanout in Smithay's `DrmCompositor` always
+        // passes `use_opaque = true` so ARGB buffers match opaque primary
+        // planes with the same FourCC across sync and async flips.
+        let fb = self
+            .exporter
+            .add_framebuffer(drm_surface.device_fd(), export, true)
+            .ok()??;
+        let fb = Arc::new(fb);
+        if self.fb_cache.len() >= MAX_CACHED_FBS {
+            self.fb_cache.remove(0);
+        }
+        self.fb_cache.push((wl_buffer.downgrade(), Arc::clone(&fb)));
+        Some(fb)
+    }
+}
+
+/// Snapshot cursor elements in the front-to-back scene. Returns `None` when a
+/// software-composited cursor or multiple cursor elements exist (which cannot
+/// stay on a single unchanged hardware cursor plane).
+pub(crate) fn snapshot_cursor<E: Element>(
+    elements: &[E],
+    scale: Scale<f64>,
+    has_software_cursor: bool,
+    cursor_surface_count: usize,
+) -> Option<ArmedCursor> {
+    if has_software_cursor {
+        return None;
+    }
+    if cursor_surface_count == 0 {
+        return Some(ArmedCursor::Hidden);
+    }
+    if cursor_surface_count != 1 {
+        return None;
+    }
+    let first = elements.first()?;
+    if first.kind() != Kind::Cursor {
+        return None;
+    }
+    Some(ArmedCursor::HardwarePlane {
+        id: first.id().clone(),
+        commit: first.current_commit(),
+        geometry: first.geometry(scale),
+    })
+}
+
+fn check_armed_eligibility(
+    armed: &ArmedScanout,
+    fullscreen_surface: &WlSurface,
+    wl_buffer: &WlBuffer,
+    current_commit: CommitCounter,
+    candidate_geometry: &AsyncScanoutGeometry,
+    cursor: &ArmedCursor,
+) -> AsyncEligibility {
+    if armed.surface.upgrade().ok().as_ref() != Some(fullscreen_surface) {
+        return AsyncEligibility::FallbackToCompositor;
+    }
+    if &armed.cursor != cursor || &armed.geometry != candidate_geometry {
+        return AsyncEligibility::FallbackToCompositor;
+    }
+    if armed.last_commit == current_commit
+        || armed.last_buffer.upgrade().ok().as_ref() == Some(wl_buffer)
+    {
+        return AsyncEligibility::SameBuffer;
+    }
+    AsyncEligibility::Eligible
+}
+
+fn surface_dmabuf(surface: &WlSurface) -> Option<(WaylandBuffer, Dmabuf)> {
+    with_states(surface, |states| {
+        let renderer_state = states.data_map.get::<RendererSurfaceStateUserData>()?;
+        let guard = renderer_state.lock().unwrap();
+        let buffer = guard.buffer()?.clone();
+        let dmabuf = get_dmabuf(&buffer).ok()?.clone();
+        Some((buffer, dmabuf))
+    })
+}
+
+fn is_permanent_async_rejection(error: &std::io::Error) -> bool {
+    error.raw_os_error() != Some(libc::EBUSY) && error.kind() != std::io::ErrorKind::WouldBlock
+}
+
+fn lookup_primary_fb_id_prop(drm_surface: &DrmSurface) -> Option<property::Handle> {
+    let props = drm_surface.get_properties(drm_surface.plane()).ok()?;
+    for &handle in props.as_props_and_values().0 {
+        if let Ok(info) = drm_surface.get_property(handle) {
+            if info.name().to_str() == Ok("FB_ID") {
+                return Some(handle);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::backend::{
+        allocator::{Fourcc, Modifier},
+        renderer::element::solid::SolidColorRenderElement,
+    };
+
+    fn sample_geometry(
+        code: Fourcc,
+        modifier: Modifier,
+        width: i32,
+        height: i32,
+    ) -> AsyncScanoutGeometry {
+        AsyncScanoutGeometry {
+            format: Format { code, modifier },
+            buffer_size: (width, height).into(),
+            transform: Transform::Normal,
+            src_bits: [
+                0.0_f64.to_bits(),
+                0.0_f64.to_bits(),
+                (width as f64).to_bits(),
+                (height as f64).to_bits(),
+            ],
+            dst: Rectangle::from_size((width, height).into()),
+        }
+    }
+
+    #[test]
+    fn snapshot_cursor_accepts_hidden_and_single_hw_cursor_only() {
+        let scale = Scale::from(1.0);
+        let cursor = SolidColorRenderElement::new(
+            Id::new(),
+            Rectangle::from_size((24, 24).into()),
+            CommitCounter::default(),
+            [1.0, 1.0, 1.0, 1.0],
+            Kind::Cursor,
+        );
+        let non_cursor = SolidColorRenderElement::new(
+            Id::new(),
+            Rectangle::from_size((24, 24).into()),
+            CommitCounter::default(),
+            [1.0, 1.0, 1.0, 1.0],
+            Kind::Unspecified,
+        );
+        assert_eq!(
+            snapshot_cursor::<SolidColorRenderElement>(&[], scale, false, 0),
+            Some(ArmedCursor::Hidden)
+        );
+        assert_eq!(
+            snapshot_cursor::<SolidColorRenderElement>(&[], scale, true, 0),
+            None
+        );
+        assert_eq!(
+            snapshot_cursor(std::slice::from_ref(&cursor), scale, false, 1),
+            Some(ArmedCursor::HardwarePlane {
+                id: cursor.id().clone(),
+                commit: cursor.current_commit(),
+                geometry: cursor.geometry(scale),
+            })
+        );
+        // Drag-and-drop or multi-surface cursor trees exit async mode.
+        assert_eq!(
+            snapshot_cursor(&[cursor.clone(), cursor], scale, false, 2),
+            None
+        );
+        assert_eq!(snapshot_cursor(&[non_cursor], scale, false, 1), None);
+    }
+
+    #[test]
+    fn geometry_comparison_catches_format_modifier_size_crop_and_transform_changes() {
+        let base = sample_geometry(Fourcc::Xrgb8888, Modifier::Linear, 2560, 1440);
+        assert_eq!(
+            base,
+            sample_geometry(Fourcc::Xrgb8888, Modifier::Linear, 2560, 1440)
+        );
+        assert_ne!(
+            base,
+            sample_geometry(Fourcc::Argb8888, Modifier::Linear, 2560, 1440)
+        );
+        assert_ne!(
+            base,
+            sample_geometry(Fourcc::Xrgb8888, Modifier::Invalid, 2560, 1440)
+        );
+        assert_ne!(
+            base,
+            sample_geometry(Fourcc::Xrgb8888, Modifier::Linear, 1920, 1080)
+        );
+
+        let mut rotated = base.clone();
+        rotated.transform = Transform::_90;
+        assert_ne!(base, rotated);
+
+        let mut cropped = base.clone();
+        cropped.src_bits[0] = 1.0_f64.to_bits();
+        assert_ne!(base, cropped);
+
+        let mut moved = base.clone();
+        moved.dst.loc.x = 1;
+        assert_ne!(base, moved);
+    }
+
+    #[test]
+    fn handoff_state_machine_resets_compositor_and_releases_on_sync_vblank() {
+        // Exercise the pure handoff invariants without requiring a live DRM fd.
+        #[derive(Default)]
+        struct HandoffSim {
+            armed: bool,
+            pending_arm: bool,
+            pending_flip: Option<u32>,
+            current_scanout: Option<u32>,
+            handoff_hold: Option<u32>,
+            needs_reset: bool,
+        }
+
+        impl HandoffSim {
+            fn sync_scanout_queued(&mut self) {
+                self.pending_arm = true;
+            }
+            fn sync_vblank(&mut self) {
+                self.handoff_hold = None;
+                self.armed = std::mem::take(&mut self.pending_arm);
+            }
+            fn submit_async(&mut self, buf: u32) {
+                assert!(self.armed && self.pending_flip.is_none());
+                self.pending_flip = Some(buf);
+                self.needs_reset = true;
+            }
+            fn async_vblank(&mut self) {
+                let buf = self.pending_flip.take().unwrap();
+                self.current_scanout = Some(buf);
+            }
+            fn exit_to_compositor(&mut self) -> bool {
+                self.armed = false;
+                self.pending_arm = false;
+                if let Some(cur) = self.current_scanout.take() {
+                    self.handoff_hold = Some(cur);
+                }
+                std::mem::take(&mut self.needs_reset)
+            }
+        }
+
+        let mut sim = HandoffSim::default();
+        // Frame 1: sync direct scanout arms on VBlank.
+        sim.sync_scanout_queued();
+        assert!(!sim.armed);
+        sim.sync_vblank();
+        assert!(sim.armed);
+
+        // Frame 2 & 3: async flips swap buffers on async VBlank.
+        sim.submit_async(10);
+        sim.async_vblank();
+        assert_eq!(sim.current_scanout, Some(10));
+        sim.submit_async(11);
+        sim.async_vblank();
+        assert_eq!(sim.current_scanout, Some(11));
+
+        // Frame 4: overlay appears -> exit to compositor requests reset_state
+        // and holds buffer 11 alive across the synchronous frame.
+        assert!(sim.exit_to_compositor());
+        assert!(!sim.armed);
+        assert_eq!(sim.handoff_hold, Some(11));
+        assert!(!sim.exit_to_compositor()); // idempotent if EmptyFrame retries
+        assert_eq!(sim.handoff_hold, Some(11)); // still held until sync VBlank
+
+        // Sync frame completes -> buffer 11 finally released.
+        sim.sync_vblank();
+        assert_eq!(sim.handoff_hold, None);
+    }
+}

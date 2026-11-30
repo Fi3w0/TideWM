@@ -74,7 +74,7 @@ pub use decoration::{
 mod rules;
 pub(crate) use rules::WindowMatchFacts;
 use rules::{lower_layer_rule_block, lower_window_rule_block, lower_workspace_rule_block};
-pub use rules::{GlassMode, LayerRule, WindowOpacity, WindowRule, WorkspaceRule};
+pub use rules::{GlassMode, LayerRule, TearingPolicy, WindowOpacity, WindowRule, WorkspaceRule};
 
 mod devices;
 #[cfg(test)]
@@ -345,6 +345,10 @@ pub struct Config {
     /// beats it, same override shape `gaps`/`scale`/etc. already use. See
     /// `AdaptiveSync`'s own doc for what actually happens with this today.
     pub adaptive_sync: AdaptiveSync,
+    /// Global opt-in for fullscreen direct-scanout async page flips (tearing).
+    /// Off by default; per-output `output { allow_tearing = ... }` and per-app
+    /// `rule { allow_tearing = true|false|force }` can refine it.
+    pub allow_tearing: bool,
     pub outputs: Vec<OutputConfig>,
     /// `virtual_output` blocks: compositor-only outputs created at startup
     /// and reconciled on reload.
@@ -770,6 +774,7 @@ impl Config {
             gaps: raw.gaps,
             default_layout,
             adaptive_sync,
+            allow_tearing: raw.allow_tearing,
             master_orientation,
             bsp_split_bias,
             pseudo_tile_scale: raw.pseudo_tile_scale.clamp(0.05, 1.0),
@@ -961,6 +966,9 @@ impl Config {
             }
             if rule.snap.is_some() {
                 effective.snap = rule.snap;
+            }
+            if rule.allow_tearing.is_some() {
+                effective.allow_tearing = rule.allow_tearing;
             }
             if let Some(rule_frost) = &rule.frost {
                 effective.frost = Some(match effective.frost.take() {
@@ -1253,6 +1261,7 @@ struct RawConfig {
     /// `"off"`/`"on"`/`"on-demand"`, resolved via `parse_adaptive_sync` --
     /// same raw-string-then-resolve shape as `default_layout` above.
     adaptive_sync: String,
+    allow_tearing: bool,
     /// `"left"`/`"right"`/`"top"`/`"bottom"`, resolved via
     /// `parse_master_orientation` -- same raw-string-then-resolve shape as
     /// `default_layout` just above, for the same reason.
@@ -1420,6 +1429,7 @@ impl Default for RawConfig {
             gaps: 8,
             default_layout: String::new(),
             adaptive_sync: String::new(),
+            allow_tearing: false,
             master_orientation: String::new(),
             bsp_split_bias: String::new(),
             workspace_names: Vec::new(),
@@ -1499,6 +1509,7 @@ fn is_known_top_level_key(key: &str) -> bool {
             | "workspace_gaps"
             | "layout"
             | "adaptive_sync"
+            | "allow_tearing"
             | "master_side"
             | "split_bias"
             | "pseudo_tile_scale"
@@ -1546,6 +1557,7 @@ fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
         "gaps" => set_i32(&mut raw.gaps, key, value),
         "layout" => raw.default_layout = value.to_string(),
         "adaptive_sync" | "vrr" | "variable_refresh_rate" => raw.adaptive_sync = value.to_string(),
+        "allow_tearing" => set_bool(&mut raw.allow_tearing, key, value),
         "master_side" => raw.master_orientation = value.to_string(),
         "split_bias" => raw.bsp_split_bias = value.to_string(),
         "workspace_name" => raw.workspace_names.push(value.to_string()),

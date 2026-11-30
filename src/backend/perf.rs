@@ -37,6 +37,10 @@ impl NativeDrmCapabilities {
             atomic_async_page_flip: supports(DriverCapability::AtomicASyncPageFlip),
         }
     }
+
+    pub(crate) fn supports_atomic_async_flip(self) -> bool {
+        self.atomic_modesetting && self.atomic_async_page_flip == Some(true)
+    }
 }
 
 /// Why a fullscreen window's surface could not be handed to the display as
@@ -127,6 +131,8 @@ pub(crate) struct RenderSample {
     pub total: Duration,
     pub primary_scanout: bool,
     pub cursor_plane: bool,
+    pub async_flip: bool,
+    pub async_flip_failed: bool,
     pub needs_sync: bool,
     pub fence_present: bool,
     pub fence_exportable: bool,
@@ -149,6 +155,8 @@ pub(crate) struct OutputRenderStats {
     failed: u64,
     primary_scanout: u64,
     cursor_plane: u64,
+    async_flip: u64,
+    async_flip_failed: u64,
     needs_sync: u64,
     fence_present: u64,
     fence_exportable: u64,
@@ -195,6 +203,8 @@ impl OutputRenderStats {
             (&mut self.failed, sample.failed),
             (&mut self.primary_scanout, sample.primary_scanout),
             (&mut self.cursor_plane, sample.cursor_plane),
+            (&mut self.async_flip, sample.async_flip),
+            (&mut self.async_flip_failed, sample.async_flip_failed),
             (&mut self.needs_sync, sample.needs_sync),
             (&mut self.fence_present, sample.fence_present),
             (&mut self.fence_exportable, sample.fence_exportable),

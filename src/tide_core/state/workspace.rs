@@ -1207,6 +1207,39 @@ impl Smallvil {
             .unwrap_or(self.config.adaptive_sync)
     }
 
+    /// Whether fullscreen direct-scanout async page flips (tearing) are
+    /// permitted for `surface` on `output_name`.
+    ///
+    /// Precedence:
+    /// - An explicit per-output `output { allow_tearing = false }` always
+    ///   disables tearing on that monitor.
+    /// - Otherwise a matching `rule { allow_tearing = ... }` applies:
+    ///   `Deny` blocks tearing, `Force` tears even without a client async
+    ///   hint, and `Allow` honors `wp_tearing_control_v1`.
+    /// - With no rule override, global `allow_tearing` (or per-output `true`)
+    ///   gates honoring the client's `wp_tearing_control_v1` async hint.
+    pub(crate) fn tearing_enabled_for_surface(
+        &self,
+        output_name: &str,
+        surface: &WlSurface,
+    ) -> bool {
+        let output_override = self
+            .config
+            .outputs
+            .iter()
+            .find(|o| o.name == output_name)
+            .and_then(|o| o.allow_tearing);
+        let rule_policy = self.resolve_window_rules_for(surface).allow_tearing;
+        let client_requests_async =
+            crate::handlers::tearing_control::surface_requests_tearing(surface);
+        resolve_tearing_decision(
+            self.config.allow_tearing,
+            output_override,
+            rule_policy,
+            client_requests_async,
+        )
+    }
+
     /// The reserved workspace number for scratchpad `name`, allocating one
     /// on first use. `None` (the bare `toggle-scratchpad` action) is the
     /// classic unnamed scratchpad, workspace `SCRATCHPAD_WORKSPACE`.
@@ -1875,9 +1908,28 @@ impl Smallvil {
     }
 }
 
+pub(crate) fn resolve_tearing_decision(
+    global_allow: bool,
+    output_override: Option<bool>,
+    rule_policy: Option<crate::config::TearingPolicy>,
+    client_requests_async: bool,
+) -> bool {
+    if output_override == Some(false) {
+        return false;
+    }
+    let output_allows = output_override.unwrap_or(global_allow);
+    match rule_policy {
+        Some(crate::config::TearingPolicy::Deny) => false,
+        Some(crate::config::TearingPolicy::Force) => true,
+        Some(crate::config::TearingPolicy::Allow) => client_requests_async,
+        None => output_allows && client_requests_async,
+    }
+}
+
 #[cfg(test)]
 mod transfer_tests {
-    use super::workspace_transfer_slot;
+    use super::{resolve_tearing_decision, workspace_transfer_slot};
+    use crate::config::TearingPolicy;
 
     #[test]
     fn workspace_transfer_numbers_keep_free_ids_and_fill_bounded_gaps() {
@@ -1891,5 +1943,49 @@ mod transfer_tests {
         assert_eq!(workspace_transfer_slot(4, vec![4, 0, u32::MAX]), Some(1));
         assert_eq!(workspace_transfer_slot(0, vec![]), None);
         assert_eq!(workspace_transfer_slot(u32::MAX, vec![]), None);
+    }
+
+    #[test]
+    fn tearing_policy_precedence_respects_output_fence_rules_and_client_hint() {
+        // Default off: client hint alone does not tear.
+        assert!(!resolve_tearing_decision(false, None, None, true));
+        assert!(!resolve_tearing_decision(false, None, None, false));
+        // Global or output opt-in honors the client async hint.
+        assert!(resolve_tearing_decision(true, None, None, true));
+        assert!(!resolve_tearing_decision(true, None, None, false));
+        assert!(resolve_tearing_decision(false, Some(true), None, true));
+        assert!(!resolve_tearing_decision(false, Some(true), None, false));
+        // Per-app rules refine global/output when monitor did not opt out.
+        assert!(resolve_tearing_decision(
+            false,
+            None,
+            Some(TearingPolicy::Allow),
+            true
+        ));
+        assert!(!resolve_tearing_decision(
+            false,
+            None,
+            Some(TearingPolicy::Allow),
+            false
+        ));
+        assert!(!resolve_tearing_decision(
+            true,
+            Some(true),
+            Some(TearingPolicy::Deny),
+            true
+        ));
+        assert!(resolve_tearing_decision(
+            false,
+            None,
+            Some(TearingPolicy::Force),
+            false
+        ));
+        // Explicit per-output allow_tearing = false acts as a monitor fence.
+        assert!(!resolve_tearing_decision(
+            true,
+            Some(false),
+            Some(TearingPolicy::Force),
+            true
+        ));
     }
 }

@@ -206,6 +206,8 @@ struct SurfaceData {
     /// property change is not retried every rendered frame; a policy change
     /// (including entering/leaving fullscreen for on-demand mode) retries.
     vrr_target: Option<bool>,
+    /// Raw drm-rs atomic async page-flip fast-path state beside `DrmCompositor`.
+    async_state: super::async_flip::AsyncFlipState,
 }
 
 struct DeviceData {
@@ -716,6 +718,7 @@ pub fn init_udev(
         } else {
             match surface.compositor.clear() {
                 Ok(()) => {
+                    surface.async_state.reset_all();
                     surface.powered_off = true;
                     surface.pending = false;
                     true
@@ -802,35 +805,45 @@ pub fn init_udev(
                     let Some(surface) = dev.surfaces.get_mut(&crtc) else {
                         return;
                     };
-                    match surface.compositor.frame_submitted() {
-                        // The submitted frame carried the wp_presentation
-                        // feedback collected at render time as its user
-                        // data; this VBlank is the moment that content
-                        // actually hit the display. This smithay revision's
-                        // DrmEvent carries no hardware timestamp/sequence,
-                        // so the clock read and seq 0 are as precise as it
-                        // gets -- HwClock/HwCompletion flags are
-                        // deliberately not claimed.
-                        Ok(user_data) => {
-                            if let Some(mut feedback) = user_data.flatten() {
-                                feedback.presented(
-                                    state.clock.now(),
-                                    surface
-                                        .output
-                                        .current_mode()
-                                        .map(|mode| {
-                                            Refresh::fixed(Duration::from_secs_f64(
-                                                1_000f64 / mode.refresh as f64,
-                                            ))
-                                        })
-                                        .unwrap_or(Refresh::Unknown),
-                                    0,
-                                    wp_presentation_feedback::Kind::Vsync,
-                                );
+                    let refresh = surface
+                        .output
+                        .current_mode()
+                        .map(|mode| {
+                            Refresh::fixed(Duration::from_secs_f64(1_000f64 / mode.refresh as f64))
+                        })
+                        .unwrap_or(Refresh::Unknown);
+                    if let Some(mut feedback) = surface.async_state.on_async_vblank() {
+                        feedback.presented(
+                            state.clock.now(),
+                            refresh,
+                            0,
+                            wp_presentation_feedback::Kind::ZeroCopy,
+                        );
+                    } else {
+                        match surface.compositor.frame_submitted() {
+                            // The submitted frame carried the wp_presentation
+                            // feedback collected at render time as its user
+                            // data; this VBlank is the moment that content
+                            // actually hit the display. This smithay revision's
+                            // DrmEvent carries no hardware timestamp/sequence,
+                            // so the clock read and seq 0 are as precise as it
+                            // gets -- HwClock/HwCompletion flags are
+                            // deliberately not claimed.
+                            Ok(user_data) => {
+                                surface.async_state.on_compositor_vblank();
+                                if let Some(mut feedback) = user_data.flatten() {
+                                    feedback.presented(
+                                        state.clock.now(),
+                                        refresh,
+                                        0,
+                                        wp_presentation_feedback::Kind::Vsync,
+                                    );
+                                }
                             }
-                        }
-                        Err(e) => {
-                            tracing::warn!(%e, "frame_submitted error");
+                            Err(e) => {
+                                surface.async_state.clear_pending_arm();
+                                tracing::warn!(%e, "frame_submitted error");
+                            }
                         }
                     }
                     surface.pending = false;
@@ -886,6 +899,9 @@ pub fn init_udev(
                 SessionEvent::PauseSession => {
                     let mut dev = device_for_session.borrow_mut();
                     tracing::info!("Session paused (VT switch away)");
+                    for surface in dev.surfaces.values_mut() {
+                        surface.async_state.reset_all();
+                    }
                     dev.libinput.suspend();
                     dev.drm.pause();
                     for device in dev.render_only_devices.values_mut() {
@@ -914,6 +930,7 @@ pub fn init_udev(
                     };
                     let mut retries = Vec::new();
                     for (&crtc, surface) in dev.surfaces.iter_mut() {
+                        surface.async_state.reset_all();
                         if let Err(e) = surface.compositor.reset_state() {
                             tracing::warn!(%e, output = %surface.output.name(), "Failed to reset DRM surface state");
                         }
@@ -1583,6 +1600,8 @@ fn create_surface(
     state.wlr_output_management_state.refresh(&state.space);
     state.refresh_ext_workspaces();
 
+    let async_state =
+        super::async_flip::AsyncFlipState::new(compositor.surface(), gbm.clone(), render_node);
     Some(SurfaceData {
         dmabuf_feedback: None,
         compositor,
@@ -1593,6 +1612,7 @@ fn create_surface(
         empty_frame_retry_pending: None,
         powered_off: false,
         vrr_target: None,
+        async_state,
     })
 }
 
@@ -2203,6 +2223,8 @@ fn render_surface(
     };
     // Keep both cursor representations above compositor overlays when
     // Smithay falls back to drawing them on the primary plane.
+    let cursor_surface_count = cursor_surface_element.len();
+    let has_software_cursor = cursor_glyph_element.is_some();
     let mut elements: Vec<OutputRenderElements> = Vec::new();
     elements.extend(
         cursor_surface_element
@@ -2238,6 +2260,98 @@ fn render_surface(
     sample.scene = render_start
         .duration_since(frame_start)
         .saturating_sub(sample.backdrops);
+
+    use smithay::backend::renderer::element::Element;
+    let output_scale_f64 = smithay::utils::Scale::from(output.current_scale().fractional_scale());
+    let output_phys = output.current_mode().map(|mode| {
+        smithay::utils::Rectangle::from_size(output.current_transform().transform_size(mode.size))
+    });
+    let fullscreen_surface = (!locked)
+        .then(|| {
+            state
+                .fullscreen
+                .iter()
+                .find(|(_, entry)| entry.output == output.name())
+                .map(|(surface, _)| surface.clone())
+        })
+        .flatten();
+    let atomic_async_supported = state
+        .udev_gpu
+        .as_ref()
+        .is_some_and(|gpu| gpu.drm_capabilities.supports_atomic_async_flip());
+    let tearing_requested = atomic_async_supported
+        && fullscreen_surface
+            .as_ref()
+            .is_some_and(|surface| state.tearing_enabled_for_surface(&output.name(), surface));
+    let cursor_snapshot = super::async_flip::snapshot_cursor(
+        &elements,
+        output_scale_f64,
+        has_software_cursor,
+        cursor_surface_count,
+    );
+
+    if tearing_requested && surface.async_state.is_armed() {
+        if let (Some(fs_surface), Some(output_phys), Some(cursor_snap)) = (
+            fullscreen_surface.as_ref(),
+            output_phys,
+            cursor_snapshot.as_ref(),
+        ) {
+            let queue_start = Instant::now();
+            match surface.async_state.try_async_flip(
+                surface.compositor.surface(),
+                &elements,
+                fs_surface,
+                output_phys,
+                output_scale_f64,
+                cursor_snap,
+                |states| state.take_presentation_feedback(output, states),
+            ) {
+                super::async_flip::AsyncFlipOutcome::Submitted {
+                    cursor_plane,
+                    render_states,
+                } => {
+                    sample.queue = Some(queue_start.elapsed());
+                    sample.submitted = true;
+                    sample.primary_scanout = true;
+                    sample.cursor_plane = cursor_plane;
+                    sample.async_flip = true;
+                    sample.fullscreen = Some(super::perf::ScanoutBlocker::Clear);
+                    surface.pending = true;
+                    surface.empty_frame_retry_pending = None;
+                    if let Some((render, scanout)) = &surface.dmabuf_feedback {
+                        state.send_native_dmabuf_feedback(output, &render_states, render, scanout);
+                    }
+                    state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
+                    state.send_window_frames(output, state.start_time.elapsed());
+                    state.has_active_animation();
+                    if state.output_has_active_animation(output, &placements) {
+                        surface.dirty = true;
+                    }
+                    sample.total = frame_start.elapsed();
+                    state.ebb.watch.frame(false);
+                    state
+                        .render
+                        .motion
+                        .native_render_stats
+                        .entry(output.clone())
+                        .or_default()
+                        .record(sample);
+                    return None;
+                }
+                super::async_flip::AsyncFlipOutcome::Rejected => {
+                    sample.async_flip_failed = true;
+                }
+                super::async_flip::AsyncFlipOutcome::NotEligible => {}
+            }
+        }
+    }
+
+    if surface.async_state.prepare_for_compositor_frame() {
+        if let Err(e) = surface.compositor.reset_state() {
+            tracing::warn!(%e, "Failed to reset DRM compositor state after async flip");
+        }
+    }
+
     let render_result = surface.compositor.render_frame::<_, OutputRenderElements>(
         renderer,
         &elements,
@@ -2253,27 +2367,22 @@ fn render_surface(
 
     // Report-only: on frames with a fullscreen window, note what would keep
     // its surface off the primary plane (see `tidectl perf`).
-    use smithay::backend::renderer::element::Element;
     let cursor_on_plane = render_result
         .as_ref()
         .ok()
         .and_then(|frame| frame.cursor_element)
         .map(Element::id);
-    sample.fullscreen = state
-        .fullscreen
-        .iter()
-        .find(|(_, entry)| entry.output == output.name())
-        .and_then(|(fullscreen_surface, _)| {
-            let mode = output.current_mode()?;
-            Some(super::perf::scanout_blocker(
+    sample.fullscreen = fullscreen_surface
+        .as_ref()
+        .zip(output_phys)
+        .map(|(fs_surface, phys)| {
+            super::perf::scanout_blocker(
                 &elements,
-                &smithay::backend::renderer::element::Id::from_wayland_resource(fullscreen_surface),
-                smithay::utils::Rectangle::from_size(
-                    output.current_transform().transform_size(mode.size),
-                ),
-                smithay::utils::Scale::from(output.current_scale().fractional_scale()),
+                &smithay::backend::renderer::element::Id::from_wayland_resource(fs_surface),
+                phys,
+                output_scale_f64,
                 cursor_on_plane,
-            ))
+            )
         });
     if let Some(super::perf::ScanoutBlocker::ElementAbove(index)) = sample.fullscreen {
         sample.fullscreen_above = Some(scanout_blocker_label(state, output, &elements[index]));
@@ -2286,6 +2395,34 @@ fn render_surface(
                 PrimaryPlaneElement::Swapchain(_)
             );
             sample.cursor_plane = render_result.cursor_element.is_some();
+            let pending_arm = if tearing_requested
+                && sample.primary_scanout
+                && sample.fullscreen == Some(super::perf::ScanoutBlocker::Clear)
+                && render_result.overlay_elements.is_empty()
+            {
+                fullscreen_surface.as_ref().and_then(|fs_surface| {
+                    let cursor_snap = cursor_snapshot.as_ref()?;
+                    let cursor_plane_matches = matches!(
+                        cursor_snap,
+                        super::async_flip::ArmedCursor::HardwarePlane { .. }
+                    ) == render_result.cursor_element.is_some();
+                    if !cursor_plane_matches {
+                        return None;
+                    }
+                    let target_id =
+                        smithay::backend::renderer::element::Id::from_wayland_resource(fs_surface);
+                    let element = elements.iter().find(|elem| elem.id() == &target_id)?;
+                    surface.async_state.build_armed_scanout(
+                        surface.compositor.surface(),
+                        element,
+                        fs_surface,
+                        output_scale_f64,
+                        cursor_snap.clone(),
+                    )
+                })
+            } else {
+                None
+            };
             for element in render_result.states.states.values() {
                 use smithay::backend::renderer::element::{
                     RenderElementPresentationState::Rendering, RenderingReason,
@@ -2391,6 +2528,7 @@ fn render_surface(
             let queue_start = Instant::now();
             let retry = match surface.compositor.queue_frame(Some(feedback)) {
                 Ok(()) => {
+                    surface.async_state.note_sync_scanout_queued(pending_arm);
                     sample.submitted = true;
                     surface.pending = true;
                     // A previously armed timer may still fire, but it will
@@ -2403,10 +2541,12 @@ fn render_surface(
                     None
                 }
                 Err(FrameError::EmptyFrame) => {
+                    surface.async_state.clear_pending_arm();
                     sample.empty = true;
                     Some(output_refresh_period(output))
                 }
                 Err(e) => {
+                    surface.async_state.clear_pending_arm();
                     sample.failed = true;
                     tracing::warn!(%e, "Failed to queue DRM frame");
                     surface.dirty = true;

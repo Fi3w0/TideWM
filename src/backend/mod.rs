@@ -1,3 +1,4 @@
+mod async_flip;
 mod multigpu;
 pub(crate) mod perf;
 pub(crate) mod presentation;

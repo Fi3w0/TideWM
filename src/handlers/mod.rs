@@ -5,7 +5,7 @@ pub(crate) mod ext_workspace;
 mod hyprland_toplevel_export;
 mod layer_shell;
 mod screencopy;
-mod tearing_control;
+pub(crate) mod tearing_control;
 pub(crate) mod virtual_keyboard;
 pub(crate) mod wlr_foreign_toplevel;
 pub(crate) mod wlr_gamma_control;
