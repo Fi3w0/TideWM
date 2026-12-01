@@ -4,6 +4,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Docs: the animation examples quote `cubic-bezier(...)` values (a value
+  containing parentheses is an expression), the one-line
+  `animations { preset = silk }` example is now a multi-line block,
+  `ripple.triggers` uses the list form `parse_triggers` accepts, and the
+  depth example's one-line `rule` is a multi-line block with `app_id_regex`.
+  The `app_id` row now says matching ignores ASCII case (`rules.rs`).
+
 - Docs: the Depth Deck section uses `depth_deck { }` (the only block name
   the parser accepts since 13a8b15), the rounding section limits
   `corners { }` to `rule`/`workspace_rule` aliases, and `snap.preview_color`

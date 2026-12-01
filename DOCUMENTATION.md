@@ -323,7 +323,7 @@ resolution. Setting either to `0` disables detached close snapshots. Each
 | `enabled` | bool | `true` | Disables only this transition. |
 | `animate_size` | bool | movement `true`, lifecycle `false` | Interpolates the outer window size together with movement. It currently affects the `movement` block; `resize`, `size`, and `animate-size` are aliases. |
 | `duration` | duration | open `190ms`, close `160ms`, movement `190ms` | Geometry lifetime before the visual state reaches its logical target. |
-| `curve` | easing | see example | `linear`, `quad-out`, `cubic-out`, `cubic-in-out`, `exp-out`, or CSS-compatible `cubic-bezier(x1,y1,x2,y2)`. `ease-out-quad`, `ease-out-cubic`, and `ease-out-expo` aliases are accepted. |
+| `curve` | easing | see example | `linear`, `quad-out`, `cubic-out`, `cubic-in-out`, `exp-out`, or CSS-compatible `cubic-bezier(x1,y1,x2,y2)`. `ease-out-quad`, `ease-out-cubic`, and `ease-out-expo` aliases are accepted. A cubic-bezier or spring value contains parentheses, so write it in quotes: `curve = "cubic-bezier(0.16,1,0.3,1)"`. Named easings need no quotes. |
 | `opacity_duration` | duration | follows `duration` | Independent opacity lifetime. |
 | `opacity_curve` | easing | follows `curve` | Independent opacity easing. Accepts the same values as `curve`; `fade_curve` and `opacity_ease` are aliases. |
 | `origin` | direction | `offset` | `offset` uses the configured travel. `nearest-edge` mirrors an unforced Hyprland `slide`; `top`, `right`, `bottom`, and `left` force an output edge. `slide_from`, `slide-from`, and `direction` are aliases. |
@@ -345,7 +345,7 @@ animations {
 
     open {
         duration = 190ms
-        curve = cubic-bezier(0.16,1,0.3,1)
+        curve = "cubic-bezier(0.16,1,0.3,1)"
         origin = offset
         offset = 0x24
         from_opacity = 0.28
@@ -370,7 +370,7 @@ animations {
     movement {
         animate_size = true
         duration = 190ms
-        curve = cubic-bezier(0.16,1,0.3,1)
+        curve = "cubic-bezier(0.16,1,0.3,1)"
         effect = tide
         wave_amplitude = 1.25
         wave_decay = 2.4
@@ -380,7 +380,7 @@ animations {
         enabled = false
         style = slide-fade
         duration = 220ms
-        curve = cubic-bezier(0.16,1,0.3,1)
+        curve = "cubic-bezier(0.16,1,0.3,1)"
         travel = 0.2
     }
 
@@ -395,8 +395,12 @@ For a completely non-water setup with smooth motion, the short form is:
 
 ```wave
 water_effects = false
-animations { preset = silk }
+animations {
+    preset = silk
+}
 ```
+
+Only an empty block can be written on one line (`vessels { }`); a block with keys must span lines.
 
 `workspace { }` is a non-water transition drawn from one temporary outgoing
 workspace snapshot over the live incoming workspace. `style` accepts `slide`,
@@ -948,7 +952,10 @@ depth {
     look = image
     image = "~/Pictures/depth.png"
 }
-rule { app_id = "steam_app_.*"; depth = false }
+rule {
+    app_id_regex = "steam_app_.*"
+    depth = false
+}
 ```
 
 Live controls (no file rewrite; a config reload restores the file's values):
@@ -1300,7 +1307,7 @@ ripple {
     duration = 650ms
     glow = 0.65
     wobble = 0.9
-    triggers = map focus urgent
+    triggers = [map, focus, urgent]
 }
 ```
 
@@ -1723,7 +1730,7 @@ Dialogs float by themselves, with no rule. A window is a dialog when it names a 
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `app_id` | string, optional | Matches exactly. At least one of `app_id`/`title`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
+| `app_id` | string, optional | Matches the whole app ID, ignoring ASCII case. At least one of `app_id`/`title`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
 | `title` | string, optional | Matches case-insensitively, anywhere in the string. |
 | `app_id_regex` | regular expression, optional | Rust regex matched against the full app ID string. Combines with other criteria in the same rule. |
 | `title_regex` | regular expression, optional | Rust regex matched against the title. Use `(?i)` for case-insensitive matching. |
