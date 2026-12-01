@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- The docs now list `drag_modifier` instead of the removed
+  `pointer_modifier`, state that `welcome_hint` is off unless the config
+  sets it, and give the real default ripple and caustics colors.
+
 - The animation docs now quote `cubic-bezier(...)` curves and show multi-line
   blocks, the ripple example uses a real list, and the depth example uses
   `app_id_regex` in a multi-line rule, so all of them parse as written.

@@ -4,6 +4,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Docs: the Wave summary names `drag_modifier` (the removed
+  `pointer_modifier` key no longer parses), the `welcome_hint` row gives the
+  real `RawConfig` default of `false` and explains the shipped config, and
+  the ripple/caustics default colors match the code floats (`8CD9FF` and
+  `E8FAFF`).
+
 - Docs: the animation examples quote `cubic-bezier(...)` values (a value
   containing parentheses is an expression), the one-line
   `animations { preset = silk }` example is now a multi-line block,
