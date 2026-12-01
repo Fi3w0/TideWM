@@ -2181,6 +2181,58 @@ An array of every mapped layer-shell surface.
 | `geometry` | object or null | `{x, y, width, height}` in logical pixels relative to the output; `null` if the map does not hold the layer. |
 | `pid` | integer or null | Owning process; `null` when unknown. |
 
+**`windows`**
+
+`windows` is an array of window entries. `focused-window` returns one entry,
+or `null` when nothing holds keyboard focus. The window-carrying events embed
+the same object.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `window_id` | integer or null | Numeric foreign-toplevel id used by `focus-window` and `resolve-window`; `null` only if the surface has no tracked id. |
+| `title` | string or null | Last committed title; `null` before the client set one. |
+| `app_id` | string or null | Last committed app id; `null` before the client set one. |
+| `output` | string or null | Connector the window is on. Always `null` in Ocean; also `null` for a window with no placement yet. |
+| `workspace` | integer or null | Workspace number. Always `null` in Ocean; also `null` for a window with no placement yet. Floating windows report their tag's workspace. |
+| `floating` | bool | True for a floating window (in Ocean, a window with a floating rect). |
+| `pinned` | bool | True for a pinned window (in Ocean, a screen pin). |
+| `pseudo_tiled` | bool | True while the window is pseudo-tiled. |
+| `fullscreen` | bool | True while the window is fullscreen. |
+| `urgent` | bool | True while the urgent hint is set. |
+| `maximized` | bool | True while maximized. Always false while `fullscreen` is true: the maximized state is then only the size to restore on exit. |
+| `focused` | bool | True for the keyboard-focused window. |
+| `pid` | integer or null | Owning process; `null` when unknown. |
+| `geometry` | object or null | `{x, y, width, height}` in global logical pixels; `null` while unmapped. |
+| `scroll.column` | integer | Only inside the `scroll` object, which is absent outside Scroll. Zero-based column in the strip. |
+| `scroll.row` | integer | Only inside `scroll`. Zero-based row inside the column. |
+| `scroll.column_width` | number or null | Only inside `scroll`. Column width as a share of the viewport; `null` if the column is no longer in the strip. |
+| `scroll.row_weight` | number | Only inside `scroll`. The window's row weight, `1.0` by default. |
+| `entry_output` | string or null | Ocean only. Output the window entered through: monitor membership in independent mode, an input and focus hint in shared mode. |
+| `scratchpad` | string | Only for a window on a scratchpad workspace. The configured name, or `""` for the unnamed scratchpad. |
+
+An example entry in Scroll, with the optional `scroll` object and whitespace
+added for reading:
+
+```json
+{
+  "window_id": 42,
+  "title": "fish",
+  "app_id": "kitty",
+  "output": "DP-1",
+  "workspace": 2,
+  "floating": false,
+  "pinned": false,
+  "pseudo_tiled": false,
+  "fullscreen": false,
+  "urgent": false,
+  "maximized": false,
+  "focused": true,
+  "pid": 2314,
+  "geometry": { "x": 8, "y": 8, "width": 1904, "height": 1064 },
+  "scroll": { "column": 0, "row": 0, "column_width": 0.5, "row_weight": 1.0 }
+}
+```
+
 `pick-window` (`tidectl pick-window [--timeout <seconds>]`, IPC `{"request":"pick-window","timeout_ms":30000}`) waits for the next left click and answers with that window's `windows` entry, or `null` over empty space. Escape or another mouse button answers `{"ok":false,"error":"cancelled"}`; the default timeout is 30 seconds (1–120). The click is consumed, one pick waits at a time (a newer one replaces it), and it is refused while the session is locked.
 
 `pick-color` (`tidectl pick-color [--timeout <seconds>]`, IPC `{"request":"pick-color","timeout_ms":30000}`) waits for the next left click the same way and answers with the pixel on screen under the pointer: `{"output":"HDMI-A-2","x":987.2,"y":453.6,"physical_x":1234,"physical_y":567,"r":30,"g":32,"b":48,"a":255,"hex":"#1e2030"}`. `x`/`y` are the global logical pointer position; `physical_x`/`physical_y` are the pixel on that output at its real (possibly fractional) scale, upright as a screenshot of the output shows it on a rotated monitor. The color is read from the same composited frame a screenshot renders (effects included, the cursor left out), and only that one pixel is read back from the GPU. A layer surface with `block_capture` reads as opaque black wherever it is drawn, as it does in captures. A window with `block_capture` reads as opaque black where it shows, unless a surface on top of it (a bar, a menu, another window) is opaque at that point; then that surface is what gets sampled. A translucent surface on top still reads black, since the window would show through it. Escape, another mouse button or the timeout answer `null`, as does a click off every output. Same timeout range, lock refusal and one-pick-at-a-time rule as `pick-window`. `tidectl pick-color` prints `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`; `--json`, before the command or after it, prints the reply.
