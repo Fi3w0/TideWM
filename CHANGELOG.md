@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Unknown top-level config keys and blocks now show up in the error panel
+  and `tidectl diagnostics` with a "did you mean" suggestion, and blocks
+  that moved to a new name (like `corners`) are told the replacement.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

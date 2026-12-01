@@ -4,6 +4,17 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `config/values.rs` gained `closest_match` (case-insensitive Levenshtein,
+  accepted at distance at most 2 and below the input's length; an exact
+  case-insensitive match is not a typo). `RawConfig` carries
+  `lowering_warnings`, appended to `from_raw`'s diagnostics after the
+  shader and Ebb warnings, so lowering-time findings reach
+  `config_warnings` (the error panel and `tidectl diagnostics`) instead of
+  only the log. Fed today by unknown top-level keys, near-miss and
+  renamed blocks (`classic_depth` to `depth_deck`, `corners` to
+  `rounding`): `TOP_LEVEL_KEYS` (one list behind
+  `is_known_top_level_key`) and `TOP_LEVEL_BLOCKS` also drive the "did
+  you mean" hints. Computation blocks (`theme { }`) stay silent.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
