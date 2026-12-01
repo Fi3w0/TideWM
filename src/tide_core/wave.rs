@@ -1688,7 +1688,7 @@ struct ColorValue {
 impl ColorValue {
     fn from_hex(hex: &str) -> Option<Self> {
         let hex = hex.strip_prefix('#').unwrap_or(hex);
-        if hex.len() != 6 {
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         Some(ColorValue {
@@ -3282,6 +3282,14 @@ mod tests {
                 vec![Entry::Assign("gradient".into(), "[8EDDFF, 5C90A6]".into()),]
             )
         );
+    }
+
+    #[test]
+    fn color_value_from_hex_rejects_non_ascii_and_signs() {
+        assert!(ColorValue::from_hex("a\u{1F600}b").is_none());
+        assert!(ColorValue::from_hex("#a\u{1F600}b").is_none());
+        assert!(ColorValue::from_hex("+f+f+f").is_none());
+        assert!(ColorValue::from_hex("#8EDDFF").is_some());
     }
 
     #[test]

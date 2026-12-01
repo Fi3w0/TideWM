@@ -11,10 +11,10 @@
 //! really changed.
 
 use super::pointer_fixture::{
-    absolute_motions, count, run_isolated, Fixture, TestButton, TestMotion, TestMouse, TestWheel,
-    BTN_LEFT, RELATIVE_POINTER, WL_POINTER, WL_POINTER_AXIS,
+    absolute_motions, count, run_isolated, Fixture, TestButton, TestKey, TestMotion, TestMouse,
+    TestTouchDown, TestWheel, BTN_LEFT, NEXT_ID, RELATIVE_POINTER, WL_POINTER, WL_POINTER_AXIS,
 };
-use smithay::backend::input::{ButtonState, InputEvent};
+use smithay::backend::input::{ButtonState, InputEvent, KeyState};
 
 fn wheel_after_real_motion_sends_no_synthetic_motion() {
     let (mut fixture, location) = Fixture::with_window();
@@ -116,4 +116,111 @@ fn ocean_wheel_after_real_motion_sends_no_synthetic_motion() {
         return;
     }
     wheel_after_real_motion_sends_no_synthetic_motion();
+}
+
+#[test]
+fn ocean_modifier_wheel_zoom_is_gated_by_session_lock() {
+    if run_isolated(
+        "TIDEWM_OCEAN_WHEEL_LOCK_CHILD",
+        concat!(
+            module_path!(),
+            "::ocean_modifier_wheel_zoom_is_gated_by_session_lock"
+        ),
+        "engine = ocean\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nocean {\n zoom_enabled = true\n modifier_zoom = true\n}\nanimations {\n enabled = false\n}\n",
+    ) {
+        return;
+    }
+    let (mut fixture, location) = Fixture::with_window();
+    let output_name = fixture.state.space.outputs().next().unwrap().name();
+    let start = fixture.state.seat.get_pointer().unwrap().current_location();
+    let target = (location.x as f64 + 300.0, location.y as f64 + 200.0);
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerMotion {
+            event: TestMotion(target.0 - start.x, target.1 - start.y),
+        });
+    fixture.dispatch();
+
+    // Hold Super (`KEY_LEFTMETA = 125`).
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::Keyboard {
+            event: TestKey(125, KeyState::Pressed),
+        });
+
+    let zoom_before = fixture.state.spatial.ocean.camera(&output_name).zoom;
+    fixture.state.session_lock = crate::state::SessionLock::Locked;
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerAxis {
+            event: TestWheel(-1),
+        });
+    assert_eq!(
+        fixture.state.spatial.ocean.camera(&output_name).zoom,
+        zoom_before,
+        "locked session must not zoom Ocean on Super+wheel"
+    );
+
+    // Unlocked control case zooms.
+    fixture.state.session_lock = crate::state::SessionLock::Unlocked;
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerAxis {
+            event: TestWheel(-1),
+        });
+    assert_ne!(
+        fixture.state.spatial.ocean.camera(&output_name).zoom,
+        zoom_before,
+        "unlocked Super+wheel must zoom Ocean"
+    );
+}
+
+#[cfg(feature = "screencast")]
+#[test]
+fn touch_down_is_blocked_while_screencast_picker_is_open() {
+    if run_isolated(
+        "TIDEWM_TOUCH_PICKER_MODAL_CHILD",
+        concat!(
+            module_path!(),
+            "::touch_down_is_blocked_while_screencast_picker_is_open"
+        ),
+        "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\n",
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    // Bind wl_touch on wl_seat (object 7, opcode 2 = get_touch).
+    let wl_touch = NEXT_ID;
+    fixture.request(7, 2, &[wl_touch], &[]);
+    fixture.dispatch();
+
+    // Clear focus so a leaked TouchDown would visibly focus the window.
+    fixture
+        .state
+        .focus_window_from_pointer(None, smithay::utils::SERIAL_COUNTER.next_serial());
+    fixture.dispatch();
+    assert_eq!(fixture.state.focused_window_surface(), None);
+
+    // Open the modal screencast source picker (monitor + window gives two
+    // choices, so it does not answer on its own).
+    let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+    fixture.state.open_screencast_picker(3, tx);
+    assert!(fixture.state.screencast_picker.is_some());
+
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::TouchDown {
+            event: TestTouchDown(0.5, 0.5),
+        });
+    let events = fixture.dispatch();
+    assert_eq!(
+        fixture.state.focused_window_surface(),
+        None,
+        "touch down must not focus a window behind the screencast picker"
+    );
+    assert_eq!(
+        count(&events, wl_touch, 0),
+        0,
+        "wl_touch.down must not reach a client behind the screencast picker"
+    );
 }

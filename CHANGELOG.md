@@ -140,6 +140,41 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Switching from Ocean back to Classic can no longer make windows vanish
   when a Classic workspace already held windows. Ocean's windows now move to
   the next empty workspace on that monitor instead.
+- A color setting that contains an emoji or other non-ASCII text, for
+  example from `tidectl depth set --color`, no longer crashes the
+  compositor. It is rejected like any other bad color.
+- A wallpaper or desktop widget on the background or bottom layer that
+  asks for exclusive keyboard focus no longer locks every window out of
+  focus. Only top and overlay layers can hold it.
+- A new window that asks for fullscreen before it appears no longer pulls
+  another fullscreen window out of fullscreen. The hand-over now happens
+  when the new window really maps.
+- Taskbars and docks that connect after a window exists now see right away
+  whether it is active, fullscreen or maximized, instead of an empty
+  state.
+- Depth's media detection no longer drops its PipeWire connection for 30
+  seconds on routine harmless errors, so a video that just started is not
+  treated as idle.
+- Windows no longer stay frozen (asleep under a deep Depth look) after a
+  config reload that changes the Depth look, or after being swallowed and
+  restored.
+- While the session is locked, a panel can no longer open a grabbing popup
+  menu, Super+scroll no longer zooms Ocean or pans a Scroll column,
+  focus-follows-mouse and its Depth wake stay off, a waiting `pick-window`
+  or `pick-color` is cancelled, and a running Scroll swipe or swim gesture
+  is ended. Touch and tablet taps no longer reach windows behind the
+  screencast picker or the minimap peek.
+- A monitor scale far outside the normal range no longer makes the welcome
+  card allocate huge memory or crash.
+- A monitor that reports a zero or negative refresh rate no longer crashes
+  the compositor when a frame flips.
+- A virtual output can no longer take the name of a physical monitor that
+  is turned off, so the monitor comes back under its own name.
+- Screen sharing a window no longer offers a window that is already
+  closed, and keeps its size right when the window moves to another
+  monitor.
+- A font file that was missing when the config loaded is now picked up on
+  the next config reload.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

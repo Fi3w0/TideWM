@@ -385,6 +385,10 @@ impl Tide {
                         self.configured_keymap_replaced();
                     }
                 }
+                // Drop any cached font lookups (including negative results for
+                // missing files) once per reload so newly-installed font files
+                // take effect without restarting the compositor.
+                crate::text::clear_font_cache();
                 // Rebuilt on every reload: the card shows live binds and the
                 // config path, either of which the reload may have changed.
                 self.welcome_hint = new_config
@@ -392,6 +396,7 @@ impl Tide {
                     .then(|| crate::welcome::WelcomeHint::build(&new_config));
                 let outputs_changed =
                     format!("{:?}", self.config.outputs) != format!("{:?}", new_config.outputs);
+                let depth_changed = self.config.depth != new_config.depth;
                 // `env { }` is live: children spawned from now on get the new
                 // values, the session manager is told, and TideWM's own
                 // cursor follows XCURSOR_THEME/XCURSOR_SIZE immediately.
@@ -602,6 +607,9 @@ impl Tide {
                     // window geometry instead of briefly showing stale content.
                     self.render.gpu.backdrop_textures.clear();
                     self.render.gpu.layer_alpha_masks.clear();
+                }
+                if depth_changed {
+                    self.refresh_depth_after_settings();
                 }
                 // A reload that dropped or renamed the currently-active
                 // mode would otherwise leave every key silently

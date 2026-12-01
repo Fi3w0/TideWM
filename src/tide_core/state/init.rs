@@ -505,6 +505,7 @@ impl Tide {
             udev_gpu: None,
             session: None,
             fullscreen: HashMap::new(),
+            pending_fullscreen: HashMap::new(),
             maximized: HashMap::new(),
             swallowed: HashMap::new(),
             lifecycle_flutter: HashMap::new(),

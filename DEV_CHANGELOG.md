@@ -924,6 +924,106 @@ Every TideWM release in full technical detail, newest first. For a short summary
   welcome card centers with the rotated output size. An empty `env { }` value
   unsets the variable for systemd/D-Bus instead of exporting it empty. Ebb
   falls back to inline reads when its probe thread's channel closes.
+- Hex colour parsers (`decode_hex_rgb`, `decode_hex_rgba` and Wave
+  `ColorValue::from_hex`) now require every byte to be an ASCII hex digit
+  before slicing by byte offset. A multi-byte character used to land the
+  slice off a char boundary and panic, and a leading `+` was accepted by
+  `u8::from_str_radix`, so `+f+f+f` parsed as a colour. Parsers are total
+  over any `&str`. Tests:
+  `hex_color_parsers_reject_non_ascii_and_signs_without_panicking` and
+  `color_value_from_hex_rejects_non_ascii_and_signs`.
+- `exclusive_layer` scans only `Layer::Overlay` and `Layer::Top`.
+  wlr-layer-shell reserves exclusive keyboard interactivity for those two
+  layers; niri only gives Bottom and Background exclusive focus when no
+  window exists, which TideWM does not need yet. Test:
+  `background_exclusive_layer_never_blocks_window_focus` (a background
+  exclusive layer leaves `exclusive_layer()` empty and a window keeps
+  focus, an overlay one still takes it).
+- An xdg-toplevel `set_fullscreen` before first map used to pre-empt the
+  real fullscreen owner and insert a `FullscreenEntry` for the unmapped
+  surface (which also drove VRR on-demand). `do_fullscreen_request` now
+  records the chosen output in `Tide::pending_fullscreen` and sends the
+  initial configure without touching other windows; `map_toplevel`
+  consumes it and replays the request through the post-map path, so the
+  eviction moves to map time, as in niri (`wants_fullscreen` on the
+  unmapped entry). The pre-emption block moved unchanged into
+  `preempt_fullscreen_owner`. The entry is dropped on destroy, unmap and
+  unfullscreen. Test:
+  `unmapped_fullscreen_request_defers_eviction_until_map` covers the
+  pre-map request, a never-mapped client and the hand-over at map.
+- `WlrForeignToplevelHandle::init_instance` replays `last_sent_state` (via
+  `replay_state`) instead of an empty `state` array, because `send_state`
+  skips a send when the flags equal `last_sent_state` and a late binder
+  would never get the real state. A brand-new toplevel has no
+  `last_sent_state` and still starts empty. Test:
+  `replay_state_returns_last_broadcast_or_empty`.
+- The media watcher's PipeWire core `error` callback ignored `id` and
+  `res`, so a routine per-object error (for example `-ENOENT` from a
+  registry bind racing a vanished node) tore the watcher down and cleared
+  `media.chains` until the 30 s retry. Only a broken pipe on the core
+  object (`is_fatal_core_error`: id `PW_ID_CORE`, `-EPIPE`, the test niri
+  uses in `screencasting/pw_utils.rs`) marks the connection lost.
+  `channel::Event::Closed` from a dead watcher thread now counts as
+  `Message::Unavailable`. Test:
+  `fatal_core_error_matches_only_core_epipe`.
+- Depth's `Suspended` state is now cleared in the cases that kept it:
+  `reload_config` runs `refresh_depth_after_settings` whenever
+  `config.depth` changed (a reload with an unchanged disk diff after a
+  live `depth set` override skipped it), `reattach_swallowed` and
+  `map_toplevel` call `sync_depth_rest` after inserting the fresh
+  `WindowDepth`, and `unmap_toplevel` also unsets `Suspended` in the
+  pending state. Smithay already resets the pending state on unmap, so
+  that last line is a guard and its remap test is a regression check only.
+  Tests: `depth_reload_after_live_override_clears_suspended` (red without
+  the reload refresh), `depth_unmap_remap_clears_suspended`.
+- Lock and modal gating batch. `XdgShellHandler::grab` dismisses the popup
+  while `session_lock` is not `Unlocked` (niri `handlers/xdg_shell.rs`
+  does the same); the Ocean modifier-wheel zoom and the Scroll stack wheel
+  require `Unlocked` like the swipe and pinch paths; `focus_follows_mouse`
+  returns early when locked; `TouchDown`, `TouchMotion`, `TouchUp` and
+  `TabletToolTip` return early while the screencast picker or minimap peek
+  is open, mirroring `PointerButton`; `lock_session` calls `cancel_pick`
+  and ends a live `CompositorGesture::Scroll` (`finish_scroll_gesture`
+  cancelled) or swim swipe (`run_swim_release(true)`). IPC and protocol
+  actions under lock (S-I6) are left for the owner. Tests:
+  `locked_session_dismisses_layer_popup_grab` (with an unlocked control),
+  `ocean_modifier_wheel_zoom_is_gated_by_session_lock`,
+  `focus_follows_mouse_and_hover_wake_are_gated_by_session_lock`,
+  `touch_down_is_blocked_while_screencast_picker_is_open`, the lock step
+  in `pick_window_answers_the_next_click_and_never_outlives_its_client`,
+  `lock_session_cancels_active_scroll_gesture`. The test input backend
+  gained key, touch-down and swipe events in `pointer_fixture.rs`.
+- Welcome card: `draw_scale_for_output` clamps the output scale to 0.1..16
+  (non-finite falls back to 1) and `rasterize` checks `w * h * 4` with
+  `checked_mul` against a 64 MiB cap (`MAX_RASTER_BYTES`), returning a 1x1
+  transparent buffer past it. A trusted `wlr-output-management` client
+  could set scale 1000 and overflow the unchecked product. `SetScale`
+  itself is unchanged. Test:
+  `huge_scale_is_clamped_and_rasterize_rejects_oversized_buffers`.
+- The DRM VBlank handler computed `Duration::from_secs_f64(1000 /
+  mode.refresh)`, which panics for refresh 0 and for negative values. It
+  now uses `live_output_refresh_period`, which already filters `refresh <=
+  0`, and falls back to `Refresh::Unknown`. Test:
+  `live_output_refresh_period` is asserted `None` for refresh 0 and -1
+  (the VBlank call site itself needs a DRM device and is not
+  unit-testable).
+- `create_virtual_output` rejects a name held by a disabled physical head
+  (`disabled_head`), and `next_virtual_output_name` skips such names, so a
+  runtime or configured virtual output cannot shadow the head's connector
+  name. Test: `virtual_outputs_join_and_leave_the_desktop` creates `DP-2`
+  as a disabled head and expects the virtual create to fail.
+- The screencast cross-thread window snapshot is refreshed with
+  `refresh_screencast_windows` at the end of `toplevel_destroyed`,
+  `move_window_to_output` and `migrate_output_windows`; before, only map
+  and unmap commits refreshed it, so a destroyed window without a null
+  commit stayed listed and moved windows kept the old output scale. Test:
+  `destroy_mapped_toplevel_refreshes_screencast_windows` (new
+  `ScreencastState::new_for_test` and `has_window`, test-only).
+- `font_from_path` caches the bundled-font fallback under the path of a
+  font that failed to load, for the process lifetime (per-draw callers
+  need that to avoid warning every frame). `clear_font_cache()` now runs
+  once per `reload_config`, so a later-installed file loads. Test:
+  `clear_font_cache_evicts_failed_load_fallback`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

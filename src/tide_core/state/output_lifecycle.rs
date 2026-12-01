@@ -94,7 +94,10 @@ impl Tide {
     fn next_virtual_output_name(&self) -> String {
         (1..)
             .map(|index| format!("VIRTUAL-{index}"))
-            .find(|name| self.space.outputs().all(|output| output.name() != *name))
+            .find(|name| {
+                self.space.outputs().all(|output| output.name() != *name)
+                    && self.disabled_head(name).is_none()
+            })
             .expect("an unbounded range always has a free name")
     }
 
@@ -111,6 +114,9 @@ impl Tide {
         }
         if self.space.outputs().any(|output| output.name() == name) {
             return Err(format!("an output named {name} already exists"));
+        }
+        if self.disabled_head(&name).is_some() {
+            return Err(format!("{name} is a disabled physical head"));
         }
         let mode = virtual_mode(width, height, refresh_mhz)?;
         let output_config = self

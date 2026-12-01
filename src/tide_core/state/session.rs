@@ -39,7 +39,10 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 #[cfg(feature = "accessibility")]
 use crate::toast::ToastKind;
 
-use super::{prefer_presentation_output, ClientState, LockRenderElement, SessionLock, Tide};
+use super::{
+    prefer_presentation_output, ClientState, CompositorGesture, LockRenderElement, SessionLock,
+    Tide,
+};
 
 impl Tide {
     /// Whether the pointer sits under an active `wp-pointer-constraints-v1`
@@ -202,6 +205,15 @@ impl Tide {
             pointer.unset_grab(self, serial, smithay::backend::input::InputTime::now());
         }
         self.release_popup_grab();
+        match self.input.compositor_gesture.take() {
+            Some(CompositorGesture::Scroll {
+                output,
+                workspace,
+                initial_offset,
+            }) => self.finish_scroll_gesture(&output, workspace, initial_offset, true),
+            Some(CompositorGesture::Swipe { swim: true, .. }) => self.run_swim_release(true),
+            _ => {}
+        }
         // If a minimap peek is open when the lock starts, drop it rather
         // than leaving it stranded: the peek's pointer short-circuit
         // (`process_input_event`'s `PointerMotion`/`PointerButton` arms)
@@ -209,6 +221,7 @@ impl Tide {
         // still-open peek would keep consuming pointer input meant for the
         // lock surface until the trigger chord eventually releases.
         self.minimap_peek = None;
+        self.cancel_pick("the session was locked");
 
         if self.space.outputs().next().is_none() {
             // No displays attached -- nothing to render a locked frame on,

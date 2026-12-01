@@ -88,14 +88,16 @@ impl WlrForeignToplevelHandle {
     /// Pushes the initial title/app_id/state/done events to a freshly-created
     /// handle resource. Called once per bind (replays every live toplevel)
     /// and once per new toplevel (informs every already-bound manager).
-    /// The empty initial `state` array is overwritten by the next
-    /// `refresh_state` call from `state.rs`, which composes the real
-    /// activated/fullscreen/maximized flags from compositor state.
+    /// Replays `last_sent_state` when present so late-binding managers see
+    /// the current activated/fullscreen/maximized flags immediately instead
+    /// of waiting for a future state transition; a brand-new toplevel has
+    /// `last_sent_state == None` and sends an empty array until its first
+    /// `send_state`.
     fn init_instance(&self, toplevel: ZwlrForeignToplevelHandleV1) {
         let mut inner = self.inner.lock().unwrap();
         toplevel.title(inner.title.clone());
         toplevel.app_id(inner.app_id.clone());
-        toplevel.state(Vec::<u8>::new());
+        toplevel.state(replay_state(&inner.last_sent_state));
         toplevel.done();
         inner.instances.push(toplevel);
     }
@@ -166,6 +168,13 @@ impl WlrForeignToplevelHandle {
             instance.closed();
         }
     }
+}
+
+/// Chooses the `state` payload for a newly-bound handle instance: replays the
+/// last broadcast flags when present, or an empty array for a brand-new
+/// toplevel before its first `send_state`.
+fn replay_state(last: &Option<Vec<u8>>) -> Vec<u8> {
+    last.clone().unwrap_or_default()
 }
 
 /// Composes the raw little-endian byte array for the `state` event from the
@@ -467,5 +476,17 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WlrForeignToplevelHandle> for Tide {
         handle: &WlrForeignToplevelHandle,
     ) {
         handle.remove_instance(resource);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{replay_state, state_bytes};
+
+    #[test]
+    fn replay_state_returns_last_broadcast_or_empty() {
+        assert!(replay_state(&None).is_empty());
+        let expected = state_bytes(true, false, true);
+        assert_eq!(replay_state(&Some(expected.clone())), expected);
     }
 }

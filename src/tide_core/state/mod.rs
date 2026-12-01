@@ -631,6 +631,12 @@ pub struct Tide {
     /// own `FullscreenSurface` marker rather than relying on it).
     pub fullscreen: HashMap<WlSurface, FullscreenEntry>,
 
+    /// Pre-map `xdg_toplevel.set_fullscreen` intent: records the output name
+    /// chosen before first map so an unmapped surface cannot pre-empt a live
+    /// fullscreen owner or enter `fullscreen` before mapping. Consumed in
+    /// `map_toplevel` or cleared on destroy/unmap/unfullscreen.
+    pub pending_fullscreen: HashMap<WlSurface, String>,
+
     /// Floating windows with a pending maximized placement. Kept separately
     /// from FullscreenEntry so fullscreen can temporarily suppress the
     /// protocol Maximized state and restore it on exit without losing the

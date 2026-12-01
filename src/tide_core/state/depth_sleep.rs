@@ -115,7 +115,7 @@ impl Tide {
     /// Tells the client whether it sleeps: `suspended` under a deep look,
     /// cleared otherwise. Covering looks also hand the window's rebuildable
     /// caches back through Ebb's trim at once instead of after Ebb's delay.
-    pub(super) fn sync_depth_rest(&mut self, surface: &WlSurface) {
+    pub(crate) fn sync_depth_rest(&mut self, surface: &WlSurface) {
         let asleep = self.depth_asleep(surface);
         let look = self.config.depth.effective_look();
         let suspend = asleep && look.deep();

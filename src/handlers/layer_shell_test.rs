@@ -3939,3 +3939,409 @@ fn monitor_workspace_moves_keep_slots_layouts_and_parked_owners() {
     );
     assert_eq!(fixture.state.foreign_toplevel_numeric_ids.len(), 13);
 }
+
+#[test]
+fn background_exclusive_layer_never_blocks_window_focus() {
+    use smithay::utils::SERIAL_COUNTER;
+    const CHILD: &str = "TIDEWM_LAYER_EXCLUSIVE_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "tidewm-layer-excl-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("config/tidewm")).unwrap();
+        std::fs::create_dir(root.join("runtime")).unwrap();
+        std::fs::set_permissions(root.join("runtime"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        std::fs::write(
+            root.join("config/tidewm/config.wave"),
+            "engine = classic\nwelcome_hint = false\nwater_effects = false\nanimations {\n    enabled = false\n}\n",
+        )
+        .unwrap();
+        let test_name = concat!(
+            module_path!(),
+            "::background_exclusive_layer_never_blocks_window_focus"
+        );
+        let test_name = test_name.split_once("::").unwrap().1;
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env(CHILD, "1")
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_RUNTIME_DIR", root.join("runtime"))
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(String::from_utf8_lossy(&result.stdout).contains("running 1 test"));
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+
+    let mut event_loop = EventLoop::try_new().unwrap();
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let (server, peer) = UnixStream::pair().unwrap();
+    state
+        .display_handle
+        .clone()
+        .insert_client(
+            server,
+            Arc::new(ClientState {
+                compositor_state: CompositorClientState::default(),
+                security_context: None,
+                disconnect_sender: None,
+            }),
+        )
+        .unwrap();
+    peer.set_nonblocking(true).unwrap();
+    let mut fixture = Fixture {
+        event_loop,
+        state,
+        peer,
+    };
+    let output = Output::new(
+        "test-output".into(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: "test".into(),
+            model: "test".into(),
+            serial_number: "test".into(),
+        },
+    );
+    output.change_current_state(
+        Some(Mode {
+            size: (1280, 720).into(),
+            refresh: 60_000,
+        }),
+        None,
+        Some(Scale::Integer(1)),
+        None,
+    );
+    output.create_global::<Tide>(&fixture.state.display_handle);
+    fixture.state.space.map_output(&output, (0, 0));
+
+    fixture.request(1, 1, &[2], &[]); // get_registry
+    let globals: Vec<_> = fixture
+        .dispatch()
+        .into_iter()
+        .filter_map(|(object, opcode, body)| {
+            if object != 2 || opcode != 0 {
+                return None;
+            }
+            let name = u32::from_ne_bytes(body[..4].try_into().unwrap());
+            let length = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
+            Some((
+                String::from_utf8(body[8..8 + length - 1].to_vec()).unwrap(),
+                name,
+            ))
+        })
+        .collect();
+    for (interface, id, version) in [
+        ("wl_compositor", 3_u32, 4_u32),
+        ("xdg_wm_base", 4, 1),
+        ("zwlr_layer_shell_v1", 5, 1),
+        ("wp_single_pixel_buffer_manager_v1", 6, 1),
+        ("wl_output", 7, 3),
+    ] {
+        let name = globals
+            .iter()
+            .find(|(candidate, _)| candidate == interface)
+            .unwrap()
+            .1;
+        let mut tail = string(interface);
+        tail.extend_from_slice(&version.to_ne_bytes());
+        tail.extend_from_slice(&id.to_ne_bytes());
+        fixture.request(2, 0, &[name], &tail);
+    }
+    fixture.dispatch();
+
+    // Background layer (layer = 0) requesting exclusive keyboard interactivity (opcode 4, value 1).
+    fixture.request(3, 0, &[8], &[]);
+    fixture.request(5, 0, &[9, 8, 7, 0], &string("bg-excl"));
+    fixture.request(9, 1, &[15], &[]); // anchor all edges
+    fixture.request(9, 4, &[1], &[]); // set_keyboard_interactivity(exclusive)
+    fixture.request(8, 6, &[], &[]);
+    let serial = fixture
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, opcode, body)| {
+            (object == 9 && opcode == 0).then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    fixture.request(9, 6, &[serial], &[]); // ack_configure
+    fixture.request(6, 1, &[10, 0, 0, 0, u32::MAX], &[]);
+    fixture.request(8, 1, &[10, 0, 0], &[]);
+    fixture.request(8, 6, &[], &[]);
+    fixture.dispatch();
+
+    // Map a normal xdg_toplevel window.
+    fixture.request(3, 0, &[11], &[]);
+    fixture.request(4, 2, &[12, 11], &[]);
+    fixture.request(12, 1, &[13], &[]);
+    fixture.request(11, 6, &[], &[]);
+    let serial = fixture
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, opcode, body)| {
+            (object == 12 && opcode == 0).then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    fixture.request(12, 4, &[serial], &[]);
+    fixture.request(6, 1, &[14, u32::MAX, 0, 0, u32::MAX], &[]);
+    fixture.request(11, 1, &[14, 0, 0], &[]);
+    fixture.request(11, 6, &[], &[]);
+    fixture.dispatch();
+
+    let window_surface = fixture
+        .state
+        .space
+        .elements()
+        .next()
+        .unwrap()
+        .toplevel()
+        .unwrap()
+        .wl_surface()
+        .clone();
+
+    assert!(
+        fixture.state.exclusive_layer().is_none(),
+        "background layer must not hold exclusive keyboard focus"
+    );
+    fixture
+        .state
+        .focus_window(Some(window_surface.clone()), SERIAL_COUNTER.next_serial());
+    assert_eq!(
+        fixture.state.focused_window_surface(),
+        Some(window_surface.clone())
+    );
+    assert_eq!(
+        fixture.state.seat.get_keyboard().unwrap().current_focus(),
+        Some(window_surface)
+    );
+
+    // Overlay layer (layer = 3) with exclusive keyboard interactivity still takes exclusive focus.
+    fixture.request(3, 0, &[15], &[]);
+    fixture.request(5, 0, &[16, 15, 7, 3], &string("overlay-excl"));
+    fixture.request(16, 1, &[15], &[]);
+    fixture.request(16, 4, &[1], &[]);
+    fixture.request(15, 6, &[], &[]);
+    let serial = fixture
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, opcode, body)| {
+            (object == 16 && opcode == 0).then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    fixture.request(16, 6, &[serial], &[]);
+    fixture.request(6, 1, &[17, 0, 0, 0, u32::MAX], &[]);
+    fixture.request(15, 1, &[17, 0, 0], &[]);
+    fixture.request(15, 6, &[], &[]);
+    fixture.dispatch();
+
+    assert!(
+        fixture.state.exclusive_layer().is_some(),
+        "overlay layer must still hold exclusive keyboard focus"
+    );
+}
+
+#[test]
+fn locked_session_dismisses_layer_popup_grab() {
+    const CHILD: &str = "TIDEWM_LOCKED_POPUP_GRAB_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "tidewm-locked-popup-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("config/tidewm")).unwrap();
+        std::fs::create_dir(root.join("runtime")).unwrap();
+        std::fs::set_permissions(root.join("runtime"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        std::fs::write(
+            root.join("config/tidewm/config.wave"),
+            "engine = classic\nwelcome_hint = false\nwater_effects = false\nanimations {\n    enabled = false\n}\n",
+        )
+        .unwrap();
+        let test_name = concat!(
+            module_path!(),
+            "::locked_session_dismisses_layer_popup_grab"
+        );
+        let test_name = test_name.split_once("::").unwrap().1;
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env(CHILD, "1")
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_RUNTIME_DIR", root.join("runtime"))
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(String::from_utf8_lossy(&result.stdout).contains("running 1 test"));
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+
+    let mut event_loop = EventLoop::try_new().unwrap();
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let (server, peer) = UnixStream::pair().unwrap();
+    state
+        .display_handle
+        .clone()
+        .insert_client(
+            server,
+            Arc::new(ClientState {
+                compositor_state: CompositorClientState::default(),
+                security_context: None,
+                disconnect_sender: None,
+            }),
+        )
+        .unwrap();
+    peer.set_nonblocking(true).unwrap();
+    let mut fixture = Fixture {
+        event_loop,
+        state,
+        peer,
+    };
+    let output = Output::new(
+        "lock-popup-output".into(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: "test".into(),
+            model: "test".into(),
+            serial_number: "test".into(),
+        },
+    );
+    output.change_current_state(
+        Some(Mode {
+            size: (1280, 720).into(),
+            refresh: 60_000,
+        }),
+        None,
+        Some(Scale::Integer(1)),
+        None,
+    );
+    output.create_global::<Tide>(&fixture.state.display_handle);
+    fixture.state.space.map_output(&output, (0, 0));
+
+    fixture.request(1, 1, &[2], &[]);
+    let globals: Vec<_> = fixture
+        .dispatch()
+        .into_iter()
+        .filter_map(|(object, opcode, body)| {
+            if object != 2 || opcode != 0 {
+                return None;
+            }
+            let name = u32::from_ne_bytes(body[..4].try_into().unwrap());
+            let length = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
+            Some((
+                String::from_utf8(body[8..8 + length - 1].to_vec()).unwrap(),
+                name,
+            ))
+        })
+        .collect();
+    for (interface, id, version) in [
+        ("wl_compositor", 3_u32, 4_u32),
+        ("xdg_wm_base", 4, 1),
+        ("zwlr_layer_shell_v1", 5, 1),
+        ("wp_single_pixel_buffer_manager_v1", 6, 1),
+        ("wl_output", 7, 3),
+        ("wl_seat", 8, 5),
+        ("ext_session_lock_manager_v1", 9, 1),
+    ] {
+        let name = globals
+            .iter()
+            .find(|(candidate, _)| candidate == interface)
+            .unwrap()
+            .1;
+        let mut tail = string(interface);
+        tail.extend_from_slice(&version.to_ne_bytes());
+        tail.extend_from_slice(&id.to_ne_bytes());
+        fixture.request(2, 0, &[name], &tail);
+    }
+    fixture.dispatch();
+
+    // Map a KeyboardInteractivity::None layer surface (panel-like).
+    fixture.request(3, 0, &[10], &[]);
+    fixture.request(5, 0, &[11, 10, 7, 2], &string("panel"));
+    fixture.request(11, 0, &[200, 40], &[]);
+    fixture.request(11, 4, &[0], &[]); // keyboard_interactivity = None
+    fixture.request(10, 6, &[], &[]);
+    let serial = fixture
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, opcode, body)| {
+            (object == 11 && opcode == 0).then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    fixture.request(11, 6, &[serial], &[]);
+    fixture.request(6, 1, &[12, 0, 0, 0, u32::MAX], &[]);
+    fixture.request(10, 1, &[12, 0, 0], &[]);
+    fixture.request(10, 6, &[], &[]);
+    fixture.dispatch();
+
+    // Control: an unlocked layer client may take a popup grab.
+    // (Wayland new ids go out in order: popup A is 13..=16, the lock is 17,
+    // popup B is 18..=21.)
+    fixture.request(3, 0, &[13], &[]); // popup wl_surface
+    fixture.request(4, 1, &[14], &[]); // xdg_wm_base.create_positioner
+    fixture.request(14, 1, &[120, 80], &[]); // set_size
+    fixture.request(14, 2, &[0, 0, 40, 40], &[]); // set_anchor_rect
+    fixture.request(4, 2, &[15, 13], &[]); // get_xdg_surface
+    fixture.request(15, 2, &[16, 0, 14], &[]); // get_popup(parent=null)
+    fixture.request(11, 5, &[16], &[]); // zwlr_layer_surface_v1.get_popup
+    fixture.request(16, 1, &[8, 1], &[]); // xdg_popup.grab(seat, serial)
+    fixture.request(13, 6, &[], &[]); // the initial commit applies the grab
+    fixture.dispatch();
+    assert!(
+        fixture.state.input.popup_grab.is_some(),
+        "an unlocked layer client must be able to grab a popup"
+    );
+
+    // Lock the session via ext_session_lock_manager_v1.lock (opcode 1). Locking
+    // releases the existing grab.
+    fixture.request(9, 1, &[17], &[]);
+    fixture.dispatch();
+    assert!(!matches!(
+        fixture.state.session_lock,
+        crate::state::SessionLock::Unlocked
+    ));
+    assert!(fixture.state.input.popup_grab.is_none());
+
+    // The layer client creates another xdg_popup and requests a grab while
+    // locked.
+    fixture.request(3, 0, &[18], &[]);
+    fixture.request(4, 1, &[19], &[]);
+    fixture.request(19, 1, &[120, 80], &[]);
+    fixture.request(19, 2, &[0, 0, 40, 40], &[]);
+    fixture.request(4, 2, &[20, 18], &[]);
+    fixture.request(20, 2, &[21, 0, 19], &[]);
+    fixture.request(11, 5, &[21], &[]);
+    fixture.request(21, 1, &[8, 1], &[]);
+    fixture.request(18, 6, &[], &[]);
+    fixture.dispatch();
+
+    assert!(
+        fixture.state.input.popup_grab.is_none(),
+        "locked session must dismiss popup grabs"
+    );
+    assert!(
+        !fixture.state.seat.get_pointer().unwrap().is_grabbed(),
+        "locked session must not grant pointer grab to a layer popup"
+    );
+}

@@ -213,6 +213,22 @@ impl ScreencastState {
     pub(crate) fn refresh_window(&self, window: WindowSnapshot) {
         self.windows.lock().unwrap().insert(window.id, window);
     }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test() -> Self {
+        let (sender, _source) = channel::channel();
+        Self {
+            sender,
+            active_targets: std::cell::RefCell::new(Vec::new()),
+            outputs: Arc::new(Mutex::new(Vec::new())),
+            windows: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_window(&self, id: u64) -> bool {
+        self.windows.lock().unwrap().contains_key(&id)
+    }
 }
 
 impl Tide {
