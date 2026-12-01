@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `tidectl pick-color` over an opaque menu that a bar opens on top of a
+  `block_capture` window now returns the menu's color instead of black.
 - A window that asks for fullscreen before it first appears now gets the
   full screen size from its first configure instead of a tile size first,
   and one that cancels the request before appearing no longer opens with

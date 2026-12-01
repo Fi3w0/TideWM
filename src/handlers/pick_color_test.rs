@@ -386,3 +386,65 @@ fn pick_color_ignores_an_unmapped_block_capture_layer() {
     }
     an_unmapped_blocked_layer_no_longer_reads_black();
 }
+
+/// An opaque menu that a translucent panel opens over a `block_capture`
+/// window decides the pixel, like an opaque panel does: the stack checks
+/// every surface the panel draws at the point, not only its root.
+fn panel_menu_over_a_blocked_window_decides_the_pixel() {
+    let mut fixture = fixture_at_fractional_scale();
+    bind_layer_shell(&mut fixture);
+    let first = NEXT_ID + 2;
+    let layer_surface = first + 1;
+    map_layer(&mut fixture, first, 2, "panel", u32::MAX / 2);
+    click_is_black(&mut fixture, "a translucent panel shows the window");
+
+    // An opaque 400x300 popup at the panel's top-left corner, under the
+    // pointer at (300, 200).
+    let (positioner, popup, popup_xdg, popup_role, viewport, buffer) = (
+        first + 4,
+        first + 5,
+        first + 6,
+        first + 7,
+        first + 8,
+        first + 9,
+    );
+    fixture.request(4, 1, &[positioner], &[]); // xdg_wm_base.create_positioner
+    fixture.request(positioner, 1, &[400, 300], &[]); // set_size
+    fixture.request(positioner, 2, &[0, 0, 1, 1], &[]); // set_anchor_rect
+    fixture.request(positioner, 3, &[5], &[]); // anchor top_left
+    fixture.request(positioner, 4, &[8], &[]); // gravity bottom_right
+    fixture.request(3, 0, &[popup], &[]);
+    fixture.request(4, 2, &[popup_xdg, popup], &[]); // get_xdg_surface
+    fixture.request(popup_xdg, 2, &[popup_role, 0, positioner], &[]); // get_popup
+    fixture.request(layer_surface, 5, &[popup_role], &[]); // zwlr_layer_surface_v1.get_popup
+    fixture.request(popup, 6, &[], &[]);
+    let serial = fixture
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, opcode, body)| {
+            (object == popup_xdg && opcode == 0)
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .expect("the popup is configured");
+    fixture.request(popup_xdg, 4, &[serial], &[]); // ack_configure
+    fixture.request(6, 1, &[viewport, popup], &[]);
+    fixture.request(viewport, 2, &[400, 300], &[]);
+    fill_layer(&mut fixture, popup, buffer, u32::MAX);
+    click_samples_the_frame(&mut fixture, "an opaque panel menu covers the window");
+    println!("pick-color panel menu over block_capture checked");
+}
+
+#[test]
+fn pick_color_over_a_blocked_window_follows_an_opaque_panel_menu() {
+    if run_isolated(
+        "TIDEWM_PICK_COLOR_PANEL_MENU_CHILD",
+        concat!(
+            module_path!(),
+            "::pick_color_over_a_blocked_window_follows_an_opaque_panel_menu"
+        ),
+        &format!("{CONFIG}rule {{\n xwayland = false\n block_capture = true\n}}\n"),
+    ) {
+        return;
+    }
+    panel_menu_over_a_blocked_window_decides_the_pixel();
+}

@@ -4,6 +4,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `visible_stack_at` checks opacity across the whole drawn surface tree of
+  each window and layer (`surface_tree_opaque_at`): the root, its
+  subsurfaces at their `SurfaceView` offsets, and its popups (with their
+  subsurfaces) placed as Smithay's render elements place them. It admitted
+  a layer by its popup-inclusive bounds but tested only the root's opaque
+  region, so an opaque panel menu over a `block_capture` window still
+  reached the window and read black. Test:
+  `pick_color_over_a_blocked_window_follows_an_opaque_panel_menu` maps a
+  translucent panel with an opaque `zwlr_layer_surface_v1.get_popup` menu
+  under the pointer. Like the existing panel tests it hands the queued
+  sample its pixel, so it checks which capture is queued, not composited
+  output, which needs a GPU.
 - Deferred fullscreen (S-I2) at map: `map_toplevel` now preempts the
   output's fullscreen owner before the new window joins the layout, and
   skips the window's first tile configure while its pre-map intent is
