@@ -1936,6 +1936,15 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
                 crtc: Some(crtc),
             } => {
                 if let Some(surface) = dev.surfaces.get(&crtc) {
+                    // Only the modes and the EDID's preferred timing are
+                    // refreshed here. Make, model and serial stay as the
+                    // output was created with: Smithay fixes an `Output`'s
+                    // `PhysicalProperties` (and the description built from
+                    // them) at `Output::new`, and wlr-output-management
+                    // treats them as constant per head. A monitor swapped
+                    // without a disconnect (some KVMs and docks) keeps the
+                    // old identity until it is unplugged or disabled and
+                    // enabled again; disabled heads re-read it every time.
                     let name = connector_type_name(&connector);
                     let edid =
                         ConnectorIdentity::read(&dev.drm, &connector, &name).preferred_timing;

@@ -43,7 +43,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
   EDID native-size guess) and `startup_modes`; `advertised_preferred_mode`
   adds the automatic mode as the last fallback, so heads and `wl_output`
   always flag one preferred mode (a connector without a flagged mode
-  used to list none). `DrmScanEvent::Changed` re-reads the EDID timing.
+  used to list none). `DrmScanEvent::Changed` re-reads the EDID timing
+  but not the identity: Smithay has no public way to change an `Output`'s
+  `PhysicalProperties` after `Output::new`, so a monitor swapped behind a
+  KVM or dock without a disconnect keeps the old make, model and serial
+  until it is unplugged or disabled and enabled (disabled heads re-read
+  the EDID every time). Rebuilding the output when the identity changes
+  was left out: it means a modeset and a `wl_output` global teardown
+  inside the hotplug handler, which other output work also touches.
   Before EDID 1.4 the first detailed timing only counts as preferred when
   feature bit 0x02 of byte 24 is set, the same rule the kernel uses for
   `DRM_MODE_TYPE_PREFERRED` (1.4 always treats it as preferred).
