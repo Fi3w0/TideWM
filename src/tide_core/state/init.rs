@@ -13,6 +13,7 @@ use smithay::{
         compositor::{CompositorClientState, CompositorState},
         cursor_shape::CursorShapeManagerState,
         dmabuf::DmabufState,
+        fixes::FixesState,
         foreign_toplevel_list::ForeignToplevelListState,
         fractional_scale::FractionalScaleManagerState,
         idle_inhibit::IdleInhibitManagerState,
@@ -106,6 +107,7 @@ impl Tide {
         let dh = display.handle();
 
         let compositor_state = CompositorState::new::<Self>(&dh);
+        let fixes_state = FixesState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
         let kde_decoration_state = KdeDecorationState::new::<Self>(
@@ -440,6 +442,7 @@ impl Tide {
             socket_name,
 
             compositor_state,
+            fixes_state,
             drm_syncobj_state: None,
             dmabuf_blocker_sources: HashMap::new(),
             dmabuf_blocker_source_count: 0,

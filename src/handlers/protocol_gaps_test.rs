@@ -87,6 +87,23 @@ fn virtual_pointer_is_advertised() {
 }
 
 #[test]
+fn wl_fixes_is_advertised() {
+    if run_isolated(
+        "TIDEWM_TEST_WL_FIXES",
+        concat!(module_path!(), "::wl_fixes_is_advertised"),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    let globals = advertised(&mut fixture);
+    assert!(
+        globals.iter().any(|interface| interface == "wl_fixes"),
+        "{globals:?}"
+    );
+}
+
+#[test]
 fn system_bell_json_is_null_without_a_surface() {
     if run_isolated(
         "TIDEWM_TEST_SYSTEM_BELL_JSON",

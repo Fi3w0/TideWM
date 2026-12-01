@@ -63,6 +63,7 @@ use smithay::{
         compositor::{CompositorClientState, CompositorState},
         cursor_shape::CursorShapeManagerState,
         dmabuf::{DmabufGlobal, DmabufState},
+        fixes::FixesState,
         foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState},
         fractional_scale::FractionalScaleManagerState,
         idle_inhibit::IdleInhibitManagerState,
@@ -277,6 +278,11 @@ pub struct Tide {
 
     // Smithay State
     pub compositor_state: CompositorState,
+    /// `wl_fixes`: lets a client explicitly destroy a `wl_registry` object,
+    /// which newer GTK and Mesa use instead of leaking it until disconnect.
+    /// No handler logic; Smithay does the object teardown.
+    #[allow(dead_code)]
+    pub fixes_state: FixesState,
     pub(crate) drm_syncobj_state: Option<smithay::wayland::drm_syncobj::DrmSyncobjState>,
     /// Implicit and explicit fence watchers keyed by their Wayland client. Signalled
     /// sources remove themselves; disconnect cleanup removes the rest.

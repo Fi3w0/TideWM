@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Newer GTK and Mesa clients can destroy their registry object explicitly
+  (`wl_fixes`) instead of keeping it until they disconnect.
 - A bar switching workspaces through `ext-workspace-v1` now sees the switch
   happen when it commits its batch, as the protocol says, instead of
   instantly on each request.

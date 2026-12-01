@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Advertised `wl_fixes` (`FixesState::new`), which lets a client destroy a
+  `wl_registry` explicitly; `delegate_dispatch2!` supplies the required
+  dispatch and no handler code was needed.
 - `ext-workspace-v1` `activate` requests now queue per manager
   (`ExtWorkspaceState::pending`, keyed by the manager `ObjectId`) and apply
   on that manager's `commit`, in request order, through the existing
