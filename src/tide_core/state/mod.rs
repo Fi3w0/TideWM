@@ -80,8 +80,9 @@ use smithay::{
         relative_pointer::RelativePointerManagerState,
         security_context::SecurityContext,
         selection::{
-            data_device::DataDeviceState, primary_selection::PrimarySelectionState,
-            wlr_data_control::DataControlState,
+            data_device::DataDeviceState,
+            ext_data_control::DataControlState as ExtDataControlState,
+            primary_selection::PrimarySelectionState, wlr_data_control::DataControlState,
         },
         session_lock::{LockSurface, SessionLockManagerState, SessionLocker},
         shell::{
@@ -329,6 +330,13 @@ pub struct Tide {
     /// needed here beyond the getter `DataControlHandler` requires (see
     /// `handlers/mod.rs`).
     pub data_control_state: DataControlState,
+    /// `ext-data-control-v1`: the newer clipboard-manager protocol (newer
+    /// `wl-clip-persist` and `cliphist` builds), served next to the wlr
+    /// variant above through the same `SelectionHandler` impl. Same
+    /// privileged-client rule: sandboxed security-context clients do not
+    /// see the global.
+    #[allow(dead_code)]
+    pub ext_data_control_state: ExtDataControlState,
     /// `ext-session-lock-v1`: lets a privileged client (swaylock, a
     /// hyprlock-style daemon) take over every output and gate all
     /// window/layer input until it decides to unlock. See

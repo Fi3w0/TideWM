@@ -4,6 +4,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Advertised `ext_data_control_manager_v1` (`ExtDataControlState`, aliased
+  on import because the name collides with the wlr `DataControlState`) next
+  to `zwlr_data_control_manager_v1`. Both share the existing
+  `SelectionHandler for Tide`, primary selection and the `trusted_client`
+  filter.
 - Added the `xdg-system-bell-v1` global (`XdgSystemBellState`, created in
   `Tide::new`) and `IpcEvent::SystemBell`/`EventKind::Bell` (`system-bell`,
   channel `bell`), carrying the ringing window's snapshot or `null`. Rings

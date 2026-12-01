@@ -2226,6 +2226,7 @@ Native DRM sessions advertise `linux-drm-syncobj-v1` when the selected device su
 | `wlr-screencopy-unstable-v1` + `ext-image-copy-capture-v1` | Screenshots (`grim`) | Done — output and per-window ext capture; SHM everywhere plus direct DMA-BUF rendering for full-output wlr capture on DRM sessions. Capture wakeups are scoped to their target output. |
 | `hyprland-toplevel-export-v1` | Per-window capture by wlr toplevel handle (task-switcher and overview previews) | Done — version 2, SHM, source-output scale for both canvas and rendering, client subsurfaces/popups included, same queue/privacy/lock rules as the other capture protocols. The version-1 request addresses a Hyprland window address and fails its frame. |
 | `wlr-data-control-unstable-v1` | Clipboard managers (`cliphist`, `wl-clip-persist`) | Done, including primary selection |
+| `ext-data-control-v1` | Newer clipboard managers (`wl-clip-persist`, newer `cliphist`) | Done, including primary selection. Advertised next to the wlr variant, with the same privileged-client rule |
 | `wp-security-context-v1` | Sandboxed Wayland listener and policy identity | Done — sandboxed clients are denied session-lock, IME/virtual-keyboard, global clipboard control, capture, output-control, and foreign-toplevel/workspace globals |
 | `xdg-output-manager-v1` | Output geometry disclosure | Done |
 | `idle-inhibit-unstable-v1` / `ext-idle-notify-v1` | Idle inhibition and notification | Done |

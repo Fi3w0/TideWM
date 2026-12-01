@@ -44,6 +44,30 @@ fn xdg_system_bell_is_advertised() {
 }
 
 #[test]
+fn data_control_globals_are_advertised() {
+    if run_isolated(
+        "TIDEWM_TEST_DATA_CONTROL",
+        concat!(module_path!(), "::data_control_globals_are_advertised"),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    let globals = advertised(&mut fixture);
+    // Both variants share the same state getter and selection handler; a
+    // mixup that drops one for the other must fail here.
+    for interface in [
+        "ext_data_control_manager_v1",
+        "zwlr_data_control_manager_v1",
+    ] {
+        assert!(
+            globals.iter().any(|advertised| advertised == interface),
+            "{interface} missing from {globals:?}"
+        );
+    }
+}
+
+#[test]
 fn system_bell_json_is_null_without_a_surface() {
     if run_isolated(
         "TIDEWM_TEST_SYSTEM_BELL_JSON",

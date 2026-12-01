@@ -52,6 +52,9 @@ use smithay::wayland::security_context::{
 use smithay::wayland::selection::data_device::{
     set_data_device_focus, DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler,
 };
+use smithay::wayland::selection::ext_data_control::{
+    DataControlHandler as ExtDataControlHandler, DataControlState as ExtDataControlState,
+};
 use smithay::wayland::selection::primary_selection::{
     set_primary_focus, PrimarySelectionHandler, PrimarySelectionState,
 };
@@ -221,6 +224,21 @@ impl PrimarySelectionHandler for Tide {
 impl DataControlHandler for Tide {
     fn data_control_state(&mut self) -> &mut DataControlState {
         &mut self.data_control_state
+    }
+}
+
+//
+// ext-data-control-v1
+//
+// The newer clipboard-manager protocol, served next to the wlr variant
+// above through the same `SelectionHandler` impl and primary-selection
+// state. Newer wl-clip-persist and cliphist builds prefer it, while older
+// managers keep using `zwlr_data_control`, so both stay advertised.
+//
+
+impl ExtDataControlHandler for Tide {
+    fn data_control_state(&mut self) -> &mut ExtDataControlState {
+        &mut self.ext_data_control_state
     }
 }
 

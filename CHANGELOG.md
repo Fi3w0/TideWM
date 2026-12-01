@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Newer clipboard managers that speak the newer `ext-data-control-v1`
+  protocol (recent `wl-clip-persist` and `cliphist`) now work next to the
+  existing `wlr-data-control` support.
 - Terminals and other apps can ring the system bell: TideWM reports it as a
   `system-bell` event (channel `bell`) so a shell can flash or play a sound,
   and rapid rings are throttled.
