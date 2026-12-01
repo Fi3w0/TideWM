@@ -894,7 +894,7 @@ pub(super) fn apply_snap_block(cfg: &mut SnapConfig, body: &[waves::Entry]) {
                 Some(color) => cfg.preview_color = color,
                 None => tracing::warn!(
                     value,
-                    "Expected snap preview_color as #RRGGBB/rgb(...), ignoring"
+                    "Expected snap preview_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
             "preview_opacity" | "opacity" => match value.parse::<f32>() {
@@ -1208,7 +1208,7 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
                 } else {
                     tracing::warn!(
                         value,
-                        "Expected compass.urgent_color as #RRGGBB/rgb(...), ignoring"
+                        "Expected compass.urgent_color as #RRGGBB or RRGGBB, ignoring"
                     );
                 }
             }
@@ -1218,7 +1218,7 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
                 } else {
                     tracing::warn!(
                         value,
-                        "Expected compass.deep_color as #RRGGBB/rgb(...), ignoring"
+                        "Expected compass.deep_color as #RRGGBB or RRGGBB, ignoring"
                     );
                 }
             }
@@ -1335,21 +1335,21 @@ pub(super) fn apply_minimap_block(cfg: &mut MinimapConfig, body: &[waves::Entry]
                 Some(color) => cfg.background_color = Some(color),
                 None => tracing::warn!(
                     value,
-                    "Expected minimap.background_color as #RRGGBB/rgb(...), ignoring"
+                    "Expected minimap.background_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
             "window_color" | "window" => match parse_ripple_color(value) {
                 Some(color) => cfg.window_color = Some(color),
                 None => tracing::warn!(
                     value,
-                    "Expected minimap.window_color as #RRGGBB/rgb(...), ignoring"
+                    "Expected minimap.window_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
             "accent_color" | "accent" => match parse_ripple_color(value) {
                 Some(color) => cfg.accent_color = Some(color),
                 None => tracing::warn!(
                     value,
-                    "Expected minimap.accent_color as #RRGGBB/rgb(...), ignoring"
+                    "Expected minimap.accent_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
             "background_top" | "background_bottom" | "window_border_color" | "viewport_color"

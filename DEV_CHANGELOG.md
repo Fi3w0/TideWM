@@ -1135,6 +1135,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
   consumers already handle it (`buoyancy.rs`, `animation.rs`, `viscosity.rs`,
   `groups_depth.rs`). Test:
   `zero_is_accepted_for_durations_where_it_is_documented`.
+- Color-parse warnings for `snap.preview_color`/`preview_color`,
+  `compass.urgent_color`, `compass.deep_color`, the three `minimap.*_color`
+  keys and `workspace_transition.color`/`foam_color` claimed `rgb(...)`
+  support. `parse_ripple_color` is hex-only (`decode_hex_rgb`), so the
+  messages now name only `#RRGGBB` or `RRGGBB`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

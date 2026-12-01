@@ -205,6 +205,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   `animations.interactive.half_life` and `depth_deck.animation_duration_ms`
   now accept `0` and act immediately, instead of quietly keeping the
   default.
+- A color that fails to parse no longer gets a warning suggesting an
+  `rgb(...)` form that Wave does not support. The warning now names the
+  accepted `#RRGGBB` or `RRGGBB` spellings.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 
