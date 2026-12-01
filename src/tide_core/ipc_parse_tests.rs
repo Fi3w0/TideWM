@@ -179,17 +179,23 @@ fn pick_color_takes_the_same_optional_timeout() {
 #[test]
 fn subscribe_parses_empty_explicit_and_duplicate_filters() {
     match request(r#"{"request":"subscribe","events":[]}"#) {
-        Request::Subscribe { events: Some(events) } => assert!(events.is_empty()),
+        Request::Subscribe {
+            events: Some(events),
+        } => assert!(events.is_empty()),
         other => panic!("expected Subscribe with an empty filter, got {other:?}"),
     }
     match request(r#"{"request":"subscribe","events":["window","ebb"]}"#) {
-        Request::Subscribe { events: Some(events) } => {
+        Request::Subscribe {
+            events: Some(events),
+        } => {
             assert_eq!(events, vec![EventKind::Window, EventKind::Ebb]);
         }
         other => panic!("expected Subscribe with a filter, got {other:?}"),
     }
     match request(r#"{"request":"subscribe","events":["window","window"]}"#) {
-        Request::Subscribe { events: Some(events) } => {
+        Request::Subscribe {
+            events: Some(events),
+        } => {
             assert_eq!(events, vec![EventKind::Window, EventKind::Window]);
         }
         other => panic!("expected Subscribe with duplicates, got {other:?}"),
@@ -246,7 +252,10 @@ fn set_depth_accepts_the_compatibility_aliases() {
     }
     match request(r#"{"request":"set-depth","fit":"contain"}"#) {
         Request::SetDepth { settings } => {
-            assert_eq!(settings.background_fit, Some(config::DepthBackgroundFit::Contain));
+            assert_eq!(
+                settings.background_fit,
+                Some(config::DepthBackgroundFit::Contain)
+            );
         }
         other => panic!("expected SetDepth, got {other:?}"),
     }
@@ -256,12 +265,10 @@ fn set_depth_accepts_the_compatibility_aliases() {
 fn set_depth_rejects_a_field_that_names_both_aliases() {
     // serde treats the second spelling as a duplicate field rather than
     // letting one silently win.
-    assert!(
-        serde_json::from_str::<Request>(
-            r#"{"request":"set-depth","background":"a","image":"b"}"#
-        )
-        .is_err()
-    );
+    assert!(serde_json::from_str::<Request>(
+        r#"{"request":"set-depth","background":"a","image":"b"}"#
+    )
+    .is_err());
 }
 
 #[test]

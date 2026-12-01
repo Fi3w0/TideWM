@@ -56,8 +56,7 @@ fn load_config_requires_a_real_file() {
         .expect_err("a missing config file must be rejected");
     assert!(error.contains("not a file"), "{error}");
 
-    let path =
-        std::env::temp_dir().join(format!("tidewm-tidectl-{}.wave", std::process::id()));
+    let path = std::env::temp_dir().join(format!("tidewm-tidectl-{}.wave", std::process::id()));
     std::fs::write(&path, "theme { }\n").unwrap_or_else(|error| panic!("write {path:?}: {error}"));
     let result = build_request(&args(&["load-config", &path.to_string_lossy()]));
     std::fs::remove_file(&path).unwrap_or_else(|error| panic!("remove {path:?}: {error}"));
@@ -139,10 +138,8 @@ fn resolve_window_rejects_incomplete_and_invalid_selectors() {
 
 #[test]
 fn resolve_window_rejects_duplicate_selectors() {
-    let error = build_request(&args(&[
-        "resolve-window", "--pid", "5", "--pid", "6",
-    ]))
-    .expect_err("a duplicate selector must be rejected");
+    let error = build_request(&args(&["resolve-window", "--pid", "5", "--pid", "6"]))
+        .expect_err("a duplicate selector must be rejected");
     assert!(error.contains("duplicate selector"), "{error}");
 }
 
@@ -260,10 +257,7 @@ fn report_output_rejects_a_missing_value_and_keeps_the_last_duplicate() {
 #[test]
 fn cpu_percent_returns_zero_for_a_zero_length_window() {
     let snapshot = json!({ "cpu_user_us": 10u64, "cpu_system_us": 5u64 });
-    assert_eq!(
-        cpu_percent(&snapshot, &snapshot, Duration::ZERO),
-        Some(0.0)
-    );
+    assert_eq!(cpu_percent(&snapshot, &snapshot, Duration::ZERO), Some(0.0));
 }
 
 #[test]

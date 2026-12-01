@@ -119,7 +119,16 @@ fn parse_corner_radii_accepts_one_value_or_four() {
 
 #[test]
 fn parse_corner_radii_rejects_other_counts_and_non_finite_values() {
-    for input in ["4, 8", "4 8 12", "1 2 3 4 5", "NaN", "inf", "1 2 NaN 4", "abc", ""] {
+    for input in [
+        "4, 8",
+        "4 8 12",
+        "1 2 3 4 5",
+        "NaN",
+        "inf",
+        "1 2 NaN 4",
+        "abc",
+        "",
+    ] {
         assert_eq!(
             parse_corner_radii(input),
             None,
@@ -201,12 +210,7 @@ fn decode_hex_rgb_rejects_other_lengths_and_non_hex_input() {
 fn parse_rgba_color_keeps_the_alpha_channel() {
     assert_eq!(
         parse_rgba_color("#8EDDFF80"),
-        Some([
-            142.0 / 255.0,
-            221.0 / 255.0,
-            255.0 / 255.0,
-            128.0 / 255.0
-        ])
+        Some([142.0 / 255.0, 221.0 / 255.0, 255.0 / 255.0, 128.0 / 255.0])
     );
     assert_eq!(
         parse_rgba_color("8EDDFF"),
@@ -217,10 +221,6 @@ fn parse_rgba_color_keeps_the_alpha_channel() {
 #[test]
 fn parse_rgba_color_rejects_malformed_input() {
     for input in ["#8EDDFF0", "#FFF", "nothex", "é1234", "", "#"] {
-        assert_eq!(
-            parse_rgba_color(input),
-            None,
-            "parse_rgba_color({input:?})"
-        );
+        assert_eq!(parse_rgba_color(input), None, "parse_rgba_color({input:?})");
     }
 }

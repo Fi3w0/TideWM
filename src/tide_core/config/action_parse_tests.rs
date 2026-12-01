@@ -29,10 +29,7 @@ fn parse_action_accepts_every_simple_name() {
         ("dive", "Dive"),
         ("expand-column", "Column(Expand)"),
         ("expel-from-column", "Column(Expel)"),
-        (
-            "focus-column-first",
-            "Column(FocusEnd { last: false })",
-        ),
+        ("focus-column-first", "Column(FocusEnd { last: false })"),
         ("focus-column-last", "Column(FocusEnd { last: true })"),
         (
             "focus-column-left-or-last",
@@ -47,14 +44,8 @@ fn parse_action_accepts_every_simple_name() {
         ("focus-right", "FocusDirection(Right)"),
         ("focus-up", "FocusDirection(Up)"),
         ("focus-urgent", "FocusUrgent"),
-        (
-            "focus-window-bottom",
-            "Column(FocusRowEnd { last: true })",
-        ),
-        (
-            "focus-window-top",
-            "Column(FocusRowEnd { last: false })",
-        ),
+        ("focus-window-bottom", "Column(FocusRowEnd { last: true })"),
+        ("focus-window-top", "Column(FocusRowEnd { last: false })"),
         ("group-down", "GroupDirection(Down)"),
         ("group-left", "GroupDirection(Left)"),
         ("group-right", "GroupDirection(Right)"),
@@ -63,10 +54,7 @@ fn parse_action_accepts_every_simple_name() {
         ("master-grow", "GrowMaster"),
         ("master-shrink", "ShrinkMaster"),
         ("maximize-column", "Column(Maximize)"),
-        (
-            "move-column-first",
-            "Column(MoveToEnd { last: false })",
-        ),
+        ("move-column-first", "Column(MoveToEnd { last: false })"),
         ("move-column-last", "Column(MoveToEnd { last: true })"),
         ("move-to-scratchpad", "MoveToScratchpad(None)"),
         ("ocean-center-focused", "OceanCenterFocused"),
@@ -94,10 +82,7 @@ fn parse_action_accepts_every_simple_name() {
         ("swap-up", "SwapDirection(Up)"),
         ("switch-preset-height", "Column(SwitchPresetHeight)"),
         ("switch-preset-width", "Column(SwitchPresetWidth)"),
-        (
-            "switch-preset-width-back",
-            "Column(SwitchPresetWidthBack)",
-        ),
+        ("switch-preset-width-back", "Column(SwitchPresetWidthBack)"),
         ("toggle-dpms", "ToggleDpms"),
         ("toggle-float-ambient", "ToggleFloatAmbient"),
         ("toggle-float-anchor", "ToggleFloatAnchor"),
@@ -192,10 +177,7 @@ fn parse_action_parses_layout_engine_and_snap_names() {
 
 #[test]
 fn parse_action_parses_named_app_and_tag_actions() {
-    assert_eq!(
-        parsed("mode:nav").as_deref(),
-        Some("EnterMode(\"nav\")")
-    );
+    assert_eq!(parsed("mode:nav").as_deref(), Some("EnterMode(\"nav\")"));
     assert_eq!(
         parsed("ocean-bookmark:home").as_deref(),
         Some("OceanBookmark(\"home\")")
@@ -219,12 +201,7 @@ fn parse_action_parses_named_app_and_tag_actions() {
             "parse_action({input:?})"
         );
     }
-    for input in [
-        "close-app:",
-        "tag-window:",
-        "untag-window:",
-        "toggle-tag:",
-    ] {
+    for input in ["close-app:", "tag-window:", "untag-window:", "toggle-tag:"] {
         assert_eq!(parsed(input), None, "parse_action({input:?})");
     }
 }
