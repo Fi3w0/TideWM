@@ -2378,6 +2378,38 @@ struct ResolveContext<'a> {
     source_paths: &'a mut HashSet<PathBuf>,
 }
 
+/// Reads a Wave source file without blocking on a FIFO or device (which
+/// report length 0 and would hang or stream forever), rejecting non-regular
+/// files and enforcing the remaining aggregate byte budget.
+fn read_source_file(path: &Path, remaining: usize) -> Result<String, String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|err| format!("in file {}: {err}", path.display()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|err| format!("in file {}: {err}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!("in file {}: not a regular file", path.display()));
+    }
+    let limit = remaining.min(MAX_TOTAL_SOURCE_BYTES) as u64;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("in file {}: {err}", path.display()))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!(
+            "aggregate Wave source limit ({MAX_TOTAL_SOURCE_BYTES} bytes) exceeded in file {}",
+            path.display()
+        ));
+    }
+    String::from_utf8(bytes).map_err(|err| format!("in file {}: {err}", path.display()))
+}
+
 /// The recursive include walk shared by both resolve rounds. `collect`
 /// selects the round; entries are merged with the shared merge policy
 /// (`waves::merge_into`), so include order, cycle detection, and the
@@ -2402,6 +2434,7 @@ fn resolve_walk(
     }
     let source_len = std::fs::metadata(path)
         .ok()
+        .filter(|metadata| metadata.is_file())
         .and_then(|metadata| usize::try_from(metadata.len()).ok())
         .unwrap_or(0);
     context
@@ -2419,8 +2452,10 @@ fn resolve_uncycled(
     context: &mut ResolveContext<'_>,
     accounted_source_len: usize,
 ) -> Result<Vec<Entry>, String> {
-    let contents = std::fs::read_to_string(path)
-        .map_err(|err| format!("in file {}: {err}", path.display()))?;
+    let remaining = MAX_TOTAL_SOURCE_BYTES
+        .saturating_sub(context.budget.source_bytes)
+        .saturating_add(accounted_source_len);
+    let contents = read_source_file(path, remaining)?;
 
     // Each file evaluates as its own chunk; a fresh top-level sink keeps
     // its entries separate from included files' entries.

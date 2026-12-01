@@ -1971,6 +1971,49 @@ fn load_raw_config_detects_include_cycles_without_infinite_recursion() {
     assert!(warnings[0].contains("include cycle"));
 }
 
+#[test]
+fn load_raw_config_rejects_fifo_without_blocking_while_regular_include_still_loads() {
+    let dir = TestDir::new("fifo-include");
+    let fifo = dir.0.join("pipe.wave");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo should run");
+    assert!(status.success(), "mkfifo failed for {}", fifo.display());
+
+    dir.write("regular.wave", "terminal = foot\n");
+    let main = dir.write(
+        "config.wave",
+        "include \"pipe.wave\"\ninclude \"regular.wave\"\n",
+    );
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let fifo_for_thread = fifo.clone();
+    let main_for_thread = main.clone();
+    std::thread::spawn(move || {
+        let direct = load_raw_config(&fifo_for_thread);
+        let included = load_raw_config(&main_for_thread);
+        let _ = tx.send((direct, included));
+    });
+
+    let (direct, included) = rx
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("loading a FIFO config or include must fail promptly without blocking");
+    assert!(
+        direct.is_err(),
+        "loading a FIFO directly should return an error"
+    );
+    let (raw, warnings, _, _) =
+        included.expect("a FIFO include should be skipped with a warning, not fail the load");
+    assert_eq!(raw.terminal, "foot");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("not a regular file")),
+        "expected a non-regular-file warning, got {warnings:?}"
+    );
+}
+
 /// Writes both `DEFAULT_CONFIG_WAVE` and `DEFAULT_KEYBINDS_WAVE` to a
 /// real temp directory and loads them through `load_raw_config`, the
 /// exact code path a real first boot uses (see `load_with_error`) --

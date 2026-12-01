@@ -4,6 +4,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `resolve_uncycled` used `read_to_string` on any path. New `read_source_file`
+  opens with `O_NONBLOCK`, rejects non-regular files, and reads with a
+  `take()` bounded by the remaining aggregate budget (model:
+  `visual/text.rs::read_font_file`); `resolve_walk` only counts regular files'
+  length. Test
+  `load_raw_config_rejects_fifo_without_blocking_while_regular_include_still_loads`.
 - `migrate_spatial_engine` cleared the sibling animation maps but not
   `render.motion.workspace_scroll_cameras`. Test
   `engine_switch_clears_workspace_scroll_cameras`.

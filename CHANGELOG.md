@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- A Wave `include` that points at a pipe or device is refused with a warning
+  instead of freezing config loading.
 - Switching engine during a Scroll workspace slide no longer leaves a stale camera
   animation behind.
 - Switching to Ocean after every monitor was unplugged and a virtual output added
