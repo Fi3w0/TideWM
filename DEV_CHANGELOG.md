@@ -4,6 +4,71 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
+  (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
+  It holds the in-flight async flip, the frame on screen and the frame
+  held across a handoff, and a `diverged` flag for KMS state
+  `DrmCompositor` did not commit (async `FB_ID` flips, legacy cursor
+  moves). The handoff no longer calls `DrmCompositor::reset_state()` on
+  every exit: a queued `DrmCompositor` frame always sends the full state of
+  every plane it uses (Smithay `build_planes`), so it clears the flag.
+  Only an `EmptyFrame` handoff with the flag set resets the compositor and
+  marks the surface dirty for the retry. On pinned Smithay `840be4e`,
+  `AtomicDrmSurface::reset_state` leaks the mode blob `current_state`
+  creates and its CRTC property loop breaks after `ACTIVE`, so it reads
+  `VRR_ENABLED` as off; with VRR on, every reset made `commit_pending()`
+  true and the next frame a blocking `ALLOW_MODESET` commit. Both now only
+  happen on that rare empty handoff and on VT resume.
+- `UdevOutputBackend::set_mode` calls `AsyncFlipState::on_mode_change`
+  instead of `reset_all`. The old call dropped the scanned-out async
+  framebuffer (`RmFB` while KMS still showed it) and the pending flip, so
+  its VBlank went to `frame_submitted()`, and it cleared the reset flag, so
+  a mode rolled back by a failed transaction left `DrmCompositor` with
+  stale primary and cursor plane state. The frame on screen now moves to
+  the handoff hold, the in-flight flip stays pending, and the divergence
+  flag survives.
+- `ArmedScanout` records `VRR_ENABLED` from the arming frame and
+  `try_async_flip` gates on `crtc_state_unchanged`: a VRR change Smithay
+  accepted without a modeset (`use_vrr` sets current and pending, so
+  `commit_pending()` stays false) now exits async mode so a
+  `DrmCompositor` frame sends it, instead of waiting for the next exit.
+- `snapshot_cursor` takes the output rectangle and leaves out cursor
+  elements (surface, drag icon, theme glyph) that do not intersect it, as
+  `DrmCompositor::render_frame` does. Every output builds the cursor
+  elements wherever the pointer is, so a pointer on another monitor kept
+  tearing from arming (surface cursor: `cursor_plane_matches` failed;
+  theme cursor: `has_software_cursor`) and crossing to it sent a legacy
+  move to off-screen coordinates. It now reads as `ArmedCursor::Hidden`.
+- `armed_frame_plan` (Flip, Skip, Exit) replaces the eligibility match in
+  `try_async_flip`. `SameBuffer` with no cursor move now returns
+  `AsyncFlipOutcome::Skipped` (was `CursorOnly`, now carrying
+  `cursor_plane`) and stays armed, instead of a synchronous frame of the
+  same buffer and a re-arm.
+- The arming `DrmCompositor` frame keeps its client buffer in Smithay's
+  `current_frame` (`ScanoutBuffer::Wayland`) until its next frame lands, so
+  during async flips a two-buffer client had one buffer on screen and one
+  held there. `ScanoutHandoff` records when the last async flip completed
+  (`release_due_in`); `try_async_flip` plans `Exit` for `SameBuffer` once
+  three refresh periods passed with no new buffer, and
+  `src/backend/udev_async_release.rs` arms one timer per CRTC after each
+  VBlank (`async_release_check_pending`) that redraws when that window is
+  due, so a starved client gets its buffer back after one synchronous
+  frame. A client that just drew nothing new costs that one frame.
+- `UdevOutputBackend::disable` checks `require_active` like `enable` and
+  `test_mode`, so a transaction cannot turn a head off without DRM master
+  and then fail to turn it back on in the rollback.
+- `commit_layout` in `output_config.rs` matches steps to outputs by name.
+  It matched `step.output`, which is `None` for a head enabled in the same
+  transaction, so when the backend placed that head elsewhere (another
+  head's old position made the requested one exceed the `i32` desktop
+  span) it stayed there. The wlr-output-management test's fake backend now
+  places heads with `resolve_output_position` like `create_surface`.
+- The two `Failed to destroy old mode property blob: No such file or
+  directory` warnings at startup are a separate, harmless Smithay case:
+  `DrmDevice::new(_, true)` turns every CRTC off, so each surface's current
+  state has no mode and blob id 0, and the first modeset's
+  `destroy_property_blob(0)` returns `ENOENT`. One per output; no blob
+  leaks.
 - Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
   pure functions shared by the DRM backend, output transactions and
   config reload. `pick_default_mode` follows KWin's

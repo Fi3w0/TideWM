@@ -4,6 +4,23 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Changing a monitor's mode while a tearing game is fullscreen no longer
+  risks a black screen or a stuck frame, and a failed change that is undone
+  no longer leaves the cursor or the picture out of date.
+- Turning `adaptive_sync` on or off while a tearing game runs now takes
+  effect right away instead of when tearing stops.
+- Leaving tearing mode no longer slowly leaks kernel memory, and with VRR
+  on it no longer stalls one frame each time.
+- Tearing now works in a fullscreen game while the pointer is on another
+  monitor, and no longer drops to vsync when something redraws before the
+  game sends a new frame.
+- A tearing game that uses only two buffers no longer freezes waiting for
+  one of them back.
+- Turning a monitor off is refused while you are switched to another
+  console, so a failed change can still be undone.
+- Turning a monitor on and moving or turning off another in one change
+  (for example with `wlr-randr` or `kanshi`) now puts the new monitor where
+  you asked.
 - Monitors without an `output` block now come up at their highest refresh
   rate at native size, instead of the 60 Hz mode many high refresh monitors
   flag as preferred. On laptops this can use a bit more power; set `mode`
