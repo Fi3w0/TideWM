@@ -2638,11 +2638,7 @@ fn render_surface(
         };
     }
 
-    if surface.async_state.prepare_for_compositor_frame() {
-        if let Err(e) = surface.compositor.reset_state() {
-            tracing::warn!(%e, "Failed to reset DRM compositor state after async flip");
-        }
-    }
+    surface.async_state.prepare_for_compositor_frame();
 
     let render_result = surface.compositor.render_frame::<_, OutputRenderElements>(
         renderer,
@@ -2836,6 +2832,17 @@ fn render_surface(
                 Err(FrameError::EmptyFrame) => {
                     surface.async_state.clear_pending_arm();
                     sample.empty = true;
+                    // `DrmCompositor` saw nothing to change, but KMS may still
+                    // show a client buffer or cursor position the async path
+                    // set. Reset it so the retry commits every plane. This is
+                    // the only async exit that needs `reset_state`, which
+                    // leaks a mode blob on this Smithay revision.
+                    if surface.async_state.take_compositor_divergence() {
+                        if let Err(e) = surface.compositor.reset_state() {
+                            tracing::warn!(%e, "Failed to reset DRM compositor state after async flip");
+                        }
+                        surface.dirty = true;
+                    }
                     Some(output_refresh_period(output))
                 }
                 Err(e) => {

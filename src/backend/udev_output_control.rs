@@ -93,8 +93,10 @@ impl OutputBackend for UdevOutputBackend {
             .compositor
             .use_mode(drm_mode)
             .map_err(|error| format!("the kernel rejected the mode: {error}"))?;
-        // Async flip buffers were sized for the old mode.
-        surface.async_state.reset_all();
+        // Leave async mode, but keep the frame KMS scans out and any flip in
+        // flight alive until the modeset frame replaces them. A rollback to
+        // the old mode still sees that KMS diverged from `DrmCompositor`.
+        surface.async_state.on_mode_change();
         surface.dirty = true;
         tracing::info!(
             name = %output.name(),
