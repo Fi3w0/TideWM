@@ -598,7 +598,7 @@ impl Tide {
     /// `swim.snap_duration_ms` -- a no-op if the drag already ended on
     /// (near) a spot boundary. The workspace crossing itself already
     /// happened live in `run_swim_update`; this only settles the visual.
-    fn run_swim_release(&mut self, cancelled: bool) {
+    pub(crate) fn run_swim_release(&mut self, cancelled: bool) {
         let Some(output) = self.primary_output() else {
             return;
         };
@@ -2265,6 +2265,13 @@ impl Tide {
                 pointer.frame(self);
             }
             InputEvent::TouchDown { event, .. } => {
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() {
+                    return;
+                }
+                if self.minimap_peek.is_some() {
+                    return;
+                }
                 let Some(touch) = self.seat.get_touch() else {
                     return;
                 };
@@ -2310,6 +2317,13 @@ impl Tide {
                 }
             }
             InputEvent::TouchMotion { event, .. } => {
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() {
+                    return;
+                }
+                if self.minimap_peek.is_some() {
+                    return;
+                }
                 let Some(touch) = self.seat.get_touch() else {
                     return;
                 };
@@ -2328,6 +2342,13 @@ impl Tide {
                 );
             }
             InputEvent::TouchUp { event, .. } => {
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() {
+                    return;
+                }
+                if self.minimap_peek.is_some() {
+                    return;
+                }
                 let Some(touch) = self.seat.get_touch() else {
                     return;
                 };
@@ -2457,6 +2478,13 @@ impl Tide {
                 }
             }
             InputEvent::TabletToolTip { event, .. } => {
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() {
+                    return;
+                }
+                if self.minimap_peek.is_some() {
+                    return;
+                }
                 let tool = self.seat.tablet_seat().get_tool(&event.tool());
                 let Some(tool) = tool else { return };
                 let serial = SERIAL_COUNTER.next_serial();
@@ -2557,7 +2585,8 @@ impl Tide {
                 let horizontal_amount_discrete = event.amount_v120(Axis::Horizontal);
                 let vertical_amount_discrete = event.amount_v120(Axis::Vertical);
 
-                if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
+                if matches!(self.session_lock, SessionLock::Unlocked)
+                    && self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
                     && self.config.ocean.zoom_enabled
                     && self.config.ocean.modifier_zoom
                     && vertical_amount != 0.0
@@ -2594,8 +2623,9 @@ impl Tide {
                 // Scroll's optional stack camera: Mod+wheel up/down pans the
                 // focused column vertically. Horizontal Mod+wheel is left to
                 // the client for now; without Mod the event passes through.
-                if self.spatial.engine.projection()
-                    == Some(crate::config::WorkspaceProjection::Scroll)
+                if matches!(self.session_lock, SessionLock::Unlocked)
+                    && self.spatial.engine.projection()
+                        == Some(crate::config::WorkspaceProjection::Scroll)
                     && self.config.scroll.stack != crate::scroll::StackMode::Fit
                     && self
                         .config

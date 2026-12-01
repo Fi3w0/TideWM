@@ -28,6 +28,7 @@ use crate::{
     grabs::{resize_grab, GrabCompletion, MoveSurfaceGrab, ResizeSurfaceGrab},
     state::{
         clamp_rect_visible, FullscreenEntry, LifecycleFlutter, MaximizedEntry, PopupGrabState,
+        SessionLock,
     },
     Tide,
 };
@@ -282,6 +283,12 @@ impl XdgShellHandler for Tide {
             tracing::debug!("Ignoring popup grab without a live root surface");
             return;
         };
+
+        if !matches!(self.session_lock, SessionLock::Unlocked) {
+            tracing::debug!("Dismissing popup grab while the session is locked");
+            let _ = PopupManager::dismiss_popup(&root, &popup);
+            return;
+        }
 
         let Some(has_keyboard_grab) = self.popup_grab_policy(&root) else {
             tracing::debug!("Dismissing popup grab whose root does not own focus");

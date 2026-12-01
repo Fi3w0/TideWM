@@ -807,6 +807,23 @@ Every TideWM release in full technical detail, newest first. For a short summary
   that last line is a guard and its remap test is a regression check only.
   Tests: `depth_reload_after_live_override_clears_suspended` (red without
   the reload refresh), `depth_unmap_remap_clears_suspended`.
+- Lock and modal gating batch. `XdgShellHandler::grab` dismisses the popup
+  while `session_lock` is not `Unlocked` (niri `handlers/xdg_shell.rs`
+  does the same); the Ocean modifier-wheel zoom and the Scroll stack wheel
+  require `Unlocked` like the swipe and pinch paths; `focus_follows_mouse`
+  returns early when locked; `TouchDown`, `TouchMotion`, `TouchUp` and
+  `TabletToolTip` return early while the screencast picker or minimap peek
+  is open, mirroring `PointerButton`; `lock_session` calls `cancel_pick`
+  and ends a live `CompositorGesture::Scroll` (`finish_scroll_gesture`
+  cancelled) or swim swipe (`run_swim_release(true)`). IPC and protocol
+  actions under lock (S-I6) are left for the owner. Tests:
+  `locked_session_dismisses_layer_popup_grab` (with an unlocked control),
+  `ocean_modifier_wheel_zoom_is_gated_by_session_lock`,
+  `focus_follows_mouse_and_hover_wake_are_gated_by_session_lock`,
+  `touch_down_is_blocked_while_screencast_picker_is_open`, the lock step
+  in `pick_window_answers_the_next_click_and_never_outlives_its_client`,
+  `lock_session_cancels_active_scroll_gesture`. The test input backend
+  gained key, touch-down and swipe events in `pointer_fixture.rs`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

@@ -125,6 +125,12 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Windows no longer stay frozen (asleep under a deep Depth look) after a
   config reload that changes the Depth look, or after being swallowed and
   restored.
+- While the session is locked, a panel can no longer open a grabbing popup
+  menu, Super+scroll no longer zooms Ocean or pans a Scroll column,
+  focus-follows-mouse and its Depth wake stay off, a waiting `pick-window`
+  or `pick-color` is cancelled, and a running Scroll swipe or swim gesture
+  is ended. Touch and tablet taps no longer reach windows behind the
+  screencast picker or the minimap peek.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

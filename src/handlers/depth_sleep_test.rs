@@ -452,5 +452,43 @@ fn depth_reload_after_live_override_clears_suspended() {
     reload_after_live_depth_override_clears_suspended();
 }
 
+#[test]
+fn focus_follows_mouse_and_hover_wake_are_gated_by_session_lock() {
+    if run_isolated(
+        "TIDEWM_FFM_LOCK_GATE_CHILD",
+        concat!(
+            module_path!(),
+            "::focus_follows_mouse_and_hover_wake_are_gated_by_session_lock"
+        ),
+        &format!(
+            "{CONFIG}input {{\n focus_follows_mouse = true\n}}\ndepth {{\n enabled = true\n after = 0\n wake = hover\n}}\n"
+        ),
+    ) {
+        return;
+    }
+    let (mut f, location) = Fixture::with_window_xdg(6);
+    let surface = window_surface(&f);
+
+    // Unfocus and put the window to sleep under `wake = hover`.
+    unfocus(&mut f);
+    tick(&mut f);
+    assert!(f.state.depth_asleep(&surface));
+    assert_eq!(f.state.focused_window_surface(), None);
+
+    // While locked, moving the pointer over the unfocused sleeping window
+    // must neither focus it nor trigger a Depth hover wake.
+    f.state.session_lock = crate::state::SessionLock::Locked;
+    pointer_into_window(&mut f, location);
+    assert_eq!(
+        f.state.focused_window_surface(),
+        None,
+        "focus_follows_mouse must not run while locked"
+    );
+    assert!(
+        f.state.depth_asleep(&surface),
+        "Depth hover wake must not fire while locked"
+    );
+}
+
 const CONFIG: &str =
     "engine = classic\nwelcome_hint = false\ngaps = 0\nanimations {\n enabled = false\n}\n";

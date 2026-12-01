@@ -1833,6 +1833,9 @@ impl Tide {
     /// contact (even with focus-follows-mouse off), and `wake = click`
     /// keeps hover focus off sleeping windows so only a click wakes them.
     pub fn focus_follows_mouse(&mut self, pos: Point<f64, Logical>, under: Option<&WlSurface>) {
+        if !matches!(self.session_lock, SessionLock::Unlocked) {
+            return;
+        }
         let follows = self.config.input.focus_follows_mouse;
         let hover_wake =
             self.depth_active() && self.config.depth.wake == crate::config::DepthWake::Hover;

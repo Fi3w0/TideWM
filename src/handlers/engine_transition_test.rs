@@ -901,7 +901,129 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
     drop(second);
     assert!(!f.state.pick_waiting());
     assert!(f.state.ipc.pick.is_none());
+
+    // Locking the session cancels any waiting pick with an error reply and
+    // leaves clicks normal once unlocked.
+    let locked_client = begin(&mut f);
+    assert!(f.state.pick_waiting());
+    let registry = f.next_id;
+    let lock_manager = f.next_id + 1;
+    let session_lock = f.next_id + 2;
+    f.next_id += 3;
+    f.request(1, 1, &[registry], &[]);
+    let manager_name = f
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, op, body)| {
+            if (object, op) != (registry, 0) {
+                return None;
+            }
+            let len = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
+            (std::str::from_utf8(&body[8..8 + len - 1]).unwrap() == "ext_session_lock_manager_v1")
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    let mut tail = string("ext_session_lock_manager_v1");
+    tail.extend_from_slice(&1u32.to_ne_bytes());
+    tail.extend_from_slice(&lock_manager.to_ne_bytes());
+    f.request(registry, 0, &[manager_name], &tail);
+    f.request(lock_manager, 1, &[session_lock], &[]); // lock
+    f.dispatch();
+    assert!(f.state.ipc.pick.is_none());
+    let locked_reply = reply(locked_client);
+    assert_eq!(locked_reply["ok"], false);
+    assert!(
+        locked_reply["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("lock")),
+        "expected lock error reply, got {locked_reply}"
+    );
+    // The lock only confirms after a rendered frame, which this fixture never
+    // draws, so unlock through the compositor entry point.
+    f.state.unlock_session();
+    f.dispatch();
+    assert!(!f.state.pick_waiting());
+    assert!(matches!(
+        f.state.session_lock,
+        crate::state::SessionLock::Unlocked
+    ));
+    let client = begin(&mut f);
+    f.state.answer_pick(0x110, inside);
+    assert_eq!(reply(client)["data"]["app_id"], "a");
     println!("pick-window checked");
+}
+
+#[test]
+fn lock_session_cancels_active_scroll_gesture() {
+    if run_isolated(
+        "lock_session_cancels_active_scroll_gesture",
+        &format!(
+            "{SCROLL_OPEN_CONFIG}input {{\n touchpad {{\n  workspace_swipe_fingers = 3\n }}\n}}\n"
+        ),
+        "scroll gesture lock checked",
+    ) {
+        return;
+    }
+    use crate::handlers::pointer_fixture::{TestMouse, TestSwipeBegin, TestSwipeUpdate};
+    use smithay::backend::input::InputEvent;
+
+    let mut f = two_output_fixture();
+    let w1 = map(&mut f, "a");
+    // Four half-width columns overflow the output, so the camera can pan.
+    for _ in 0..3 {
+        map(&mut f, "a");
+    }
+    f.state.focus_window(Some(w1), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+
+    let initial_offset = f.state.spatial.workspaces.layout.scroll.offset("A", 1);
+    f.state
+        .process_input_event(InputEvent::<TestMouse>::GestureSwipeBegin {
+            event: TestSwipeBegin(3),
+        });
+    assert!(matches!(
+        f.state.input.compositor_gesture,
+        Some(crate::state::CompositorGesture::Scroll { .. })
+    ));
+    f.state
+        .process_input_event(InputEvent::<TestMouse>::GestureSwipeUpdate {
+            event: TestSwipeUpdate(120.0, 0.0),
+        });
+    let moved_offset = f.state.spatial.workspaces.layout.scroll.offset("A", 1);
+    assert_ne!(moved_offset, initial_offset);
+
+    // Lock the session mid-gesture via ext_session_lock_manager_v1.lock.
+    let registry = f.next_id;
+    let lock_manager = f.next_id + 1;
+    let session_lock = f.next_id + 2;
+    f.next_id += 3;
+    f.request(1, 1, &[registry], &[]);
+    let manager_name = f
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, op, body)| {
+            if (object, op) != (registry, 0) {
+                return None;
+            }
+            let len = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
+            (std::str::from_utf8(&body[8..8 + len - 1]).unwrap() == "ext_session_lock_manager_v1")
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    let mut tail = string("ext_session_lock_manager_v1");
+    tail.extend_from_slice(&1u32.to_ne_bytes());
+    tail.extend_from_slice(&lock_manager.to_ne_bytes());
+    f.request(registry, 0, &[manager_name], &tail);
+    f.request(lock_manager, 1, &[session_lock], &[]);
+    f.dispatch();
+
+    assert!(f.state.input.compositor_gesture.is_none());
+    assert_eq!(
+        f.state.spatial.workspaces.layout.scroll.offset("A", 1),
+        initial_offset,
+        "locking mid-gesture must settle the scroll camera back to its starting offset"
+    );
+    println!("scroll gesture lock checked");
 }
 
 const SCROLL_OPEN_CONFIG: &str = r#"engine = scroll

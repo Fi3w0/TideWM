@@ -5,9 +5,11 @@
 use crate::{state::ClientState, Tide};
 use smithay::{
     backend::input::{
-        Axis, AxisRelativeDirection, AxisSource, ButtonState, Device, DeviceCapability, Event,
-        InputBackend, InputTime, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
-        UnusedEvent,
+        AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device,
+        DeviceCapability, Event, GestureBeginEvent, GestureSwipeBeginEvent,
+        GestureSwipeUpdateEvent, InputBackend, InputTime, KeyState, KeyboardKeyEvent, Keycode,
+        PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, TouchDownEvent, TouchEvent,
+        TouchSlot, UnusedEvent,
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{calloop::EventLoop, wayland_server::Display},
@@ -74,6 +76,98 @@ pub(super) struct TestMotion(pub f64, pub f64);
 pub(super) struct TestButton(pub u32, pub ButtonState);
 /// One wheel notch: `+1` scrolls down, `-1` up.
 pub(super) struct TestWheel(pub i32);
+pub(super) struct TestKey(pub u32, pub KeyState);
+pub(super) struct TestTouchDown(pub f64, pub f64);
+pub(super) struct TestSwipeBegin(pub u32);
+pub(super) struct TestSwipeUpdate(pub f64, pub f64);
+
+impl Event<TestMouse> for TestKey {
+    fn time(&self) -> InputTime {
+        InputTime::from_millis(4)
+    }
+    fn device(&self) -> TestMouseDevice {
+        TestMouseDevice
+    }
+}
+
+impl KeyboardKeyEvent<TestMouse> for TestKey {
+    fn key_code(&self) -> Keycode {
+        Keycode::new(self.0 + 8)
+    }
+    fn state(&self) -> KeyState {
+        self.1
+    }
+    fn count(&self) -> u32 {
+        u32::from(self.1 == KeyState::Pressed)
+    }
+}
+
+impl Event<TestMouse> for TestTouchDown {
+    fn time(&self) -> InputTime {
+        InputTime::from_millis(5)
+    }
+    fn device(&self) -> TestMouseDevice {
+        TestMouseDevice
+    }
+}
+
+impl TouchEvent<TestMouse> for TestTouchDown {
+    fn slot(&self) -> TouchSlot {
+        TouchSlot::from(Some(0))
+    }
+}
+
+impl AbsolutePositionEvent<TestMouse> for TestTouchDown {
+    fn x(&self) -> f64 {
+        self.0
+    }
+    fn y(&self) -> f64 {
+        self.1
+    }
+    fn x_transformed(&self, width: i32) -> f64 {
+        self.0 * f64::from(width)
+    }
+    fn y_transformed(&self, height: i32) -> f64 {
+        self.1 * f64::from(height)
+    }
+}
+
+impl TouchDownEvent<TestMouse> for TestTouchDown {}
+
+impl Event<TestMouse> for TestSwipeBegin {
+    fn time(&self) -> InputTime {
+        InputTime::from_millis(6)
+    }
+    fn device(&self) -> TestMouseDevice {
+        TestMouseDevice
+    }
+}
+
+impl GestureBeginEvent<TestMouse> for TestSwipeBegin {
+    fn fingers(&self) -> u32 {
+        self.0
+    }
+}
+
+impl GestureSwipeBeginEvent<TestMouse> for TestSwipeBegin {}
+
+impl Event<TestMouse> for TestSwipeUpdate {
+    fn time(&self) -> InputTime {
+        InputTime::from_millis(7)
+    }
+    fn device(&self) -> TestMouseDevice {
+        TestMouseDevice
+    }
+}
+
+impl GestureSwipeUpdateEvent<TestMouse> for TestSwipeUpdate {
+    fn delta_x(&self) -> f64 {
+        self.0
+    }
+    fn delta_y(&self) -> f64 {
+        self.1
+    }
+}
 
 impl Event<TestMouse> for TestMotion {
     fn time(&self) -> InputTime {
@@ -143,20 +237,20 @@ impl PointerAxisEvent<TestMouse> for TestWheel {
 
 impl InputBackend for TestMouse {
     type Device = TestMouseDevice;
-    type KeyboardKeyEvent = UnusedEvent;
+    type KeyboardKeyEvent = TestKey;
     type PointerAxisEvent = TestWheel;
     type PointerButtonEvent = TestButton;
     type PointerMotionEvent = TestMotion;
     type PointerMotionAbsoluteEvent = UnusedEvent;
-    type GestureSwipeBeginEvent = UnusedEvent;
-    type GestureSwipeUpdateEvent = UnusedEvent;
+    type GestureSwipeBeginEvent = TestSwipeBegin;
+    type GestureSwipeUpdateEvent = TestSwipeUpdate;
     type GestureSwipeEndEvent = UnusedEvent;
     type GesturePinchBeginEvent = UnusedEvent;
     type GesturePinchUpdateEvent = UnusedEvent;
     type GesturePinchEndEvent = UnusedEvent;
     type GestureHoldBeginEvent = UnusedEvent;
     type GestureHoldEndEvent = UnusedEvent;
-    type TouchDownEvent = UnusedEvent;
+    type TouchDownEvent = TestTouchDown;
     type TouchUpEvent = UnusedEvent;
     type TouchMotionEvent = UnusedEvent;
     type TouchCancelEvent = UnusedEvent;
