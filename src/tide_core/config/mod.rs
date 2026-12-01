@@ -1676,4 +1676,7 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
 mod rule_match_tests;
 
 #[cfg(test)]
+mod zero_duration_tests;
+
+#[cfg(test)]
 mod tests;

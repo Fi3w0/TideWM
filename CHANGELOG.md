@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Setting a duration to zero now means immediate for `buoyancy.settle`,
+  `swim.snap_duration_ms`, `animations.interactive.half_life` and
+  `depth_deck.animation_duration_ms`, as the docs already said, instead of
+  the value being ignored.
 - Window rules can match `xdg-toplevel-tag-v1` tags with `toplevel_tag`, which
   apps keep stable across title and app-id changes, and `windows` now reports
   that tag.

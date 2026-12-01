@@ -1043,7 +1043,7 @@ fn apply_interactive_animation_block(cfg: &mut InteractiveAnimationConfig, body:
         };
         match key.as_str() {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "half_life" | "half-life" => match parse_duration_ms(value) {
+            "half_life" | "half-life" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 10_000 => cfg.half_life_ms = value,
                 _ => tracing::warn!(
                     value,

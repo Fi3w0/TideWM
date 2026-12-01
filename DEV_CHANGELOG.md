@@ -4,6 +4,15 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `buoyancy.settle`, `swim.snap_duration_ms`,
+  `animations.interactive.half_life` and `depth_deck.animation_duration_ms`
+  now lower through `parse_duration_ms_including_zero`, matching what their
+  docs already promised. Each key keeps its existing upper bound (5000,
+  `min(2000)`, 10000 and 3000). Consumer audit: `BuoyancyState::tick` already
+  snapped on a zero settle; `SwimCamera::release` now snaps to rest on
+  `Duration::ZERO` instead of arming a zero-length spring; zero half-life and
+  zero depth-deck duration were already handled at their call sites. Tests in
+  `config/zero_duration_tests.rs` and `visual/swim.rs`.
 - Wired `xdg-toplevel-tag-v1`: `XdgToplevelTagManager` is created in
   `state/init.rs`, `Tide` implements the no-op `XdgToplevelTagHandler`, and
   Smithay keeps the tag in `XdgToplevelTagSurfaceData`. A surface-data helper
