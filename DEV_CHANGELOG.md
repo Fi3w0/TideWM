@@ -173,6 +173,60 @@ Every TideWM release in full technical detail, newest first. For a short summary
   client grew its bounding box past it after queueing. The PipeWire
   `SPA_PARAM_BUFFERS` size and stride come from `memfd_buffer_layout`,
   which saturates instead of overflowing `u64` on extreme `u32` sizes.
+- `remembered_floating_sizes` grew without bound per `app_id`. New
+  `remember_floating_size` truncates keys to 128 bytes on a char boundary and
+  evicts one arbitrary entry at 256; the lookup uses the same truncation. Test
+  `remembered_floating_size_caps_entries_and_key_length`.
+- `toggle-scratchpad:<name>` and `move-to-scratchpad:<name>` parse through
+  `valid_scratchpad_name` (non-empty, at most 64 bytes, no control characters).
+  `toggle_scratchpad` only looks a name up; `scratchpad_workspace` (used by
+  move) is the single place that allocates, and re-checks the name. The 4096
+  cap stays and now bounds the table to 256 KiB. Tests
+  `scratchpad_actions_reject_overlong_and_control_names` and
+  `toggle_unknown_named_scratchpad_does_not_allocate`.
+- `resolve_uncycled` used `read_to_string` on any path. New `read_source_file`
+  opens with `O_NONBLOCK`, rejects non-regular files, and reads with a
+  `take()` bounded by the remaining aggregate budget (model:
+  `visual/text.rs::read_font_file`); `resolve_walk` only counts regular files'
+  length. Test
+  `load_raw_config_rejects_fifo_without_blocking_while_regular_include_still_loads`.
+- `migrate_spatial_engine` cleared the sibling animation maps but not
+  `render.motion.workspace_scroll_cameras`. Test
+  `engine_switch_clears_workspace_scroll_cameras`.
+- `migrate_classic_to_ocean` dropped trees whose output was gone after
+  `unindex_tree_owners` had removed their owners (all heads removed, then
+  `create_virtual_output`, which does not adopt orphans). Remaining trees are now
+  pushed as reefs on the first live output at free workspace slots, with room
+  reserved on its island so they cannot overlap the next island, and a warning
+  is logged. Whether `create_virtual_output` should adopt orphans stays an open
+  owner decision. Test
+  `classic_to_ocean_rehomes_dormant_trees_after_zero_output_virtual_output`.
+- `migrate_ocean_to_classic` picked the reef's output from the nearest camera in
+  shared-canvas mode, which could differ from `FullscreenEntry.output` and
+  trip the `layout.output_of` invariant. A tree holding a fullscreen (then
+  maximized) window now goes to that entry's live output first; floaters prefer it
+  over their pin and entry output. The entries are not edited. Test
+  `ocean_to_classic_keeps_fullscreen_window_on_its_output` (red through the
+  existing debug assertion).
+- `swap_workspaces` retagged trees, floaters and groups but not the Depth Deck or
+  `output_pins`. New `ClassicDepthDeck::swap_workspaces` retags entries and the open
+  view in one pass (two `move_workspace` calls would collide), and pins that
+  named the old output follow their window, as in `move_workspace_to_monitor`.
+  Test `swap_workspaces_moves_classic_depth_deck_and_output_pins`.
+- `move_to_workspace`'s tiled branch never retagged `WindowGroup.workspace` (nor
+  cleared `strip`), so `activate_toplevel` of a parked tab and `ungroup` used the
+  old workspace. Test `move_to_workspace_retags_group_workspace_cache`.
+- `toggle_floating` (also reached by `toggle_pin`, rules and Ocean drag-detach)
+  removed a grouped active leaf while the group still named it, leaving the
+  parked client with no owner. It now calls `ungroup` first when the window is
+  a tiled group member. `leave_group` also removes a stale active member in
+  Classic and Scroll and re-homes the promoted tab instead of returning with
+  the group unchanged; Ocean keeps the old early return. Tests
+  `floating_or_pinning_grouped_tile_promotes_parked_tab_{classic,scroll}`.
+- `update_currents` and `update_float_physics_full` early-outed on Classic's
+  `floating_workspace` alone, so Ocean floaters (kept in `ocean.floating`) never
+  ran. New `Tide::has_floating_windows` checks both registries, like
+  `is_floating`. Test `ocean_currents_run_for_ocean_floating_windows`.
 - Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
   pure functions shared by the DRM backend, output transactions and
   config reload. `pick_default_mode` follows KWin's

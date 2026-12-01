@@ -32,6 +32,10 @@ fn idle_desktop_requests_no_redraw() {
         state.update_urgent_pulses();
         state.update_float_physics_full();
         state.update_currents();
+        assert!(
+            state.physics.window_currents.is_empty(),
+            "tick {tick}: disabled currents must not populate window_currents"
+        );
         state.update_buoyancy();
         for output in &outputs {
             assert_eq!(state.caustics_redraw_delay_for_output(output), None);
@@ -93,4 +97,53 @@ fn ocean_idle_desktop_requests_no_redraw() {
         return;
     }
     idle_desktop_requests_no_redraw();
+}
+
+#[test]
+fn ocean_currents_run_for_ocean_floating_windows() {
+    let config = "engine = ocean\nwelcome_hint = false\nwater_effects = true\ncurrents {\n enabled = true\n strength = 1.0\n}\nanimations {\n enabled = false\n}\n";
+    if run_isolated(
+        "TIDEWM_OCEAN_CURRENTS_CHILD",
+        concat!(
+            module_path!(),
+            "::ocean_currents_run_for_ocean_floating_windows"
+        ),
+        config,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    for _ in 0..3 {
+        fixture.dispatch();
+    }
+    let surface = fixture
+        .state
+        .focused_window_surface()
+        .expect("mapped window should be focused");
+    fixture.state.toggle_floating(&surface);
+    fixture.dispatch();
+    assert!(
+        fixture
+            .state
+            .spatial
+            .ocean
+            .floating_rect(&surface)
+            .is_some(),
+        "window should be floating in Ocean"
+    );
+    assert!(
+        fixture
+            .state
+            .spatial
+            .workspaces
+            .floating_workspace
+            .is_empty(),
+        "Ocean floaters live in ocean.floating, not Classic floating_workspace"
+    );
+
+    fixture.state.update_currents();
+    assert!(
+        !fixture.state.physics.window_currents.is_empty(),
+        "Ocean currents should populate window_currents for Ocean floating windows"
+    );
 }

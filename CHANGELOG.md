@@ -37,6 +37,28 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   keeps animating instead of stalling until something else redraws.
 - Window screencasts and screenshots refuse a window that grew past the
   size limit after the capture started, instead of allocating it.
+- Remembered floating sizes (`persistent_size`) keep at most 256 apps, with app
+  ids cut to 128 bytes. Past 256, an arbitrary older app is forgotten.
+- Named scratchpads must now be 1 to 64 bytes long with no control characters;
+  anything else is skipped with a warning. Toggling a name nothing was moved to
+  does nothing instead of creating an empty scratchpad.
+- A Wave `include` that points at a pipe or device is refused with a warning
+  instead of freezing config loading.
+- Switching engine during a Scroll workspace slide no longer leaves a stale camera
+  animation behind.
+- Switching to Ocean after every monitor was unplugged and a virtual output added
+  no longer loses the windows of the unplugged monitors. They land on the first
+  live output.
+- Switching from Ocean to Classic or Scroll keeps a fullscreen or maximized window
+  on the monitor it was fullscreen on, even with a shared canvas.
+- Swapping workspaces between monitors now also moves parked Depth Deck windows
+  and keeps monitor pins attached to their windows.
+- Moving a tab group's window to another workspace keeps the group there, so
+  jumping to a hidden tab goes to the right workspace.
+- Floating or pinning a tile that is part of a tab group no longer strands the
+  other tabs. The group breaks up and the next tab takes the tile.
+- Ocean currents now push floating windows in the Ocean engine. They used to run
+  only for Classic and Scroll floaters, so Ocean windows never felt them.
 - Monitors without an `output` block now come up at their highest refresh
   rate at native size, instead of the 60 Hz mode many high refresh monitors
   flag as preferred. On laptops this can use a bit more power; set `mode`

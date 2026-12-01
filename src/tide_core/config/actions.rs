@@ -578,6 +578,11 @@ fn is_typing_key(key_name: &str) -> bool {
     }
 }
 
+/// A named scratchpad is a permanent workspace slot, so its name is bounded.
+pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| !c.is_control())
+}
+
 /// Also the entry point for `ipc.rs`'s `action` request -- the exact same
 /// string syntax used in binds, so anything a keybind can trigger is
 /// IPC-addressable for free, including actions added by later phases.
@@ -640,14 +645,24 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         return Some(Action::SwapWorkspacesWithOutput(name.to_string()));
     }
     if let Some(name) = action.strip_prefix("toggle-scratchpad:") {
-        return Some(Action::ToggleScratchpad(
-            (!name.is_empty()).then(|| name.to_string()),
-        ));
+        if name.is_empty() {
+            return Some(Action::ToggleScratchpad(None));
+        }
+        if !valid_scratchpad_name(name) {
+            tracing::warn!(len = name.len(), "Invalid scratchpad name, skipping");
+            return None;
+        }
+        return Some(Action::ToggleScratchpad(Some(name.to_string())));
     }
     if let Some(name) = action.strip_prefix("move-to-scratchpad:") {
-        return Some(Action::MoveToScratchpad(
-            (!name.is_empty()).then(|| name.to_string()),
-        ));
+        if name.is_empty() {
+            return Some(Action::MoveToScratchpad(None));
+        }
+        if !valid_scratchpad_name(name) {
+            tracing::warn!(len = name.len(), "Invalid scratchpad name, skipping");
+            return None;
+        }
+        return Some(Action::MoveToScratchpad(Some(name.to_string())));
     }
     if let Some(name) = action.strip_prefix("mode:") {
         return Some(Action::EnterMode(name.to_string()));

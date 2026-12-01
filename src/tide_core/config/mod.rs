@@ -100,7 +100,7 @@ mod actions;
 #[cfg(test)]
 use actions::is_depth_action;
 use actions::{depth_action_enabled, parse_keybind, parse_modifiers, parse_simple_chord};
-pub(crate) use actions::{is_ocean_action, parse_action};
+pub(crate) use actions::{is_ocean_action, parse_action, valid_scratchpad_name};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
 
 mod values;

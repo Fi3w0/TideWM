@@ -241,6 +241,25 @@ fn scratchpad_actions_parse_bare_and_named_forms() {
 }
 
 #[test]
+fn scratchpad_actions_reject_overlong_and_control_names() {
+    let overlong = "a".repeat(65);
+    assert!(parse_action(&format!("toggle-scratchpad:{overlong}")).is_none());
+    assert!(parse_action(&format!("move-to-scratchpad:{overlong}")).is_none());
+    assert!(parse_action("toggle-scratchpad:bad\nname").is_none());
+    assert!(parse_action("move-to-scratchpad:bad\0name").is_none());
+
+    let max_valid = "a".repeat(64);
+    assert!(matches!(
+        parse_action(&format!("toggle-scratchpad:{max_valid}")),
+        Some(Action::ToggleScratchpad(Some(ref n))) if n == &max_valid
+    ));
+    assert!(matches!(
+        parse_action("toggle-scratchpad:ok"),
+        Some(Action::ToggleScratchpad(Some(ref n))) if n == "ok"
+    ));
+}
+
+#[test]
 fn tag_actions_parse_and_require_a_name() {
     assert!(matches!(
         parse_action("tag-window:work"),
@@ -1969,6 +1988,49 @@ fn load_raw_config_detects_include_cycles_without_infinite_recursion() {
     assert_eq!(raw.terminal, "kitty");
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("include cycle"));
+}
+
+#[test]
+fn load_raw_config_rejects_fifo_without_blocking_while_regular_include_still_loads() {
+    let dir = TestDir::new("fifo-include");
+    let fifo = dir.0.join("pipe.wave");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo should run");
+    assert!(status.success(), "mkfifo failed for {}", fifo.display());
+
+    dir.write("regular.wave", "terminal = foot\n");
+    let main = dir.write(
+        "config.wave",
+        "include \"pipe.wave\"\ninclude \"regular.wave\"\n",
+    );
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let fifo_for_thread = fifo.clone();
+    let main_for_thread = main.clone();
+    std::thread::spawn(move || {
+        let direct = load_raw_config(&fifo_for_thread);
+        let included = load_raw_config(&main_for_thread);
+        let _ = tx.send((direct, included));
+    });
+
+    let (direct, included) = rx
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("loading a FIFO config or include must fail promptly without blocking");
+    assert!(
+        direct.is_err(),
+        "loading a FIFO directly should return an error"
+    );
+    let (raw, warnings, _, _) =
+        included.expect("a FIFO include should be skipped with a warning, not fail the load");
+    assert_eq!(raw.terminal, "foot");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("not a regular file")),
+        "expected a non-regular-file warning, got {warnings:?}"
+    );
 }
 
 /// Writes both `DEFAULT_CONFIG_WAVE` and `DEFAULT_KEYBINDS_WAVE` to a

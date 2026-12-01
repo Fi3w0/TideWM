@@ -1496,7 +1496,11 @@ impl Tide {
                 .persistent_size
                 .then(|| self.toplevel_identity(surface).0)
                 .flatten()
-                .and_then(|app_id| self.remembered_floating_sizes.get(&app_id).copied());
+                .and_then(|app_id| {
+                    self.remembered_floating_sizes
+                        .get(remembered_floating_size_key(&app_id))
+                        .copied()
+                });
             let effective_size = rule.size.or(remembered_size).or_else(|| {
                 self.mapped_toplevel_window(surface).map(|window| {
                     let size = window.geometry().size;
@@ -1779,8 +1783,11 @@ impl Tide {
                         .map(|rect| rect.size)
                 });
             if let (Some(app_id), Some(size)) = (&closed_app_id, size) {
-                self.remembered_floating_sizes
-                    .insert(app_id.clone(), (size.w, size.h));
+                remember_floating_size(
+                    &mut self.remembered_floating_sizes,
+                    app_id,
+                    (size.w, size.h),
+                );
             }
         }
         self.spatial.workspaces.layout.remove(surface);
@@ -2439,13 +2446,45 @@ impl smithay::wayland::xdg_foreign::XdgForeignHandler for Tide {
 /// The modal hint is read at first map; a placed window keeps its place.
 impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for Tide {}
 
+/// Maximum distinct `app_id`s kept in `remembered_floating_sizes`.
+const MAX_REMEMBERED_FLOATING_SIZES: usize = 256;
+/// Maximum byte length stored for one `app_id` key in `remembered_floating_sizes`.
+const MAX_REMEMBERED_APP_ID_BYTES: usize = 128;
+
+fn remembered_floating_size_key(app_id: &str) -> &str {
+    if app_id.len() <= MAX_REMEMBERED_APP_ID_BYTES {
+        return app_id;
+    }
+    let mut end = MAX_REMEMBERED_APP_ID_BYTES;
+    while !app_id.is_char_boundary(end) {
+        end -= 1;
+    }
+    &app_id[..end]
+}
+
+fn remember_floating_size(
+    map: &mut std::collections::HashMap<String, (i32, i32)>,
+    app_id: &str,
+    size: (i32, i32),
+) {
+    let key = remembered_floating_size_key(app_id);
+    if map.len() >= MAX_REMEMBERED_FLOATING_SIZES && !map.contains_key(key) {
+        if let Some(evict) = map.keys().next().cloned() {
+            map.remove(&evict);
+        }
+    }
+    map.insert(key.to_string(), size);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         client_minimum_constrains_axis, is_dimension_pinned, is_picture_in_picture,
-        lifecycle_transition, remove_flutter_tracking, retain_flutter_record,
-        skips_first_tile_configure, swallowed_restore_destination, ToplevelIdentityChange,
-        ToplevelTracking, ToplevelTransition, FLUTTER_WINDOW,
+        lifecycle_transition, remember_floating_size, remembered_floating_size_key,
+        remove_flutter_tracking, retain_flutter_record, skips_first_tile_configure,
+        swallowed_restore_destination, ToplevelIdentityChange, ToplevelTracking,
+        ToplevelTransition, FLUTTER_WINDOW, MAX_REMEMBERED_APP_ID_BYTES,
+        MAX_REMEMBERED_FLOATING_SIZES,
     };
     use crate::state::LifecycleFlutter;
     use std::collections::{HashMap, HashSet};
@@ -2699,6 +2738,34 @@ mod tests {
             lifecycle_transition(ToplevelTracking::Unknown, true),
             ToplevelTransition::None
         );
+    }
+
+    #[test]
+    fn remembered_floating_size_caps_entries_and_key_length() {
+        let mut map = HashMap::new();
+        for i in 0..1000 {
+            remember_floating_size(&mut map, &format!("app-{i}"), (400 + i, 300));
+        }
+        assert!(map.len() <= MAX_REMEMBERED_FLOATING_SIZES);
+
+        let huge_id = "x".repeat(10 * 1024);
+        remember_floating_size(&mut map, &huge_id, (640, 480));
+        let stored_key = remembered_floating_size_key(&huge_id);
+        assert!(stored_key.len() <= MAX_REMEMBERED_APP_ID_BYTES);
+        assert_eq!(map.get(stored_key), Some(&(640, 480)));
+        assert!(map.keys().all(|k| k.len() <= MAX_REMEMBERED_APP_ID_BYTES));
+
+        // Updating an existing key keeps the map bounded and overwrites in place.
+        remember_floating_size(&mut map, &huge_id, (800, 600));
+        assert_eq!(map.get(stored_key), Some(&(800, 600)));
+        assert!(map.len() <= MAX_REMEMBERED_FLOATING_SIZES);
+
+        // Multibyte UTF-8 truncates cleanly on a char boundary without panicking.
+        let multibyte = "\u{1F600}".repeat(40);
+        remember_floating_size(&mut map, &multibyte, (500, 400));
+        let mb_key = remembered_floating_size_key(&multibyte);
+        assert!(mb_key.len() <= MAX_REMEMBERED_APP_ID_BYTES);
+        assert_eq!(map.get(mb_key), Some(&(500, 400)));
     }
 }
 

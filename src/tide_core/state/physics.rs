@@ -390,9 +390,7 @@ impl Tide {
             .as_secs_f64();
         self.physics.float_physics_last_tick = now;
 
-        if self.spatial.workspaces.floating_workspace.is_empty()
-            && self.physics.window_float_bodies.is_empty()
-        {
+        if !self.has_floating_windows() && self.physics.window_float_bodies.is_empty() {
             self.physics.float_physics_accum = 0.0;
             return;
         }
@@ -448,7 +446,7 @@ impl Tide {
     /// redraw work proportional to what can actually be seen.
     #[allow(clippy::mutable_key_type)] // WlSurface-keyed bounded visibility set
     pub(crate) fn update_currents(&mut self) {
-        if !self.currents_enabled() || self.spatial.workspaces.floating_workspace.is_empty() {
+        if !self.currents_enabled() || !self.has_floating_windows() {
             self.physics.window_currents.clear();
             return;
         }

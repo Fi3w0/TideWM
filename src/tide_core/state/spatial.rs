@@ -140,6 +140,11 @@ impl Tide {
             || self.spatial.ocean.floating_rect(surface).is_some()
     }
 
+    pub(super) fn has_floating_windows(&self) -> bool {
+        !self.spatial.workspaces.floating_workspace.is_empty()
+            || self.spatial.ocean.floating_surfaces().next().is_some()
+    }
+
     /// Toggles ambient "sitting on water" sway for `surface`: once on, a
     /// continuous sine-wave offset (`float_physics::ambient_sample`, sampled
     /// fresh every frame in `base_window_visual_sample`) runs until toggled
@@ -1581,6 +1586,17 @@ impl Tide {
     /// snaps it into whatever slot the layout gives it, same as any other
     /// tiled window.
     pub fn toggle_floating(&mut self, surface: &WlSurface) {
+        let is_tiled = if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
+        {
+            self.spatial.ocean.is_tiled(surface)
+        } else {
+            self.spatial.workspaces.layout.contains(surface)
+        };
+        if is_tiled && self.group_of(surface).is_some() {
+            // Groups live in tiled leaves; leave the group first so parked
+            // tabs promote into the slot instead of becoming orphaned.
+            self.ungroup(surface);
+        }
         if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
             let was_tiled = self.spatial.ocean.is_tiled(surface);
             let changed = if was_tiled {
@@ -2733,6 +2749,7 @@ impl Tide {
         self.render.motion.workspace_transitions.clear();
         self.render.motion.workspace_glides.clear();
         self.render.motion.swim_cameras.clear();
+        self.render.motion.workspace_scroll_cameras.clear();
         // Rebuild Space as the new engine's render/input cache.
         self.retile_with_viscosity(false, None);
         // Classic retile maps trees only; restore visible migrated floaters.

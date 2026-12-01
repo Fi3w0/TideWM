@@ -1181,6 +1181,102 @@ rule {
     println!("scroll group left checked");
 }
 
+fn assert_float_or_pin_ungroups_cleanly(action: crate::config::Action) {
+    let mut f = two_output_fixture();
+    let a1 = map(&mut f, "a");
+    let a2 = map(&mut f, "a");
+    f.state
+        .focus_window(Some(a2.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+
+    f.state.run_action(crate::config::Action::GroupDirection(
+        crate::config::Direction::Left,
+    ));
+    f.dispatch();
+    let group = f.state.group_of(&a2).expect("a2 should be grouped with a1");
+    assert_eq!(f.state.group_of(&a1), Some(group));
+
+    f.state.run_action(action);
+    f.dispatch();
+
+    assert_eq!(f.state.group_of(&a1), None, "2-tab group should dissolve");
+    assert_eq!(f.state.group_of(&a2), None, "2-tab group should dissolve");
+    let a2_owners = owners(&f.state, &a2);
+    let a1_owners = owners(&f.state, &a1);
+    assert!(
+        matches!(a2_owners.as_slice(), [Owner::Floating { .. }]),
+        "floated/pinned member should be Floating, got {a2_owners:?}"
+    );
+    assert!(
+        matches!(a1_owners.as_slice(), [Owner::Tiled { .. }]),
+        "surviving tab should be promoted to Tiled, got {a1_owners:?}"
+    );
+
+    // Close the floated/pinned window and verify the survivor stays tiled.
+    let id = a2.id().protocol_id();
+    f.request(id + 3, 0, &[], &[]);
+    f.request(id + 2, 0, &[], &[]);
+    f.request(id + 1, 0, &[], &[]);
+    f.request(id, 0, &[], &[]);
+    f.dispatch();
+
+    let survivor_owners = owners(&f.state, &a1);
+    assert!(
+        matches!(survivor_owners.as_slice(), [Owner::Tiled { .. }]),
+        "surviving tab must stay Tiled after floated tab closes, got {survivor_owners:?}"
+    );
+}
+
+#[test]
+fn floating_or_pinning_grouped_tile_promotes_parked_tab_classic() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "floating_or_pinning_grouped_tile_promotes_parked_tab_classic",
+        config,
+        "classic group float/pin checked",
+    ) {
+        return;
+    }
+    assert_float_or_pin_ungroups_cleanly(crate::config::Action::ToggleFloating);
+    assert_float_or_pin_ungroups_cleanly(crate::config::Action::TogglePin);
+    println!("classic group float/pin checked");
+}
+
+#[test]
+fn floating_or_pinning_grouped_tile_promotes_parked_tab_scroll() {
+    let config = r#"engine = scroll
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "floating_or_pinning_grouped_tile_promotes_parked_tab_scroll",
+        config,
+        "scroll group float/pin checked",
+    ) {
+        return;
+    }
+    assert_float_or_pin_ungroups_cleanly(crate::config::Action::ToggleFloating);
+    assert_float_or_pin_ungroups_cleanly(crate::config::Action::TogglePin);
+    println!("scroll group float/pin checked");
+}
+
 #[test]
 fn scroll_leaving_a_new_window_restores_the_view_it_replaced() {
     if run_isolated(
@@ -1619,4 +1715,412 @@ fn nested_frame_checks_animations_on_the_switched_workspace() {
         &states
     ));
     println!("nested switch animation checked");
+}
+
+#[test]
+fn move_to_workspace_retags_group_workspace_cache() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "move_to_workspace_retags_group_workspace_cache",
+        config,
+        "move_to_workspace group cache checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let _a1 = map(&mut f, "a");
+    let a2 = map(&mut f, "a");
+    f.state
+        .focus_window(Some(a2.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.run_action(crate::config::Action::GroupDirection(
+        crate::config::Direction::Left,
+    ));
+    f.dispatch();
+    let group_idx = f.state.group_of(&a2).expect("a2 should be grouped");
+    let active = f.state.groups[group_idx].members[f.state.groups[group_idx].active]
+        .surface
+        .clone();
+    let parked = f.state.groups[group_idx]
+        .members
+        .iter()
+        .find(|m| m.surface != active)
+        .unwrap()
+        .surface
+        .clone();
+
+    f.state
+        .focus_window(Some(active.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.run_action(crate::config::Action::MoveToWorkspace(
+        crate::config::WorkspaceRef::Number(3),
+    ));
+    f.dispatch();
+
+    let group_idx = f.state.group_of(&active).expect("group should remain");
+    assert_eq!(f.state.groups[group_idx].workspace, 3);
+
+    // Activating the parked tab must switch to workspace 3, not stale workspace 1.
+    f.state.activate_toplevel(&parked);
+    f.dispatch();
+    assert_eq!(f.state.spatial.workspaces.layout.active_workspace("A"), 3);
+
+    // Ungrouping must place the freed tab on workspace 3 as well.
+    f.state.ungroup(&parked);
+    f.dispatch();
+    assert_eq!(
+        f.state.spatial.workspaces.layout.workspace_of(&parked),
+        Some(3)
+    );
+    assert_eq!(
+        f.state.spatial.workspaces.layout.workspace_of(&active),
+        Some(3)
+    );
+    println!("move_to_workspace group cache checked");
+}
+
+#[test]
+fn swap_workspaces_moves_classic_depth_deck_and_output_pins() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+depth_deck {
+ enabled = true
+}
+rule {
+ app_id = a
+ output = A
+}
+rule {
+ app_id = pinned_a
+ output = A
+ pin_output = A
+}
+rule {
+ app_id = b
+ output = B
+}
+"#;
+    if run_isolated(
+        "swap_workspaces_moves_classic_depth_deck_and_output_pins",
+        config,
+        "swap_workspaces deck and pins checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let parked_a = map(&mut f, "a");
+    let pinned_a = map(&mut f, "pinned_a");
+    let _b = map(&mut f, "b");
+    assert_eq!(
+        f.state
+            .spatial
+            .workspaces
+            .output_pins
+            .get(&pinned_a)
+            .map(String::as_str),
+        Some("A")
+    );
+
+    // Park `parked_a` into A's Depth Deck on workspace 1.
+    f.state
+        .focus_window(Some(parked_a.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.sink_window();
+    f.dispatch();
+    assert_eq!(
+        f.state
+            .spatial
+            .workspaces
+            .classic_depth
+            .entry(&parked_a)
+            .map(|e| (e.output.as_str(), e.workspace)),
+        Some(("A", 1))
+    );
+
+    // Focus A and swap workspaces with B.
+    f.state
+        .focus_window(Some(pinned_a.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state
+        .run_action(crate::config::Action::SwapWorkspacesWithOutput("B".into()));
+    f.dispatch();
+
+    assert_eq!(
+        f.state
+            .spatial
+            .workspaces
+            .classic_depth
+            .entry(&parked_a)
+            .map(|e| (e.output.as_str(), e.workspace)),
+        Some(("B", 1)),
+        "parked Depth Deck entry should move from A to B"
+    );
+    assert_eq!(
+        f.state
+            .spatial
+            .workspaces
+            .output_pins
+            .get(&pinned_a)
+            .map(String::as_str),
+        Some("B"),
+        "output_pin should follow swapped workspace content"
+    );
+
+    // Diving on B should open the deck view on B and list `parked_a`.
+    let b_output = f.state.output_by_name("B").unwrap();
+    let b_geo = f.state.space.output_geometry(&b_output).unwrap();
+    f.pointer_on(b_geo.loc.x as f64 + 10.0, b_geo.loc.y as f64 + 10.0);
+    f.state
+        .focus_window(Some(pinned_a.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.dive();
+    f.dispatch();
+    let view = f
+        .state
+        .spatial
+        .workspaces
+        .classic_depth
+        .view()
+        .expect("dive on B should open the moved Depth Deck");
+    assert_eq!(view.output, "B");
+    assert_eq!(view.workspace, 1);
+    assert!(f
+        .state
+        .spatial
+        .workspaces
+        .classic_depth
+        .entries_for("B", 1)
+        .any(|e| e.surface == parked_a));
+    println!("swap_workspaces deck and pins checked");
+}
+
+#[test]
+fn ocean_to_classic_keeps_fullscreen_window_on_its_output() {
+    let config = r#"engine = ocean
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+ocean {
+ shared_canvas = true
+ camera_animation_ms = 0
+}
+rule {
+ app_id = a
+ output = A
+}
+rule {
+ app_id = b
+ output = B
+}
+"#;
+    if run_isolated(
+        "ocean_to_classic_keeps_fullscreen_window_on_its_output",
+        config,
+        "ocean to classic fullscreen output checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let _a = map(&mut f, "a");
+    let b = map(&mut f, "b");
+
+    // A shared canvas draws `b` on whichever camera sees it, so aim camera B
+    // at `b` and park camera A far away before going fullscreen.
+    let b_rect = f
+        .state
+        .spatial
+        .ocean
+        .world_rect(&b, f.state.config.gaps, f.state.config.bsp_split_bias)
+        .unwrap();
+    let aim = |f: &mut Fixture, a_x: f64, b_x: f64| {
+        for (name, x) in [("A", a_x), ("B", b_x)] {
+            f.state.spatial.ocean.set_camera_origin(
+                name,
+                crate::ocean::OceanPoint {
+                    x,
+                    y: b_rect.loc.y as f64,
+                },
+            );
+        }
+        f.state.retile();
+        f.dispatch();
+    };
+    aim(&mut f, b_rect.loc.x as f64 + 50_000.0, b_rect.loc.x as f64);
+    f.state
+        .focus_window(Some(b.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.run_action(crate::config::Action::ToggleFullscreen);
+    f.dispatch();
+    assert_eq!(
+        f.state
+            .fullscreen
+            .get(&b)
+            .map(|entry| entry.output.as_str()),
+        Some("B")
+    );
+
+    // Now swap the cameras so the nearest camera to b's reef is A's.
+    aim(&mut f, b_rect.loc.x as f64, b_rect.loc.x as f64 + 50_000.0);
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+
+    let fs_output = f
+        .state
+        .fullscreen
+        .get(&b)
+        .expect("b should stay fullscreen")
+        .output
+        .clone();
+    assert_eq!(fs_output, "B");
+    assert_eq!(
+        f.state.spatial.workspaces.layout.output_of(&b),
+        Some(fs_output.as_str())
+    );
+    println!("ocean to classic fullscreen output checked");
+}
+
+#[test]
+fn classic_to_ocean_rehomes_dormant_trees_after_zero_output_virtual_output() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "classic_to_ocean_rehomes_dormant_trees_after_zero_output_virtual_output",
+        config,
+        "dormant trees rehomed checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let w1 = map(&mut f, "a");
+    let w2 = map(&mut f, "a");
+
+    // Disconnect every physical output so the trees stay dormant under the dead output name.
+    let outputs: Vec<_> = f.state.space.outputs().cloned().collect();
+    for output in outputs {
+        f.state.disconnect_output(&output);
+    }
+    assert_eq!(f.state.space.outputs().count(), 0);
+
+    // Add a virtual output (which does not adopt orphaned trees) and switch Classic -> Ocean.
+    f.state
+        .create_virtual_output(
+            None,
+            (1200, 900),
+            None,
+            crate::state::VirtualOutputOrigin::Runtime,
+        )
+        .expect("virtual output should be created");
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Ocean));
+    f.dispatch();
+
+    for (label, surface) in [("w1", &w1), ("w2", &w2)] {
+        let found = owners(&f.state, surface);
+        assert_eq!(
+            found.len(),
+            1,
+            "{label} must keep an owner after Classic -> Ocean re-homing, got {found:?}"
+        );
+    }
+    println!("dormant trees rehomed checked");
+}
+
+#[test]
+fn engine_switch_clears_workspace_scroll_cameras() {
+    let config = r#"engine = scroll
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+scroll {
+ workspaces = separate
+ workspace_scroll = true
+ workspace_scroll_duration = 300ms
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "engine_switch_clears_workspace_scroll_cameras",
+        config,
+        "scroll camera cleared checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let a = map(&mut f, "a");
+    f.state.focus_window(Some(a), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+
+    f.state.run_action(crate::config::Action::WorkspaceStep(1));
+    f.dispatch();
+    assert!(
+        !f.state.render.motion.workspace_scroll_cameras.is_empty(),
+        "WorkspaceStep in Scroll should start a workspace scroll camera"
+    );
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+    assert!(
+        f.state.render.motion.workspace_scroll_cameras.is_empty(),
+        "engine switch must clear workspace_scroll_cameras"
+    );
+    println!("scroll camera cleared checked");
+}
+
+#[test]
+fn toggle_unknown_named_scratchpad_does_not_allocate() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+"#;
+    if run_isolated(
+        "toggle_unknown_named_scratchpad_does_not_allocate",
+        config,
+        "unknown scratchpad toggle checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    f.state
+        .run_action(crate::config::Action::ToggleScratchpad(Some(
+            "never-created".into(),
+        )));
+    f.dispatch();
+    assert!(
+        f.state.spatial.workspaces.scratchpad_named.is_empty(),
+        "toggling an unknown scratchpad name must not allocate a slot"
+    );
+    println!("unknown scratchpad toggle checked");
 }

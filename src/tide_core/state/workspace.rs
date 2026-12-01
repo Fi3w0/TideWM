@@ -50,7 +50,7 @@ pub struct WorkspaceState {
     /// machinery, no parallel data structure. Session-scoped: numbers are
     /// allocated in first-use order, which only matters to IPC consumers,
     /// and those should key on the `scratchpad` name field instead.
-    pub(super) scratchpad_named: HashMap<String, u32>,
+    pub(crate) scratchpad_named: HashMap<String, u32>,
     /// Per-output previously-active workspace, updated on every real
     /// `switch_workspace` call -- drives `config.workspace_auto_back_and_forth`
     /// (niri's own feature of the same name). Separate from
@@ -1075,6 +1075,10 @@ impl Tide {
             .workspaces
             .layout
             .insert(&output, workspace, window.clone(), None);
+        if let Some(idx) = self.group_of(surface) {
+            self.groups[idx].workspace = workspace;
+            self.groups[idx].strip = None;
+        }
         // See the floating branch above: `on_workspace` is a live match
         // criterion feeding cached opacity/glass.
         self.refresh_window_opacity_and_glass_for(surface);
@@ -1139,8 +1143,14 @@ impl Tide {
     /// non-scratchpad origin; switching directly between named scratchpads
     /// therefore preserves the real workspace used when toggling back.
     pub fn toggle_scratchpad(&mut self, output: &Output, name: Option<&str>) {
-        let Some(target) = self.scratchpad_workspace(name) else {
-            return;
+        let target = match name {
+            None => SCRATCHPAD_WORKSPACE,
+            Some(name) => {
+                let Some(&workspace) = self.spatial.workspaces.scratchpad_named.get(name) else {
+                    return;
+                };
+                workspace
+            }
         };
         let output_name = output.name();
         let current = self
@@ -1248,6 +1258,9 @@ impl Tide {
         let Some(name) = name else {
             return Some(SCRATCHPAD_WORKSPACE);
         };
+        if !crate::config::valid_scratchpad_name(name) {
+            return None;
+        }
         if let Some(&workspace) = self.spatial.workspaces.scratchpad_named.get(name) {
             return Some(workspace);
         }
@@ -1554,6 +1567,75 @@ impl Tide {
             )
             .collect();
 
+        // Track each moving window's previous side (true = came from A,
+        // false = came from B) before `swap_active` mutates ownership so
+        // `output_pins` follow the swapped workspace content, mirroring
+        // `move_workspace_to_monitor`. Sticky (`pinned`) floaters do not
+        // move across outputs and are excluded here too.
+        let swapped_surfaces: Vec<(WlSurface, bool)> = self
+            .spatial
+            .workspaces
+            .layout
+            .windows_in(&name_a, ws_a)
+            .into_iter()
+            .filter_map(|window| Some((window.toplevel()?.wl_surface().clone(), true)))
+            .chain(
+                self.spatial
+                    .workspaces
+                    .layout
+                    .windows_in(&name_b, ws_b)
+                    .into_iter()
+                    .filter_map(|window| Some((window.toplevel()?.wl_surface().clone(), false))),
+            )
+            .chain(
+                self.spatial
+                    .workspaces
+                    .floating_workspace
+                    .iter()
+                    .filter_map(|(surface, tag)| {
+                        if self.spatial.workspaces.pinned.contains(surface) {
+                            return None;
+                        }
+                        if tag.output == name_a && tag.workspace == ws_a {
+                            Some((surface.clone(), true))
+                        } else if tag.output == name_b && tag.workspace == ws_b {
+                            Some((surface.clone(), false))
+                        } else {
+                            None
+                        }
+                    }),
+            )
+            .chain(
+                self.spatial
+                    .workspaces
+                    .classic_depth
+                    .entries_for(&name_a, ws_a)
+                    .map(|entry| (entry.surface.clone(), true)),
+            )
+            .chain(
+                self.spatial
+                    .workspaces
+                    .classic_depth
+                    .entries_for(&name_b, ws_b)
+                    .map(|entry| (entry.surface.clone(), false)),
+            )
+            .chain(self.groups.iter().flat_map(|group| {
+                let side = if group.output == name_a && group.workspace == ws_a {
+                    Some(true)
+                } else if group.output == name_b && group.workspace == ws_b {
+                    Some(false)
+                } else {
+                    None
+                };
+                side.into_iter().flat_map(move |from_a| {
+                    group
+                        .members
+                        .iter()
+                        .map(move |member| (member.surface.clone(), from_a))
+                })
+            }))
+            .collect();
+
         // Capture tiled membership before swapping the trees. Fullscreen is
         // an override keyed outside `Layouts`, so moving a tree does not move
         // its FullscreenEntry automatically.
@@ -1655,6 +1737,22 @@ impl Tide {
         }
 
         self.spatial.workspaces.layout.swap_active(&name_a, &name_b);
+        self.spatial
+            .workspaces
+            .classic_depth
+            .swap_workspaces(&name_a, ws_a, &name_b, ws_b);
+        for (surface, from_a) in &swapped_surfaces {
+            let (old_output, new_output) = if *from_a {
+                (&name_a, &name_b)
+            } else {
+                (&name_b, &name_a)
+            };
+            if let Some(pin) = self.spatial.workspaces.output_pins.get_mut(surface) {
+                if pin == old_output {
+                    *pin = new_output.clone();
+                }
+            }
+        }
 
         // Groups key their owner off the tree their leaf lives in, which
         // `swap_active` just moved to the other output. Retag the two
