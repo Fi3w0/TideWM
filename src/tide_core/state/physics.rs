@@ -326,10 +326,12 @@ impl Tide {
 
     /// Maintains all qualifying full-tier bodies while collision/wave
     /// simulation is active, and prunes the set completely once idle.
-    pub(super) fn sync_float_physics_bodies(&mut self) {
+    /// Returns the bodies it created.
+    pub(super) fn sync_float_physics_bodies(&mut self) -> Vec<WlSurface> {
+        let mut created = Vec::new();
         if !self.config.water_effects {
             self.physics.window_float_bodies.clear();
-            return;
+            return created;
         }
         let stale: Vec<WlSurface> = self
             .physics
@@ -349,7 +351,7 @@ impl Tide {
             self.config.float_physics.wave.enabled,
             self.physics.window_float_bodies.values(),
         ) {
-            return;
+            return created;
         }
 
         let mut candidates: Vec<WlSurface> = self
@@ -363,13 +365,15 @@ impl Tide {
         for surface in candidates {
             if self.float_physics_tier_for_surface(&surface)
                 == crate::config::FloatPhysicsTier::Full
+                && !self.physics.window_float_bodies.contains_key(&surface)
             {
                 self.physics
                     .window_float_bodies
-                    .entry(surface)
-                    .or_insert_with(crate::float_physics::FloatBody::at_rest);
+                    .insert(surface.clone(), crate::float_physics::FloatBody::at_rest());
+                created.push(surface);
             }
         }
+        created
     }
 
     /// Advances the full floating-physics simulation from either backend's
@@ -392,7 +396,7 @@ impl Tide {
             self.physics.float_physics_accum = 0.0;
             return;
         }
-        self.sync_float_physics_bodies();
+        let created = self.sync_float_physics_bodies();
         if self.physics.window_float_bodies.is_empty() {
             self.physics.float_physics_accum = 0.0;
             return;
@@ -414,16 +418,11 @@ impl Tide {
             steps += 1;
             self.step_float_physics_full(&contexts, FIXED_DT);
         }
-        // Without a step nothing moved. Asking again here would re-arm the
-        // redraw wakeup that called this, spinning the loop between steps;
-        // outputs showing a body keep re-arming their own frames.
-        if steps > 0 {
-            let changed = contexts
-                .iter()
-                .map(|context| context.surface.clone())
-                .collect();
-            self.request_surface_redraws(&changed);
-        }
+        // Outputs showing a body re-arm their own frames, and every render
+        // path runs this right before rendering, so only a new body needs a
+        // wake (a kick asks for its own). Asking after every step re-armed
+        // the redraw wakeup and walked every output again.
+        self.request_surface_redraws(&created.into_iter().collect());
 
         // Passive at-rest bodies stay present while another body moves so
         // the collision pass can hit them. Once all motion ends, remove the

@@ -146,3 +146,55 @@ fn ripple_on_one_output_does_not_repaint_the_other() {
     }
     ripple_repaints_only_its_output();
 }
+
+fn float_physics_requests_only_its_start() {
+    let (mut fixture, first, second, surface) = two_outputs();
+    fixture.state.toggle_floating(&surface);
+    for _ in 0..2 {
+        fixture.dispatch();
+    }
+    fixture.state.refresh_space();
+    fixture.state.physics.window_float_bodies.clear();
+    fixture.state.take_redraw_requests();
+
+    // A new body is the start: its output has to draw once to begin
+    // re-arming itself.
+    fixture.state.update_float_physics_full();
+    assert!(fixture
+        .state
+        .physics
+        .window_float_bodies
+        .contains_key(&surface));
+    let requests = fixture.state.take_redraw_requests();
+    assert!(requests.includes(&first));
+    assert!(!requests.includes(&second));
+
+    // The wave keeps the body moving; it never settles here, so check a
+    // fixed number of steps instead.
+    for step in 0..5 {
+        std::thread::sleep(Duration::from_millis(20));
+        fixture.state.update_float_physics_full();
+        let requests = fixture.state.take_redraw_requests();
+        assert!(
+            !requests.includes(&first),
+            "step {step}: a running body asked its own output for a frame"
+        );
+        assert!(animates(&fixture, &first));
+        assert!(!animates(&fixture, &second));
+    }
+}
+
+#[test]
+fn float_physics_does_not_rewake_its_own_output() {
+    if run_isolated(
+        "TIDEWM_OUTPUT_PACING_PHYSICS_CHILD",
+        concat!(
+            module_path!(),
+            "::float_physics_does_not_rewake_its_own_output"
+        ),
+        &format!("engine = classic\nwater_effects = true\nborder {{\n animate = false\n}}\nphysics {{\n tier = full\n}}\n{BASE}"),
+    ) {
+        return;
+    }
+    float_physics_requests_only_its_start();
+}

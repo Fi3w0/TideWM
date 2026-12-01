@@ -27,8 +27,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
 - calloop's ping source drains the eventfd before its callback, so a
   redraw request made by `advance_frame_clocks` inside the redraw-wakeup
   callback re-armed that callback and spun the loop while float physics,
-  currents or buoyancy moved. Float physics now requests redraws only after
-  a fixed step ran; currents and buoyancy request on start, stop or resync
+  currents or buoyancy moved. Float physics now requests redraws only for
+  bodies `sync_float_physics_bodies` just created (a kick still requests its
+  own); a request after every fixed step pinged the wakeup right before the
+  render that path was about to do, walked every output again and inflated
+  `redraw_requests`. Currents and buoyancy request on start, stop or resync
   and leave the continuing frames to each output's own re-arm.
 - New counters: per output `native_render.animation_rearms` and
   `redraw_requests`; top-level `native_maintenance` (`ticks`,
