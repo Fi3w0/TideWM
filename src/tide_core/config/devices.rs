@@ -21,6 +21,9 @@ pub struct InputConfig {
     /// Clear keyboard focus when hover focus reaches empty desktop/canvas.
     /// False preserves the last focused window while crossing gaps.
     pub unfocus_on_empty: bool,
+    /// Light Num Lock when the seat keyboard is created. Startup only;
+    /// a config reload leaves the user's current lock state alone.
+    pub numlock: bool,
     /// xkbcommon rules/model/layout/variant/options. Empty string / `None`
     /// (the default for each) means "let xkbcommon fall back to the
     /// `XKB_DEFAULT_*` env vars," same as `XkbConfig::default()` -- so an
@@ -45,6 +48,7 @@ impl Default for InputConfig {
             repeat_rate: 25,
             focus_follows_mouse: true,
             unfocus_on_empty: false,
+            numlock: false,
             xkb_rules: String::new(),
             xkb_model: String::new(),
             xkb_layout: String::new(),
@@ -492,6 +496,7 @@ pub(super) fn apply_input_block(input: &mut InputConfig, body: &[waves::Entry]) 
                 "repeat_rate" => set_i32(&mut input.repeat_rate, key, value),
                 "focus_follows_mouse" => set_bool(&mut input.focus_follows_mouse, key, value),
                 "unfocus_on_empty" => set_bool(&mut input.unfocus_on_empty, key, value),
+                "numlock" => set_bool(&mut input.numlock, key, value),
                 "xkb_rules" => input.xkb_rules = value.clone(),
                 "xkb_model" => input.xkb_model = value.clone(),
                 "xkb_layout" => input.xkb_layout = value.clone(),

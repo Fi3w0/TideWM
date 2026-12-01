@@ -4,6 +4,8 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `input.numlock` defaults to false and is applied once in `Tide::new`
+  through `apply_startup_numlock` after either `add_keyboard` path.
 - `input { mouse { } }` lowers to `MouseConfig`; `apply_mouse_config`
   applies it at device registration and on config reload to pointer
   devices with zero tap fingers, leaving touchpads to `TouchpadConfig`.

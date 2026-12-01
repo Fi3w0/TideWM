@@ -50,3 +50,23 @@ fn mouse_block_rejects_out_of_range_and_non_finite_accel() {
     assert_eq!(input.mouse.left_handed, Some(true));
     assert_eq!(input.mouse.middle_emulation, Some(true));
 }
+
+#[test]
+fn numlock_lowers_to_true_and_defaults_off() {
+    let enabled = lower_entries(&[waves::Entry::Block(
+        "input".into(),
+        "".into(),
+        vec![waves::Entry::Assign("numlock".into(), "true".into())],
+    )]);
+    assert!(Config::from_raw(enabled).0.input.numlock);
+
+    let absent = lower_entries(&[waves::Entry::Block("input".into(), "".into(), vec![])]);
+    assert!(!Config::from_raw(absent).0.input.numlock);
+
+    let invalid = lower_entries(&[waves::Entry::Block(
+        "input".into(),
+        "".into(),
+        vec![waves::Entry::Assign("numlock".into(), "banana".into())],
+    )]);
+    assert!(!Config::from_raw(invalid).0.input.numlock);
+}
