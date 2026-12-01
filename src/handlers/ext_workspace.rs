@@ -42,13 +42,13 @@
 //!   batch is capped at 64 entries so a client cannot grow it without
 //!   bound; later requests in an over-full batch are dropped.
 
+use std::collections::HashMap;
+
 use smithay::reexports::wayland_protocols::ext::workspace::v1::server::{
     ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1},
     ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1},
     ext_workspace_manager_v1::{self, ExtWorkspaceManagerV1},
 };
-use std::collections::HashMap;
-
 use smithay::reexports::wayland_server::{
     backend::{ClientId, GlobalId, ObjectId},
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,

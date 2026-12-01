@@ -342,7 +342,6 @@ pub struct Tide {
     /// variant above through the same `SelectionHandler` impl. Same
     /// privileged-client rule: sandboxed security-context clients do not
     /// see the global.
-    #[allow(dead_code)]
     pub ext_data_control_state: ExtDataControlState,
     /// `ext-session-lock-v1`: lets a privileged client (swaylock, a
     /// hyprlock-style daemon) take over every output and gate all
