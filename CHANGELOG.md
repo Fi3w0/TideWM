@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Reattaching a floating window with an enormous remembered size now stops
+  reef growth at a sane limit instead of overflowing its coordinates.
 - An Ocean reef declared with an absurd coordinate or size is now ignored
   with a warning instead of breaking the tiling and split maths.
 - Changing a monitor's mode while a tearing game is fullscreen no longer

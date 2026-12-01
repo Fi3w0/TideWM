@@ -242,6 +242,20 @@ pub struct OceanSpace {
     app_order: Vec<WlSurface>,
 }
 
+/// Upper bound for one reef edge. Neighbor clearance usually caps growth
+/// first, but `growth_ceiling` reads `rect.loc + rect.size` on every call,
+/// so an edge near `i32::MAX` would overflow there on the next round.
+const MAX_REEF_GROWTH_EDGE: i32 = 1 << 20;
+
+/// New reef edge after growing by `deficit`, never past the neighbor
+/// `ceiling` or `MAX_REEF_GROWTH_EDGE`, without overflowing.
+fn grown_reef_edge(current: i32, deficit: i32, ceiling: i32) -> i32 {
+    current
+        .saturating_add(deficit)
+        .min(ceiling)
+        .min(MAX_REEF_GROWTH_EDGE)
+}
+
 impl OceanSpace {
     /// Report-only audit; hidden live windows are valid owners.
     pub(crate) fn dead_window_references(&self) -> usize {
@@ -1386,8 +1400,8 @@ impl OceanSpace {
                 return;
             }
             let reef = &mut self.reefs[reef_index];
-            let new_w = (reef.rect.size.w + deficit_w).min(max_w);
-            let new_h = (reef.rect.size.h + deficit_h).min(max_h);
+            let new_w = grown_reef_edge(reef.rect.size.w, deficit_w, max_w);
+            let new_h = grown_reef_edge(reef.rect.size.h, deficit_h, max_h);
             if new_w == reef.rect.size.w && new_h == reef.rect.size.h {
                 return; // Capped by a neighboring reef; can't grow further.
             }
@@ -2026,6 +2040,20 @@ mod tests {
     use super::test_protocol::ProtocolFixture;
     use super::*;
     use crate::config::{OceanBookmarkConfig, OceanReefConfig};
+
+    #[test]
+    fn reef_growth_saturates_and_caps_each_edge() {
+        assert_eq!(
+            grown_reef_edge(1920, i32::MAX, i32::MAX),
+            MAX_REEF_GROWTH_EDGE
+        );
+        assert_eq!(grown_reef_edge(1920, 100, i32::MAX), 2020);
+        assert_eq!(grown_reef_edge(1920, 100, 1950), 1950);
+        assert_eq!(
+            grown_reef_edge(i32::MAX - 1, 10, i32::MAX),
+            MAX_REEF_GROWTH_EDGE
+        );
+    }
 
     #[test]
     fn tiled_monitor_drag_previews_without_changing_owner_and_preserves_app_metadata() {
