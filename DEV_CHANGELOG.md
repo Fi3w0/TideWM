@@ -4,6 +4,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `tidectl subscribe` validates every requested channel against
+  `tidectl_completions::EVENTS` before socket discovery, so a typo fails
+  with `unknown event '...' (known: ...)` and no connection; an empty list
+  still subscribes to all. The help event list now includes `ebb`, and its
+  body moved into `help_text()` so a test can check every channel appears.
 - `tidectl completions bash|zsh|fish` prints a completion script built from
   `tidectl_completions::COMMANDS` and `EVENTS` with no extra crate. Tests
   guard the script against the `QUERIES` list and every event channel, and

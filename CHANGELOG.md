@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `tidectl subscribe` rejects an unknown channel name before connecting,
+  and its help lists every channel including `ebb`.
 - `tidectl completions bash|zsh|fish` prints a shell completion script for
   every command and subscribe channel.
 - `tidectl --version` (or `-V`) prints the client's own version and exits

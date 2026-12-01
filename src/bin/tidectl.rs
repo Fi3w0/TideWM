@@ -139,6 +139,12 @@ fn main() {
         _ => {}
     }
 
+    // Reject unknown subscribe channels before socket discovery or a
+    // connection, so a typo fails the same way whether or not TideWM runs.
+    if args[0] == "subscribe" {
+        check_subscribe_events(&args[1..]).unwrap_or_else(|message| fail(&message));
+    }
+
     if args.first().is_some_and(|arg| arg == "ebb") && args.get(1).is_some_and(|arg| arg == "init")
     {
         let mut path = None;
@@ -641,6 +647,20 @@ fn fail(msg: &str) -> ! {
 /// every kind is subscribed. A stale socket file (TideWM gone without a
 /// clean drop) is removed and auto-discovery runs again, same as the
 /// one-shot path. An explicit `--socket` is never removed or replaced.
+/// Rejects subscribe channel names the server would refuse, before any
+/// socket work.
+fn check_subscribe_events(events: &[String]) -> Result<(), String> {
+    for event in events {
+        if !tidectl_completions::EVENTS.contains(&event.as_str()) {
+            return Err(format!(
+                "unknown event '{event}' (known: {})",
+                tidectl_completions::EVENTS.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn cmd_subscribe(socket_path: &Path, auto_discovered: bool, events: &[String]) -> ! {
     let request = if events.is_empty() {
         json!({ "request": "subscribe" })
@@ -1435,7 +1455,11 @@ fn scratchpad_label(w: &Value) -> Option<String> {
 }
 
 fn print_help() {
-    println!(
+    println!("{}", help_text());
+}
+
+fn help_text() -> String {
+    format!(
         r#"tidectl - control interface for a running TideWM
 
 USAGE:
@@ -1469,7 +1493,7 @@ STREAMING:
                         ({{"event": "...", "data": ...}}) until TideWM exits.
                         Event names: window, workspace, focus, urgent,
                         depth, config, layout, output, mode, engine,
-                        scroll. No names subscribes to all. Use
+                        scroll, ebb. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
 DIAGNOSTICS:
@@ -1534,7 +1558,7 @@ FLAGS:
 
 By default tidectl uses $TIDEWM_SOCKET if set, otherwise the newest
 tidewm-*.sock under $XDG_RUNTIME_DIR."#
-    );
+    )
 }
 
 #[cfg(test)]
@@ -1563,6 +1587,28 @@ mod tests {
         let flags = scan_global_flags(vec!["-j".into(), "outputs".into()]).unwrap();
         assert!(flags.json);
         assert_eq!(flags.rest, ["outputs"]);
+    }
+
+    #[test]
+    fn subscribe_rejects_unknown_event_names_before_connecting() {
+        assert_eq!(check_subscribe_events(&[]), Ok(()));
+        let known = ["focus".to_string(), "ebb".to_string()];
+        assert_eq!(check_subscribe_events(&known), Ok(()));
+        let error = check_subscribe_events(&["windows".to_string()]).unwrap_err();
+        assert!(error.contains("unknown event 'windows'"), "{error}");
+    }
+
+    #[test]
+    fn help_lists_every_subscribe_event() {
+        let help = help_text();
+        let streaming = help
+            .split_once("STREAMING:")
+            .and_then(|(_, rest)| rest.split_once("DIAGNOSTICS:"))
+            .map(|(block, _)| block)
+            .expect("help has a STREAMING section");
+        for event in tidectl_completions::EVENTS {
+            assert!(streaming.contains(event), "STREAMING lacks {event}");
+        }
     }
 
     #[test]
