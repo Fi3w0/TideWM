@@ -31,6 +31,7 @@ pub struct InputConfig {
     pub xkb_variant: String,
     pub xkb_options: Option<String>,
     pub touchpad: TouchpadConfig,
+    pub mouse: MouseConfig,
     /// Per-libinput-device overrides selected by the exact descriptive
     /// device name. Matching blocks fold in config order, so a later block
     /// can replace one field without repeating the other.
@@ -50,6 +51,7 @@ impl Default for InputConfig {
             xkb_variant: String::new(),
             xkb_options: None,
             touchpad: TouchpadConfig::default(),
+            mouse: MouseConfig::default(),
             devices: Vec::new(),
         }
     }
@@ -178,6 +180,25 @@ pub struct TouchpadConfig {
     /// decision the mouse path makes), over empty Ocean canvas it pans the
     /// camera. Unset (the default) leaves the gesture unclaimed.
     pub modifier_pan_fingers: Option<u32>,
+}
+
+/// Global libinput settings for pointer devices that are not touchpads:
+/// mice, trackpoints and trackballs. Applied to every device with the
+/// pointer capability and no tap fingers, so touchpads keep using
+/// [`TouchpadConfig`]. Every field is `Option`; unset leaves libinput's
+/// current setting alone.
+#[derive(Debug, Clone, Default)]
+pub struct MouseConfig {
+    pub natural_scroll: Option<bool>,
+    pub left_handed: Option<bool>,
+    pub middle_emulation: Option<bool>,
+    /// -1.0 (slowest) .. 1.0 (fastest).
+    pub accel_speed: Option<f64>,
+    /// `"adaptive"` or `"flat"`.
+    pub accel_profile: Option<String>,
+    /// `"none"` or `"on-button-down"`; the touchpad-only methods are
+    /// warned and ignored.
+    pub scroll_method: Option<String>,
 }
 
 impl TouchpadConfig {
@@ -481,6 +502,9 @@ pub(super) fn apply_input_block(input: &mut InputConfig, body: &[waves::Entry]) 
             waves::Entry::Block(keyword, _, touchpad_body) if keyword == "touchpad" => {
                 apply_touchpad_block(&mut input.touchpad, touchpad_body);
             }
+            waves::Entry::Block(keyword, _, mouse_body) if keyword == "mouse" => {
+                apply_mouse_block(&mut input.mouse, mouse_body);
+            }
             waves::Entry::Block(keyword, header, device_body) if keyword == "device" => {
                 if let Some(device) = lower_input_device_block(header, device_body) {
                     input.devices.push(device);
@@ -617,6 +641,38 @@ pub(super) fn apply_touchpad_block(touchpad: &mut TouchpadConfig, body: &[waves:
             }
             other => tracing::warn!(key = %other, "Unknown key in `touchpad` block, ignoring"),
         }
+    }
+}
+
+pub(super) fn apply_mouse_block(mouse: &mut MouseConfig, body: &[waves::Entry]) {
+    for entry in body {
+        let waves::Entry::Assign(key, value) = entry else {
+            tracing::warn!("Unexpected entry in `mouse` block, ignoring");
+            continue;
+        };
+        match key.as_str() {
+            "natural_scroll" => set_opt_bool(&mut mouse.natural_scroll, key, value),
+            "left_handed" => set_opt_bool(&mut mouse.left_handed, key, value),
+            "middle_emulation" => set_opt_bool(&mut mouse.middle_emulation, key, value),
+            "accel_speed" => match parse_accel_speed(value) {
+                Some(speed) => mouse.accel_speed = Some(speed),
+                None => tracing::warn!(
+                    key,
+                    value,
+                    "Expected accel_speed from -1.0 to 1.0, ignoring"
+                ),
+            },
+            "accel_profile" => mouse.accel_profile = Some(value.clone()),
+            "scroll_method" => mouse.scroll_method = Some(value.clone()),
+            other => tracing::warn!(key = %other, "Unknown key in `mouse` block, ignoring"),
+        }
+    }
+}
+
+fn parse_accel_speed(value: &str) -> Option<f64> {
+    match value.parse::<f64>() {
+        Ok(speed) if speed.is_finite() && (-1.0..=1.0).contains(&speed) => Some(speed),
+        _ => None,
     }
 }
 

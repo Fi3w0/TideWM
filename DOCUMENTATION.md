@@ -1519,6 +1519,7 @@ env {
 | `xkb_options` | string | unset | xkbcommon options, e.g. `grp:alt_shift_toggle` to cycle multiple layouts. |
 | `xkb_model` | string | unset | xkbcommon keyboard model. |
 | `xkb_rules` | string | unset | xkbcommon rules file. |
+| `mouse { }` | block | unset | Libinput settings for mice and trackpoints; see below. |
 
 ### `input { device <name> { } }`
 
@@ -1583,6 +1584,31 @@ input {
     }
 }
 ```
+
+### `input { mouse { } }`
+
+udev backend only, like the touchpad block. Applies to every libinput device that has the pointer capability and no tap fingers, so mice, trackpoints and trackballs get these settings while touchpads keep using `touchpad { }`. Every key is opt-in: omit it and libinput's current value stays.
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `natural_scroll` | bool | unset | Reverse scroll direction. |
+| `left_handed` | bool | unset | Swap left and right buttons. |
+| `middle_emulation` | bool | unset | Emulate a middle click from a simultaneous left+right press. |
+| `accel_speed` | float | unset | `-1.0` (slowest) to `1.0` (fastest). Out-of-range and non-finite values are ignored. |
+| `accel_profile` | string | unset | `adaptive` or `flat`. |
+| `scroll_method` | string | unset | `none` or `on-button-down`. `two-finger` and `edge` need a touchpad and are ignored here. |
+
+```
+input {
+    mouse {
+        accel_profile = flat
+        accel_speed = -0.5
+        natural_scroll = true
+    }
+}
+```
+
+Applied at startup/hotplug and re-applied to already-connected devices on config reload.
 
 ### `xwayland { }`
 

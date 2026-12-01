@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Mice and trackpoints can now be configured with an `input { mouse { } }`
+  block for acceleration, natural scrolling, left-handed buttons, middle
+  emulation and scroll method.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

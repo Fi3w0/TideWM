@@ -1,0 +1,52 @@
+use super::*;
+
+#[test]
+fn mouse_block_lowers_pointer_libinput_settings() {
+    let raw = lower_entries(&[waves::Entry::Block(
+        "input".into(),
+        "".into(),
+        vec![waves::Entry::Block(
+            "mouse".into(),
+            "".into(),
+            vec![
+                waves::Entry::Assign("accel_profile".into(), "flat".into()),
+                waves::Entry::Assign("accel_speed".into(), "-0.5".into()),
+                waves::Entry::Assign("natural_scroll".into(), "true".into()),
+                waves::Entry::Assign("scroll_method".into(), "on-button-down".into()),
+            ],
+        )],
+    )]);
+
+    let config = Config::from_raw(raw).0;
+    assert_eq!(config.input.mouse.accel_profile.as_deref(), Some("flat"));
+    assert_eq!(config.input.mouse.accel_speed, Some(-0.5));
+    assert_eq!(config.input.mouse.natural_scroll, Some(true));
+    assert_eq!(
+        config.input.mouse.scroll_method.as_deref(),
+        Some("on-button-down")
+    );
+    assert!(config.input.touchpad.natural_scroll.is_none());
+}
+
+#[test]
+fn mouse_block_rejects_out_of_range_and_non_finite_accel() {
+    let mut input = InputConfig::default();
+    apply_input_block(
+        &mut input,
+        &[waves::Entry::Block(
+            "mouse".into(),
+            "".into(),
+            vec![
+                waves::Entry::Assign("accel_speed".into(), "2".into()),
+                waves::Entry::Assign("left_handed".into(), "true".into()),
+                waves::Entry::Assign("accel_speed".into(), "NaN".into()),
+                waves::Entry::Assign("middle_emulation".into(), "true".into()),
+                waves::Entry::Assign("unknown_key".into(), "1".into()),
+            ],
+        )],
+    );
+
+    assert!(input.mouse.accel_speed.is_none());
+    assert_eq!(input.mouse.left_handed, Some(true));
+    assert_eq!(input.mouse.middle_emulation, Some(true));
+}

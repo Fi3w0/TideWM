@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `input { mouse { } }` lowers to `MouseConfig`; `apply_mouse_config`
+  applies it at device registration and on config reload to pointer
+  devices with zero tap fingers, leaving touchpads to `TouchpadConfig`.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

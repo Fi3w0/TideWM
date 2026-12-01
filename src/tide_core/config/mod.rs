@@ -87,8 +87,8 @@ use devices::{
 };
 pub use devices::{
     parse_mode_str, AdaptiveSync, GpuConfig, GpuSelector, GpuVendor, InputConfig,
-    InputDeviceConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig, VirtualOutputConfig,
-    XwaylandConfig,
+    InputDeviceConfig, MouseConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig,
+    VirtualOutputConfig, XwaylandConfig,
 };
 
 mod shaders;
@@ -1694,6 +1694,9 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
         }
     }
 }
+
+#[cfg(test)]
+mod input_tests;
 
 #[cfg(test)]
 mod tests;
