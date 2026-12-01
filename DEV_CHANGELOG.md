@@ -1128,6 +1128,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
   need that to avoid warning every frame). `clear_font_cache()` now runs
   once per `reload_config`, so a later-installed file loads. Test:
   `clear_font_cache_evicts_failed_load_fallback`.
+- `parse_duration_ms_including_zero` is used for `buoyancy.settle`,
+  `swim.snap_duration_ms`/`snap_ms`, `animations.interactive.half_life`/
+  `half-life` and `depth_deck.animation_duration_ms`. `parse_duration_ms`
+  filtered `0`, so the documented zero silently kept the default; all four
+  consumers already handle it (`buoyancy.rs`, `animation.rs`, `viscosity.rs`,
+  `groups_depth.rs`). Test:
+  `zero_is_accepted_for_durations_where_it_is_documented`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

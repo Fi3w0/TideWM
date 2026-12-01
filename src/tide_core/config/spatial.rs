@@ -1150,7 +1150,7 @@ pub(super) fn apply_buoyancy_block(cfg: &mut BuoyancyConfig, body: &[waves::Entr
                 Ok(value) if value.is_finite() => cfg.max_sink = value.clamp(0.0, 64.0),
                 _ => tracing::warn!(value, "Expected buoyancy.max_sink from 0 to 64, ignoring"),
             },
-            "settle" => match parse_duration_ms(value) {
+            "settle" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 5_000 => cfg.settle_ms = value,
                 _ => tracing::warn!(value, "Expected buoyancy.settle from 0ms to 5s, ignoring"),
             },
@@ -1182,7 +1182,7 @@ pub(super) fn apply_swim_block(cfg: &mut SwimConfig, body: &[waves::Entry]) {
                 Ok(value) if value.is_finite() => cfg.response = value.clamp(0.1, 4.0),
                 _ => tracing::warn!(value, "Expected swim.response from 0.1 to 4, ignoring"),
             },
-            "snap_duration_ms" | "snap_ms" => match parse_duration_ms(value) {
+            "snap_duration_ms" | "snap_ms" => match parse_duration_ms_including_zero(value) {
                 Some(value) => cfg.snap_duration_ms = value.min(2000),
                 _ => tracing::warn!(
                     value,
@@ -1513,7 +1513,7 @@ pub(super) fn apply_classic_depth_block(cfg: &mut ClassicDepthConfig, body: &[wa
         match key.as_str() {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "animation" | "animate" => set_bool(&mut cfg.animation, key, value),
-            "animation_duration_ms" => match parse_duration_ms(value) {
+            "animation_duration_ms" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 3000 => cfg.animation_duration_ms = value,
                 _ => tracing::warn!(
                     value,

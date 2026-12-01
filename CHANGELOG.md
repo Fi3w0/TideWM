@@ -201,6 +201,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   monitor.
 - A font file that was missing when the config loaded is now picked up on
   the next config reload.
+- `buoyancy.settle`, `swim.snap_duration_ms`,
+  `animations.interactive.half_life` and `depth_deck.animation_duration_ms`
+  now accept `0` and act immediately, instead of quietly keeping the
+  default.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 
