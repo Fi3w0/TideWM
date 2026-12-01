@@ -1543,3 +1543,75 @@ fn one_frame_scene_serves_feedback_and_frame_callbacks_in_every_engine() {
     }
     println!("frame scene checked");
 }
+
+#[test]
+fn move_to_workspace_retags_group_workspace_cache() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "move_to_workspace_retags_group_workspace_cache",
+        config,
+        "move_to_workspace group cache checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let _a1 = map(&mut f, "a");
+    let a2 = map(&mut f, "a");
+    f.state
+        .focus_window(Some(a2.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.run_action(crate::config::Action::GroupDirection(
+        crate::config::Direction::Left,
+    ));
+    f.dispatch();
+    let group_idx = f.state.group_of(&a2).expect("a2 should be grouped");
+    let active = f.state.groups[group_idx].members[f.state.groups[group_idx].active]
+        .surface
+        .clone();
+    let parked = f.state.groups[group_idx]
+        .members
+        .iter()
+        .find(|m| m.surface != active)
+        .unwrap()
+        .surface
+        .clone();
+
+    f.state
+        .focus_window(Some(active.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.run_action(crate::config::Action::MoveToWorkspace(
+        crate::config::WorkspaceRef::Number(3),
+    ));
+    f.dispatch();
+
+    let group_idx = f.state.group_of(&active).expect("group should remain");
+    assert_eq!(f.state.groups[group_idx].workspace, 3);
+
+    // Activating the parked tab must switch to workspace 3, not stale workspace 1.
+    f.state.activate_toplevel(&parked);
+    f.dispatch();
+    assert_eq!(f.state.spatial.workspaces.layout.active_workspace("A"), 3);
+
+    // Ungrouping must place the freed tab on workspace 3 as well.
+    f.state.ungroup(&parked);
+    f.dispatch();
+    assert_eq!(
+        f.state.spatial.workspaces.layout.workspace_of(&parked),
+        Some(3)
+    );
+    assert_eq!(
+        f.state.spatial.workspaces.layout.workspace_of(&active),
+        Some(3)
+    );
+    println!("move_to_workspace group cache checked");
+}

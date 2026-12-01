@@ -1075,6 +1075,10 @@ impl Tide {
             .workspaces
             .layout
             .insert(&output, workspace, window.clone(), None);
+        if let Some(idx) = self.group_of(surface) {
+            self.groups[idx].workspace = workspace;
+            self.groups[idx].strip = None;
+        }
         // See the floating branch above: `on_workspace` is a live match
         // criterion feeding cached opacity/glass.
         self.refresh_window_opacity_and_glass_for(surface);

@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `move_to_workspace`'s tiled branch never retagged `WindowGroup.workspace` (nor
+  cleared `strip`), so `activate_toplevel` of a parked tab and `ungroup` used the
+  old workspace. Test `move_to_workspace_retags_group_workspace_cache`.
 - `toggle_floating` (also reached by `toggle_pin`, rules and Ocean drag-detach)
   removed a grouped active leaf while the group still named it, leaving the
   parked client with no owner. It now calls `ungroup` first when the window is

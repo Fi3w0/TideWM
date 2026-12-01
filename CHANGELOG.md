@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Moving a tab group's window to another workspace keeps the group there, so
+  jumping to a hidden tab goes to the right workspace.
 - Floating or pinning a tile that is part of a tab group no longer strands the
   other tabs. The group breaks up and the next tab takes the tile.
 - Ocean currents now push floating windows in the Ocean engine. They used to run
