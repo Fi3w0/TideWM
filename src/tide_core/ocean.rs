@@ -2923,14 +2923,8 @@ mod tests {
         assert_eq!(at(13.0, 14.0), 25.0);
 
         let zero = Rectangle::new(Point::from((2, 3)), Size::from((0, 0)));
-        assert_eq!(
-            distance_to_rect(zero, OceanPoint { x: 2.0, y: 3.0 }),
-            0.0
-        );
-        assert_eq!(
-            distance_to_rect(zero, OceanPoint { x: 5.0, y: 7.0 }),
-            25.0
-        );
+        assert_eq!(distance_to_rect(zero, OceanPoint { x: 2.0, y: 3.0 }), 0.0);
+        assert_eq!(distance_to_rect(zero, OceanPoint { x: 5.0, y: 7.0 }), 25.0);
 
         let negative = Rectangle::new(Point::from((-10, -10)), Size::from((5, 5)));
         assert_eq!(
@@ -2996,7 +2990,11 @@ mod tests {
     fn visibility_strictly_excludes_edges_and_scales_with_zoom() {
         let viewport = Size::from((1000, 800));
         let rect = Rectangle::new(Point::from((0, 0)), Size::from((100, 100)));
-        assert!(visible_through_camera(rect, OceanCamera::default(), viewport));
+        assert!(visible_through_camera(
+            rect,
+            OceanCamera::default(),
+            viewport
+        ));
 
         // Entirely off each side.
         let left = Rectangle::new(Point::from((-100, 0)), Size::from((50, 100)));
@@ -3106,9 +3104,7 @@ mod tests {
         assert!(!reef_may_contribute_to_view(
             hidden, camera, viewport, false
         ));
-        assert!(reef_may_contribute_to_view(
-            hidden, camera, viewport, true
-        ));
+        assert!(reef_may_contribute_to_view(hidden, camera, viewport, true));
         let visible = Rectangle::new(Point::from((10, 10)), Size::from((100, 100)));
         assert!(reef_may_contribute_to_view(
             visible, camera, viewport, false
@@ -3118,10 +3114,7 @@ mod tests {
     #[test]
     fn centered_attachments_clamp_and_round_odd_differences_toward_zero() {
         let slot = Rectangle::new(Point::from((100, 80)), Size::from((401, 301)));
-        assert_eq!(
-            centered_attached_rect(slot, Size::from((401, 301))),
-            slot
-        );
+        assert_eq!(centered_attached_rect(slot, Size::from((401, 301))), slot);
         // 201 / 2 rounds toward zero, so the extra pixel stays on the right
         // and bottom.
         assert_eq!(
@@ -3161,10 +3154,7 @@ mod tests {
                 false,
             )
         };
-        assert_eq!(
-            nearest_reef(&[], OceanPoint { x: 0.0, y: 0.0 }),
-            None
-        );
+        assert_eq!(nearest_reef(&[], OceanPoint { x: 0.0, y: 0.0 }), None);
 
         let reefs = [reef("left", 0, 0), reef("right", 200, 0)];
         let at = |x: f64, y: f64| nearest_reef(&reefs, OceanPoint { x, y });
@@ -3180,12 +3170,15 @@ mod tests {
             Some(0)
         );
 
-        let negative = [
-            reef("negative", -300, -300),
-            reef("origin", 0, 0),
-        ];
+        let negative = [reef("negative", -300, -300), reef("origin", 0, 0)];
         assert_eq!(
-            nearest_reef(&negative, OceanPoint { x: -250.0, y: -250.0 }),
+            nearest_reef(
+                &negative,
+                OceanPoint {
+                    x: -250.0,
+                    y: -250.0
+                }
+            ),
             Some(0)
         );
     }

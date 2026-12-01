@@ -1201,14 +1201,7 @@ mod tests {
                 relative: false,
             })
         );
-        for bad in [
-            "%",
-            "abc",
-            "NaN%",
-            "inf%",
-            "2147483648",
-            "+2147483648",
-        ] {
+        for bad in ["%", "abc", "NaN%", "inf%", "2147483648", "+2147483648"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
     }
@@ -1318,9 +1311,7 @@ mod tests {
         );
 
         // Vertical strips swap the axes.
-        let vertical = |x: f64, y: f64| {
-            drop_zone(rect, Point::from((x, y)), Orientation::Vertical)
-        };
+        let vertical = |x: f64, y: f64| drop_zone(rect, Point::from((x, y)), Orientation::Vertical);
         assert_eq!(vertical(300.0, 200.0), DropZone::Swap);
         assert_eq!(vertical(300.0, 600.0), DropZone::Swap);
         assert_eq!(vertical(300.0, 100.0), DropZone::ColumnBefore);
@@ -1477,7 +1468,10 @@ mod tests {
         assert_eq!(reveal(200., f64::NAN, 300., 800., false), 200.);
         assert_eq!(reveal(200., 100., f64::INFINITY, 800., false), 200.);
         assert_eq!(reveal(200., 100., 300., f64::NAN, false), 200.);
-        assert_eq!(reveal(f64::INFINITY, 100., 300., 800., false), f64::INFINITY);
+        assert_eq!(
+            reveal(f64::INFINITY, 100., 300., 800., false),
+            f64::INFINITY
+        );
         assert_eq!(reveal(200., 100., 300., 0., false), 200.);
         assert_eq!(reveal(200., 100., 300., -1., false), 200.);
     }
@@ -1519,11 +1513,15 @@ mod tests {
 
         // NaN coordinates cast to zero before the size floor applies.
         assert_eq!(
-            tile_rect(area, f64::NAN, 120., 0., 8, Orientation::Horizontal).loc.x,
+            tile_rect(area, f64::NAN, 120., 0., 8, Orientation::Horizontal)
+                .loc
+                .x,
             0
         );
         assert_eq!(
-            tile_rect(area, 0., f64::NAN, 0., 8, Orientation::Horizontal).size.w,
+            tile_rect(area, 0., f64::NAN, 0., 8, Orientation::Horizontal)
+                .size
+                .w,
             1
         );
     }
