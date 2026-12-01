@@ -2375,6 +2375,50 @@ commit. A subscriber that falls behind (roughly a quarter-meg of unwritten
 JSON) is disconnected outright rather than let its backlog grow unbounded.
 Wave `on "window-opened" { }` handlers receive the same events.
 
+### Errors and limits
+
+Failures answer `{"ok": false, "error": "<message>"}`. These are the messages
+a client can see:
+
+| Message | When |
+| --- | --- |
+| `unknown action: <action>` | `action` or `batch` names an action the parser does not know. A batch validates the complete list first, so no action has run. |
+| `invalid request: <serde message>` | The request line is not valid JSON for the request enum: an unknown `request` name, a wrong value type or a missing required field. A truncated line ended by EOF is reported the same way. |
+| `internal error` | The reply could not be serialized. |
+| `batch must contain 1..=128 actions` | `batch` has zero actions or more than 128. |
+| `pick-window must be its own request` | `pick-window` is sent as a batch member, which cannot wait for a click. |
+| `pick-color must be its own request` | Same for `pick-color`. |
+| `subscribe must be the first and only request on a fresh connection` | `subscribe` is sent after another request on the same connection. |
+| `no keyboard on the seat` | `keyboard-layouts` when the seat has no keyboard. |
+| `no matching live window` | `focus-window`, `focus-app` or `resolve-window` matches no mapped toplevel. |
+| `activation blocked by session lock or exclusive layer` | `focus-window` or `focus-app` while the session is locking or locked, or an exclusive layer has the seat. |
+| `provide window_id, app_id, or pid` | `resolve-window` with none of the three selectors. |
+| `pid and app_id must be nonempty valid selectors` | `resolve-window` with `pid` at or below zero, or an empty `app_id`. |
+| `ambiguous source; provide an exact window_id` | `resolve-window` matches several windows. The reply also carries a `candidates` array of window ids. |
+| `depth after must be within one day` | `set-depth` with `after_ms` or `sink_after_ms` above 86400000. |
+| `depth color must be a hex color or none` | `set-depth` with a `color` that is neither a hex color nor `none`. |
+| `Ebb is off; monitoring remains active but trimming is disabled` | `ebb-run` while `ebb { mode = off }`. |
+| `engine switch requires a live output, unlocked session and no active grab` | `action` or `batch` switches engines while one of those is missing. |
+| `failed to schedule compositor shutdown: <error>` | `action:quit`, or a batch containing it, when the shutdown timer cannot be registered. |
+| `cancelled` | `pick-window` answered with Escape or a button other than left. `pick-color` answers `null` instead. |
+| `timed out waiting for a click` | `pick-window` passed its timeout. `pick-color` answers `null` instead. |
+| `replaced by a newer pick request` | A newer pick of either kind replaced this one. |
+| `the session is locked` | A pick was requested while the session is locking or locked. |
+| `the session was locked` | The session began locking while a `pick-window` was waiting. `pick-color` answers `null` instead. |
+| `client disconnected` | The pick's client closed its socket before the click. |
+| `could not start the pick timer` | The pick timer could not be registered. |
+
+`eval` returns the Lua evaluator's error text, not a fixed message. A batch can
+also return any error from the action it ran.
+
+Limits:
+
+- A request line is capped at 64 KiB (`MAX_REQUEST_BYTES`). A client that sends more before a newline is disconnected without a reply.
+- At most 64 connections are open at once (`MAX_CONNECTIONS`); subscribers and waiting picks count against the limit.
+- A request line must complete within 10 seconds (`REQUEST_TIMEOUT`), and a one-shot reply gets the same 10 seconds to be written; otherwise the connection is dropped.
+- `batch` accepts 1 to 128 actions.
+- `pick-window` and `pick-color` default to 30 seconds (`PICK_DEFAULT_TIMEOUT`) and clamp `timeout_ms` to 1 through 120 seconds (`PICK_MAX_TIMEOUT`).
+
 `pick-window` (`tidectl pick-window [--timeout <seconds>]`, IPC `{"request":"pick-window","timeout_ms":30000}`) waits for the next left click and answers with that window's `windows` entry, or `null` over empty space. Escape or another mouse button answers `{"ok":false,"error":"cancelled"}`; the default timeout is 30 seconds (1–120). The click is consumed, one pick waits at a time (a newer one replaces it), and it is refused while the session is locked.
 
 `pick-color` (`tidectl pick-color [--timeout <seconds>]`, IPC `{"request":"pick-color","timeout_ms":30000}`) waits for the next left click the same way and answers with the pixel on screen under the pointer: `{"output":"HDMI-A-2","x":987.2,"y":453.6,"physical_x":1234,"physical_y":567,"r":30,"g":32,"b":48,"a":255,"hex":"#1e2030"}`. `x`/`y` are the global logical pointer position; `physical_x`/`physical_y` are the pixel on that output at its real (possibly fractional) scale, upright as a screenshot of the output shows it on a rotated monitor. The color is read from the same composited frame a screenshot renders (effects included, the cursor left out), and only that one pixel is read back from the GPU. A layer surface with `block_capture` reads as opaque black wherever it is drawn, as it does in captures. A window with `block_capture` reads as opaque black where it shows, unless a surface on top of it (a bar, a menu, another window) is opaque at that point; then that surface is what gets sampled. A translucent surface on top still reads black, since the window would show through it. Escape, another mouse button or the timeout answer `null`, as does a click off every output. Same timeout range, lock refusal and one-pick-at-a-time rule as `pick-window`. `tidectl pick-color` prints `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`; `--json`, before the command or after it, prints the reply.

@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- DOCUMENTATION.md now lists every IPC error string and the request, connection, timeout and pick limits; `src/tide_core/ipc_doc_tests.rs` fails when a request or event is added without a doc entry.
 - DOCUMENTATION.md now tables every IPC event with its channel and `data` payload, lists the twelve `subscribe` channel names, and says the same events feed Wave `on` handlers.
 - DOCUMENTATION.md now tables every `diagnostics` and `perf` key, including `memory_tier` selection, the split between `perf`'s top-level and per-output tables, byte-valued fields and the `tide_texture_estimate` / `custom_shaders` parts.
 - DOCUMENTATION.md now tables the complete `windows` entry: floating, pinned, pseudo-tiled, fullscreen, urgent, maximized, focused, pid, geometry, the Scroll position object and the Ocean `entry_output`, with an example.
