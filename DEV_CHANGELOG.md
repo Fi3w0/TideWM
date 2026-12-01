@@ -755,6 +755,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
   welcome card centers with the rotated output size. An empty `env { }` value
   unsets the variable for systemd/D-Bus instead of exporting it empty. Ebb
   falls back to inline reads when its probe thread's channel closes.
+- Hex colour parsers (`decode_hex_rgb`, `decode_hex_rgba` and Wave
+  `ColorValue::from_hex`) now require every byte to be an ASCII hex digit
+  before slicing by byte offset. A multi-byte character used to land the
+  slice off a char boundary and panic, and a leading `+` was accepted by
+  `u8::from_str_radix`, so `+f+f+f` parsed as a colour. Parsers are total
+  over any `&str`. Tests:
+  `hex_color_parsers_reject_non_ascii_and_signs_without_panicking` and
+  `color_value_from_hex_rejects_non_ascii_and_signs`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

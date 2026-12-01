@@ -110,6 +110,9 @@ pub(super) fn parse_bool(value: &str) -> Option<bool> {
 }
 
 pub(super) fn decode_hex_rgb(hex: &str) -> Option<[f32; 3]> {
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let hex = match hex.len() {
         6 => hex,
         8 => &hex[..6],
@@ -133,6 +136,9 @@ pub(super) fn parse_rgba_color(value: &str) -> Option<[f32; 4]> {
 }
 
 fn decode_hex_rgba(hex: &str) -> Option<[f32; 4]> {
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let (rgb, alpha) = match hex.len() {
         6 => (hex, 255),
         8 => (&hex[..6], u8::from_str_radix(&hex[6..8], 16).ok()?),

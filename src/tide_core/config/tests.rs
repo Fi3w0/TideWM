@@ -4467,6 +4467,16 @@ fn shadow_color_keeps_alpha_across_hex_forms() {
 }
 
 #[test]
+fn hex_color_parsers_reject_non_ascii_and_signs_without_panicking() {
+    assert_eq!(parse_rgba_color("a\u{1F600}b"), None);
+    assert_eq!(parse_rgba_color("\u{1F389}aa"), None);
+    assert_eq!(parse_rgba_color("aa\u{1F600}aa"), None);
+    assert_eq!(parse_rgba_color("+f+f+f"), None);
+    assert_eq!(DepthConfig::parse_color("\u{1F389}aa"), None);
+    assert_eq!(parse_ripple_color("a\u{1F600}b"), None);
+}
+
+#[test]
 fn environment_validation_matches_setenv_preconditions() {
     assert!(validate_env_entry("XCURSOR_THEME", "Tide").is_ok());
     assert!(validate_env_entry("", "value").is_err());
