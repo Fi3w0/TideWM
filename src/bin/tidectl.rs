@@ -1428,7 +1428,7 @@ STREAMING:
                         ({{"event": "...", "data": ...}}) until TideWM exits.
                         Event names: window, workspace, focus, urgent,
                         depth, config, layout, output, mode, engine,
-                        scroll. No names subscribes to all. Use
+                        scroll, ebb, bell. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
 DIAGNOSTICS:

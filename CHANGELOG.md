@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Terminals and other apps can ring the system bell: TideWM reports it as a
+  `system-bell` event (channel `bell`) so a shell can flash or play a sound,
+  and rapid rings are throttled.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

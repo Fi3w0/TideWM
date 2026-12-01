@@ -1,0 +1,77 @@
+//! Globals added for small client-facing protocol gaps: each one must
+//! actually be advertised to a client, and the helpers that cannot be
+//! exercised over the wire from the fixture get a unit test here.
+
+use super::pointer_fixture::{run_isolated, Fixture, NEXT_ID};
+use crate::ipc::IpcEvent;
+use std::time::{Duration, Instant};
+
+const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\n";
+
+/// Every interface a fresh `wl_registry` is told about. `NEXT_ID` is the
+/// first client object id free after the fixture's own setup, so a second
+/// registry can be requested without disturbing it.
+fn advertised(fixture: &mut Fixture) -> Vec<String> {
+    fixture.request(1, 1, &[NEXT_ID], &[]);
+    fixture
+        .dispatch()
+        .into_iter()
+        .filter(|(object, opcode, _)| (*object, *opcode) == (NEXT_ID, 0))
+        .map(|(_, _, body)| {
+            let length = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
+            String::from_utf8(body[8..8 + length - 1].to_vec()).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn xdg_system_bell_is_advertised() {
+    if run_isolated(
+        "TIDEWM_TEST_SYSTEM_BELL",
+        concat!(module_path!(), "::xdg_system_bell_is_advertised"),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    let globals = advertised(&mut fixture);
+    assert!(
+        globals
+            .iter()
+            .any(|interface| interface == "xdg_system_bell_v1"),
+        "{globals:?}"
+    );
+}
+
+#[test]
+fn system_bell_json_is_null_without_a_surface() {
+    if run_isolated(
+        "TIDEWM_TEST_SYSTEM_BELL_JSON",
+        concat!(
+            module_path!(),
+            "::system_bell_json_is_null_without_a_surface"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (fixture, _) = Fixture::with_window();
+    let line = IpcEvent::SystemBell { surface: None }.to_json_line(&fixture.state);
+    let wire: serde_json::Value = serde_json::from_slice(&line).unwrap();
+    assert_eq!(wire["event"], "system-bell", "{wire}");
+    assert!(wire["data"].is_null(), "{wire}");
+}
+
+#[test]
+fn bell_throttle_accepts_the_first_ring_and_rejects_a_flood() {
+    let now = Instant::now();
+    assert!(super::bell_allowed(None, now));
+    assert!(!super::bell_allowed(
+        Some(now),
+        now + Duration::from_millis(10)
+    ));
+    assert!(super::bell_allowed(
+        Some(now),
+        now + Duration::from_millis(60)
+    ));
+}

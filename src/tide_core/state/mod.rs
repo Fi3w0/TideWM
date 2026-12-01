@@ -97,6 +97,7 @@ use smithay::{
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
+        xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
     },
 };
@@ -256,6 +257,9 @@ pub struct Tide {
     pub welcome_hint: Option<crate::welcome::WelcomeHint>,
     last_config_event: Instant,
     config_reload_timer_armed: bool,
+    /// Last accepted `xdg_system_bell_v1` ring, for the throttle in
+    /// `handlers/mod.rs`. `None` until the first ring.
+    pub(crate) last_bell: Option<Instant>,
 
     /// IPC event subscribers and the state they were last told about.
     pub(crate) ipc: ipc::IpcState,
@@ -437,6 +441,12 @@ pub struct Tide {
     /// hidden from sandboxed security-context clients.
     #[allow(dead_code)]
     pub virtual_keyboard_manager_state: VirtualKeyboardManagerState,
+    /// `xdg_system_bell_v1`: lets a client ring the system bell (a terminal
+    /// emitting `\a`). TideWM draws nothing and plays nothing itself; the
+    /// ring is forwarded as a `system-bell` IPC event (`handlers/mod.rs`
+    /// throttles repeated rings) so a shell can flash or make a sound.
+    #[allow(dead_code)]
+    pub xdg_system_bell_state: XdgSystemBellState,
     /// `ext-foreign-toplevel-list-v1`: exposes every mapped toplevel to
     /// external tooling (bars, taskbars, window switchers) as a handle
     /// carrying title/app_id. One handle per mapped toplevel, created in

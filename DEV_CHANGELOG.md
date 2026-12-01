@@ -4,6 +4,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added the `xdg-system-bell-v1` global (`XdgSystemBellState`, created in
+  `Tide::new`) and `IpcEvent::SystemBell`/`EventKind::Bell` (`system-bell`,
+  channel `bell`), carrying the ringing window's snapshot or `null`. Rings
+  less than 50 ms apart are dropped so a client cannot flood subscribers.
+  Served through `tidectl subscribe bell` and Wave `on "system-bell"`
+  handlers through the existing `emit_ipc_event` path.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
