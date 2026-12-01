@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `tidectl perf --window` now rejects a value it cannot use, such as zero or
+  an absurdly large number, with a clear message instead of crashing.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

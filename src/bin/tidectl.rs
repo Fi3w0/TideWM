@@ -363,6 +363,16 @@ fn parse_report_output(args: &[String]) -> Result<PathBuf, String> {
     Ok(output)
 }
 
+/// `perf --window` sleep span in seconds. `Duration::from_secs_f64` panics
+/// far outside any plausible measurement window, so a huge value is a typo
+/// rather than a request.
+fn parse_perf_window(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(n) if n.is_finite() && n > 0.0 && n <= 86_400.0 => Ok(n),
+        _ => Err("--window needs a number of seconds from 0 up to 86400".into()),
+    }
+}
+
 /// `tidectl perf [--window <secs>] [--json]`: samples the compositor's
 /// resource use and render state over a window (default 3s) and prints a
 /// compact performance summary. Takes two IPC `perf` snapshots spaced by
@@ -377,10 +387,7 @@ fn cmd_perf(socket: &Path, args: &[String], mut json_output: bool) -> ! {
     while let Some(arg) = iter.next() {
         match arg {
             "--window" | "-w" => match iter.next() {
-                Some(v) => match v.parse::<f64>() {
-                    Ok(n) if n.is_finite() && n > 0.0 => window_secs = n,
-                    _ => fail("--window needs a positive number of seconds"),
-                },
+                Some(v) => window_secs = parse_perf_window(v).unwrap_or_else(|e| fail(&e)),
                 None => fail("--window requires a value"),
             },
             "-h" | "--help" => {
@@ -1700,6 +1707,16 @@ mod tests {
             r"spawn:notify-send 'it'\''s here'"
         );
         assert_eq!(spawn_action(&["spawn", "foo", ""]), "spawn:foo ''");
+    }
+
+    #[test]
+    fn perf_window_accepts_only_a_bounded_positive_span() {
+        assert_eq!(parse_perf_window("3"), Ok(3.0));
+        assert_eq!(parse_perf_window("0.5"), Ok(0.5));
+        assert_eq!(parse_perf_window("86400"), Ok(86_400.0));
+        for value in ["1e300", "1e20", "86401", "0", "-1", "nan", "inf", "abc"] {
+            assert!(parse_perf_window(value).is_err(), "{value}");
+        }
     }
 
     #[test]

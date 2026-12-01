@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `tidectl perf` parses `--window` through `parse_perf_window`, which accepts
+  only `0 < seconds <= 86400`, so the `Duration::from_secs_f64` at the
+  sampling sleep cannot panic on values such as `1e300`. Test:
+  `perf_window_accepts_only_a_bounded_positive_span`.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
