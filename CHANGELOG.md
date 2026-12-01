@@ -26,6 +26,17 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   refresh rate for the others: an animated border, a ripple or floating
   physics now only paces the monitor that shows it, which saves CPU on
   multi-monitor setups. Animations look the same.
+- `tidectl pick-color` over a bar or menu that sits on top of a
+  `block_capture` window now returns the bar's color instead of black.
+  Anything translucent on top still reads black, so the window never shows
+  through.
+- Clicking with the move modifier on a window in a zoomed Ocean view, without
+  moving the mouse, no longer makes the app see the pointer jump to the
+  wrong spot.
+- In the nested session, a window animating on the workspace you switch to
+  keeps animating instead of stalling until something else redraws.
+- Window screencasts and screenshots refuse a window that grew past the
+  size limit after the capture started, instead of allocating it.
 - Monitors without an `output` block now come up at their highest refresh
   rate at native size, instead of the 60 Hz mode many high refresh monitors
   flag as preferred. On laptops this can use a bit more power; set `mode`

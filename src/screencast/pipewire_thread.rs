@@ -76,6 +76,19 @@ const STREAM_FRAMERATE: u32 = 30;
 /// Wait until the next frame boundary measured from a fixed stream epoch.
 /// Round upwards to nanoseconds so a boundary is never retriggered early.
 /// Missed frames are skipped in constant time, without a catch-up burst.
+/// The byte size and row stride of one ARGB8888 MemFd buffer, as the `i32`
+/// values `SPA_PARAM_BUFFERS` carries. The arithmetic saturates instead of
+/// overflowing: an overflow would panic inside a C callback in debug builds.
+/// Real sizes are far below `i32::MAX`.
+fn memfd_buffer_layout(width: u32, height: u32) -> (i32, i32) {
+    let stride = u64::from(width) * 4;
+    let size = stride.saturating_mul(u64::from(height));
+    (
+        i32::try_from(size).unwrap_or(i32::MAX),
+        i32::try_from(stride).unwrap_or(i32::MAX),
+    )
+}
+
 fn next_frame_delay(elapsed: Duration) -> Duration {
     crate::frame_clock::next_frame_delay(
         elapsed,
@@ -318,23 +331,14 @@ fn run_connection(
             // stream. Advertise MemFd only; DMA-BUF requires TideWM to allocate
             // and export buffers from its GBM device.
             let memfd_mask = 1i32 << spa::buffer::DataType::MemFd.as_raw();
+            let (memfd_size, memfd_stride) = memfd_buffer_layout(width, height);
             let buffers = pw::spa::pod::object!(
                 pw::spa::utils::SpaTypes::ObjectParamBuffers,
                 pw::spa::param::ParamType::Buffers,
                 pw::spa::pod::property!(BuffersProperty(1), Int, 4i32),
                 pw::spa::pod::property!(BuffersProperty(2), Int, 1i32),
-                // Computed in u64: an overflow here would panic inside a C
-                // callback in debug builds. Real sizes are far below i32.
-                pw::spa::pod::property!(
-                    BuffersProperty(3),
-                    Int,
-                    i32::try_from(u64::from(width) * u64::from(height) * 4).unwrap_or(i32::MAX)
-                ),
-                pw::spa::pod::property!(
-                    BuffersProperty(4),
-                    Int,
-                    i32::try_from(u64::from(width) * 4).unwrap_or(i32::MAX)
-                ),
+                pw::spa::pod::property!(BuffersProperty(3), Int, memfd_size),
+                pw::spa::pod::property!(BuffersProperty(4), Int, memfd_stride),
                 pw::spa::pod::property!(
                     BuffersProperty(6),
                     pw::spa::pod::Value::Choice(pw::spa::pod::ChoiceValue::Int(
@@ -548,6 +552,17 @@ fn run_connection(
 #[cfg(test)]
 mod cadence_tests {
     use super::*;
+
+    #[test]
+    fn memfd_buffer_sizes_saturate_instead_of_overflowing() {
+        assert_eq!(memfd_buffer_layout(1920, 1080), (1920 * 1080 * 4, 1920 * 4));
+        assert_eq!(memfd_buffer_layout(0, 0), (0, 0));
+        assert_eq!(memfd_buffer_layout(20_000, 30_000), (i32::MAX, 80_000));
+        assert_eq!(
+            memfd_buffer_layout(u32::MAX, u32::MAX),
+            (i32::MAX, i32::MAX)
+        );
+    }
 
     #[test]
     fn missing_or_incomplete_capture_never_publishes_video_or_changes_pixels() {

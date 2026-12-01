@@ -130,6 +130,37 @@ pub(crate) fn output_capture_size(output: &Output) -> Option<Size<i32, BufferCoo
     Some(Size::from((transformed.w.max(1), transformed.h.max(1))))
 }
 
+/// Largest window capture edge in buffer pixels. A client controls its own
+/// bounding box (viewport destinations, subsurface offsets), so the size is
+/// capped where `w * h * 4` still fits the `i32` sizes the capture protocols
+/// and PipeWire carry.
+const MAX_WINDOW_CAPTURE_EDGE: i32 = 16384;
+
+/// The buffer size of a window capture at `scale`, or `None` when the window
+/// is larger than any capture TideWM will allocate.
+pub(crate) fn window_capture_size(width: i32, height: i32, scale: f64) -> Option<(i32, i32)> {
+    let edge = |logical: i32| {
+        let pixels = (f64::from(logical) * scale).round().max(1.0);
+        (pixels <= f64::from(MAX_WINDOW_CAPTURE_EDGE)).then_some(pixels as i32)
+    };
+    Some((edge(width)?, edge(height)?))
+}
+
+/// The buffer size and the render origin of a window capture whose
+/// bounding box, popups included, is `bbox`. The protocols advertise the
+/// same size through `window_capture_size`; rendering checks it again
+/// because the client can grow its box after the capture was queued.
+fn window_capture_layout(
+    bbox: Rectangle<i32, Logical>,
+    scale: f64,
+) -> Option<(Size<i32, BufferCoords>, Point<i32, Physical>)> {
+    let size = window_capture_size(bbox.size.w, bbox.size.h, scale)?;
+    Some((
+        size.into(),
+        Point::from((-bbox.loc.x, -bbox.loc.y)).to_physical_precise_round(Scale::from(scale)),
+    ))
+}
+
 /// Hands a directly-rendered DMA-BUF capture back to its consumer once the
 /// render fence is known signaled. Split out so it can run either inline
 /// (fence already reached) or later, from a calloop callback watching the
@@ -491,15 +522,13 @@ impl Tide {
         let scale = output.current_scale().fractional_scale();
         let (size, window_origin): (Size<i32, BufferCoords>, _) =
             if let Some(target) = &window_target {
-                let logical = target.bbox_with_popups();
-                (
-                    Size::from((
-                        (logical.size.w as f64 * scale).round().max(1.0) as i32,
-                        (logical.size.h as f64 * scale).round().max(1.0) as i32,
-                    )),
-                    Point::from((-logical.loc.x, -logical.loc.y))
-                        .to_physical_precise_round(Scale::from(scale)),
-                )
+                // The client may have grown its bounding box since the
+                // protocol advertised a size; the cap applies here too.
+                let Some(layout) = window_capture_layout(target.bbox_with_popups(), scale) else {
+                    fail!(completion, CaptureFailureReason::BufferConstraints);
+                    return;
+                };
+                layout
             } else {
                 (
                     output_capture_size(&output)
@@ -912,37 +941,40 @@ impl Tide {
             return;
         }
 
-        let excluded_rects: Vec<Rectangle<i32, BufferCoords>> = if locked {
-            // Only `above_lock_screen` layers are even rendered while
-            // locked (`lock_render_elements`); `block_capture` still has to
-            // black those specific ones out here or a screenshot could read
-            // a namespace the maintainer explicitly excluded, same hazard
-            // `block_capture` exists for in the unlocked branch below.
-            let scale = output.current_scale().fractional_scale();
-            let layer_map = layer_map_for_output(&output);
-            layer_map
-                .layers()
-                .filter(|layer| {
-                    self.config.layer_above_lock_screen(layer.namespace())
-                        && self.config.layer_blocks_capture(layer.namespace())
-                })
-                .filter_map(|layer| layer_map.layer_geometry(layer))
-                .map(|geo| logical_rect_to_buffer(geo, size, scale, Transform::Normal))
-                .collect()
-        } else {
-            let scale = output.current_scale().fractional_scale();
-            let layer_map = layer_map_for_output(&output);
-            layer_map
-                .layers()
-                .filter(|layer| self.config.layer_blocks_capture(layer.namespace()))
-                .filter_map(|layer| layer_map.layer_geometry(layer))
-                // Must use the same transform the capture render above
-                // used (now always Normal), or the black-out rects land
-                // mirrored/rotated relative to the actual image content.
-                .map(|geo| logical_rect_to_buffer(geo, size, scale, Transform::Normal))
-                .collect()
-        };
+        let scale = output.current_scale().fractional_scale();
+        let excluded_rects: Vec<Rectangle<i32, BufferCoords>> = self
+            .blocked_layer_geometries(&output, locked)
+            .into_iter()
+            // Must use the same transform the capture render above used
+            // (now always Normal), or the black-out rects land
+            // mirrored/rotated relative to the actual image content.
+            .map(|geo| logical_rect_to_buffer(geo, size, scale, Transform::Normal))
+            .collect();
         self.finish_capture_readback(renderer, target, size, rect, excluded_rects, completion);
+    }
+
+    /// The output-local geometry of every drawn `block_capture` layer
+    /// surface on `output`, which output captures black out after
+    /// rendering. Unmapped layer surfaces draw nothing and are left out.
+    /// While `locked` only `above_lock_screen` layers are drawn
+    /// (`lock_render_elements`), and `block_capture` still applies to them.
+    pub(crate) fn blocked_layer_geometries(
+        &self,
+        output: &Output,
+        locked: bool,
+    ) -> Vec<Rectangle<i32, Logical>> {
+        if !self.config.has_layer_capture_exclusions() {
+            return Vec::new();
+        }
+        let layer_map = layer_map_for_output(output);
+        let geometries = layer_map
+            .layers()
+            .filter(|layer| !self.unmapped_layer_surfaces.contains(layer.wl_surface()))
+            .filter(|layer| self.config.layer_blocks_capture(layer.namespace()))
+            .filter(|layer| !locked || self.config.layer_above_lock_screen(layer.namespace()))
+            .filter_map(|layer| layer_map.layer_geometry(layer))
+            .collect();
+        geometries
     }
 
     /// Output captures black out a `block_capture` layer's rect after
@@ -954,20 +986,12 @@ impl Tide {
         output: &Output,
         glass_layers: &mut std::collections::HashMap<WlSurface, Vec<OutputRenderElements>>,
     ) {
-        if !self.config.has_layer_capture_exclusions() {
-            return;
-        }
         let scale = output.current_scale().fractional_scale();
-        let blocked: Vec<Rectangle<i32, Physical>> = {
-            let layer_map = layer_map_for_output(output);
-            let rects = layer_map
-                .layers()
-                .filter(|layer| self.config.layer_blocks_capture(layer.namespace()))
-                .filter_map(|layer| layer_map.layer_geometry(layer))
-                .map(|geometry| geometry.to_physical_precise_round(scale))
-                .collect();
-            rects
-        };
+        let blocked: Vec<Rectangle<i32, Physical>> = self
+            .blocked_layer_geometries(output, false)
+            .into_iter()
+            .map(|geometry| geometry.to_physical_precise_round(scale))
+            .collect();
         if blocked.is_empty() {
             return;
         }
@@ -1006,21 +1030,14 @@ impl Tide {
         if blocked_window {
             return true;
         }
-        if !self.config.has_layer_capture_exclusions() {
-            return false;
-        }
         let output_loc = self
             .space
             .output_geometry(output)
             .map(|geo| geo.loc)
             .unwrap_or_default();
-        let layer_map = layer_map_for_output(output);
-        let blocked_layer = layer_map
-            .layers()
-            .filter(|layer| self.config.layer_blocks_capture(layer.namespace()))
-            .filter_map(|layer| layer_map.layer_geometry(layer))
-            .any(|geo| Rectangle::new(geo.loc + output_loc, geo.size).overlaps(target));
-        blocked_layer
+        self.blocked_layer_geometries(output, false)
+            .into_iter()
+            .any(|geo| Rectangle::new(geo.loc + output_loc, geo.size).overlaps(target))
     }
 
     fn finish_capture_readback(
@@ -1339,6 +1356,43 @@ fn logical_rect_to_buffer(
     geo.to_f64()
         .to_buffer(scale, transform, &logical_size)
         .to_i32_round()
+}
+
+#[cfg(test)]
+mod window_capture_size_tests {
+    use super::{window_capture_layout, window_capture_size, MAX_WINDOW_CAPTURE_EDGE};
+    use smithay::utils::{Point, Rectangle, Size};
+
+    #[test]
+    fn window_captures_are_scaled_and_bounded() {
+        assert_eq!(window_capture_size(800, 600, 1.25), Some((1000, 750)));
+        assert_eq!(window_capture_size(0, 0, 1.0), Some((1, 1)));
+        assert_eq!(
+            window_capture_size(MAX_WINDOW_CAPTURE_EDGE, 10, 1.0),
+            Some((MAX_WINDOW_CAPTURE_EDGE, 10))
+        );
+        assert_eq!(window_capture_size(1_000_000, 1_000_000, 1.0), None);
+        assert_eq!(window_capture_size(14_000, 100, 1.25), None);
+        assert_eq!(window_capture_size(i32::MAX, 1, 2.0), None);
+    }
+
+    /// The render path sizes the buffer with the same cap the protocols
+    /// advertise, so a box grown after the capture was queued is refused.
+    #[test]
+    fn the_rendered_window_capture_keeps_the_advertised_cap() {
+        let (size, origin) =
+            window_capture_layout(Rectangle::new((-10, -20).into(), (800, 600).into()), 1.25)
+                .unwrap();
+        assert_eq!(size, Size::from((1000, 750)));
+        assert_eq!(origin, Point::from((13, 25)));
+        for bbox in [
+            Rectangle::new((0, 0).into(), (1_000_000, 600).into()),
+            Rectangle::new((0, 0).into(), (800, i32::MAX).into()),
+            Rectangle::new((0, 0).into(), (14_000, 100).into()),
+        ] {
+            assert_eq!(window_capture_layout(bbox, 1.25), None, "{bbox:?}");
+        }
+    }
 }
 
 #[cfg(test)]

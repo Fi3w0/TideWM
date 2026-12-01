@@ -62,6 +62,9 @@ pub(crate) struct PointerContents {
 /// Size, fullscreen and maximized of the window under the pointer.
 type PointerToplevel = (Size<i32, Logical>, bool, bool);
 
+/// The origin and scale a window is drawn at, for mapping a point into it.
+type ViewTransform = (Point<f64, Logical>, f64);
+
 /// Marks an xwayland-satellite surface that bound `wp_fractional_scale`.
 /// Smithay keeps that private, and placement pre-fills a preferred scale on
 /// every window, so without the mark the first scale satellite hears looks
@@ -357,11 +360,15 @@ impl Tide {
             })
     }
 
-    fn surface_under_placement(
+    /// Where `pos` lands on `placement`'s window, in its root surface's
+    /// coordinates, with the origin and scale the window is drawn at
+    /// (`None` while a Scroll resize stretches it). `None` when `pos` misses
+    /// the window and its popups.
+    pub(super) fn placement_local_point(
         &self,
         placement: &crate::placement::PlacedWindow,
         pos: Point<f64, Logical>,
-    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+    ) -> Option<(Point<f64, Logical>, Option<ViewTransform>)> {
         let rect = self.placement_input_rect(placement);
         let scrolling =
             self.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll);
@@ -403,7 +410,15 @@ impl Tide {
         {
             return None;
         }
+        Some((local, view_scale))
+    }
 
+    fn surface_under_placement(
+        &self,
+        placement: &crate::placement::PlacedWindow,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let (local, view_scale) = self.placement_local_point(placement, pos)?;
         let fallback_origin = view_scale.map(|(origin, _)| origin).unwrap_or(pos - local);
         placement
             .window
@@ -798,7 +813,9 @@ impl Tide {
             let owns_grab = pointer.has_grab(grab_serial)
                 || previous_serial.is_some_and(|serial| pointer.has_grab(serial));
             if owns_grab {
-                pointer.unset_grab(state, serial, time);
+                state.dispatch_ending_pointer_grab(&pointer, |state| {
+                    pointer.unset_grab(state, serial, time);
+                });
             }
         });
     }
@@ -866,7 +883,9 @@ impl Tide {
             let owns_grab = pointer.has_grab(grab_serial)
                 || previous_serial.is_some_and(|candidate| pointer.has_grab(candidate));
             if owns_grab {
-                pointer.unset_grab(self, serial, time);
+                self.dispatch_ending_pointer_grab(&pointer, |state| {
+                    pointer.unset_grab(state, serial, time);
+                });
             }
         }
         self.reconcile_keyboard_focus(serial);
@@ -1030,8 +1049,12 @@ impl Tide {
         // next scroll step after each device switch. Smithay's focus must
         // still be that surface: a grab that sent the client a leave, or a
         // click grab that kept another surface, has changed what it knows.
+        // A clamped position must still reach Smithay, even when the client
+        // would hear the same surface-local position (the window moved by
+        // the same offset).
         if let Some(hit) = under.as_ref() {
-            if pointer.current_focus().as_ref() == Some(&hit.0)
+            if pos == pointer.current_location()
+                && pointer.current_focus().as_ref() == Some(&hit.0)
                 && self.input.pointer_contents
                     == Some(self.pointer_contents(pos, hit, pointer.last_enter()))
             {
@@ -1192,6 +1215,63 @@ impl Tide {
         let enter = pointer.last_enter();
         self.input.pointer_contents =
             record.map(|hit| self.pointer_contents(location, &hit, enter));
+    }
+
+    /// Runs `dispatch`, which may end a pointer grab. Smithay then restores
+    /// the pointer focus and sends that surface the pointer position itself,
+    /// outside `send_pointer_motion`, so Ocean's camera scale is applied
+    /// around the dispatch in the same way. If the client last heard this
+    /// position (nothing moved during the grab), the restore told it the
+    /// same thing again and the record stays true under the new enter
+    /// serial. Otherwise the record is dropped and the next refresh resends.
+    pub(crate) fn dispatch_ending_pointer_grab<R>(
+        &mut self,
+        pointer: &PointerHandle<Self>,
+        dispatch: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !pointer.is_grabbed() {
+            return dispatch(self);
+        }
+        let recorded = self
+            .input
+            .pointer_contents
+            .as_ref()
+            .and_then(|contents| contents.surface.upgrade().ok());
+        // Smithay restores the focus of the last motion: the recorded
+        // surface when nothing moved, otherwise whatever is under the
+        // pointer now.
+        let target = recorded.clone().or_else(|| {
+            self.surface_under(pointer.current_location())
+                .filter(|(surface, _)| !self.depth_blocks_pointer(surface))
+                .map(|(surface, _)| surface)
+        });
+        let previous = target
+            .as_ref()
+            .and_then(|surface| self.apply_pointer_client_scale(surface));
+        let result = dispatch(self);
+        if let (Some(surface), Some(previous)) = (target.as_ref(), previous) {
+            self.restore_pointer_client_scale(surface, previous);
+        }
+        if !pointer.is_grabbed() {
+            let still_true = recorded.as_ref().is_some_and(|surface| {
+                pointer.current_focus().as_ref() == Some(surface)
+                    && self
+                        .input
+                        .pointer_contents
+                        .as_ref()
+                        .is_some_and(|contents| {
+                            contents.view_scale == self.pointer_view_scale_for_surface(surface)
+                        })
+            });
+            if still_true {
+                if let Some(contents) = self.input.pointer_contents.as_mut() {
+                    contents.enter = pointer.last_enter();
+                }
+            } else {
+                self.input.pointer_contents = None;
+            }
+        }
+        result
     }
 
     /// The retained visible window underneath any layer focus. Used only for

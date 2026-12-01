@@ -489,6 +489,10 @@ mod pointer_fixture;
 mod pointer_lock_test;
 
 #[cfg(test)]
+#[path = "pointer_refresh_test.rs"]
+mod pointer_refresh_test;
+
+#[cfg(test)]
 #[path = "pointer_wheel_test.rs"]
 mod pointer_wheel_test;
 

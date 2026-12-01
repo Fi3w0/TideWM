@@ -131,6 +131,48 @@ Every TideWM release in full technical detail, newest first. For a short summary
   idle maintenance still requests no frame (existing `idle_redraw_test`), and
   the new counters separate re-arms from external requests for the native
   trace.
+- `pick-color` privacy check (`color_pick_blocked`, review finding 5) now
+  follows the drawn stack instead of `window_under` before layers. New
+  `state/visible_stack.rs` (`Tide::visible_stack_at`) walks what the frame
+  shows at a point in `desktop_render_elements` order (fullscreen windows,
+  Overlay and Top layers with `layer_rule` z-order, other windows, Bottom
+  and Background), using visual bounds rather than input regions, skipping
+  unmapped layers, and stops at the first surface opaque at the point:
+  render alpha 1, outside a clipped rounded corner, no custom shader
+  instance, inside the committed opaque region (`RendererSurfaceState::
+  opaque_regions`, the whole surface for a buffer without alpha). A
+  `block_capture` window anywhere in that list reads black, so an opaque
+  panel on top is sampled and a translucent one is not. The window mapping
+  is shared with hit testing through the new
+  `Tide::placement_local_point` (split out of `surface_under_placement`).
+  Blocked layers still read black over their whole rect, matching the
+  output capture black-out. `Tide::blocked_layer_geometries` replaces four
+  copies of the blocked-layer scan in `capture.rs` and leaves out
+  `unmapped_layer_surfaces`; Smithay already gives a layer without a buffer
+  an empty geometry, so this is defensive and pinned by a test.
+- Grab end in a zoomed Ocean (review finding 4): TideWM's grabs end with
+  `unset_grab(.., restore_focus: true)` and Smithay then sends the restored
+  focus an enter or motion itself, without `apply_pointer_client_scale`.
+  `Tide::dispatch_ending_pointer_grab` wraps every dispatch that can end a
+  grab (the four `pointer.button` sites, the gesture move end and both
+  popup grab releases) with the camera's client scale for the surface
+  Smithay restores to. When nothing moved during the grab the
+  `PointerContents` record stays true and takes the new enter serial, so
+  the next refresh sends nothing; otherwise it is dropped and the refresh
+  resends. `refresh_pointer_focus` also no longer returns early when
+  clamping changed the pointer position, even if the window moved by the
+  same offset and the client would hear the same local position.
+- Nested winit (review finding 7): the post-draw tail moved into
+  `backend::winit::finish_nested_frame`; when a workspace switch was
+  queued it builds the switched scene once and uses it for frame callbacks
+  and `output_has_active_animation`, which used the pre-switch scene.
+- Window capture size cap (review finding 6): `window_capture_size` moved
+  to `capture.rs`, and `render_one_capture` sizes a window capture through
+  `window_capture_layout`, which applies the same 16384-pixel edge cap the
+  protocols advertise and fails the frame with `BufferConstraints` when a
+  client grew its bounding box past it after queueing. The PipeWire
+  `SPA_PARAM_BUFFERS` size and stride come from `memfd_buffer_layout`,
+  which saturates instead of overflowing `u64` on extreme `u32` sizes.
 - Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
   pure functions shared by the DRM backend, output transactions and
   config reload. `pick_default_mode` follows KWin's
