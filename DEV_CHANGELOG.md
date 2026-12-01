@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 16 tests for window, layer and workspace rule lowering, covering
+  every key group, the aliases, the opacity precedence table and the
+  `matches` criteria.
 - Added 20 tests for the Ocean, compass, minimap, float physics, Depth and
   Scroll blocks, including nested `wave`, `reef` and `bookmark` entries and
   duplicate-name replacement.
