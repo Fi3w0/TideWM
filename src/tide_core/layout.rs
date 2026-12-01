@@ -2826,4 +2826,339 @@ mod tests {
         assert_eq!(layouts.output_of(&a), Some("from"));
         assert_eq!(layouts.output_of(&b), Some("to"));
     }
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
+        Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    #[test]
+    fn inset_pins_zero_positive_and_clamped_gaps() {
+        let base = rect(10, 20, 100, 60);
+        assert_eq!(inset(base, 0), base);
+        assert_eq!(inset(base, 1), rect(11, 21, 98, 58));
+        assert_eq!(inset(base, -5), base);
+
+        // max_gap is (min(100, 60) - 1) / 2 = 29.
+        assert_eq!(inset(base, 29), rect(39, 49, 42, 2));
+        assert_eq!(inset(base, 1_000), rect(39, 49, 42, 2));
+    }
+
+    #[test]
+    fn inset_never_shrinks_a_dimension_below_one() {
+        assert_eq!(inset(rect(0, 0, 1, 1), 5), rect(0, 0, 1, 1));
+        assert_eq!(inset(rect(3, 4, 5, 5), 100), rect(5, 6, 1, 1));
+        // A zero dimension already goes through the .max(1) size clamp.
+        assert_eq!(inset(rect(7, 8, 0, 5), 0), rect(7, 8, 1, 5));
+        assert_eq!(inset(rect(7, 8, 5, 0), 0), rect(7, 8, 5, 1));
+    }
+
+    #[test]
+    fn inset_saturates_extreme_locations() {
+        assert_eq!(
+            inset(rect(i32::MAX - 1, 0, 100, 100), 8),
+            rect(i32::MAX, 8, 84, 84)
+        );
+        assert_eq!(
+            inset(rect(i32::MIN, i32::MIN, 100, 100), 8),
+            rect(i32::MIN + 8, i32::MIN + 8, 84, 84)
+        );
+    }
+
+    #[test]
+    fn scale_centered_pins_identity_half_zero_and_growth() {
+        let base = rect(0, 0, 100, 50);
+        assert_eq!(scale_centered(base, 1.0), base);
+        assert_eq!(scale_centered(base, 0.5), rect(25, 12, 50, 25));
+        assert_eq!(scale_centered(base, 0.0), rect(49, 24, 1, 1));
+        assert_eq!(scale_centered(base, 2.0), rect(-50, -25, 200, 100));
+    }
+
+    #[test]
+    fn scale_centered_rounds_odd_sizes_and_keeps_the_centre_within_a_pixel() {
+        let base = rect(10, 20, 101, 51);
+        let half = scale_centered(base, 0.5);
+        assert_eq!(half, rect(35, 32, 51, 26));
+
+        let centre = |r: Rectangle<i32, Logical>| {
+            (
+                f64::from(r.loc.x) + f64::from(r.size.w) / 2.0,
+                f64::from(r.loc.y) + f64::from(r.size.h) / 2.0,
+            )
+        };
+        let (base_x, base_y) = centre(base);
+        let (half_x, half_y) = centre(half);
+        assert!((half_x - base_x).abs() <= 1.0);
+        assert!((half_y - base_y).abs() <= 1.0);
+
+        assert_eq!(
+            scale_centered(rect(-100, -50, 100, 50), 0.5),
+            rect(-75, -38, 50, 25)
+        );
+    }
+
+    #[test]
+    fn normalize_ratios_scales_a_positive_sum_to_one() {
+        let mut ratios = [1.0, 3.0];
+        normalize_ratios(&mut ratios);
+        assert_eq!(ratios, [0.25, 0.75]);
+
+        let mut already = [0.2, 0.3, 0.5];
+        normalize_ratios(&mut already);
+        for (actual, expected) in already.iter().zip([0.2, 0.3, 0.5]) {
+            assert!((actual - expected).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn normalize_ratios_leaves_zero_sums_negatives_and_nan_alone() {
+        let mut zeros = [0.0, 0.0, 0.0];
+        normalize_ratios(&mut zeros);
+        assert_eq!(zeros, [0.0, 0.0, 0.0]);
+
+        let mut single = [5.0];
+        normalize_ratios(&mut single);
+        assert_eq!(single, [1.0]);
+
+        let mut negative = [-1.0, 1.0];
+        normalize_ratios(&mut negative);
+        assert_eq!(negative, [-1.0, 1.0]);
+
+        let mut negative_sum = [-1.0, 3.0];
+        normalize_ratios(&mut negative_sum);
+        assert_eq!(negative_sum, [-0.5, 1.5]);
+
+        // A NaN sum compares false to EPSILON, so every entry is left as is.
+        let mut nan = [f32::NAN, 1.0];
+        normalize_ratios(&mut nan);
+        assert!(nan[0].is_nan());
+        assert_eq!(nan[1], 1.0);
+    }
+
+    #[test]
+    fn clamp_split_ratio_respects_minimums_and_the_safety_band() {
+        let horizontal = rect(0, 0, 1000, 100);
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, horizontal, 0.4, (200, 0), (500, 0)),
+            0.4
+        );
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, horizontal, 0.0, (200, 0), (500, 0)),
+            0.2
+        );
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, horizontal, 1.0, (200, 0), (500, 0)),
+            0.5
+        );
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, horizontal, 0.0, (1, 0), (1, 0)),
+            0.05
+        );
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, horizontal, 1.0, (1, 0), (1, 0)),
+            0.95
+        );
+
+        let vertical = rect(0, 0, 100, 1000);
+        assert_eq!(
+            clamp_split_ratio(Axis::Vertical, vertical, 0.4, (0, 200), (0, 500)),
+            0.4
+        );
+        assert_eq!(
+            clamp_split_ratio(Axis::Vertical, vertical, 0.0, (0, 200), (0, 500)),
+            0.2
+        );
+    }
+
+    #[test]
+    fn clamp_split_ratio_falls_back_for_zero_span_and_unsatisfiable_minimums() {
+        let empty = rect(0, 0, 0, 100);
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, empty, 0.0, (1, 1), (1, 1)),
+            0.05
+        );
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, empty, 1.0, (1, 1), (1, 1)),
+            0.95
+        );
+
+        // low > high: the two minimums cannot share the span.
+        let small = rect(0, 0, 100, 100);
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, small, 0.0, (80, 0), (80, 0)),
+            0.05
+        );
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, small, 1.0, (80, 0), (80, 0)),
+            0.95
+        );
+
+        // The two minimums exactly fill the span, so every ratio snaps.
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, small, 0.3, (60, 0), (40, 0)),
+            0.6
+        );
+        assert_eq!(
+            clamp_split_ratio(Axis::Horizontal, small, 1.0, (60, 0), (40, 0)),
+            0.6
+        );
+    }
+
+    #[test]
+    fn split_axis_square_zero_and_flat_areas_pin_the_auto_tie() {
+        assert_eq!(split_axis(area(100, 100), SplitBias::Auto), Axis::Horizontal);
+        assert_eq!(split_axis(area(0, 0), SplitBias::Auto), Axis::Horizontal);
+        assert_eq!(split_axis(area(0, 10), SplitBias::Auto), Axis::Vertical);
+        assert_eq!(split_axis(area(10, 0), SplitBias::Auto), Axis::Horizontal);
+        assert_eq!(split_axis(area(0, 0), SplitBias::Horizontal), Axis::Horizontal);
+        assert_eq!(split_axis(area(0, 0), SplitBias::Vertical), Axis::Vertical);
+    }
+
+    #[test]
+    fn propagation_weight_clamps_falloff_and_underflows_to_zero() {
+        assert_eq!(propagation_weight(2.0, 3), 1.0);
+        assert_eq!(propagation_weight(-1.0, 1), 0.0);
+        assert_eq!(propagation_weight(-1.0, 0), 1.0);
+        let far = propagation_weight(0.5, 1000);
+        assert_eq!(far, 0.0);
+        assert!(far.is_finite());
+    }
+
+    #[test]
+    fn signed_resize_weight_negates_a_negative_magnitude_on_the_second_side() {
+        assert_eq!(signed_resize_weight(-1.5, Some(Side::Second)), 1.5);
+        assert_eq!(signed_resize_weight(-1.5, Some(Side::First)), -1.5);
+        assert_eq!(signed_resize_weight(-1.5, None), -1.5);
+    }
+
+    #[test]
+    fn rect_contains_includes_left_and_top_but_not_right_or_bottom() {
+        let r = rect(-5, -3, 10, 8);
+        assert!(rect_contains(r, (-5.0, -3.0).into()));
+        assert!(rect_contains(r, (4.0, 4.0).into()));
+        assert!(!rect_contains(r, (5.0, 0.0).into()));
+        assert!(!rect_contains(r, (0.0, 5.0).into()));
+        assert!(!rect_contains(r, (-5.5, 0.0).into()));
+        assert!(!rect_contains(r, (0.0, -3.5).into()));
+    }
+
+    #[test]
+    fn rect_contains_rejects_nan_points() {
+        let r = rect(0, 0, 10, 10);
+        assert!(!rect_contains(r, (f64::NAN, 5.0).into()));
+        assert!(!rect_contains(r, (5.0, f64::NAN).into()));
+    }
+
+    #[test]
+    fn cascade_helpers_handle_an_empty_count_without_panicking() {
+        assert_eq!(best_cascade_row_count(0, 16.0 / 9.0), 1);
+        assert_eq!(cascade_row_item_counts(0, 1), vec![0]);
+        assert_eq!(cascade_row_item_counts(0, 3), vec![0, 0, 0]);
+        let score = cascade_row_count_score(0, 1, 16.0 / 9.0);
+        assert!(score.is_infinite() && score > 0.0);
+    }
+
+    #[test]
+    fn cascade_helpers_pin_a_single_window() {
+        for aspect in [16.0 / 9.0, 0.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(best_cascade_row_count(1, aspect), 1, "{aspect}");
+        }
+        assert_eq!(cascade_row_item_counts(1, 1), vec![1]);
+        let score = cascade_row_count_score(1, 1, 16.0 / 9.0);
+        assert!(score.is_finite() && score >= 0.0);
+    }
+
+    #[test]
+    fn cascade_helpers_handle_ten_thousand_windows() {
+        let count = 10_000;
+        let rows = best_cascade_row_count(count, 16.0 / 9.0);
+        assert!((1..=count).contains(&rows));
+        let counts = cascade_row_item_counts(count, rows);
+        assert_eq!(counts.len(), rows);
+        assert_eq!(counts.iter().sum::<usize>(), count);
+        assert!(counts[0] >= counts[rows - 1]);
+        assert_eq!(cascade_row_item_counts(count, 1), vec![count]);
+    }
+
+    #[test]
+    fn cascade_row_scoring_pins_degenerate_target_aspects() {
+        assert_eq!(best_cascade_row_count(10, 0.0), 1);
+        assert_eq!(best_cascade_row_count(10, f32::NAN), 1);
+        assert_eq!(best_cascade_row_count(10, f32::INFINITY), 1);
+        assert!(cascade_row_count_score(10, 2, 0.0).is_infinite());
+        assert!(cascade_row_count_score(10, 2, f32::NAN).is_nan());
+        assert!(cascade_row_count_score(10, 2, f32::INFINITY).is_infinite());
+    }
+
+    #[test]
+    fn master_rects_tile_every_small_area_without_gaps() {
+        let areas = [
+            rect(0, 0, 1000, 600),
+            rect(0, 0, 1, 1),
+            rect(0, 0, 3, 7),
+            rect(-100, -50, 1920, 1080),
+        ];
+        for count in 0..=12usize {
+            for &area in &areas {
+                for orientation in [
+                    MasterOrientation::Left,
+                    MasterOrientation::Right,
+                    MasterOrientation::Top,
+                    MasterOrientation::Bottom,
+                ] {
+                    let rects = layout_master_rects(count, area, 0.5, orientation);
+                    assert_eq!(rects.len(), count, "{area:?} {orientation:?}");
+                    let mut total = 0i64;
+                    for r in &rects {
+                        assert!(r.size.w >= 0 && r.size.h >= 0, "{r:?}");
+                        assert!(r.loc.x >= area.loc.x && r.loc.y >= area.loc.y, "{r:?}");
+                        assert!(
+                            r.loc.x + r.size.w <= area.loc.x + area.size.w
+                                && r.loc.y + r.size.h <= area.loc.y + area.size.h,
+                            "{r:?} outside {area:?}"
+                        );
+                        total += i64::from(r.size.w) * i64::from(r.size.h);
+                    }
+                    let expected = if count == 0 {
+                        0
+                    } else {
+                        i64::from(area.size.w) * i64::from(area.size.h)
+                    };
+                    assert_eq!(total, expected, "{area:?} {orientation:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cascade_rects_tile_every_small_area_without_gaps() {
+        let areas = [
+            rect(0, 0, 1000, 600),
+            rect(0, 0, 1, 1),
+            rect(0, 0, 3, 7),
+            rect(-100, -50, 1920, 1080),
+        ];
+        for count in 0..=12usize {
+            for &area in &areas {
+                let rects = layout_cascade_rects(count, area);
+                assert_eq!(rects.len(), count, "{area:?}");
+                let mut total = 0i64;
+                for r in &rects {
+                    assert!(r.size.w >= 0 && r.size.h >= 0, "{r:?}");
+                    assert!(r.loc.x >= area.loc.x && r.loc.y >= area.loc.y, "{r:?}");
+                    assert!(
+                        r.loc.x + r.size.w <= area.loc.x + area.size.w
+                            && r.loc.y + r.size.h <= area.loc.y + area.size.h,
+                        "{r:?} outside {area:?}"
+                    );
+                    total += i64::from(r.size.w) * i64::from(r.size.h);
+                }
+                let expected = if count == 0 {
+                    0
+                } else {
+                    i64::from(area.size.w) * i64::from(area.size.h)
+                };
+                assert_eq!(total, expected, "{area:?}");
+            }
+        }
+    }
 }

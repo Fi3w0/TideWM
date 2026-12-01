@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 20 tests for Classic layout helpers in `src/tide_core/layout.rs`: gap insets, centered scaling, split-ratio clamping, cascade scoring, and exact master/cascade tiling.
 - `visible_stack_at` checks opacity across the whole drawn surface tree of
   each window and layer (`surface_tree_opaque_at`): the root, its
   subsurfaces at their `SurfaceView` offsets, and its popups (with their
