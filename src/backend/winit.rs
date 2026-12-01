@@ -195,11 +195,7 @@ pub fn init_winit(
                 }
                 state.ebb_after_texture_cleanup();
             }
-            state.update_window_depths();
-            state.update_urgent_pulses();
-            state.update_float_physics_full();
-            state.update_currents();
-            state.update_buoyancy();
+            super::animation_pacing::advance_frame_clocks(state);
             let mut closing = false;
             for entry in &mut outputs {
                 let output = &entry.output;

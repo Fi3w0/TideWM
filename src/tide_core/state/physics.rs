@@ -414,11 +414,16 @@ impl Tide {
             steps += 1;
             self.step_float_physics_full(&contexts, FIXED_DT);
         }
-        let changed = contexts
-            .iter()
-            .map(|context| context.surface.clone())
-            .collect();
-        self.request_surface_redraws(&changed);
+        // Without a step nothing moved. Asking again here would re-arm the
+        // redraw wakeup that called this, spinning the loop between steps;
+        // outputs showing a body keep re-arming their own frames.
+        if steps > 0 {
+            let changed = contexts
+                .iter()
+                .map(|context| context.surface.clone())
+                .collect();
+            self.request_surface_redraws(&changed);
+        }
 
         // Passive at-rest bodies stay present while another body moves so
         // the collision pass can hit them. Once all motion ends, remove the
@@ -493,13 +498,21 @@ impl Tide {
         for (surface, phase) in visible {
             let paused = focused.as_ref() == Some(&surface)
                 || self.input.floating_dragging.contains(&surface);
+            let was_moving = self
+                .physics
+                .window_currents
+                .get(&surface)
+                .map(crate::currents::CurrentDrift::needs_frame);
             let drift = self
                 .physics
                 .window_currents
                 .entry(surface.clone())
                 .or_insert_with(|| crate::currents::CurrentDrift::new(now, phase, paused));
             drift.tick(now, paused);
-            if drift.needs_frame() {
+            // Each output showing a moving drift re-arms its own frames, so
+            // only a start or a stop needs a wake from here. Asking on every
+            // tick re-armed the redraw wakeup that runs this tick.
+            if was_moving != Some(drift.needs_frame()) {
                 changed.insert(surface);
             }
         }
@@ -540,6 +553,7 @@ impl Tide {
             return;
         }
 
+        let resynced = self.physics.buoyancy_dirty;
         if self.physics.buoyancy_dirty {
             let outputs: Vec<Output> = self.space.outputs().cloned().collect();
             let mut candidates = HashSet::new();
@@ -597,8 +611,13 @@ impl Tide {
             } else {
                 state.configured_weight()
             };
+            let was_moving = state.needs_frame();
             state.tick(now, target, settle);
-            if state.needs_frame() {
+            // Outputs showing a transition re-arm their own frames; a start,
+            // a stop or a resync needs one wake. Asking on every tick
+            // re-armed the redraw wakeup that runs this tick.
+            let moving = state.needs_frame();
+            if moving != was_moving || (resynced && moving) {
                 changed.insert(surface.clone());
             }
         }
@@ -1112,19 +1131,22 @@ impl Tide {
             .motion
             .swim_cameras
             .retain(|_, camera| !camera.at_rest());
-        if self
-            .render
-            .motion
-            .workspace_scroll_cameras
-            .values()
-            .any(crate::swim::WorkspaceScrollCamera::at_rest)
-            && matches!(self.session_lock, SessionLock::Unlocked)
-        {
+        if matches!(self.session_lock, SessionLock::Unlocked) {
             // The camera samples its final zero offset on the tick that
-            // finishes it. Ask for one more frame before dropping the entry
-            // so the last presented frame is not left a fraction of a
-            // workspace off.
-            self.request_redraw();
+            // finishes it. Ask its output for one more frame before dropping
+            // the entry so the last presented frame is not left a fraction
+            // of a workspace off. Other outputs have nothing new to show.
+            let settled: Vec<Output> = self
+                .render
+                .motion
+                .workspace_scroll_cameras
+                .iter()
+                .filter(|(_, camera)| camera.at_rest())
+                .filter_map(|(name, _)| self.output_by_name(name))
+                .collect();
+            for output in &settled {
+                self.request_output_redraw(output);
+            }
         }
         self.render
             .motion
@@ -1505,7 +1527,8 @@ impl Tide {
             .motion
             .ripples
             .push(crate::ripple::Ripple::new(output.name(), center, cfg));
-        self.request_redraw();
+        // A ripple is drawn only on its own output.
+        self.request_output_redraw(&output);
     }
 
     /// Back-compat alias for the first call site, kept while focus/urgent

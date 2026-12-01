@@ -95,6 +95,8 @@ use crate::{
     },
 };
 
+use super::animation_pacing;
+
 #[path = "udev_output_control.rs"]
 mod output_control;
 
@@ -698,11 +700,7 @@ pub fn init_udev(
     event_loop
         .handle()
         .insert_source(redraw_source, move |(), _, state: &mut Tide| {
-            state.update_window_depths();
-            state.update_urgent_pulses();
-            state.update_float_physics_full();
-            state.update_currents();
-            state.update_buoyancy();
+            animation_pacing::advance_frame_clocks(state);
             let retries = render_requested_surfaces(state, &device_for_redraw);
             for (crtc, delay) in retries {
                 schedule_empty_frame_retry(
@@ -880,11 +878,7 @@ pub fn init_udev(
                     // frame is exactly the kind of timing this guard is
                     // cheap insurance against.
                     if surface.dirty && !surface.powered_off {
-                        state.update_window_depths();
-                        state.update_urgent_pulses();
-                        state.update_float_physics_full();
-                        state.update_currents();
-                        state.update_buoyancy();
+                        animation_pacing::advance_frame_clocks(state);
                         let mut manager = gpu.manager.borrow_mut();
                         match manager.single_renderer(&gpu.primary_render_node) {
                             Ok(mut renderer) => render_surface(state, surface, renderer.as_mut())
@@ -1194,8 +1188,8 @@ pub fn init_udev(
     // Slow maintenance fallback for clocks which can become actionable with
     // no external event (urgent repeats, automatic depth, cleanup). Rendering
     // itself is driven by the redraw eventfd above and each CRTC's VBlank.
-    // Continuous animation derives its wake period from the fastest live mode;
-    // scheduled caustics uses its configured deadline directly.
+    // An output that animates re-arms its own frames, so only animation no
+    // output shows and scheduled caustics shorten the wake period.
     let device_for_timer = Rc::clone(&device);
     let mut last_texture_cleanup = Instant::now();
     event_loop
@@ -1218,27 +1212,7 @@ pub fn init_udev(
             };
             state.ebb_tick(screens_off);
             state.ebb_maintain(screens_off);
-            state.update_window_depths();
-            state.update_urgent_pulses();
-            state.update_float_physics_full();
-            state.update_currents();
-            state.update_buoyancy();
-            let mut caustics_delay = None;
-            for surface in device_for_timer
-                .borrow()
-                .surfaces
-                .values()
-                .filter(|surface| !surface.powered_off)
-            {
-                if let Some(delay) = state.caustics_redraw_delay_for_output(&surface.output) {
-                    caustics_delay = Some(
-                        caustics_delay.map_or(delay, |previous: Duration| previous.min(delay)),
-                    );
-                    if delay.is_zero() {
-                        state.request_output_redraw(&surface.output);
-                    }
-                }
-            }
+            animation_pacing::advance_frame_clocks(state);
             let active = state.has_active_animation();
 
             state.refresh_space();
@@ -1246,19 +1220,36 @@ pub fn init_udev(
             state.refresh_popup_grab();
             state.cleanup_capture();
 
-            let next = if active {
-                device_for_timer
-                    .borrow()
-                    .surfaces
-                    .values()
-                    .filter(|surface| !surface.powered_off)
-                    .map(|surface| output_refresh_period(&surface.output))
-                    .min()
-                    .unwrap_or_else(|| Duration::from_secs(1))
-            } else {
-                caustics_delay.unwrap_or_else(|| Duration::from_secs(1))
-            };
-            TimeoutAction::ToDuration(next)
+            let mut pacing = Vec::new();
+            for surface in device_for_timer
+                .borrow()
+                .surfaces
+                .values()
+                .filter(|surface| !surface.powered_off)
+            {
+                let output = &surface.output;
+                let sample = animation_pacing::OutputPacing::sample(
+                    state,
+                    output,
+                    output_refresh_period(output),
+                    active,
+                );
+                // A due caustics frame, or an animation whose frame chain
+                // stopped (a failed queue leaves no VBlank or retry), needs
+                // one wake; the output re-arms itself from there.
+                let chain_idle = !surface.pending && surface.empty_frame_retry_pending.is_none();
+                if sample.caustics.is_some_and(|delay| delay.is_zero())
+                    || (sample.animating && chain_idle)
+                {
+                    state.request_output_redraw(output);
+                }
+                pacing.push(sample);
+            }
+            state.render.motion.native_maintenance.record_tick(
+                active,
+                pacing.iter().filter(|output| output.animating).count(),
+            );
+            TimeoutAction::ToDuration(animation_pacing::maintenance_delay(active, &pacing))
         })?;
 
     Ok(())
@@ -1276,6 +1267,13 @@ fn render_requested_surfaces(
     for surface in dev.surfaces.values_mut() {
         if redraw.includes(&surface.output) {
             surface.dirty = true;
+            state
+                .render
+                .motion
+                .native_render_stats
+                .entry(surface.output.clone())
+                .or_default()
+                .record_redraw_request();
         }
     }
 
@@ -2021,6 +2019,9 @@ fn schedule_empty_frame_retry<'l>(
                     }
                     return TimeoutAction::Drop;
                 }
+                // The maintenance timer no longer ticks at an animating
+                // output's rate, so this chain advances its own physics.
+                animation_pacing::advance_frame_clocks(state);
                 let mut manager = gpu.manager.borrow_mut();
                 let retry = match manager.single_renderer(&gpu.primary_render_node) {
                     Ok(mut renderer) => render_surface(state, surface, renderer.as_mut()),
@@ -2577,6 +2578,7 @@ fn render_surface(
                         state.has_active_animation();
                         if state.output_has_active_animation(output, placements) {
                             surface.dirty = true;
+                            sample.animation_rearm = true;
                         }
                         sample.total = frame_start.elapsed();
                         state.ebb.watch.frame(true);
@@ -2615,6 +2617,7 @@ fn render_surface(
                         state.has_active_animation();
                         if state.output_has_active_animation(output, placements) {
                             surface.dirty = true;
+                            sample.animation_rearm = true;
                         }
                         sample.total = frame_start.elapsed();
                         state.ebb.watch.frame(false);
@@ -2878,6 +2881,7 @@ fn render_surface(
     state.has_active_animation();
     if state.output_has_active_animation(output, placements) {
         surface.dirty = true;
+        sample.animation_rearm = true;
     }
 
     sample.total = frame_start.elapsed();

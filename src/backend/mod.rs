@@ -1,3 +1,4 @@
+pub(crate) mod animation_pacing;
 mod async_flip;
 mod multigpu;
 pub(crate) mod perf;

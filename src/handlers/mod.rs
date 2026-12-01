@@ -477,6 +477,10 @@ mod pick_color_test;
 mod output_management_test;
 
 #[cfg(test)]
+#[path = "output_pacing_test.rs"]
+mod output_pacing_test;
+
+#[cfg(test)]
 #[path = "pointer_fixture.rs"]
 mod pointer_fixture;
 

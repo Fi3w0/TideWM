@@ -1,0 +1,148 @@
+//! Per-output animation pacing. An output that shows an animation re-arms
+//! its own frame after every render and is paced by its own VBlank, or by
+//! its estimated-VBlank timer after an empty frame. The maintenance timer
+//! therefore only wakes for work no output paces: animation state that no
+//! live output shows and scheduled caustics frames.
+
+use std::time::Duration;
+
+use smithay::output::Output;
+
+use crate::Tide;
+
+/// Maintenance cadence with nothing to pace. Clocks that become due without
+/// an event (urgent repeats, Depth, cleanup) already tolerate this delay
+/// whenever the desktop is still.
+pub(crate) const IDLE_MAINTENANCE: Duration = Duration::from_secs(1);
+
+/// What the maintenance timer knows about one powered output.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OutputPacing {
+    /// One retrace of the output's live mode.
+    pub period: Duration,
+    /// Something in this output's scene animates, so the output's own
+    /// frame chain carries it.
+    pub animating: bool,
+    /// Time until this output's next scheduled caustics frame.
+    pub caustics: Option<Duration>,
+}
+
+impl OutputPacing {
+    /// Samples `output` after the timer pruned finished animations.
+    /// `animation_active` is the global answer; when it is `false`, no
+    /// output can animate and the placement walk is skipped.
+    pub(crate) fn sample(
+        state: &Tide,
+        output: &Output,
+        period: Duration,
+        animation_active: bool,
+    ) -> Self {
+        let animating = animation_active
+            && state
+                .render_placements(output)
+                .is_some_and(|placements| state.output_has_active_animation(output, &placements));
+        Self {
+            period,
+            animating,
+            caustics: state.caustics_redraw_delay_for_output(output),
+        }
+    }
+}
+
+/// Delay until the next maintenance tick. Outputs that animate pace
+/// themselves, so their refresh rate never sets this cadence.
+pub(crate) fn maintenance_delay(animation_active: bool, outputs: &[OutputPacing]) -> Duration {
+    let mut next = IDLE_MAINTENANCE;
+    for output in outputs {
+        if let Some(delay) = output.caustics {
+            // A due caustics frame is drawn by the output itself. The next
+            // deadline is known after that frame, one retrace later at the
+            // earliest.
+            next = next.min(if delay.is_zero() {
+                output.period
+            } else {
+                delay
+            });
+        }
+    }
+    if animation_active && !outputs.iter().any(|output| output.animating) {
+        // Animation that no output shows (a hidden workspace, a window on a
+        // dark output) still advances in wall-clock time. The slowest live
+        // retrace keeps it stepping without outpacing any output.
+        if let Some(slowest) = outputs.iter().map(|output| output.period).max() {
+            next = next.min(slowest);
+        }
+    }
+    next
+}
+
+/// Advance the clocks a frame samples. Every wake that may render runs this
+/// first, so an output's frame chain moves its own physics without help
+/// from the maintenance timer.
+pub(crate) fn advance_frame_clocks(state: &mut Tide) {
+    state.update_window_depths();
+    state.update_urgent_pulses();
+    state.update_float_physics_full();
+    state.update_currents();
+    state.update_buoyancy();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output(period_us: u64, animating: bool, caustics: Option<Duration>) -> OutputPacing {
+        OutputPacing {
+            period: Duration::from_micros(period_us),
+            animating,
+            caustics,
+        }
+    }
+
+    #[test]
+    fn idle_desktop_ticks_at_the_idle_cadence() {
+        let outputs = [output(5_555, false, None), output(16_667, false, None)];
+        assert_eq!(maintenance_delay(false, &outputs), IDLE_MAINTENANCE);
+        assert_eq!(maintenance_delay(false, &[]), IDLE_MAINTENANCE);
+    }
+
+    #[test]
+    fn an_animating_output_paces_itself_instead_of_the_timer() {
+        // The fast output animates; the slow one is still. The old timer ran
+        // at the fastest mode here and stepped every window at that rate.
+        let fast_animates = [output(5_555, true, None), output(16_667, false, None)];
+        assert_eq!(maintenance_delay(true, &fast_animates), IDLE_MAINTENANCE);
+        let slow_animates = [output(5_555, false, None), output(16_667, true, None)];
+        assert_eq!(maintenance_delay(true, &slow_animates), IDLE_MAINTENANCE);
+    }
+
+    #[test]
+    fn unseen_animation_steps_at_the_slowest_live_retrace() {
+        let outputs = [output(5_555, false, None), output(16_667, false, None)];
+        assert_eq!(
+            maintenance_delay(true, &outputs),
+            Duration::from_micros(16_667)
+        );
+        // With every output dark there is nothing to match.
+        assert_eq!(maintenance_delay(true, &[]), IDLE_MAINTENANCE);
+    }
+
+    #[test]
+    fn caustics_deadlines_wake_the_timer_on_their_own_output() {
+        let scheduled = [
+            output(5_555, true, None),
+            output(16_667, false, Some(Duration::from_millis(30))),
+        ];
+        assert_eq!(
+            maintenance_delay(true, &scheduled),
+            Duration::from_millis(30)
+        );
+        // A due frame waits one retrace of the output that draws it, not of
+        // the fastest output.
+        let due = [
+            output(5_555, false, None),
+            output(16_667, true, Some(Duration::ZERO)),
+        ];
+        assert_eq!(maintenance_delay(true, &due), Duration::from_micros(16_667));
+    }
+}
