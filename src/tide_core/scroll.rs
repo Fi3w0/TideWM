@@ -1284,4 +1284,508 @@ mod tests {
         assert_eq!(next_preset(&presets, f64::NAN), Some(0.25));
         assert_eq!(previous_preset(&presets, f64::NAN), Some(0.75));
     }
+
+    #[test]
+    fn drop_zone_boundaries_fall_through_to_the_cross_axis() {
+        use smithay::utils::Point;
+        let rect = Rectangle::new((100, 0).into(), (400, 800).into());
+        let at = |x: f64, y: f64| drop_zone(rect, Point::from((x, y)), Orientation::Horizontal);
+        // Exactly a quarter or three quarters along the strip is not a
+        // column zone; the cross axis decides.
+        assert_eq!(at(200.0, 400.0), DropZone::Swap);
+        assert_eq!(at(400.0, 400.0), DropZone::Swap);
+        assert_eq!(at(200.0, 100.0), DropZone::Before);
+        assert_eq!(at(400.0, 700.0), DropZone::After);
+
+        assert_eq!(at(300.0, 0.0), DropZone::Before);
+        assert_eq!(at(300.0, 800.0), DropZone::After);
+
+        // Points outside the rect keep their fractional position.
+        assert_eq!(at(-50.0, 400.0), DropZone::ColumnBefore);
+        assert_eq!(at(1000.0, 400.0), DropZone::ColumnAfter);
+        assert_eq!(at(300.0, -10.0), DropZone::Before);
+        assert_eq!(at(300.0, 810.0), DropZone::After);
+
+        // A negative origin is subtracted just like a positive one.
+        let shifted = Rectangle::new((-200, -100).into(), (400, 800).into());
+        assert_eq!(
+            drop_zone(
+                shifted,
+                Point::from((-100.0, 300.0)),
+                Orientation::Horizontal
+            ),
+            DropZone::Swap
+        );
+
+        // Vertical strips swap the axes.
+        let vertical = |x: f64, y: f64| {
+            drop_zone(rect, Point::from((x, y)), Orientation::Vertical)
+        };
+        assert_eq!(vertical(300.0, 200.0), DropZone::Swap);
+        assert_eq!(vertical(300.0, 600.0), DropZone::Swap);
+        assert_eq!(vertical(300.0, 100.0), DropZone::ColumnBefore);
+        assert_eq!(vertical(300.0, 700.0), DropZone::ColumnAfter);
+        assert_eq!(vertical(100.0, 400.0), DropZone::Before);
+        assert_eq!(vertical(500.0, 400.0), DropZone::After);
+
+        // A zero or one-pixel axis divides by the one-pixel guard.
+        let zero_width = Rectangle::new((0, 0).into(), (0, 800).into());
+        assert_eq!(
+            drop_zone(
+                zero_width,
+                Point::from((0.0, 400.0)),
+                Orientation::Horizontal
+            ),
+            DropZone::ColumnBefore
+        );
+        assert_eq!(
+            drop_zone(
+                zero_width,
+                Point::from((1.0, 400.0)),
+                Orientation::Horizontal
+            ),
+            DropZone::ColumnAfter
+        );
+        let one_width = Rectangle::new((0, 0).into(), (1, 800).into());
+        assert_eq!(
+            drop_zone(
+                one_width,
+                Point::from((0.2, 400.0)),
+                Orientation::Horizontal
+            ),
+            DropZone::ColumnBefore
+        );
+        assert_eq!(
+            drop_zone(
+                one_width,
+                Point::from((1.0, 400.0)),
+                Orientation::Horizontal
+            ),
+            DropZone::ColumnAfter
+        );
+        let zero_height = Rectangle::new((100, 0).into(), (400, 0).into());
+        assert_eq!(
+            drop_zone(
+                zero_height,
+                Point::from((300.0, 0.0)),
+                Orientation::Horizontal
+            ),
+            DropZone::Before
+        );
+        assert_eq!(
+            drop_zone(
+                zero_height,
+                Point::from((300.0, 1.0)),
+                Orientation::Horizontal
+            ),
+            DropZone::After
+        );
+    }
+
+    #[test]
+    fn drop_hint_bars_follow_the_axes_and_keep_a_two_pixel_minimum() {
+        let rect = Rectangle::new((100, 0).into(), (400, 800).into());
+        let horizontal = |zone| drop_hint(rect, zone, Orientation::Horizontal, 6);
+        assert_eq!(
+            horizontal(DropZone::ColumnBefore),
+            Rectangle::new((100, 0).into(), (6, 800).into())
+        );
+        assert_eq!(
+            horizontal(DropZone::ColumnAfter),
+            Rectangle::new((494, 0).into(), (6, 800).into())
+        );
+        assert_eq!(
+            horizontal(DropZone::Before),
+            Rectangle::new((100, 0).into(), (400, 6).into())
+        );
+        assert_eq!(
+            horizontal(DropZone::After),
+            Rectangle::new((100, 794).into(), (400, 6).into())
+        );
+        assert_eq!(horizontal(DropZone::Swap), rect);
+
+        let vertical = |zone| drop_hint(rect, zone, Orientation::Vertical, 6);
+        assert_eq!(
+            vertical(DropZone::ColumnBefore),
+            Rectangle::new((100, 0).into(), (400, 6).into())
+        );
+        assert_eq!(
+            vertical(DropZone::ColumnAfter),
+            Rectangle::new((100, 794).into(), (400, 6).into())
+        );
+        assert_eq!(
+            vertical(DropZone::Before),
+            Rectangle::new((100, 0).into(), (6, 800).into())
+        );
+        assert_eq!(
+            vertical(DropZone::After),
+            Rectangle::new((494, 0).into(), (6, 800).into())
+        );
+        assert_eq!(vertical(DropZone::Swap), rect);
+
+        assert_eq!(
+            drop_hint(rect, DropZone::ColumnBefore, Orientation::Horizontal, 1),
+            Rectangle::new((100, 0).into(), (2, 800).into())
+        );
+        assert_eq!(
+            drop_hint(rect, DropZone::ColumnBefore, Orientation::Horizontal, -5),
+            Rectangle::new((100, 0).into(), (2, 800).into())
+        );
+        // Thickness only has a floor; a bar may be wider than its tile.
+        assert_eq!(
+            drop_hint(
+                Rectangle::new((0, 0).into(), (10, 10).into()),
+                DropZone::ColumnBefore,
+                Orientation::Horizontal,
+                20,
+            ),
+            Rectangle::new((0, 0).into(), (20, 10).into())
+        );
+        // A zero rect still yields at least one pixel per side.
+        assert_eq!(
+            drop_hint(
+                Rectangle::new((0, 0).into(), (0, 0).into()),
+                DropZone::Swap,
+                Orientation::Horizontal,
+                6,
+            ),
+            Rectangle::new((0, 0).into(), (1, 1).into())
+        );
+    }
+
+    #[test]
+    fn reveal_clamps_edges_centers_and_keeps_invalid_input() {
+        // Fully visible keeps the view.
+        assert_eq!(reveal(300., 350., 300., 800., false), 300.);
+        // Off the left edge.
+        assert_eq!(reveal(200., 100., 300., 800., false), 100.);
+        // Off the right edge.
+        assert_eq!(reveal(0., 700., 400., 800., false), 300.);
+        // The leading edge never moves the view negative.
+        assert_eq!(reveal(0., -50., 100., 800., false), 0.);
+        assert_eq!(reveal(-1000., -100., 100., 800., false), 0.);
+
+        // A tile at least as large as the viewport aligns its leading edge.
+        assert_eq!(reveal(0., -50., 900., 800., false), 0.);
+        assert_eq!(reveal(200., 100., 900., 800., false), 100.);
+
+        // Centering may leave a negative margin.
+        assert_eq!(reveal(0., 100., 300., 800., true), -150.);
+        assert_eq!(reveal(0., 900., 400., 800., true), 700.);
+
+        // Non-finite input or a dead viewport returns the offset unchanged.
+        assert_eq!(reveal(200., f64::NAN, 300., 800., false), 200.);
+        assert_eq!(reveal(200., 100., f64::INFINITY, 800., false), 200.);
+        assert_eq!(reveal(200., 100., 300., f64::NAN, false), 200.);
+        assert_eq!(reveal(f64::INFINITY, 100., 300., 800., false), f64::INFINITY);
+        assert_eq!(reveal(200., 100., 300., 0., false), 200.);
+        assert_eq!(reveal(200., 100., 300., -1., false), 200.);
+    }
+
+    #[test]
+    fn tile_rects_fill_the_cross_axis_and_saturate_far_coordinates() {
+        let area = Rectangle::new((10, 20).into(), (400, 300).into());
+        assert_eq!(
+            tile_rect(area, 0., 120., 0., 8, Orientation::Horizontal),
+            Rectangle::new((18, 28).into(), (120, 284).into())
+        );
+        assert_eq!(
+            tile_rect(area, 0., 120., 0., 8, Orientation::Vertical),
+            Rectangle::new((18, 28).into(), (384, 120).into())
+        );
+
+        // A gap larger than half the smaller side clamps to that half.
+        let tight = Rectangle::new((0, 0).into(), (100, 10).into());
+        assert_eq!(
+            tile_rect(tight, 0., 50., 0., 100, Orientation::Horizontal),
+            Rectangle::new((4, 4).into(), (50, 2).into())
+        );
+        // A negative gap is no gap.
+        assert_eq!(
+            tile_rect(tight, 0., 50., 0., -3, Orientation::Horizontal),
+            Rectangle::new((0, 0).into(), (50, 10).into())
+        );
+        // A zero extent still occupies one pixel.
+        assert_eq!(
+            tile_rect(area, 0., 0., 0., 0, Orientation::Horizontal).size,
+            (1, 300).into()
+        );
+
+        // Distant content saturates instead of overflowing.
+        let far = tile_rect(area, 1e12, 120., 0., 8, Orientation::Horizontal);
+        assert_eq!(far.loc.x, i32::MAX - far.size.w);
+        let behind = tile_rect(area, 0., 120., 1e12, 8, Orientation::Horizontal);
+        assert_eq!(behind.loc.x, i32::MIN);
+
+        // NaN coordinates cast to zero before the size floor applies.
+        assert_eq!(
+            tile_rect(area, f64::NAN, 120., 0., 8, Orientation::Horizontal).loc.x,
+            0
+        );
+        assert_eq!(
+            tile_rect(area, 0., f64::NAN, 0., 8, Orientation::Horizontal).size.w,
+            1
+        );
+    }
+
+    #[test]
+    fn column_rows_split_by_weight_and_leave_exact_gaps() {
+        let area = Rectangle::new((0, 0).into(), (200, 101).into());
+        let weights = [1.0, 1.0, 1.0];
+        let rows: Vec<_> = (0..3)
+            .map(|row| {
+                column_tile_rect(
+                    area,
+                    0.,
+                    100.,
+                    0.,
+                    3,
+                    Orientation::Horizontal,
+                    (row, &weights),
+                )
+            })
+            .collect();
+        assert_eq!(rows[0], Rectangle::new((3, 3).into(), (100, 30).into()));
+        assert_eq!(rows[1], Rectangle::new((3, 36).into(), (100, 29).into()));
+        assert_eq!(rows[2], Rectangle::new((3, 68).into(), (100, 30).into()));
+        // Outer gaps, every row and both inner gaps add up to the full axis.
+        assert_eq!(rows[2].loc.y + rows[2].size.h + 3, 101);
+        assert_eq!(rows[0].loc.y + rows[0].size.h + 3, rows[1].loc.y);
+        assert_eq!(rows[1].loc.y + rows[1].size.h + 3, rows[2].loc.y);
+
+        let halves: Vec<_> = (0..2)
+            .map(|row| {
+                column_tile_rect(
+                    area,
+                    0.,
+                    100.,
+                    0.,
+                    3,
+                    Orientation::Horizontal,
+                    (row, &[1.0, 1.0]),
+                )
+            })
+            .collect();
+        assert_eq!(halves[0], Rectangle::new((3, 3).into(), (100, 46).into()));
+        assert_eq!(halves[1], Rectangle::new((3, 52).into(), (100, 46).into()));
+
+        let weighted: Vec<_> = (0..3)
+            .map(|row| {
+                column_tile_rect(
+                    area,
+                    0.,
+                    100.,
+                    0.,
+                    3,
+                    Orientation::Horizontal,
+                    (row, &[1.0, 2.0, 1.0]),
+                )
+            })
+            .collect();
+        assert_eq!(weighted[0].size.h, 22);
+        assert_eq!(weighted[1].size.h, 45);
+        assert_eq!(weighted[2].size.h, 22);
+        assert_eq!(weighted[2].loc.y + weighted[2].size.h + 3, 101);
+
+        // Rows past the end clamp to the last row.
+        assert_eq!(
+            column_tile_rect(
+                area,
+                0.,
+                100.,
+                0.,
+                3,
+                Orientation::Horizontal,
+                (99, &weights),
+            ),
+            rows[2]
+        );
+
+        // All-zero weights fall back to an epsilon total: the first row keeps
+        // one pixel, then a normal gap, and the last row takes the rest.
+        let zero: Vec<_> = (0..2)
+            .map(|row| {
+                column_tile_rect(
+                    area,
+                    0.,
+                    100.,
+                    0.,
+                    3,
+                    Orientation::Horizontal,
+                    (row, &[0.0, 0.0]),
+                )
+            })
+            .collect();
+        assert_eq!(zero[0], Rectangle::new((3, 3).into(), (100, 1).into()));
+        assert_eq!(zero[1], Rectangle::new((3, 6).into(), (100, 92).into()));
+
+        // Negative weights are treated as zero.
+        let negative = column_tile_rect(
+            area,
+            0.,
+            100.,
+            0.,
+            3,
+            Orientation::Horizontal,
+            (0, &[-1.0, 1.0]),
+        );
+        let clamped = column_tile_rect(
+            area,
+            0.,
+            100.,
+            0.,
+            3,
+            Orientation::Horizontal,
+            (0, &[0.0, 1.0]),
+        );
+        assert_eq!(negative, clamped);
+    }
+
+    #[test]
+    fn page_tiles_split_the_page_and_clamp_rows_and_gaps() {
+        let area = Rectangle::new((0, 0).into(), (400, 300).into());
+        let page = |row| {
+            page_tile_rect(
+                area,
+                0.,
+                384.,
+                0.,
+                8,
+                Orientation::Horizontal,
+                (row, &[1.0, 1.0]),
+            )
+        };
+        assert_eq!(page(0), Rectangle::new((8, 8).into(), (188, 284).into()));
+        assert_eq!(page(1), Rectangle::new((204, 8).into(), (188, 284).into()));
+        assert_eq!(page(0).loc.x + page(0).size.w + 8, page(1).loc.x);
+        assert_eq!(page(1).loc.x + page(1).size.w + 8, 400);
+        // A row past the end clamps to the last page window.
+        assert_eq!(
+            page_tile_rect(
+                area,
+                0.,
+                384.,
+                0.,
+                8,
+                Orientation::Horizontal,
+                (9, &[1.0, 1.0]),
+            ),
+            page(1)
+        );
+
+        // The gap clamps exactly like tile_rect.
+        let tight = Rectangle::new((0, 0).into(), (100, 10).into());
+        assert_eq!(
+            page_tile_rect(
+                tight,
+                0.,
+                92.,
+                0.,
+                100,
+                Orientation::Horizontal,
+                (0, &[1.0, 1.0]),
+            ),
+            Rectangle::new((4, 4).into(), (44, 2).into())
+        );
+        assert_eq!(
+            page_tile_rect(
+                tight,
+                0.,
+                92.,
+                0.,
+                100,
+                Orientation::Horizontal,
+                (1, &[1.0, 1.0]),
+            ),
+            Rectangle::new((52, 4).into(), (44, 2).into())
+        );
+
+        let vertical = |row| {
+            page_tile_rect(
+                area,
+                0.,
+                284.,
+                0.,
+                8,
+                Orientation::Vertical,
+                (row, &[1.0, 1.0]),
+            )
+        };
+        assert_eq!(
+            vertical(0),
+            Rectangle::new((8, 8).into(), (384, 138).into())
+        );
+        assert_eq!(
+            vertical(1),
+            Rectangle::new((8, 154).into(), (384, 138).into())
+        );
+    }
+
+    #[test]
+    fn row_resize_and_height_modes_handle_edges_and_empty_weights() {
+        assert!(!row_resize_enabled(0, StackMode::Fit));
+        assert!(row_resize_enabled(0, StackMode::Scroll));
+        assert!(row_resize_enabled(0, StackMode::Hybrid));
+
+        // Fit normalises to exactly fill the available height.
+        assert_eq!(
+            column_row_heights(300.0, &[1.0, 2.0, 1.0], StackMode::Fit, 0.5, 0.33),
+            vec![75.0, 150.0, 75.0]
+        );
+        // Zero weights still get a one-pixel minimum each.
+        assert_eq!(
+            column_row_heights(300.0, &[0.0, 0.0, 0.0], StackMode::Fit, 0.5, 0.33),
+            vec![1.0, 1.0, 1.0]
+        );
+        // The equal share is a floor for Scroll and Hybrid.
+        assert_eq!(
+            column_row_heights(300.0, &[1.0; 4], StackMode::Scroll, 0.2, 0.33),
+            vec![75.0; 4]
+        );
+        assert_eq!(
+            column_row_heights(300.0, &[1.0; 2], StackMode::Hybrid, 0.5, 0.2),
+            vec![150.0, 150.0]
+        );
+        // A single window always fills the column in every mode.
+        for mode in [StackMode::Fit, StackMode::Scroll, StackMode::Hybrid] {
+            assert_eq!(
+                column_row_heights(300.0, &[1.0], mode, 0.5, 0.33),
+                vec![300.0],
+                "{mode:?}"
+            );
+        }
+        // A dead or negative height is raised to one pixel.
+        assert_eq!(
+            column_row_heights(0.0, &[1.0], StackMode::Fit, 0.5, 0.33),
+            vec![1.0]
+        );
+        assert_eq!(
+            column_row_heights(-30.0, &[1.0], StackMode::Fit, 0.5, 0.33),
+            vec![1.0]
+        );
+    }
+
+    #[test]
+    fn stacked_rects_overflow_tall_columns_and_clamp_rows() {
+        let area = Rectangle::new((0, 0).into(), (400, 300).into());
+        let heights = [200.0, 200.0, 200.0];
+        let rows: Vec<_> = (0..3)
+            .map(|row| column_tile_rect_stacked(area, 0., 400., 0., 8, &heights, row, 0.))
+            .collect();
+        assert_eq!(rows[0].loc.y, 8);
+        assert_eq!(rows[1].loc.y, 8 + 208);
+        assert_eq!(rows[2].loc.y, 8 + 2 * 208);
+        // The tall column extends past the viewport, which the stack camera
+        // scrolls instead of squeezing the rows.
+        assert!(rows[2].loc.y + rows[2].size.h > area.loc.y + area.size.h);
+
+        assert_eq!(
+            column_tile_rect_stacked(area, 0., 400., 0., 8, &heights, 9, 0.),
+            rows[2]
+        );
+        assert_eq!(
+            column_tile_rect_stacked(area, 0., 400., 0., 8, &[0.0], 0, 0.),
+            Rectangle::new((8, 8).into(), (400, 1).into())
+        );
+    }
 }
