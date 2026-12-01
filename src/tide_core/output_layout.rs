@@ -231,4 +231,238 @@ mod tests {
         assert!(!preserved);
         assert_eq!(position, (i32::MAX - 503, -40).into());
     }
+
+    #[test]
+    fn logical_size_applies_scale_with_ceil_rounding() {
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::Normal, 1.0),
+            Some((1920, 1080).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::Normal, 1.25),
+            Some((1536, 864).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::Normal, 1.5),
+            Some((1280, 720).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::Normal, 2.0),
+            Some((960, 540).into())
+        );
+        // 1366 / 1.25 = 1092.8 and 768 / 1.25 = 614.4.
+        assert_eq!(
+            logical_output_size((1366, 768).into(), Transform::Normal, 1.25),
+            Some((1093, 615).into())
+        );
+    }
+
+    #[test]
+    fn logical_size_swaps_rotated_and_flipped_90_transforms() {
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::_90, 1.0),
+            Some((1080, 1920).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::_90, 1.25),
+            Some((864, 1536).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::_270, 1.0),
+            Some((1080, 1920).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::_180, 1.0),
+            Some((1920, 1080).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::Flipped, 1.0),
+            Some((1920, 1080).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::Flipped180, 1.0),
+            Some((1920, 1080).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::Flipped90, 1.0),
+            Some((1080, 1920).into())
+        );
+        assert_eq!(
+            logical_output_size((1920, 1080).into(), Transform::Flipped270, 1.0),
+            Some((1080, 1920).into())
+        );
+    }
+
+    #[test]
+    fn logical_size_rejects_invalid_scales_and_unrepresentable_modes() {
+        let mode = (1920, 1080).into();
+        for scale in [
+            0.0,
+            -1.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            assert_eq!(
+                logical_output_size(mode, Transform::Normal, scale),
+                None,
+                "{scale}"
+            );
+        }
+        assert_eq!(
+            logical_output_size((i32::MAX, 1).into(), Transform::Normal, 0.5),
+            None
+        );
+        assert_eq!(
+            logical_output_size((0, 1080).into(), Transform::Normal, 1.0),
+            None
+        );
+        assert_eq!(
+            logical_output_size((1920, 0).into(), Transform::Normal, 1.0),
+            None
+        );
+    }
+
+    #[test]
+    fn desktop_layout_accepts_empty_single_and_overlapping_rects() {
+        assert_eq!(
+            validate_desktop_layout(std::iter::empty::<Rectangle<i32, Logical>>()),
+            Ok(())
+        );
+        let single = [Rectangle::new((7, -9).into(), (100, 50).into())];
+        assert_eq!(validate_desktop_layout(single), Ok(()));
+        let overlapping = [
+            Rectangle::new((0, 0).into(), (100, 100).into()),
+            Rectangle::new((50, 50).into(), (100, 100).into()),
+        ];
+        assert_eq!(validate_desktop_layout(overlapping), Ok(()));
+    }
+
+    #[test]
+    fn desktop_layout_rejects_non_positive_sizes() {
+        assert_eq!(
+            validate_desktop_layout([Rectangle::new((0, 0).into(), (0, 5).into())]),
+            Err(DesktopLayoutError::NonPositiveSize)
+        );
+        assert_eq!(
+            validate_desktop_layout([Rectangle::new((0, 0).into(), (5, 0).into())]),
+            Err(DesktopLayoutError::NonPositiveSize)
+        );
+    }
+
+    #[test]
+    fn desktop_layout_rejects_edge_and_span_overflow() {
+        assert_eq!(
+            validate_desktop_layout([Rectangle::new((i32::MAX - 9, 0).into(), (10, 1).into())]),
+            Err(DesktopLayoutError::EdgeOverflow)
+        );
+        assert_eq!(
+            validate_desktop_layout([Rectangle::new((0, i32::MAX - 9).into(), (1, 10).into())]),
+            Err(DesktopLayoutError::EdgeOverflow)
+        );
+
+        let span_x = [
+            Rectangle::new((i32::MIN, 0).into(), (1, 1).into()),
+            Rectangle::new((i32::MAX - 1, 0).into(), (1, 1).into()),
+        ];
+        assert_eq!(
+            validate_desktop_layout(span_x),
+            Err(DesktopLayoutError::SpanOverflow)
+        );
+
+        let span_y = [
+            Rectangle::new((0, i32::MIN).into(), (1, 1).into()),
+            Rectangle::new((0, i32::MAX - 1).into(), (1, 1).into()),
+        ];
+        assert_eq!(
+            validate_desktop_layout(span_y),
+            Err(DesktopLayoutError::SpanOverflow)
+        );
+    }
+
+    #[test]
+    fn checked_output_delta_handles_negative_zero_and_overflow() {
+        assert_eq!(
+            checked_output_delta((10, 10).into(), (-5, -20).into()),
+            Some((-15, -30).into())
+        );
+        assert_eq!(
+            checked_output_delta((3, 4).into(), (3, 4).into()),
+            Some((0, 0).into())
+        );
+        assert_eq!(
+            checked_output_delta((i32::MAX, 0).into(), (i32::MIN, 0).into()),
+            None
+        );
+        assert_eq!(
+            checked_output_delta((0, i32::MIN).into(), (0, i32::MAX).into()),
+            None
+        );
+    }
+
+    #[test]
+    fn resolve_output_position_defaults_to_zero_without_existing_outputs() {
+        assert_eq!(
+            resolve_output_position(
+                std::iter::empty::<Rectangle<i32, Logical>>(),
+                None,
+                (1920, 1080).into()
+            ),
+            Some(((0, 0).into(), false))
+        );
+    }
+
+    #[test]
+    fn resolve_output_position_honours_a_request_with_no_existing_outputs() {
+        assert_eq!(
+            resolve_output_position(
+                std::iter::empty::<Rectangle<i32, Logical>>(),
+                Some((-500, 250).into()),
+                (800, 600).into()
+            ),
+            Some(((-500, 250).into(), true))
+        );
+    }
+
+    #[test]
+    fn resolve_output_position_places_after_the_current_right_edge() {
+        let existing = [Rectangle::new((0, 0).into(), (1920, 1080).into())];
+        assert_eq!(
+            resolve_output_position(existing, None, (1280, 720).into()),
+            Some(((1920, 0).into(), false))
+        );
+    }
+
+    #[test]
+    fn resolve_output_position_replaces_an_overflowing_request_with_the_right_edge() {
+        let existing = [Rectangle::new((0, 0).into(), (1920, 1080).into())];
+        assert_eq!(
+            resolve_output_position(
+                existing,
+                Some((i32::MAX, i32::MAX).into()),
+                (1280, 720).into()
+            ),
+            Some(((1920, 0).into(), false))
+        );
+    }
+
+    #[test]
+    fn resolve_output_position_rejects_invalid_existing_layout_or_size() {
+        assert_eq!(
+            resolve_output_position(
+                [Rectangle::new((0, 0).into(), (0, 100).into())],
+                None,
+                (1920, 1080).into()
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_output_position(
+                std::iter::empty::<Rectangle<i32, Logical>>(),
+                None,
+                (1920, 0).into()
+            ),
+            None
+        );
+    }
 }
