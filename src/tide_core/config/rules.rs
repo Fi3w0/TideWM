@@ -61,6 +61,13 @@ pub(crate) struct WindowMatchFacts<'a> {
 pub struct WindowRule {
     pub app_id: Option<String>,
     pub title: Option<String>,
+    /// Exact app IDs this rule must NOT match (case-insensitive, like
+    /// `app_id`). Every entry has to miss for the rule to apply, so a rule
+    /// made only of these matches every window except the listed apps.
+    pub app_id_not: Vec<String>,
+    /// Title substrings this rule must NOT match (case-insensitive, like
+    /// `title`). A window without a title passes -- it is not any of them.
+    pub title_not: Vec<String>,
     /// Compiled once while loading the config. Keeping the compiled form is
     /// important because capture rules may be checked for every recorded
     /// frame, not only when the window first maps.
@@ -370,6 +377,8 @@ impl WindowRule {
     ) -> bool {
         if self.app_id.is_none()
             && self.title.is_none()
+            && self.app_id_not.is_empty()
+            && self.title_not.is_empty()
             && self.app_id_regex.is_none()
             && self.title_regex.is_none()
             && self.pid.is_none()
@@ -391,6 +400,28 @@ impl WindowRule {
         if let Some(want) = &self.title {
             let Some(title) = title else { return false };
             if !title.to_lowercase().contains(&want.to_lowercase()) {
+                return false;
+            }
+        }
+        // Negative matchers. A window with no app id or title passes: it is
+        // "not any of them", which is the whole point of a rule written as
+        // "everything except ...".
+        if let Some(app_id) = app_id {
+            if self
+                .app_id_not
+                .iter()
+                .any(|excluded| app_id.eq_ignore_ascii_case(excluded))
+            {
+                return false;
+            }
+        }
+        if let Some(title) = title {
+            let title = title.to_lowercase();
+            if self
+                .title_not
+                .iter()
+                .any(|excluded| title.contains(&excluded.to_lowercase()))
+            {
                 return false;
             }
         }
@@ -487,6 +518,8 @@ impl WindowRule {
     pub(super) fn has_live_criteria(&self) -> bool {
         self.app_id.is_some()
             || self.title.is_some()
+            || !self.app_id_not.is_empty()
+            || !self.title_not.is_empty()
             || self.app_id_regex.is_some()
             || self.title_regex.is_some()
             || self.pid.is_some()
@@ -651,6 +684,28 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
             waves::Entry::Assign(key, value) => match key.as_str() {
                 "app_id" => rule.app_id = Some(value.clone()),
                 "title" => rule.title = Some(value.clone()),
+                // List-shaped like `tag`: one line with a Wave list, or
+                // repeated lines, both accumulate.
+                "app_id_not" => match parse_list_value(value) {
+                    Some(items) => rule.app_id_not.extend(items),
+                    None if value.trim().starts_with('[') => {
+                        tracing::warn!("Expected a non-empty rule app_id_not list, ignoring")
+                    }
+                    None if !value.trim().is_empty() => {
+                        rule.app_id_not.push(value.trim().to_string())
+                    }
+                    None => tracing::warn!("Expected a non-empty rule app_id_not, ignoring"),
+                },
+                "title_not" => match parse_list_value(value) {
+                    Some(items) => rule.title_not.extend(items),
+                    None if value.trim().starts_with('[') => {
+                        tracing::warn!("Expected a non-empty rule title_not list, ignoring")
+                    }
+                    None if !value.trim().is_empty() => {
+                        rule.title_not.push(value.trim().to_string())
+                    }
+                    None => tracing::warn!("Expected a non-empty rule title_not, ignoring"),
+                },
                 "app_id_regex" => match regex::Regex::new(value) {
                     Ok(pattern) => rule.app_id_regex = Some(pattern),
                     Err(err) => tracing::warn!(value, %err, "Invalid app_id_regex, ignoring"),

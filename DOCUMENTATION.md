@@ -1722,8 +1722,10 @@ Dialogs float by themselves, with no rule. A window is a dialog when it names a 
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `app_id` | string, optional | Matches exactly. At least one of `app_id`/`title`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
+| `app_id` | string, optional | Matches exactly. At least one of `app_id`/`title`/`app_id_not`/`title_not`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
 | `title` | string, optional | Matches case-insensitively, anywhere in the string. |
+| `app_id_not` | string or list, optional | Matches exactly and case-insensitively, like `app_id`, but the rule applies only when the window's app ID is none of these. Combined with positive criteria, all of them must hold. A rule with only negative matchers applies to every window except the excluded ones, so `app_id_not = [firefox, kitty]` with `float = true` floats everything else. A window with no app ID passes (it is not any of them). |
+| `title_not` | string or list, optional | Case-insensitive substring, like `title`, but the rule applies only when the window's title contains none of these. A window with no title passes. |
 | `app_id_regex` | regular expression, optional | Rust regex matched against the full app ID string. Combines with other criteria in the same rule. |
 | `title_regex` | regular expression, optional | Rust regex matched against the title. Use `(?i)` for case-insensitive matching. |
 | `pid` | integer, optional | Exact match against the window's real client PID (sway's `[pid=...]`). Never matches a window whose PID couldn't be read (a dead client). |
@@ -1858,6 +1860,12 @@ rule {
     # takes effect immediately, not just at map time.
     on_workspace = 3
     inactive_opacity = 0.8
+}
+
+rule {
+    # Float every window except these two apps.
+    app_id_not = [firefox, kitty]
+    float = true
 }
 
 rule {

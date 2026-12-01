@@ -4,6 +4,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added `app_id_not` and `title_not` list matchers to `rule { }`. Both take a
+  single string or a Wave list, repeated keys accumulate, and they compare
+  case-insensitively (exact for app ids, substring for titles). They are part
+  of `matches`'s blank guard and `has_live_criteria`, so a negative-only rule
+  applies to every window except the excluded ones while a blank rule still
+  matches nothing.
+
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
