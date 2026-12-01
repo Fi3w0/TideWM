@@ -770,6 +770,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `background_exclusive_layer_never_blocks_window_focus` (a background
   exclusive layer leaves `exclusive_layer()` empty and a window keeps
   focus, an overlay one still takes it).
+- An xdg-toplevel `set_fullscreen` before first map used to pre-empt the
+  real fullscreen owner and insert a `FullscreenEntry` for the unmapped
+  surface (which also drove VRR on-demand). `do_fullscreen_request` now
+  records the chosen output in `Tide::pending_fullscreen` and sends the
+  initial configure without touching other windows; `map_toplevel`
+  consumes it and replays the request through the post-map path, so the
+  eviction moves to map time, as in niri (`wants_fullscreen` on the
+  unmapped entry). The pre-emption block moved unchanged into
+  `preempt_fullscreen_owner`. The entry is dropped on destroy, unmap and
+  unfullscreen. Test:
+  `unmapped_fullscreen_request_defers_eviction_until_map` covers the
+  pre-map request, a never-mapped client and the hand-over at map.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

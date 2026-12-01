@@ -59,6 +59,7 @@ impl XdgShellHandler for Tide {
         // of the live role, so this path can animate exactly like unmap.
         self.start_window_close_animation(surface.wl_surface());
         self.restore_swallowed(surface.wl_surface());
+        self.pending_fullscreen.remove(surface.wl_surface());
         self.unmapped_toplevels.remove(surface.wl_surface());
         self.detach_mapped_toplevel(surface.wl_surface());
         self.initial_toplevel_identity.remove(surface.wl_surface());
@@ -336,6 +337,38 @@ impl XdgShellHandler for Tide {
 }
 
 impl Tide {
+    /// At most one fullscreen window per output: pre-empt any existing one on
+    /// `output`, telling it (not just our own bookkeeping) that it is no
+    /// longer fullscreen.
+    fn preempt_fullscreen_owner(&mut self, wl_surface: &WlSurface, output: &Output) {
+        let existing = self
+            .fullscreen
+            .iter()
+            .find(|(candidate, entry)| *candidate != wl_surface && entry.output == output.name())
+            .map(|(surface, _)| surface.clone());
+        if let Some(existing_surface) = existing {
+            let existing_toplevel = self
+                .toplevel_window(&existing_surface)
+                .as_ref()
+                .and_then(|w| w.toplevel().cloned());
+            match existing_toplevel {
+                Some(existing_toplevel) => self.do_unfullscreen(&existing_toplevel),
+                // The window is between states (its toplevel couldn't be
+                // resolved right now) and do_unfullscreen never ran, so its
+                // FullscreenEntry would otherwise survive untouched --
+                // leaving two entries claiming the same output once the
+                // insert adds this window's own, violating "at most one
+                // fullscreen per output" (checked by assert_state_invariants
+                // in debug builds, silently violated in release). Drop the
+                // stale bookkeeping directly since there's no live toplevel
+                // left to send an unfullscreen configure to anyway.
+                None => {
+                    self.fullscreen.remove(&existing_surface);
+                }
+            }
+        }
+    }
+
     fn do_fullscreen_request(
         &mut self,
         surface: ToplevelSurface,
@@ -351,6 +384,7 @@ impl Tide {
             state.states.unset(xdg_toplevel::State::Resizing);
         });
 
+        let pre_map = self.unmapped_toplevels.contains_key(&wl_surface);
         let requested_output = wl_output.as_ref().and_then(Output::from_resource);
         // A mapped window's Layouts/FloatingTag ownership is authoritative.
         // Merely changing FullscreenEntry to a different client-hinted output
@@ -360,7 +394,7 @@ impl Tide {
         let owned_output = self
             .preferred_output_for_toplevel(&wl_surface)
             .and_then(|name| self.output_by_name(&name));
-        let output = if self.unmapped_toplevels.contains_key(&wl_surface) {
+        let output = if pre_map {
             requested_output.or_else(|| self.primary_output())
         } else {
             if requested_output
@@ -411,36 +445,22 @@ impl Tide {
             return;
         };
 
-        // At most one fullscreen window per output: pre-empt any existing
-        // one, telling it (not just our own bookkeeping) that it's no
-        // longer fullscreen.
-        let existing = self
-            .fullscreen
-            .iter()
-            .find(|(candidate, entry)| *candidate != &wl_surface && entry.output == output.name())
-            .map(|(surface, _)| surface.clone());
-        if let Some(existing_surface) = existing {
-            let existing_toplevel = self
-                .toplevel_window(&existing_surface)
-                .as_ref()
-                .and_then(|w| w.toplevel().cloned());
-            match existing_toplevel {
-                Some(existing_toplevel) => self.do_unfullscreen(&existing_toplevel),
-                // The window is between states (its toplevel couldn't be
-                // resolved right now) and do_unfullscreen never ran, so its
-                // FullscreenEntry would otherwise survive untouched --
-                // leaving two entries claiming the same output once the
-                // insert below adds this window's own, violating "at most
-                // one fullscreen per output" (checked by
-                // assert_state_invariants in debug builds, silently
-                // violated in release). Drop the stale bookkeeping
-                // directly since there's no live toplevel left to send an
-                // unfullscreen configure to anyway.
-                None => {
-                    self.fullscreen.remove(&existing_surface);
-                }
-            }
+        // Before first map, record fullscreen intent and configure the
+        // unmapped surface without evicting any live fullscreen owner or
+        // entering `self.fullscreen`; `map_toplevel` promotes it on map.
+        if pre_map {
+            self.pending_fullscreen.insert(wl_surface, output.name());
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+                state.states.unset(xdg_toplevel::State::Maximized);
+                state.states.unset(xdg_toplevel::State::Resizing);
+                state.size = Some(output_geo.size);
+            });
+            Self::send_forced_configure(&surface);
+            return;
         }
+
+        self.preempt_fullscreen_owner(&wl_surface, &output);
 
         // Only a floating window needs its rect remembered -- a tiled one
         // never leaves its `Layouts` slot (see `Tide::retile`), so it
@@ -1249,10 +1269,15 @@ impl Tide {
                 .remove(surface);
         }
 
-        let output = self
-            .fullscreen
-            .get(surface)
-            .and_then(|entry| self.output_by_name(&entry.output))
+        let pending_fullscreen_output = self.pending_fullscreen.remove(surface);
+        let output = pending_fullscreen_output
+            .as_deref()
+            .and_then(|name| self.output_by_name(name))
+            .or_else(|| {
+                self.fullscreen
+                    .get(surface)
+                    .and_then(|entry| self.output_by_name(&entry.output))
+            })
             .or_else(|| {
                 // A persistent pin is always a connector, never a dynamic
                 // alias. An unavailable pin retains its existing fallback.
@@ -1486,7 +1511,7 @@ impl Tide {
             if rule.maximize {
                 self.do_maximize_request(toplevel.clone());
             }
-            if rule.fullscreen {
+            if rule.fullscreen || pending_fullscreen_output.is_some() {
                 self.do_fullscreen_request(toplevel, None);
             }
         }
@@ -1658,6 +1683,7 @@ impl Tide {
         self.start_window_close_animation(surface);
         self.restore_swallowed(surface);
         resize_grab::cancel(surface);
+        self.pending_fullscreen.remove(surface);
         let preferred_output = self.preferred_output_for_toplevel(surface);
         let Some(window) = self.detach_mapped_toplevel(surface) else {
             self.render
@@ -2093,6 +2119,7 @@ impl Tide {
     /// `unfullscreen_request` and `fullscreen_request`'s own pre-emption.
     pub(crate) fn do_unfullscreen(&mut self, surface: &ToplevelSurface) {
         let wl_surface = surface.wl_surface();
+        self.pending_fullscreen.remove(wl_surface);
         let entry = self.fullscreen.remove(wl_surface);
         self.spatial
             .workspaces

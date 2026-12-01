@@ -113,6 +113,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - A wallpaper or desktop widget on the background or bottom layer that
   asks for exclusive keyboard focus no longer locks every window out of
   focus. Only top and overlay layers can hold it.
+- A new window that asks for fullscreen before it appears no longer pulls
+  another fullscreen window out of fullscreen. The hand-over now happens
+  when the new window really maps.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

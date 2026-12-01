@@ -710,3 +710,195 @@ fn tiled_fullscreen_round_trip_does_not_relock_surface_state() {
     assert_eq!(f.state.focused_window_surface(), Some(first));
     assert_ne!(f.state.focused_window_surface(), Some(second));
 }
+
+#[test]
+fn unmapped_fullscreen_request_defers_eviction_until_map() {
+    const CHILD: &str = "TIDEWM_UNMAPPED_FULLSCREEN_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "tidewm-unmapped-fs-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("config/tidewm")).unwrap();
+        std::fs::create_dir(root.join("runtime")).unwrap();
+        std::fs::set_permissions(root.join("runtime"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        std::fs::write(
+            root.join("config/tidewm/config.wave"),
+            "engine = classic\nwelcome_hint = false\nwater_effects = false\nanimations {\n enabled = false\n}\n",
+        )
+        .unwrap();
+        let name = concat!(
+            module_path!(),
+            "::unmapped_fullscreen_request_defers_eviction_until_map"
+        );
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name.split_once("::").unwrap().1, "--nocapture"])
+            .env(CHILD, "1")
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_RUNTIME_DIR", root.join("runtime"))
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(String::from_utf8_lossy(&result.stdout).contains("running 1 test"));
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+
+    let mut event_loop = EventLoop::try_new().unwrap();
+    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let (server, peer) = UnixStream::pair().unwrap();
+    state
+        .display_handle
+        .clone()
+        .insert_client(
+            server,
+            Arc::new(ClientState {
+                compositor_state: CompositorClientState::default(),
+                security_context: None,
+                disconnect_sender: None,
+            }),
+        )
+        .unwrap();
+    peer.set_nonblocking(true).unwrap();
+    let mut f = Fixture {
+        event_loop,
+        state,
+        peer,
+        next_id: 7,
+    };
+
+    let output = Output::new(
+        "fs-output".into(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: "test".into(),
+            model: "test".into(),
+            serial_number: "test".into(),
+        },
+    );
+    output.change_current_state(
+        Some(Mode {
+            size: (1200, 900).into(),
+            refresh: 60_000,
+        }),
+        None,
+        Some(Scale::Integer(1)),
+        None,
+    );
+    output.create_global::<Tide>(&f.state.display_handle);
+    f.state.space.map_output(&output, (0, 0));
+
+    f.request(1, 1, &[2], &[]);
+    let globals = f.dispatch();
+    for (interface, id) in [
+        ("wl_compositor", 3u32),
+        ("xdg_wm_base", 4),
+        ("wp_single_pixel_buffer_manager_v1", 5),
+        ("wp_viewporter", 6),
+    ] {
+        let name = globals
+            .iter()
+            .find_map(|(object, op, body)| {
+                if (*object, *op) != (2, 0) {
+                    return None;
+                }
+                let len = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
+                (std::str::from_utf8(&body[8..8 + len - 1]).unwrap() == interface)
+                    .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+            })
+            .unwrap();
+        let mut tail = string(interface);
+        tail.extend_from_slice(
+            &(if interface == "wl_compositor" {
+                4u32
+            } else {
+                1u32
+            })
+            .to_ne_bytes(),
+        );
+        tail.extend_from_slice(&id.to_ne_bytes());
+        f.request(2, 0, &[name], &tail);
+    }
+    f.dispatch();
+
+    // Test 1: Map W1 and fullscreen it; an unmapped W2 requesting fullscreen
+    // must not evict W1 or enter `state.fullscreen`.
+    let w1 = f.window("w1", None, (400, 300));
+    let s1 = f.surface(w1);
+    f.state
+        .focus_window(Some(s1.clone()), SERIAL_COUNTER.next_serial());
+    f.state.run_action(crate::config::Action::ToggleFullscreen);
+    f.dispatch();
+    assert!(f.state.fullscreen.contains_key(&s1));
+
+    let w2 = f.next_id;
+    f.next_id += 5;
+    f.request(3, 0, &[w2], &[]);
+    f.request(4, 2, &[w2 + 1, w2], &[]);
+    f.request(w2 + 1, 1, &[w2 + 2], &[]);
+    f.request(w2 + 2, 11, &[0], &[]); // xdg_toplevel.set_fullscreen before map
+                                      // Wayland new ids are handed out in order, so create W2's viewport and
+                                      // buffer now and only attach and commit them at map time below.
+    f.request(6, 1, &[w2 + 3, w2], &[]);
+    f.request(w2 + 3, 2, &[1200, 900], &[]);
+    f.request(5, 1, &[w2 + 4, 0, 0, 0, u32::MAX], &[]);
+    f.request(w2, 6, &[], &[]); // initial empty commit
+    let events = f.dispatch();
+
+    assert!(f.state.fullscreen.contains_key(&s1));
+    assert_eq!(f.state.fullscreen.len(), 1);
+    assert!(
+        !events
+            .iter()
+            .any(|(object, op, _)| (*object, *op) == (w1 + 2, 0)),
+        "W1 must not receive an unfullscreen configure before W2 maps"
+    );
+    let w2_serial = events
+        .iter()
+        .find_map(|(object, op, body)| {
+            (*object == w2 + 1 && *op == 0)
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+
+    // Test 3: An unmapped W3 that requests fullscreen and disconnects without
+    // ever mapping leaves W1 untouched and `fullscreen.len() == 1`.
+    let w3 = f.next_id;
+    f.next_id += 3;
+    f.request(3, 0, &[w3], &[]);
+    f.request(4, 2, &[w3 + 1, w3], &[]);
+    f.request(w3 + 1, 1, &[w3 + 2], &[]);
+    f.request(w3 + 2, 11, &[0], &[]);
+    f.request(w3, 6, &[], &[]);
+    f.dispatch();
+    f.request(w3 + 2, 0, &[], &[]); // xdg_toplevel.destroy
+    f.request(w3 + 1, 0, &[], &[]); // xdg_surface.destroy
+    f.request(w3, 0, &[], &[]); // wl_surface.destroy
+    f.dispatch();
+    assert!(f.state.fullscreen.contains_key(&s1));
+    assert_eq!(f.state.fullscreen.len(), 1);
+
+    // Test 2: Committing a buffer for W2 maps it and hands fullscreen over
+    // from W1 to W2 at map time.
+    f.request(w2 + 1, 4, &[w2_serial], &[]);
+    f.request(w2, 1, &[w2 + 4, 0, 0], &[]);
+    f.request(w2, 6, &[], &[]);
+    f.dispatch();
+
+    let s2 = f.surface(w2);
+    assert!(f.state.fullscreen.contains_key(&s2));
+    assert!(!f.state.fullscreen.contains_key(&s1));
+    assert_eq!(f.state.fullscreen.len(), 1);
+}
+
