@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Window screencasts and screenshots refuse a window that grew past the
+  size limit after the capture started, instead of allocating it.
 - Monitors without an `output` block now come up at their highest refresh
   rate at native size, instead of the 60 Hz mode many high refresh monitors
   flag as preferred. On laptops this can use a bit more power; set `mode`

@@ -4,6 +4,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Window capture size cap (review finding 6): `window_capture_size` moved
+  to `capture.rs`, and `render_one_capture` sizes a window capture through
+  `window_capture_layout`, which applies the same 16384-pixel edge cap the
+  protocols advertise and fails the frame with `BufferConstraints` when a
+  client grew its bounding box past it after queueing. The PipeWire
+  `SPA_PARAM_BUFFERS` size and stride come from `memfd_buffer_layout`,
+  which saturates instead of overflowing `u64` on extreme `u32` sizes.
 - Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
   pure functions shared by the DRM backend, output transactions and
   config reload. `pick_default_mode` follows KWin's
