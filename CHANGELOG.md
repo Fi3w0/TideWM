@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Remote-desktop tools such as wayvnc can move the pointer, click and
+  scroll through the virtual-pointer protocol, handled like a real mouse.
 - Newer clipboard managers that speak the newer `ext-data-control-v1`
   protocol (recent `wl-clip-persist` and `cliphist`) now work next to the
   existing `wlr-data-control` support.

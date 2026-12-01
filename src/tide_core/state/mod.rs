@@ -96,6 +96,7 @@ use smithay::{
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
         virtual_keyboard::VirtualKeyboardManagerState,
+        virtual_pointer::VirtualPointerManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
         xdg_system_bell::XdgSystemBellState,
@@ -449,6 +450,14 @@ pub struct Tide {
     /// hidden from sandboxed security-context clients.
     #[allow(dead_code)]
     pub virtual_keyboard_manager_state: VirtualKeyboardManagerState,
+    /// `zwlr_virtual_pointer_v1`: lets a privileged client (wayvnc,
+    /// remote-input tools) inject pointer motion, buttons and scroll. Each
+    /// pointer is an input device: its events go through
+    /// `process_input_event` like real hardware, binds and the session lock
+    /// included (`handlers/virtual_pointer.rs`). Hidden from sandboxed
+    /// security-context clients like the virtual keyboard.
+    #[allow(dead_code)]
+    pub virtual_pointer_manager_state: VirtualPointerManagerState,
     /// `xdg_system_bell_v1`: lets a client ring the system bell (a terminal
     /// emitting `\a`). TideWM draws nothing and plays nothing itself; the
     /// ring is forwarded as a `system-bell` IPC event (`handlers/mod.rs`

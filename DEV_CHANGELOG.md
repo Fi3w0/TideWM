@@ -4,6 +4,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added `zwlr_virtual_pointer_v1` (`VirtualPointerManagerState` behind
+  `trusted_client`, `handlers/virtual_pointer.rs`). Its Smithay events go
+  through `process_input_event` unchanged; `MappedInputDevice for
+  VirtualPointerDevice` maps absolute motion onto the output the client
+  attached, and relative motion falls back to the usual input device
+  mapping. No bypass of the session-lock checks in `dispatch_input_event`.
 - Advertised `ext_data_control_manager_v1` (`ExtDataControlState`, aliased
   on import because the name collides with the wlr `DataControlState`) next
   to `zwlr_data_control_manager_v1`. Both share the existing

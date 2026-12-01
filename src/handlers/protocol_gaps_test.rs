@@ -68,6 +68,25 @@ fn data_control_globals_are_advertised() {
 }
 
 #[test]
+fn virtual_pointer_is_advertised() {
+    if run_isolated(
+        "TIDEWM_TEST_VIRTUAL_POINTER",
+        concat!(module_path!(), "::virtual_pointer_is_advertised"),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    let globals = advertised(&mut fixture);
+    assert!(
+        globals
+            .iter()
+            .any(|interface| interface == "zwlr_virtual_pointer_manager_v1"),
+        "{globals:?}"
+    );
+}
+
+#[test]
 fn system_bell_json_is_null_without_a_surface() {
     if run_isolated(
         "TIDEWM_TEST_SYSTEM_BELL_JSON",

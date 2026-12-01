@@ -7,6 +7,7 @@ mod layer_shell;
 mod screencopy;
 pub(crate) mod tearing_control;
 pub(crate) mod virtual_keyboard;
+mod virtual_pointer;
 pub(crate) mod wlr_foreign_toplevel;
 pub(crate) mod wlr_gamma_control;
 pub(crate) mod wlr_output_management;

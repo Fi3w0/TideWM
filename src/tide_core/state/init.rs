@@ -46,6 +46,7 @@ use smithay::{
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
         virtual_keyboard::VirtualKeyboardManagerState,
+        virtual_pointer::VirtualPointerManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
         xdg_system_bell::XdgSystemBellState,
@@ -160,6 +161,8 @@ impl Tide {
             InputMethodManagerState::new::<Self, _>(&dh, trusted_client);
         let virtual_keyboard_manager_state =
             VirtualKeyboardManagerState::new::<Self, _>(&dh, trusted_client);
+        let virtual_pointer_manager_state =
+            VirtualPointerManagerState::new::<Self, _>(&dh, trusted_client);
         let xdg_system_bell_state = XdgSystemBellState::new::<Self>(&dh);
         let _security_context_state = SecurityContextState::new::<Self, _>(&dh, trusted_client);
         let popups = PopupManager::default();
@@ -487,6 +490,7 @@ impl Tide {
             text_input_manager_state,
             input_method_manager_state,
             virtual_keyboard_manager_state,
+            virtual_pointer_manager_state,
             xdg_system_bell_state,
             popups,
             unmapped_popup_surfaces: HashSet::new(),
