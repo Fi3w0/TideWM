@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- In the nested session, a window animating on the workspace you switch to
+  keeps animating instead of stalling until something else redraws.
 - Window screencasts and screenshots refuse a window that grew past the
   size limit after the capture started, instead of allocating it.
 - Monitors without an `output` block now come up at their highest refresh

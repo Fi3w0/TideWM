@@ -1447,3 +1447,54 @@ fn one_frame_scene_serves_feedback_and_frame_callbacks_in_every_engine() {
     }
     println!("frame scene checked");
 }
+
+/// The nested backend applies a queued workspace switch after drawing the
+/// outgoing frame. An animation on a window of the incoming workspace must
+/// keep the output dirty on that tick, so the check follows the switched
+/// scene rather than the one just drawn.
+#[test]
+fn nested_frame_checks_animations_on_the_switched_workspace() {
+    if run_isolated(
+        "nested_frame_checks_animations_on_the_switched_workspace",
+        FRAME_SCENE_CONFIG,
+        "nested switch animation checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let window = map(&mut f, "a");
+    f.dispatch();
+    let a = f.state.output_by_name("A").unwrap();
+    assert_eq!(f.state.spatial.workspaces.layout.active_workspace("A"), 1);
+
+    // Workspace 2 is on screen and empty; the window on 1 is animating.
+    f.state.switch_workspace_immediate(&a, 2);
+    let drawn = f.state.render_placements(&a).unwrap();
+    assert!(drawn.iter().all(|p| p.surface() != Some(&window)));
+    let open = f.state.config.animations.open.clone();
+    let slowdown = f.state.config.animations.slowdown;
+    f.state.render.motion.window_open_animations.insert(
+        window.clone(),
+        crate::window_animation::WindowVisualAnimation::open(&open, slowdown, (0.0, 0.0).into()),
+    );
+    assert!(!f.state.output_has_active_animation(&a, &drawn));
+
+    // The queued switch back to 1 lands after the frame was drawn.
+    f.state.switch_workspace_immediate(&a, 1);
+    let states = smithay::backend::renderer::element::RenderElementStates::default();
+    assert!(
+        crate::backend::winit::finish_nested_frame(&mut f.state, &a, false, true, &drawn, &states),
+        "the incoming window's animation did not keep the output dirty"
+    );
+    // Without a switch the drawn scene stays authoritative.
+    let shown = f.state.render_placements(&a).unwrap();
+    assert!(crate::backend::winit::finish_nested_frame(
+        &mut f.state,
+        &a,
+        false,
+        false,
+        &shown,
+        &states
+    ));
+    println!("nested switch animation checked");
+}

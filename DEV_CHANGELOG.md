@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Nested winit (review finding 7): the post-draw tail moved into
+  `backend::winit::finish_nested_frame`; when a workspace switch was
+  queued it builds the switched scene once and uses it for frame callbacks
+  and `output_has_active_animation`, which used the pre-switch scene.
 - Window capture size cap (review finding 6): `window_capture_size` moved
   to `capture.rs`, and `render_one_capture` sizes a window capture through
   `window_capture_layout`, which applies the same 16384-pixel edge cap the
