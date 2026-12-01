@@ -797,6 +797,16 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `channel::Event::Closed` from a dead watcher thread now counts as
   `Message::Unavailable`. Test:
   `fatal_core_error_matches_only_core_epipe`.
+- Depth's `Suspended` state is now cleared in the cases that kept it:
+  `reload_config` runs `refresh_depth_after_settings` whenever
+  `config.depth` changed (a reload with an unchanged disk diff after a
+  live `depth set` override skipped it), `reattach_swallowed` and
+  `map_toplevel` call `sync_depth_rest` after inserting the fresh
+  `WindowDepth`, and `unmap_toplevel` also unsets `Suspended` in the
+  pending state. Smithay already resets the pending state on unmap, so
+  that last line is a guard and its remap test is a regression check only.
+  Tests: `depth_reload_after_live_override_clears_suspended` (red without
+  the reload refresh), `depth_unmap_remap_clears_suspended`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

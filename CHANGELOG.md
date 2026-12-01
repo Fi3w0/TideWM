@@ -122,6 +122,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Depth's media detection no longer drops its PipeWire connection for 30
   seconds on routine harmless errors, so a video that just started is not
   treated as idle.
+- Windows no longer stay frozen (asleep under a deep Depth look) after a
+  config reload that changes the Depth look, or after being swallowed and
+  restored.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

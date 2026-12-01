@@ -1569,6 +1569,7 @@ impl Tide {
         self.refresh_window_opacity_and_glass_for(surface);
 
         self.announce_foreign_toplevel(surface);
+        self.sync_depth_rest(surface);
     }
 
     /// Applies one authoritative xdg-toplevel identity change to live
@@ -1695,7 +1696,7 @@ impl Tide {
         self.forget_window_focus(surface);
 
         // An xdg unmap starts a fresh role lifecycle. Do not leak runtime
-        // state such as fullscreen/maximized into its next initial
+        // state such as fullscreen/maximized/suspended into its next initial
         // configure unless the client requests it again.
         if let Some(toplevel) = window.toplevel() {
             toplevel.with_pending_state(|state| {
@@ -1703,6 +1704,7 @@ impl Tide {
                 state.states.unset(xdg_toplevel::State::Maximized);
                 state.states.unset(xdg_toplevel::State::Resizing);
                 state.states.unset(xdg_toplevel::State::Activated);
+                state.states.unset(xdg_toplevel::State::Suspended);
                 state.size = None;
             });
         }
@@ -1923,6 +1925,7 @@ impl Tide {
             .windows
             .window_depths
             .insert(entry.surface.clone(), crate::depth::WindowDepth::new());
+        self.sync_depth_rest(&entry.surface);
         self.announce_foreign_toplevel(&entry.surface);
     }
 
