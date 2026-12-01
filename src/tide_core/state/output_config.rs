@@ -529,15 +529,20 @@ impl Tide {
 
     /// Logical side: position, transform and scale of every head that
     /// stays enabled, like sway's `finalize_output_config` pass.
+    ///
+    /// Steps match outputs by name, not by `step.output`: a head enabled in
+    /// this transaction had no output when it was resolved, and the backend
+    /// may have placed it elsewhere because another head had not moved yet.
     fn commit_layout(&mut self, steps: &[Step]) -> Result<(), String> {
         let changes: Vec<(Output, OutputChange)> = self
             .space
             .outputs()
             .cloned()
             .map(|output| {
+                let name = output.name();
                 let target = steps
                     .iter()
-                    .find(|step| step.output.as_ref() == Some(&output))
+                    .find(|step| step.name == name)
                     .and_then(|step| step.target);
                 let change = match target {
                     None => OutputChange::default(),
