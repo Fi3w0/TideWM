@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Swapping workspaces between monitors now also moves parked Depth Deck windows
+  and keeps monitor pins attached to their windows.
 - Moving a tab group's window to another workspace keeps the group there, so
   jumping to a hidden tab goes to the right workspace.
 - Floating or pinning a tile that is part of a tab group no longer strands the

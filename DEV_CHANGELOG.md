@@ -4,6 +4,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `swap_workspaces` retagged trees, floaters and groups but not the Depth Deck or
+  `output_pins`. New `ClassicDepthDeck::swap_workspaces` retags entries and the open
+  view in one pass (two `move_workspace` calls would collide), and pins that
+  named the old output follow their window, as in `move_workspace_to_monitor`.
+  Test `swap_workspaces_moves_classic_depth_deck_and_output_pins`.
 - `move_to_workspace`'s tiled branch never retagged `WindowGroup.workspace` (nor
   cleared `strip`), so `activate_toplevel` of a parked tab and `ungroup` used the
   old workspace. Test `move_to_workspace_retags_group_workspace_cache`.

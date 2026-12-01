@@ -1615,3 +1615,122 @@ rule {
     );
     println!("move_to_workspace group cache checked");
 }
+
+#[test]
+fn swap_workspaces_moves_classic_depth_deck_and_output_pins() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+depth_deck {
+ enabled = true
+}
+rule {
+ app_id = a
+ output = A
+}
+rule {
+ app_id = pinned_a
+ output = A
+ pin_output = A
+}
+rule {
+ app_id = b
+ output = B
+}
+"#;
+    if run_isolated(
+        "swap_workspaces_moves_classic_depth_deck_and_output_pins",
+        config,
+        "swap_workspaces deck and pins checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let parked_a = map(&mut f, "a");
+    let pinned_a = map(&mut f, "pinned_a");
+    let _b = map(&mut f, "b");
+    assert_eq!(
+        f.state
+            .spatial
+            .workspaces
+            .output_pins
+            .get(&pinned_a)
+            .map(String::as_str),
+        Some("A")
+    );
+
+    // Park `parked_a` into A's Depth Deck on workspace 1.
+    f.state
+        .focus_window(Some(parked_a.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.sink_window();
+    f.dispatch();
+    assert_eq!(
+        f.state
+            .spatial
+            .workspaces
+            .classic_depth
+            .entry(&parked_a)
+            .map(|e| (e.output.as_str(), e.workspace)),
+        Some(("A", 1))
+    );
+
+    // Focus A and swap workspaces with B.
+    f.state
+        .focus_window(Some(pinned_a.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state
+        .run_action(crate::config::Action::SwapWorkspacesWithOutput("B".into()));
+    f.dispatch();
+
+    assert_eq!(
+        f.state
+            .spatial
+            .workspaces
+            .classic_depth
+            .entry(&parked_a)
+            .map(|e| (e.output.as_str(), e.workspace)),
+        Some(("B", 1)),
+        "parked Depth Deck entry should move from A to B"
+    );
+    assert_eq!(
+        f.state
+            .spatial
+            .workspaces
+            .output_pins
+            .get(&pinned_a)
+            .map(String::as_str),
+        Some("B"),
+        "output_pin should follow swapped workspace content"
+    );
+
+    // Diving on B should open the deck view on B and list `parked_a`.
+    let b_output = f.state.output_by_name("B").unwrap();
+    let b_geo = f.state.space.output_geometry(&b_output).unwrap();
+    f.pointer_on(b_geo.loc.x as f64 + 10.0, b_geo.loc.y as f64 + 10.0);
+    f.state
+        .focus_window(Some(pinned_a.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.dive();
+    f.dispatch();
+    let view = f
+        .state
+        .spatial
+        .workspaces
+        .classic_depth
+        .view()
+        .expect("dive on B should open the moved Depth Deck");
+    assert_eq!(view.output, "B");
+    assert_eq!(view.workspace, 1);
+    assert!(f
+        .state
+        .spatial
+        .workspaces
+        .classic_depth
+        .entries_for("B", 1)
+        .any(|e| e.surface == parked_a));
+    println!("swap_workspaces deck and pins checked");
+}

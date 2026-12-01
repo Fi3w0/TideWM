@@ -84,6 +84,33 @@ impl ClassicDepthDeck {
         }
     }
 
+    /// Parked windows trade places with their active workspace content when
+    /// two outputs swap workspaces. Done in one pass because a two-step
+    /// `move_workspace` would collide on `(b, wb)`.
+    pub(crate) fn swap_workspaces(&mut self, a: &str, wa: u32, b: &str, wb: u32) {
+        if a == b && wa == wb {
+            return;
+        }
+        for entry in &mut self.entries {
+            if entry.output == a && entry.workspace == wa {
+                entry.output = b.to_string();
+                entry.workspace = wb;
+            } else if entry.output == b && entry.workspace == wb {
+                entry.output = a.to_string();
+                entry.workspace = wa;
+            }
+        }
+        if let Some(view) = &mut self.view {
+            if view.output == a && view.workspace == wa {
+                view.output = b.to_string();
+                view.workspace = wb;
+            } else if view.output == b && view.workspace == wb {
+                view.output = a.to_string();
+                view.workspace = wa;
+            }
+        }
+    }
+
     /// Retag parked windows and an open deck view when their output leaves.
     /// Parked entries have no `Space`/`Layouts` owner, so output migration
     /// must update this durable tag explicitly.
