@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 14 tests for default output mode and scale choice in `src/tide_core/output_defaults.rs`: preferred and generated mode fallbacks, interlacing, 32:9, VGA, refresh ties, more panel sizes, and N/120 scale rounding.
 - Added 12 tests for the logical desktop layout in `src/tide_core/output_layout.rs`: scaled and transformed mode sizes, layout validation, output deltas, and automatic position fallbacks.
 - Added 11 tests for shared floating size limits in `src/tide_core/window_size.rs`: size-configure decisions, every anchor pair for grow and shrink, saturation, zero sizes, and client/rule limit intersection.
 - Added 21 tests for Classic snap zones in `src/tide_core/snap.rs`: zone parsing, edge and corner detection, the fullscreen band, gap and size-constrained target rects, and fractional-scale preview rounding.
