@@ -545,9 +545,11 @@ impl Tide {
             .unwrap_or_else(|| (app_id.clone(), title.clone()));
         let at_startup = self.start_time.elapsed() < STARTUP_GRACE_PERIOD;
         let tags = self.window_tags.get(surface);
+        let toplevel_tag = crate::handlers::toplevel_tag(surface);
         f(crate::config::WindowMatchFacts {
             app_id: app_id.as_deref(),
             title: title.as_deref(),
+            toplevel_tag: toplevel_tag.as_deref(),
             pid,
             is_xwayland,
             urgent,

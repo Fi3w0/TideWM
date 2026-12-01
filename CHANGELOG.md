@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Window rules can match `xdg-toplevel-tag-v1` tags with `toplevel_tag`, which
+  apps keep stable across title and app-id changes, and `windows` now reports
+  that tag.
 - `tidectl window-rules <ID>` now shows which `rule { }` blocks apply to a
   window, so a rule that never fires is easy to find.
 - Window rules can now exclude apps by pattern too: `app_id_regex_not` and

@@ -155,3 +155,25 @@ fn matching_window_rules_reports_indexes_in_config_order() {
     };
     assert_eq!(config.matching_window_rules(facts), Vec::<usize>::new());
 }
+
+#[test]
+fn window_rule_toplevel_tag_matches_exactly_and_never_without_one() {
+    let rule = lower_window_rule_block(&[waves::Entry::Assign(
+        "toplevel_tag".into(),
+        "main-window".into(),
+    )]);
+    let matching = WindowMatchFacts {
+        toplevel_tag: Some("main-window"),
+        ..Default::default()
+    };
+    assert!(rule.applies(&matching));
+
+    let different_case = WindowMatchFacts {
+        toplevel_tag: Some("Main-Window"),
+        ..Default::default()
+    };
+    assert!(!rule.applies(&different_case));
+
+    // A window that never set a tag has no tag to compare.
+    assert!(!rule.applies(&WindowMatchFacts::default()));
+}

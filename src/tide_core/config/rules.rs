@@ -28,6 +28,10 @@ pub(super) fn parse_tearing_policy(value: &str) -> Option<TearingPolicy> {
 pub(crate) struct WindowMatchFacts<'a> {
     pub app_id: Option<&'a str>,
     pub title: Option<&'a str>,
+    /// The window's stable `xdg-toplevel-tag-v1` tag, bounded at the client
+    /// boundary. `None` when the client never set one. See
+    /// `WindowRule::matches_toplevel_tag`.
+    pub toplevel_tag: Option<&'a str>,
     pub pid: Option<i32>,
     pub is_xwayland: bool,
     pub urgent: bool,
@@ -79,6 +83,10 @@ pub struct WindowRule {
     /// Compile-once exclusion regexes for the title, unanchored like
     /// `title_regex`.
     pub title_regex_not: Vec<regex::Regex>,
+    /// Stable `xdg-toplevel-tag-v1` tag (applications that set one use it
+    /// so rules survive title and app-id changes). Compared exactly and
+    /// case-sensitively; a window that never set a tag never matches.
+    pub toplevel_tag: Option<String>,
     /// Exact PID match (sway's `[pid=...]` criterion). Never `Some` unless
     /// a window's real client PID is known at match time; a dead/unknown
     /// client never satisfies this even if the rule would otherwise match.
@@ -384,7 +392,8 @@ impl WindowRule {
         let has_initial = self.has_initial_criteria();
         let has_tag = self.has_tag_criteria();
         let has_on_workspace = self.has_on_workspace_criteria();
-        if !has_live && !has_initial && !has_tag && !has_on_workspace {
+        let has_toplevel_tag = self.has_toplevel_tag_criteria();
+        if !has_live && !has_initial && !has_tag && !has_on_workspace && !has_toplevel_tag {
             return false;
         }
         if has_live
@@ -407,6 +416,9 @@ impl WindowRule {
             return false;
         }
         if has_on_workspace && !self.matches_on_workspace(facts.on_workspace) {
+            return false;
+        }
+        if has_toplevel_tag && !self.matches_toplevel_tag(facts.toplevel_tag) {
             return false;
         }
         true
@@ -639,6 +651,23 @@ impl WindowRule {
     pub(crate) fn matches_on_workspace(&self, workspace: Option<u32>) -> bool {
         self.on_workspace.is_some() && self.on_workspace == workspace
     }
+
+    /// Same idea as `has_on_workspace_criteria`, gating
+    /// `matches_toplevel_tag`. Kept out of `matches` for the same reason
+    /// `matches_tags` and `matches_on_workspace` are: that function's
+    /// argument list is the live identity facts, and `applies` is what
+    /// combines the criteria.
+    pub(super) fn has_toplevel_tag_criteria(&self) -> bool {
+        self.toplevel_tag.is_some()
+    }
+
+    /// Stable-protocol tag match (`xdg-toplevel-tag-v1`), exact and
+    /// case-sensitive. The protocol exists so rules survive title and
+    /// app-id changes, so its value must not be normalised. A window that
+    /// never set a tag is `None` and never matches a rule that names one.
+    pub(crate) fn matches_toplevel_tag(&self, tag: Option<&str>) -> bool {
+        self.toplevel_tag.as_deref() == tag
+    }
 }
 
 /// Matches a layer-shell surface by its `namespace` (the string a client
@@ -824,6 +853,7 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                         }
                     }
                 }
+                "toplevel_tag" => rule.toplevel_tag = Some(value.clone()),
                 "pid" => match value.parse() {
                     Ok(n) => rule.pid = Some(n),
                     Err(_) => tracing::warn!(value, "Expected an integer PID, ignoring"),

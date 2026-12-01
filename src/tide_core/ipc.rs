@@ -1891,6 +1891,7 @@ fn window_json(
         "window_id": state.foreign_toplevel_numeric_ids.get(surface).copied(),
         "title": title,
         "app_id": app_id,
+        "toplevel_tag": crate::handlers::toplevel_tag(surface),
         "output": output,
         "workspace": workspace,
         "floating": is_floating,

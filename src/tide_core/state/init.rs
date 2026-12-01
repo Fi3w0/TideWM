@@ -48,6 +48,7 @@ use smithay::{
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
         xdg_toplevel_icon::XdgToplevelIconManager,
+        xdg_toplevel_tag::XdgToplevelTagManager,
     },
 };
 
@@ -128,6 +129,7 @@ impl Tide {
         // Clients remain free to submit other sizes as required by the
         // protocol; these are preferences, not limits.
         xdg_toplevel_icon_manager.replace_icon_sizes([32, 48, 64, 128]);
+        let xdg_toplevel_tag_manager = XdgToplevelTagManager::new::<Self>(&dh);
         let single_pixel_buffer_state = SinglePixelBufferState::new::<Self>(&dh);
         let clock = Clock::<Monotonic>::new();
         let presentation_state = PresentationState::new::<Self>(&dh, clock.id() as u32);
@@ -453,6 +455,7 @@ impl Tide {
             xdg_foreign_state,
             xdg_dialog_state,
             xdg_toplevel_icon_manager,
+            xdg_toplevel_tag_manager,
             single_pixel_buffer_state,
             presentation_state,
             clock,

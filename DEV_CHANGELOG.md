@@ -4,6 +4,15 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Wired `xdg-toplevel-tag-v1`: `XdgToplevelTagManager` is created in
+  `state/init.rs`, `Tide` implements the no-op `XdgToplevelTagHandler`, and
+  Smithay keeps the tag in `XdgToplevelTagSurfaceData`. A surface-data helper
+  (`handlers::toplevel_tag`, truncated to 256 characters with
+  `chars().take`) feeds `WindowMatchFacts::toplevel_tag` and the `windows`
+  query. `rule { toplevel_tag = ... }` compares exactly and case-sensitively,
+  and a window with no tag never matches. It is gated like `tag` through
+  `has_toplevel_tag_criteria`/`matches_toplevel_tag` so `matches` keeps its
+  live-identity argument shape.
 - Added the `window-rules` IPC query and `tidectl window-rules <ID>`. The
   per-rule test that `resolve_window_rules` used to inline moved into
   `WindowRule::applies`, shared with `Config::matching_window_rules`; the
