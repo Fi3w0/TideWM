@@ -54,20 +54,23 @@ pub(super) fn schedule_release_check<'l>(
     device: Rc<RefCell<DeviceData>>,
     crtc: crtc::Handle,
 ) {
-    let delay = {
+    let (delay, generation) = {
         let mut dev = device.borrow_mut();
+        let dev = &mut *dev;
         let Some(surface) = dev.surfaces.get_mut(&crtc) else {
             return;
         };
-        if surface.async_release_check_pending {
+        if surface.async_release_check_pending.is_some() {
             return;
         }
         let window = release_window(&surface.output);
         let Some(delay) = surface.async_state.arming_buffer_release_in(window) else {
             return;
         };
-        surface.async_release_check_pending = true;
-        delay
+        dev.next_async_release_generation = dev.next_async_release_generation.wrapping_add(1);
+        let generation = dev.next_async_release_generation;
+        surface.async_release_check_pending = Some(generation);
+        (delay, generation)
     };
 
     let weak_device = Rc::downgrade(&device);
@@ -85,7 +88,11 @@ pub(super) fn schedule_release_check<'l>(
                 let Some(surface) = dev.surfaces.get_mut(&crtc) else {
                     return TimeoutAction::Drop;
                 };
-                surface.async_release_check_pending = false;
+                // A surface plugged in on this CRTC since owns its own check.
+                if surface.async_release_check_pending != Some(generation) {
+                    return TimeoutAction::Drop;
+                }
+                surface.async_release_check_pending = None;
                 let window = release_window(&surface.output);
                 match surface.async_state.arming_buffer_release_in(window) {
                     _ if !active || surface.powered_off => Check::Stop,
@@ -135,7 +142,9 @@ pub(super) fn schedule_release_check<'l>(
     );
     if let Err(error) = inserted {
         if let Some(surface) = device.borrow_mut().surfaces.get_mut(&crtc) {
-            surface.async_release_check_pending = false;
+            if surface.async_release_check_pending == Some(generation) {
+                surface.async_release_check_pending = None;
+            }
         }
         tracing::warn!(%error, ?crtc, "Failed to schedule async buffer release check");
     }

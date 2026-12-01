@@ -217,9 +217,9 @@ struct SurfaceData {
     vrr_target: Option<bool>,
     /// Raw drm-rs atomic async page-flip fast-path state beside `DrmCompositor`.
     async_state: super::async_flip::AsyncFlipState,
-    /// A check that gives the arming client buffer back is waiting
-    /// (`udev_async_release.rs`).
-    async_release_check_pending: bool,
+    /// Generation of the check that gives the arming client buffer back,
+    /// while one is waiting (`udev_async_release.rs`).
+    async_release_check_pending: Option<u64>,
 }
 
 struct DeviceData {
@@ -238,6 +238,9 @@ struct DeviceData {
     /// than `SurfaceData` so disconnecting and recreating a surface on the
     /// same CRTC cannot let an old timer match the new surface by accident.
     next_empty_frame_retry_generation: u64,
+    /// Source of `SurfaceData::async_release_check_pending` generations, so
+    /// a timer left from a replaced surface on the same CRTC does nothing.
+    next_async_release_generation: u64,
 }
 
 #[derive(Clone)]
@@ -689,6 +692,7 @@ pub fn init_udev(
         render_formats,
         scanner: drm_scanner,
         next_empty_frame_retry_generation: 0,
+        next_async_release_generation: 0,
     }));
 
     // Damage propagation is event-driven on DRM. `request_redraw()` writes
@@ -1829,7 +1833,7 @@ fn create_surface_in_mode(
         powered_off: false,
         vrr_target: None,
         async_state,
-        async_release_check_pending: false,
+        async_release_check_pending: None,
     })
 }
 
