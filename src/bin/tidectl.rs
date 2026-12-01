@@ -803,6 +803,7 @@ const QUERIES: &[&str] = &[
     "focused",
     "focused-output",
     "pointer-output",
+    "cursor-position",
     "layers",
     "active-mode",
     "keyboard-layouts",
@@ -926,6 +927,8 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "active-mode" => Ok(json!({ "request": "active-mode" })),
         "focused-output" => Ok(json!({ "request": "focused-output" })),
         "pointer-output" => Ok(json!({ "request": "pointer-output" })),
+        "cursor-position" if rest.is_empty() => Ok(json!({ "request": "cursor-position" })),
+        "cursor-position" => Err("usage: tidectl cursor-position [--json]".into()),
         "layers" => Ok(json!({ "request": "layers" })),
         "keyboard-layouts" | "layout" => Ok(json!({ "request": "keyboard-layouts" })),
         "diagnostics" if rest.is_empty() => Ok(json!({ "request": "diagnostics" })),
@@ -1206,6 +1209,7 @@ fn print_response(command: &str, data: &Value) {
             }
         }
         "layers" => print_layers(data),
+        "cursor-position" => println!("{}", format_cursor_position(data)),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
         "ebb" => print_ebb_stats(data),
         "version" => {
@@ -1264,6 +1268,13 @@ fn print_layers(data: &Value) {
             text("output")
         );
     }
+}
+
+fn format_cursor_position(data: &Value) -> String {
+    let x = data["x"].as_f64().unwrap_or(0.0);
+    let y = data["y"].as_f64().unwrap_or(0.0);
+    let output = data["output"].as_str().unwrap_or("none");
+    format!("x={x:.1} y={y:.1} output={output}")
 }
 
 fn print_outputs(data: &Value) {
@@ -1421,6 +1432,7 @@ QUERIES:
     focused-window       (alias: focused) the currently focused window, if any
     focused-output      the output keybinds land on (same fields as outputs)
     pointer-output      the output under the mouse, ignoring focus (same fields)
+    cursor-position     pointer position in global logical pixels and its output
     layers              mapped layer-shell surfaces (namespace, layer, output)
     active-mode         the currently active `mode <name> {{ }}` block, if any
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
@@ -1573,6 +1585,24 @@ mod tests {
         let mut version = args(&["version", "--json"]);
         assert!(take_trailing_json_flag(&mut version));
         assert_eq!(version, args(&["version"]));
+    }
+
+    #[test]
+    fn cursor_position_builds_a_query_and_prints_one_decimal() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            build_request(&args(&["cursor-position"])).unwrap(),
+            json!({"request":"cursor-position"})
+        );
+        assert!(build_request(&args(&["cursor-position", "here"])).is_err());
+        assert_eq!(
+            format_cursor_position(&json!({"x":10.25,"y":3.0,"output":null})),
+            format!("x={:.1} y={:.1} output=none", 10.25_f64, 3.0_f64)
+        );
+        assert_eq!(
+            format_cursor_position(&json!({"x":-1.5,"y":720.0,"output":"DP-1"})),
+            format!("x={:.1} y={:.1} output=DP-1", -1.5_f64, 720.0_f64)
+        );
     }
 
     #[test]

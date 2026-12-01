@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `tidectl cursor-position` (IPC `cursor-position`) reports where the
+  pointer is and which monitor holds it, so a shell can open launchers
+  where the user is looking.
 - `tidectl version` reports the running TideWM's version, git commit and
   IPC revision without pulling the full diagnostics.
 - Changing a monitor's mode while a tearing game is fullscreen no longer

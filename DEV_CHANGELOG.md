@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `Request::CursorPosition` replies with `pointer.current_location()` in
+  global logical coordinates and `pointer_output()`'s name, or an error
+  when the seat has no pointer. `tidectl` formats it to one decimal.
 - `ipc.rs` gained `Request::Version` and `IPC_VERSION`, a constant that
   means an incompatible wire change, not an added field. `tidectl version`
   formats the four fields into one line.

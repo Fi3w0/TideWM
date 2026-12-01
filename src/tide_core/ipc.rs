@@ -134,6 +134,9 @@ enum Request {
     /// same shape as one `outputs` entry. For launchers and popups that
     /// should open where the user is looking.
     PointerOutput,
+    /// The pointer in global logical coordinates plus the output under it.
+    /// Read-only: never moves or warps the pointer.
+    CursorPosition,
     /// Every mapped layer-shell surface: namespace, layer, output.
     Layers,
     /// XKB layout group and layout names, for bars showing or switching
@@ -1114,6 +1117,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
             let name = state.pointer_output().map(|output| output.name());
             json!({ "ok": true, "data": name.and_then(|name| output_json(state, &name)) })
         }
+        Request::CursorPosition => cursor_position_json(state),
         Request::Layers => json!({ "ok": true, "data": layers_json(state) }),
         Request::KeyboardLayouts => match state.keyboard_layouts() {
             Some((group, names)) => json!({ "ok": true, "data": {
@@ -1383,6 +1387,21 @@ fn scroll_json(state: &Tide, output: &str) -> serde_json::Value {
         "offset": state.spatial.workspaces.layout.scroll.offset(output, state.spatial.workspaces.layout.scroll_key(workspace)),
         "columns": columns,
     })
+}
+
+/// The pointer location in global logical coordinates and the output under
+/// it, sharing `pointer_output`'s one rule for every engine. A locked
+/// pointer reports its frozen location, which is where it is drawn.
+fn cursor_position_json(state: &Tide) -> serde_json::Value {
+    let Some(pointer) = state.seat.get_pointer() else {
+        return json!({ "ok": false, "error": "no pointer on the seat" });
+    };
+    let location = pointer.current_location();
+    json!({ "ok": true, "data": {
+        "x": location.x,
+        "y": location.y,
+        "output": state.pointer_output().map(|output| output.name()),
+    } })
 }
 
 fn layers_json(state: &Tide) -> serde_json::Value {
@@ -2182,6 +2201,14 @@ mod tests {
         assert_eq!(version["ipc_version"], IPC_VERSION);
         assert_eq!(version["version"], env!("CARGO_PKG_VERSION"));
         assert!(version["dirty"].is_boolean());
+    }
+
+    #[test]
+    fn cursor_position_request_parses() {
+        match serde_json::from_str(r#"{"request":"cursor-position"}"#).unwrap() {
+            Request::CursorPosition => {}
+            other => panic!("expected CursorPosition, got {other:?}"),
+        }
     }
 
     #[test]
