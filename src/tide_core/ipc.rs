@@ -39,6 +39,9 @@ use crate::{config, state::Tide};
 /// gets disconnected rather than growing the per-connection buffer
 /// unbounded -- there's no legitimate request anywhere near this size.
 pub(crate) const MAX_REQUEST_BYTES: usize = 64 * 1024;
+/// The IPC request/response revision. Bumped only for an incompatible
+/// change to the wire format, not when a field is added.
+pub(crate) const IPC_VERSION: u32 = 1;
 const MAX_CONNECTIONS: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -142,6 +145,9 @@ enum Request {
     /// profile, commit, backend, uptime, engine, config path and warnings,
     /// and counts that a bug report wants without guessing from the host.
     Diagnostics,
+    /// The cheap alternative to `diagnostics` for a client that only wants
+    /// to know which build and IPC revision it is talking to.
+    Version,
     Depth,
     SetDepth {
         #[serde(flatten)]
@@ -1132,6 +1138,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
             }
         }
         Request::Diagnostics => json!({ "ok": true, "data": diagnostics_json(state) }),
+        Request::Version => json!({ "ok": true, "data": version_json() }),
         Request::EbbRun { deep } => match state.queue_ebb_pass(deep) {
             Ok(()) => json!({"ok":true,"data":{"queued":true,"deep":deep}}),
             Err(error) => json!({"ok":false,"error":error}),
@@ -1500,6 +1507,18 @@ pub(crate) fn depth_json(state: &Tide) -> serde_json::Value {
         "media_streams": state.render.windows.depth_media.stream_count(),
         "artwork": state.render.motion.depth_background.diagnostics(),
         "persistence": "live overrides last until config reload; edit depth {} to persist"
+    })
+}
+
+/// The build and protocol revision `version` answers with, from the same
+/// sources `diagnostics_json` uses. `commit` is null for a build without
+/// git information.
+fn version_json() -> serde_json::Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": option_env!("TIDEWM_GIT_COMMIT"),
+        "dirty": option_env!("TIDEWM_GIT_DIRTY").is_some(),
+        "ipc_version": IPC_VERSION,
     })
 }
 
@@ -2151,6 +2170,18 @@ mod tests {
         client
             .create_resource::<WlSurface, (), DummyDispatch>(&handle, 1, ())
             .unwrap()
+    }
+
+    #[test]
+    fn version_request_parses_and_reports_the_ipc_revision() {
+        match serde_json::from_str(r#"{"request":"version"}"#).unwrap() {
+            Request::Version => {}
+            other => panic!("expected Version, got {other:?}"),
+        }
+        let version = version_json();
+        assert_eq!(version["ipc_version"], IPC_VERSION);
+        assert_eq!(version["version"], env!("CARGO_PKG_VERSION"));
+        assert!(version["dirty"].is_boolean());
     }
 
     #[test]

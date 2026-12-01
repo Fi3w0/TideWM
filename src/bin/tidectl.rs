@@ -808,6 +808,7 @@ const QUERIES: &[&str] = &[
     "keyboard-layouts",
     "layout",
     "diagnostics",
+    "version",
     "depth",
     "eval",
     "pick-window",
@@ -929,6 +930,8 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "keyboard-layouts" | "layout" => Ok(json!({ "request": "keyboard-layouts" })),
         "diagnostics" if rest.is_empty() => Ok(json!({ "request": "diagnostics" })),
         "diagnostics" => Err("usage: tidectl diagnostics [--json]".into()),
+        "version" if rest.is_empty() => Ok(json!({ "request": "version" })),
+        "version" => Err("usage: tidectl version [--json]".into()),
         "eval" if !rest.is_empty() => Ok(json!({
             "request": "eval",
             "expression": rest.join(" ")
@@ -1205,6 +1208,15 @@ fn print_response(command: &str, data: &Value) {
         "layers" => print_layers(data),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
         "ebb" => print_ebb_stats(data),
+        "version" => {
+            let version = data["version"].as_str().unwrap_or("?");
+            let commit = data["commit"].as_str().unwrap_or("unknown");
+            let dirty = if data["dirty"] == true { "-dirty" } else { "" };
+            println!(
+                "TideWM {version} ({commit}{dirty}, ipc {})",
+                data["ipc_version"]
+            );
+        }
         "eval" | "depth" | "diagnostics" => {
             println!("{}", serde_json::to_string_pretty(data).unwrap_or_default())
         }
@@ -1414,6 +1426,7 @@ QUERIES:
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
     keyboard-layouts     current XKB layout (`--json`: current_idx, names, codes)
+    version             TideWM version, commit and IPC revision
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
 
@@ -1547,6 +1560,19 @@ mod tests {
             json!({"request":"diagnostics"})
         );
         assert!(build_request(&args(&["diagnostics", "now"])).is_err());
+    }
+
+    #[test]
+    fn version_command_round_trips_and_rejects_extra_words() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            build_request(&args(&["version"])).unwrap(),
+            json!({"request":"version"})
+        );
+        assert!(build_request(&args(&["version", "now"])).is_err());
+        let mut version = args(&["version", "--json"]);
+        assert!(take_trailing_json_flag(&mut version));
+        assert_eq!(version, args(&["version"]));
     }
 
     #[test]

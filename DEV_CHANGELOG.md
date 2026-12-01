@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `ipc.rs` gained `Request::Version` and `IPC_VERSION`, a constant that
+  means an incompatible wire change, not an added field. `tidectl version`
+  formats the four fields into one line.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
