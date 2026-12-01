@@ -1459,8 +1459,7 @@ fn print_help() {
 }
 
 fn help_text() -> String {
-    format!(
-        r#"tidectl - control interface for a running TideWM
+    r#"tidectl - control interface for a running TideWM
 
 USAGE:
     tidectl <query>
@@ -1475,14 +1474,14 @@ QUERIES:
     focused-output      the output keybinds land on (same fields as outputs)
     pointer-output      the output under the mouse, ignoring focus (same fields)
     layers              mapped layer-shell surfaces (namespace, layer, output)
-    active-mode         the currently active `mode <name> {{ }}` block, if any
+    active-mode         the currently active `mode <name> { }` block, if any
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
     keyboard-layouts     current XKB layout (`--json`: current_idx, names, codes)
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
 
-DEPTH (live overrides; edit depth {{}} in config.wave to persist):
+DEPTH (live overrides; edit depth {} in config.wave to persist):
     tidectl depth set --enabled on --after-ms 300000 --wake click|hover
     tidectl depth set --look dim|desaturate|last-frame|color|image
     tidectl depth set --color 1A2B3C|none --image "/path/to/art.png" --fit cover|contain
@@ -1490,7 +1489,7 @@ DEPTH (live overrides; edit depth {{}} in config.wave to persist):
 
 STREAMING:
     subscribe [event...]   long-lived: print one JSON line per event
-                        ({{"event": "...", "data": ...}}) until TideWM exits.
+                        ({"event": "...", "data": ...}) until TideWM exits.
                         Event names: window, workspace, focus, urgent,
                         depth, config, layout, output, mode, engine,
                         scroll, ebb. No names subscribes to all. Use
@@ -1557,8 +1556,7 @@ FLAGS:
     -h, --help        show this help
 
 By default tidectl uses $TIDEWM_SOCKET if set, otherwise the newest
-tidewm-*.sock under $XDG_RUNTIME_DIR."#
-    )
+tidewm-*.sock under $XDG_RUNTIME_DIR."#.to_string()
 }
 
 #[cfg(test)]
