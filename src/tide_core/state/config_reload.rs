@@ -385,6 +385,10 @@ impl Tide {
                         self.configured_keymap_replaced();
                     }
                 }
+                // Drop any cached font lookups (including negative results for
+                // missing files) once per reload so newly-installed font files
+                // take effect without restarting the compositor.
+                crate::text::clear_font_cache();
                 // Rebuilt on every reload: the card shows live binds and the
                 // config path, either of which the reload may have changed.
                 self.welcome_hint = new_config

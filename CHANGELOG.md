@@ -140,6 +140,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Screen sharing a window no longer offers a window that is already
   closed, and keeps its size right when the window moves to another
   monitor.
+- A font file that was missing when the config loaded is now picked up on
+  the next config reload.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

@@ -850,6 +850,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
   commit stayed listed and moved windows kept the old output scale. Test:
   `destroy_mapped_toplevel_refreshes_screencast_windows` (new
   `ScreencastState::new_for_test` and `has_window`, test-only).
+- `font_from_path` caches the bundled-font fallback under the path of a
+  font that failed to load, for the process lifetime (per-draw callers
+  need that to avoid warning every frame). `clear_font_cache()` now runs
+  once per `reload_config`, so a later-installed file loads. Test:
+  `clear_font_cache_evicts_failed_load_fallback`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
