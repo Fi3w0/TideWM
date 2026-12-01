@@ -131,6 +131,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   or `pick-color` is cancelled, and a running Scroll swipe or swim gesture
   is ended. Touch and tablet taps no longer reach windows behind the
   screencast picker or the minimap peek.
+- A monitor scale far outside the normal range no longer makes the welcome
+  card allocate huge memory or crash.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

@@ -824,6 +824,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
   in `pick_window_answers_the_next_click_and_never_outlives_its_client`,
   `lock_session_cancels_active_scroll_gesture`. The test input backend
   gained key, touch-down and swipe events in `pointer_fixture.rs`.
+- Welcome card: `draw_scale_for_output` clamps the output scale to 0.1..16
+  (non-finite falls back to 1) and `rasterize` checks `w * h * 4` with
+  `checked_mul` against a 64 MiB cap (`MAX_RASTER_BYTES`), returning a 1x1
+  transparent buffer past it. A trusted `wlr-output-management` client
+  could set scale 1000 and overflow the unchecked product. `SetScale`
+  itself is unchanged. Test:
+  `huge_scale_is_clamped_and_rasterize_rejects_oversized_buffers`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
