@@ -348,7 +348,7 @@ impl Tide {
         let output = self
             .space
             .outputs()
-            .find(|o| &o.name() == output_name)
+            .find(|o| o.name() == output_name)
             .cloned();
         if let Some(output) = output {
             self.switch_workspace(&output, workspace);
