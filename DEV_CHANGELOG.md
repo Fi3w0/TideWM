@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `tidectl` help now lists the `keyboard-layouts` alias `layout`, the
+  existing `eval <expression>` query, the `reload` shorthand
+  (`build_request` already maps it to `reload-config`) and the `-w` / `-o`
+  short flags. Test: `help_lists_every_query_and_shorthand`.
 - `tidectl subscribe` help lists all 12 channels, including `ebb`, and says
   "Channel names"; the `cmd_subscribe` doc comment matches
   `EventKind::ALL`. Test: `help_lists_every_subscribe_channel`.

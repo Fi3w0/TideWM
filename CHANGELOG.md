@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `tidectl --help` now lists the `layout` alias, `eval`, the `reload`
+  shorthand and the short `-w` / `-o` flags.
 - `tidectl --help` now lists the `ebb` event channel and calls the list
   channel names, matching what `tidectl subscribe` accepts.
 - `tidectl --help` now says that `--socket` and `-h` only work before the

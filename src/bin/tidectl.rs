@@ -1424,7 +1424,8 @@ QUERIES:
     active-mode         the currently active `mode <name> { }` block, if any
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
-    keyboard-layouts     current XKB layout (`--json`: current_idx, names, codes)
+    keyboard-layouts     current XKB layout (alias: layout; `--json`: current_idx, names, codes)
+    eval <expression>   evaluate a Wave expression on the running session (tidectl eval "theme.primary")
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
 
@@ -1451,10 +1452,10 @@ DIAGNOSTICS:
     ebb stats [--json]     show Ebb resource history and warnings
     ebb run [--deep]       queue a safe cache pass
     ebb init [--config <path>] create ebb.wave and add its include
-    perf [--window <s>] sample the compositor's RAM/CPU and render state
+    perf [--window|-w <s>] sample the compositor's RAM/CPU and render state
                         over a window (default 3s); --json for raw output.
                         No GPU-busy% (not portable); use a vendor tool.
-    report [--output <path>]   write a full diagnostic report file (default
+    report [--output|-o <path>]   write a full diagnostic report file (default
                         tidewm-report.txt) for attaching to a GitHub issue;
                         embeds the doctor quick check, stays compact unless
                         problems were detected
@@ -1490,6 +1491,7 @@ ACTIONS:
         tidectl spawn <cmd...>             same as "spawn:<cmd...>"
         tidectl mode <name>                same as "mode:<name>"
         tidectl action <string>            explicit passthrough
+        tidectl reload                     same as "reload-config"
         tidectl batch <action>...          validate then execute up to 128 actions
 
 FLAGS:
@@ -1817,5 +1819,16 @@ mod tests {
         assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
         assert!(help.contains("scroll, ebb. No names subscribes to all."));
         assert!(!help.contains("Event names:"));
+    }
+
+    #[test]
+    fn help_lists_every_query_and_shorthand() {
+        let help = help_text();
+        assert!(help.contains("current XKB layout (alias: layout;"));
+        assert!(help.contains("eval <expression>"));
+        assert!(help.contains("tidectl eval \"theme.primary\""));
+        assert!(help.contains("tidectl reload"));
+        assert!(help.contains("perf [--window|-w <s>]"));
+        assert!(help.contains("report [--output|-o <path>]"));
     }
 }
