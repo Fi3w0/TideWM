@@ -93,8 +93,10 @@ impl OutputBackend for UdevOutputBackend {
             .compositor
             .use_mode(drm_mode)
             .map_err(|error| format!("the kernel rejected the mode: {error}"))?;
-        // Async flip buffers were sized for the old mode.
-        surface.async_state.reset_all();
+        // Leave async mode, but keep the frame KMS scans out and any flip in
+        // flight alive until the modeset frame replaces them. A rollback to
+        // the old mode still sees that KMS diverged from `DrmCompositor`.
+        surface.async_state.on_mode_change();
         surface.dirty = true;
         tracing::info!(
             name = %output.name(),
@@ -142,6 +144,9 @@ impl OutputBackend for UdevOutputBackend {
     fn disable(&mut self, state: &mut Tide, output: &Output) -> Result<(), String> {
         let mut guard = self.device.borrow_mut();
         let dev = &mut *guard;
+        // Without DRM master the CRTC cannot be cleared, and a rollback could
+        // not enable the head again (`enable` needs an active session too).
+        require_active(dev)?;
         let crtc = crtc_of(dev, output)?;
         let Some(surface) = dev.surfaces.remove(&crtc) else {
             return Err(format!("{} has no scanout surface", output.name()));

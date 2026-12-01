@@ -22,6 +22,7 @@ use smithay::{
 
 use super::pointer_fixture::{run_isolated, Fixture};
 use crate::{
+    output_layout::{logical_output_size, resolve_output_position},
     state::{
         output_heads::{
             head_modes, set_output_modes, DisabledHead, HeadMode, OutputBackend, OutputSetup,
@@ -142,13 +143,27 @@ impl OutputBackend for FakeBackend {
             },
         );
         set_output_modes(&output, modes);
+        // Place the head the way the udev backend's `create_surface` does:
+        // against the outputs as they are now, falling back to automatic
+        // placement when the requested spot does not fit yet.
+        let size = logical_output_size(setup.mode.size, setup.transform, setup.scale)
+            .ok_or("mode does not fit")?;
+        let (position, _) = resolve_output_position(
+            state
+                .space
+                .outputs()
+                .filter_map(|output| state.space.output_geometry(output)),
+            Some(setup.position),
+            size,
+        )
+        .ok_or("no room for the output")?;
         output.change_current_state(
             Some(setup.mode),
             Some(setup.transform),
             Some(Scale::Fractional(setup.scale)),
-            Some(setup.position),
+            Some(position),
         );
-        let global = state.connect_output(&output, setup.position);
+        let global = state.connect_output(&output, position);
         self.0.borrow_mut().globals.insert(name.into(), global);
         publish(&self.0, state);
         Ok(())
@@ -582,6 +597,51 @@ fn output_configurations_are_transactions() {
         client.model.live_modes(tv).len(),
         1,
         "the old virtual mode was finished"
+    );
+    let serial = client.serial();
+
+    // A head enabled in the same apply that moves another one ends up where
+    // the client asked, even when the other head's old position kept the
+    // backend from placing it there at first. Park REAL-3 at the far right
+    // edge of the coordinate domain, then bring it back while enabling
+    // REAL-2 left of the origin: until REAL-3 moves, the requested spot
+    // would make the desktop wider than `i32`.
+    let far_x = i32::MAX - 1920 - 10;
+    let (reply, _) = client.configure(
+        serial,
+        &[
+            keep(real1),
+            (real2, None),
+            keep(tv),
+            (real3, Some(vec![(2, vec![far_x as u32, 0])])),
+        ],
+        true,
+    );
+    assert_eq!(reply, 0, "REAL-3 moved to the far edge");
+    let serial = client.serial();
+    let real2 = client.model.head("REAL-2");
+    let (reply, _) = client.configure(
+        serial,
+        &[
+            keep(real1),
+            (real2, Some(vec![(2, vec![(-1300_i32) as u32, 0])])),
+            keep(tv),
+            (real3, Some(vec![(2, vec![640, 0])])),
+        ],
+        true,
+    );
+    assert_eq!(reply, 0, "move and enable in one apply");
+    let state = &client.fixture.state;
+    let real2_output = state.output_by_name("REAL-2").expect("REAL-2 was enabled");
+    assert_eq!(
+        state.space.output_geometry(&real2_output).unwrap().loc,
+        (-1300, 0).into(),
+        "the enabled head took its requested position"
+    );
+    let real3_output = state.output_by_name("REAL-3").unwrap();
+    assert_eq!(
+        state.space.output_geometry(&real3_output).unwrap().loc,
+        (640, 0).into()
     );
     let serial = client.serial();
 

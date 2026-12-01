@@ -95,6 +95,8 @@ use crate::{
     },
 };
 
+#[path = "udev_async_release.rs"]
+mod async_release;
 #[path = "udev_output_control.rs"]
 mod output_control;
 
@@ -215,6 +217,9 @@ struct SurfaceData {
     vrr_target: Option<bool>,
     /// Raw drm-rs atomic async page-flip fast-path state beside `DrmCompositor`.
     async_state: super::async_flip::AsyncFlipState,
+    /// Generation of the check that gives the arming client buffer back,
+    /// while one is waiting (`udev_async_release.rs`).
+    async_release_check_pending: Option<u64>,
 }
 
 struct DeviceData {
@@ -233,6 +238,9 @@ struct DeviceData {
     /// than `SurfaceData` so disconnecting and recreating a surface on the
     /// same CRTC cannot let an old timer match the new surface by accident.
     next_empty_frame_retry_generation: u64,
+    /// Source of `SurfaceData::async_release_check_pending` generations, so
+    /// a timer left from a replaced surface on the same CRTC does nothing.
+    next_async_release_generation: u64,
 }
 
 #[derive(Clone)]
@@ -684,6 +692,7 @@ pub fn init_udev(
         render_formats,
         scanner: drm_scanner,
         next_empty_frame_retry_generation: 0,
+        next_async_release_generation: 0,
     }));
 
     // Damage propagation is event-driven on DRM. `request_redraw()` writes
@@ -825,6 +834,10 @@ pub fn init_udev(
     event_loop
         .handle()
         .insert_source(drm_notifier, move |event, _meta, state: &mut Tide| {
+            let vblank_crtc = match &event {
+                DrmEvent::VBlank(crtc) => Some(*crtc),
+                DrmEvent::Error(_) => None,
+            };
             let retry = match event {
                 DrmEvent::VBlank(crtc) => {
                     let mut dev = device_for_drm.borrow_mut();
@@ -856,9 +869,13 @@ pub fn init_udev(
                             // so the clock read and seq 0 are as precise as it
                             // gets -- HwClock/HwCompletion flags are
                             // deliberately not claimed.
-                            Ok(user_data) => {
+                            // `Ok(None)`: no `DrmCompositor` frame was pending,
+                            // so this VBlank replaced nothing the async path
+                            // holds on screen.
+                            Ok(None) => {}
+                            Ok(Some(user_data)) => {
                                 surface.async_state.on_compositor_vblank();
-                                if let Some(mut feedback) = user_data.flatten() {
+                                if let Some(mut feedback) = user_data {
                                     feedback.presented(
                                         state.clock.now(),
                                         refresh,
@@ -910,6 +927,13 @@ pub fn init_udev(
                     Rc::clone(&device_for_drm),
                     crtc,
                     delay,
+                );
+            }
+            if let Some(crtc) = vblank_crtc {
+                async_release::schedule_release_check(
+                    &loop_handle_for_drm,
+                    Rc::clone(&device_for_drm),
+                    crtc,
                 );
             }
         })?;
@@ -1813,6 +1837,7 @@ fn create_surface_in_mode(
         powered_off: false,
         vrr_target: None,
         async_state,
+        async_release_check_pending: None,
     })
 }
 
@@ -2531,12 +2556,15 @@ fn render_surface(
         && fullscreen_surface
             .as_ref()
             .is_some_and(|surface| state.tearing_enabled_for_surface(&output.name(), surface));
-    let cursor_snapshot = super::async_flip::snapshot_cursor(
-        &elements,
-        output_scale_f64,
-        has_software_cursor,
-        cursor_surface_count,
-    );
+    let cursor_snapshot = output_phys.and_then(|output_phys| {
+        super::async_flip::snapshot_cursor(
+            &elements,
+            output_scale_f64,
+            has_software_cursor,
+            cursor_surface_count,
+            output_phys,
+        )
+    });
 
     if surface.async_state.is_armed() {
         use super::async_flip::AsyncExitReason;
@@ -2558,6 +2586,7 @@ fn render_surface(
                     cursor_snap,
                     state.config.async_cursor_move,
                     output.current_transform(),
+                    async_release::release_window(output),
                     |states| state.take_presentation_feedback(output, states, &scene),
                 );
                 if let Some(report) = surface.async_state.take_cursor_move_report() {
@@ -2566,12 +2595,15 @@ fn render_surface(
                     sample.cursor_move_ioctl = report.ioctl;
                 }
                 match outcome {
-                    super::async_flip::AsyncFlipOutcome::CursorOnly { render_states } => {
-                        // Only the cursor moved and the client has nothing
-                        // new, so no flip and no VBlank: handle it like an
+                    super::async_flip::AsyncFlipOutcome::Skipped {
+                        cursor_plane,
+                        render_states,
+                    } => {
+                        // The client has nothing new (at most the cursor
+                        // moved), so no flip and no VBlank: handle it like an
                         // empty frame and stay armed.
                         sample.empty = true;
-                        sample.cursor_plane = true;
+                        sample.cursor_plane = cursor_plane;
                         state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
                         state.send_window_frames(output, state.start_time.elapsed(), placements);
                         state.has_active_animation();
@@ -2638,11 +2670,7 @@ fn render_surface(
         };
     }
 
-    if surface.async_state.prepare_for_compositor_frame() {
-        if let Err(e) = surface.compositor.reset_state() {
-            tracing::warn!(%e, "Failed to reset DRM compositor state after async flip");
-        }
-    }
+    surface.async_state.prepare_for_compositor_frame();
 
     let render_result = surface.compositor.render_frame::<_, OutputRenderElements>(
         renderer,
@@ -2836,6 +2864,17 @@ fn render_surface(
                 Err(FrameError::EmptyFrame) => {
                     surface.async_state.clear_pending_arm();
                     sample.empty = true;
+                    // `DrmCompositor` saw nothing to change, but KMS may still
+                    // show a client buffer or cursor position the async path
+                    // set. Reset it so the retry commits every plane. This is
+                    // the only async exit that needs `reset_state`, which
+                    // leaks a mode blob on this Smithay revision.
+                    if surface.async_state.take_compositor_divergence() {
+                        if let Err(e) = surface.compositor.reset_state() {
+                            tracing::warn!(%e, "Failed to reset DRM compositor state after async flip");
+                        }
+                        surface.dirty = true;
+                    }
                     Some(output_refresh_period(output))
                 }
                 Err(e) => {

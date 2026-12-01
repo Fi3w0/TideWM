@@ -18,9 +18,8 @@
 //!    `move_cursor_plane`.
 //! 4. Any rejection, scene change, cursor image change, or mode/VRR change
 //!    exits back to `DrmCompositor`, holding the last async-flipped buffer
-//!    alive until `DrmCompositor`'s next synchronous VBlank completes and
-//!    resetting `DrmCompositor` state so reused client buffers and cursor
-//!    positions set here are never trusted as current.
+//!    alive until `DrmCompositor`'s next synchronous VBlank completes. See
+//!    `async_handoff.rs` for when `DrmCompositor` needs a reset after that.
 
 use std::{
     sync::Arc,
@@ -53,6 +52,7 @@ use smithay::{
             Device as ControlDevice,
         },
         wayland_server::{
+            backend::ObjectId,
             protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
             Resource, Weak,
         },
@@ -61,7 +61,11 @@ use smithay::{
     wayland::{compositor::with_states, dmabuf::get_dmabuf},
 };
 
-use super::perf::{scanout_blocker, ScanoutBlocker};
+use super::{
+    async_buffers::ClientBuffers,
+    async_handoff::ScanoutHandoff,
+    perf::{scanout_blocker, ScanoutBlocker},
+};
 
 const MAX_CACHED_FBS: usize = 8;
 
@@ -236,6 +240,43 @@ pub(crate) struct ArmedScanout {
     /// The cursor plane was found lit on this CRTC once in this armed
     /// session, so the legacy move ioctl moves the plane Smithay programmed.
     pub cursor_plane_checked: bool,
+    /// `VRR_ENABLED` as the arming `DrmCompositor` frame committed it.
+    pub vrr: bool,
+}
+
+/// Whether the CRTC still has the state the arming frame committed, so an
+/// `FB_ID`-only async commit shows the right thing. A pending modeset, or a
+/// VRR change Smithay accepted without one (`use_vrr` then updates its
+/// current state at once and `commit_pending` stays false), needs a
+/// `DrmCompositor` frame: only that sends `VRR_ENABLED`.
+pub(crate) fn crtc_state_unchanged(commit_pending: bool, armed_vrr: bool, vrr: bool) -> bool {
+    !commit_pending && armed_vrr == vrr
+}
+
+/// What an armed output does with one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArmedFramePlan {
+    /// Flip the client's new buffer.
+    Flip,
+    /// Nothing new to flip: stay armed and skip the frame (moving the
+    /// cursor first when it moved).
+    Skip,
+    /// Hand off to a synchronous `DrmCompositor` frame.
+    Exit,
+}
+
+/// Plans an armed frame. A redraw while the client has no new buffer (a
+/// cursor move, another output's damage, an animation tick) skips the frame
+/// instead of leaving tearing for a synchronous commit of the same buffer,
+/// unless the client has been quiet long enough that it may be waiting for
+/// the arming buffer `DrmCompositor` holds (`release_due`).
+pub(crate) fn armed_frame_plan(eligibility: AsyncEligibility, release_due: bool) -> ArmedFramePlan {
+    match eligibility {
+        AsyncEligibility::Eligible => ArmedFramePlan::Flip,
+        AsyncEligibility::SameBuffer if release_due => ArmedFramePlan::Exit,
+        AsyncEligibility::SameBuffer => ArmedFramePlan::Skip,
+        AsyncEligibility::FallbackToCompositor => ArmedFramePlan::Exit,
+    }
 }
 
 /// Pure eligibility verdict for one candidate frame against an armed scanout.
@@ -256,11 +297,6 @@ struct PresentedAsyncFrame {
     _fb: Arc<GbmFramebuffer>,
 }
 
-pub(crate) struct PendingAsyncFlip {
-    frame: PresentedAsyncFrame,
-    pub feedback: OutputPresentationFeedback,
-}
-
 pub(crate) enum AsyncFlipOutcome {
     /// Minimal atomic `FB_ID` async flip succeeded and will produce a VBlank
     /// page-flip completion event.
@@ -274,9 +310,13 @@ pub(crate) enum AsyncFlipOutcome {
     /// DRM rejected the async atomic commit (e.g. `EINVAL` / `EBUSY`); caller
     /// should count the rejection and fall back to `DrmCompositor`.
     Rejected,
-    /// The cursor plane was moved and the client has no new buffer. Nothing
-    /// was flipped, so the caller skips this frame and stays in async mode.
-    CursorOnly { render_states: RenderElementStates },
+    /// The client has no new buffer; the cursor plane was moved if the
+    /// cursor moved. Nothing was flipped, so the caller skips this frame and
+    /// stays in async mode.
+    Skipped {
+        cursor_plane: bool,
+        render_states: RenderElementStates,
+    },
 }
 
 pub(crate) struct AsyncFlipState {
@@ -291,10 +331,10 @@ pub(crate) struct AsyncFlipState {
     fb_cache: Vec<(Weak<WlBuffer>, Arc<GbmFramebuffer>)>,
     pending_arm: Option<ArmedScanout>,
     armed: Option<ArmedScanout>,
-    pending_flip: Option<PendingAsyncFlip>,
-    current_scanout: Option<PresentedAsyncFrame>,
-    handoff_hold: Option<PresentedAsyncFrame>,
-    needs_compositor_reset: bool,
+    handoff: ScanoutHandoff<PresentedAsyncFrame, OutputPresentationFeedback>,
+    /// Buffers the fullscreen client showed, to tell whether it can run out
+    /// while `DrmCompositor` holds the arming one.
+    client_buffers: ClientBuffers<ObjectId, Weak<WlBuffer>>,
     /// Suppresses repeated rejection ioctls while the same surface, geometry,
     /// and VRR state remain active after a non-EBUSY DRM error.
     rejected_for: Option<(Weak<WlSurface>, AsyncScanoutGeometry, bool)>,
@@ -325,10 +365,8 @@ impl AsyncFlipState {
             fb_cache: Vec::new(),
             pending_arm: None,
             armed: None,
-            pending_flip: None,
-            current_scanout: None,
-            handoff_hold: None,
-            needs_compositor_reset: false,
+            handoff: ScanoutHandoff::default(),
+            client_buffers: ClientBuffers::default(),
             rejected_for: None,
             logged_rejection: false,
         }
@@ -338,11 +376,13 @@ impl AsyncFlipState {
         self.armed.is_some()
     }
 
-    /// Record arming metadata for a synchronous `DrmCompositor` direct-scanout
-    /// frame that was just queued. Promoted to active `armed` when its VBlank
-    /// completes.
+    /// A synchronous `DrmCompositor` frame was just queued. Records arming
+    /// metadata when it was a direct-scanout frame, promoted to active
+    /// `armed` when its VBlank completes. The frame sent every plane
+    /// `DrmCompositor` uses, so KMS matches it again.
     pub(crate) fn note_sync_scanout_queued(&mut self, armed: Option<ArmedScanout>) {
         self.pending_arm = armed;
+        self.handoff.compositor_frame_queued();
     }
 
     /// Clear any unpromoted arming metadata when `queue_frame` fails or returns
@@ -356,16 +396,36 @@ impl AsyncFlipState {
     /// async flip (in which case the caller must NOT call
     /// `compositor.frame_submitted()`).
     pub(crate) fn on_async_vblank(&mut self) -> Option<OutputPresentationFeedback> {
-        let pending = self.pending_flip.take()?;
-        self.current_scanout = Some(pending.frame);
-        Some(pending.feedback)
+        self.handoff.on_async_vblank(Instant::now())
+    }
+
+    /// Time left before an armed output that gets no new client buffer
+    /// should hand off, so `DrmCompositor`'s next frame releases the client
+    /// buffer it kept from the arming frame. `None` while not armed or while
+    /// that buffer is still the one on screen.
+    pub(crate) fn arming_buffer_release_in(&self, window: Duration) -> Option<Duration> {
+        if !self.is_armed() || !self.client_may_starve() {
+            return None;
+        }
+        self.handoff.release_due_in(window, Instant::now())
+    }
+
+    /// The client has not shown enough live buffers to prove it has one to
+    /// spare while `DrmCompositor` holds the arming buffer.
+    fn client_may_starve(&self) -> bool {
+        self.client_buffers.can_starve(|buffer| buffer.is_alive())
+    }
+
+    fn note_client_buffer(&mut self, surface: &WlSurface, buffer: &WlBuffer) {
+        self.client_buffers
+            .note(surface.id(), buffer.downgrade(), |seen| seen.is_alive());
     }
 
     /// Notify that a synchronous `DrmCompositor` VBlank completed via
     /// `compositor.frame_submitted()`. Drops any buffer held across the handoff
     /// and promotes any freshly scanned-out fullscreen frame to armed.
     pub(crate) fn on_compositor_vblank(&mut self) {
-        self.handoff_hold = None;
+        self.handoff.on_compositor_vblank();
         self.armed = self.pending_arm.take();
         if self.armed.is_none() {
             self.logged_rejection = false;
@@ -373,27 +433,43 @@ impl AsyncFlipState {
     }
 
     /// Prepare to hand control back to `DrmCompositor` for a synchronous frame.
-    /// Moves the currently scanned-out async buffer into `handoff_hold` (kept
-    /// alive until `DrmCompositor`'s next VBlank) and returns `true` when the
-    /// caller must call `compositor.reset_state()` first.
-    pub(crate) fn prepare_for_compositor_frame(&mut self) -> bool {
+    /// Moves the currently scanned-out async buffer into a hold kept alive
+    /// until `DrmCompositor`'s next VBlank.
+    pub(crate) fn prepare_for_compositor_frame(&mut self) {
         self.armed = None;
         self.pending_arm = None;
-        if let Some(current) = self.current_scanout.take() {
-            self.handoff_hold = Some(current);
-        }
-        std::mem::take(&mut self.needs_compositor_reset)
+        self.handoff.hand_off();
+    }
+
+    /// The handoff frame was empty. Returns `true` once when KMS still shows
+    /// state the async path set (a client buffer or a cursor position
+    /// `DrmCompositor` never committed); the caller then calls
+    /// `compositor.reset_state()` and draws a full frame.
+    pub(crate) fn take_compositor_divergence(&mut self) -> bool {
+        self.handoff.take_divergence()
+    }
+
+    /// `DrmCompositor::use_mode` was just accepted. Leaves async mode without
+    /// freeing anything KMS may still scan out or flip to: the old-mode
+    /// frame and any async flip in flight stay alive until KMS replaces
+    /// them, and the in-flight flip's VBlank is still recognised.
+    pub(crate) fn on_mode_change(&mut self) {
+        self.armed = None;
+        self.pending_arm = None;
+        self.handoff.mode_changed();
+        // Framebuffers in use stay alive through their own `Arc`.
+        self.fb_cache.clear();
+        self.rejected_for = None;
+        self.logged_rejection = false;
     }
 
     /// Full teardown on DPMS off, VT switch, or surface reset.
     pub(crate) fn reset_all(&mut self) {
         self.pending_arm = None;
         self.armed = None;
-        self.pending_flip = None;
-        self.current_scanout = None;
-        self.handoff_hold = None;
+        self.handoff.reset();
+        self.client_buffers.clear();
         self.fb_cache.clear();
-        self.needs_compositor_reset = false;
         self.rejected_for = None;
         self.logged_rejection = false;
         self.cursor_move_report = None;
@@ -418,6 +494,7 @@ impl AsyncFlipState {
         cursor_snapshot: &ArmedCursor,
         cursor_move_enabled: bool,
         output_transform: Transform,
+        release_window: Duration,
         take_feedback: impl FnOnce(&RenderElementStates) -> OutputPresentationFeedback,
     ) -> AsyncFlipOutcome {
         use AsyncExitReason::{CursorMoved, Other};
@@ -425,12 +502,19 @@ impl AsyncFlipState {
         let Some(fb_id_prop) = self.primary_fb_id_prop else {
             return AsyncFlipOutcome::NotEligible(Other);
         };
-        if drm_surface.is_legacy() || drm_surface.commit_pending() || self.pending_flip.is_some() {
+        if drm_surface.is_legacy() || self.handoff.flip_pending() {
             return AsyncFlipOutcome::NotEligible(Other);
         }
         let Some(armed) = self.armed.as_ref() else {
             return AsyncFlipOutcome::NotEligible(Other);
         };
+        if !crtc_state_unchanged(
+            drm_surface.commit_pending(),
+            armed.vrr,
+            drm_surface.vrr_enabled(),
+        ) {
+            return AsyncFlipOutcome::NotEligible(Other);
+        }
         if armed.surface.upgrade().ok().as_ref() != Some(fullscreen_surface) {
             return AsyncFlipOutcome::NotEligible(Other);
         }
@@ -479,11 +563,14 @@ impl AsyncFlipState {
             current_commit,
             &candidate_geometry,
         );
-        match (eligibility, cursor_target) {
-            (AsyncEligibility::FallbackToCompositor, _) | (AsyncEligibility::SameBuffer, None) => {
-                return AsyncFlipOutcome::NotEligible(Other);
-            }
-            _ => {}
+        // Nothing new from the client for a while means it may be waiting
+        // for the arming buffer `DrmCompositor` still holds; one synchronous
+        // frame releases it.
+        let release_due = self.client_may_starve()
+            && self.handoff.release_due_in(release_window, Instant::now()) == Some(Duration::ZERO);
+        let plan = armed_frame_plan(eligibility, release_due);
+        if plan == ArmedFramePlan::Exit {
+            return AsyncFlipOutcome::NotEligible(Other);
         }
         if let Some(location) = cursor_target {
             if !self.move_cursor_plane(drm_surface, location) {
@@ -493,15 +580,15 @@ impl AsyncFlipState {
                 armed.cursor = cursor_snapshot.clone();
             }
             // `DrmCompositor` still records the old cursor position.
-            // `move_cursor_plane` set `needs_compositor_reset`, so the handoff
-            // `reset_state()` makes its next frame a full commit of its own
-            // current cursor location instead of a partial update that could
-            // skip the cursor plane.
-            if eligibility == AsyncEligibility::SameBuffer {
-                return AsyncFlipOutcome::CursorOnly {
-                    render_states: zero_copy_states(target_id, output_phys),
-                };
-            }
+            // `move_cursor_plane` marked KMS as diverged: a queued handoff
+            // frame sends `DrmCompositor`'s current cursor plane state, and
+            // an empty one makes the caller reset it first.
+        }
+        if plan == ArmedFramePlan::Skip {
+            return AsyncFlipOutcome::Skipped {
+                cursor_plane: matches!(cursor_snapshot, ArmedCursor::HardwarePlane { .. }),
+                render_states: zero_copy_states(target_id, output_phys),
+            };
         }
 
         let fb_handle: framebuffer::Handle = *fb.as_ref().as_ref();
@@ -523,14 +610,14 @@ impl AsyncFlipState {
                     armed.last_buffer = wl_buffer.downgrade();
                     armed.last_commit = current_commit;
                 }
-                self.pending_flip = Some(PendingAsyncFlip {
-                    frame: PresentedAsyncFrame {
+                self.note_client_buffer(fullscreen_surface, wl_buffer);
+                self.handoff.flip_submitted(
+                    PresentedAsyncFrame {
                         _buffer: buffer,
                         _fb: fb,
                     },
                     feedback,
-                });
-                self.needs_compositor_reset = true;
+                );
                 self.rejected_for = None;
                 self.logged_rejection = false;
                 AsyncFlipOutcome::Submitted {
@@ -590,7 +677,7 @@ impl AsyncFlipState {
         let ioctl = start.elapsed();
         // Even a failed move may have reached the plane, so never let
         // `DrmCompositor` reuse its old cursor state after this.
-        self.needs_compositor_reset = true;
+        self.handoff.cursor_moved();
         self.cursor_move_report = Some(CursorMoveReport {
             ok: result.is_ok(),
             ioctl: Some(ioctl),
@@ -655,6 +742,7 @@ impl AsyncFlipState {
             self.rejected_for = None;
             self.logged_rejection = false;
         }
+        self.note_client_buffer(fullscreen_surface, wl_buffer);
         Some(ArmedScanout {
             surface: fullscreen_surface.downgrade(),
             geometry,
@@ -662,6 +750,7 @@ impl AsyncFlipState {
             last_commit: element.current_commit(),
             cursor,
             cursor_plane_checked: false,
+            vrr: vrr_enabled,
         })
     }
 
@@ -698,26 +787,33 @@ impl AsyncFlipState {
     }
 }
 
-/// Snapshot cursor elements in the front-to-back scene. Returns `None` when a
-/// software-composited cursor or multiple cursor elements exist (which cannot
-/// stay on a single unchanged hardware cursor plane).
+/// Snapshot the cursor as this output's CRTC shows it. The front-to-back
+/// scene starts with `cursor_surface_count` cursor surface elements (drag
+/// icons included), then the theme glyph when `has_software_cursor`. Every
+/// output builds them wherever the pointer is, and `DrmCompositor` drops the
+/// ones that do not touch `output`, so those are left out here too: a pointer
+/// on another monitor reads as a hidden cursor. Returns `None` when a
+/// software-composited cursor or several cursor elements are on this output
+/// (which cannot stay on a single unchanged hardware cursor plane).
 pub(crate) fn snapshot_cursor<E: Element>(
     elements: &[E],
     scale: Scale<f64>,
     has_software_cursor: bool,
     cursor_surface_count: usize,
+    output: Rectangle<i32, Physical>,
 ) -> Option<ArmedCursor> {
-    if has_software_cursor {
+    let on_output = |element: &E| element.geometry(scale).intersection(output).is_some();
+    if has_software_cursor && elements.get(cursor_surface_count).is_none_or(on_output) {
         return None;
     }
-    if cursor_surface_count == 0 {
+    let mut visible = elements
+        .get(..cursor_surface_count)?
+        .iter()
+        .filter(|element| on_output(element));
+    let Some(first) = visible.next() else {
         return Some(ArmedCursor::Hidden);
-    }
-    if cursor_surface_count != 1 {
-        return None;
-    }
-    let first = elements.first()?;
-    if first.kind() != Kind::Cursor {
+    };
+    if visible.next().is_some() || first.kind() != Kind::Cursor {
         return None;
     }
     Some(ArmedCursor::HardwarePlane {
@@ -842,15 +938,15 @@ mod tests {
             Kind::Unspecified,
         );
         assert_eq!(
-            snapshot_cursor::<SolidColorRenderElement>(&[], scale, false, 0),
+            snapshot_cursor::<SolidColorRenderElement>(&[], scale, false, 0, output()),
             Some(ArmedCursor::Hidden)
         );
         assert_eq!(
-            snapshot_cursor::<SolidColorRenderElement>(&[], scale, true, 0),
+            snapshot_cursor::<SolidColorRenderElement>(&[], scale, true, 0, output()),
             None
         );
         assert_eq!(
-            snapshot_cursor(std::slice::from_ref(&cursor), scale, false, 1),
+            snapshot_cursor(std::slice::from_ref(&cursor), scale, false, 1, output()),
             Some(ArmedCursor::HardwarePlane {
                 id: cursor.id().clone(),
                 commit: cursor.current_commit(),
@@ -860,10 +956,65 @@ mod tests {
         );
         // Drag-and-drop or multi-surface cursor trees exit async mode.
         assert_eq!(
-            snapshot_cursor(&[cursor.clone(), cursor], scale, false, 2),
+            snapshot_cursor(&[cursor.clone(), cursor], scale, false, 2, output()),
             None
         );
-        assert_eq!(snapshot_cursor(&[non_cursor], scale, false, 1), None);
+        assert_eq!(
+            snapshot_cursor(&[non_cursor], scale, false, 1, output()),
+            None
+        );
+    }
+
+    fn output() -> Rectangle<i32, Physical> {
+        Rectangle::from_size((2560, 1440).into())
+    }
+
+    fn cursor_element(x: i32, y: i32) -> SolidColorRenderElement {
+        SolidColorRenderElement::new(
+            Id::new(),
+            Rectangle::new((x, y).into(), (24, 24).into()),
+            CommitCounter::default(),
+            [1.0, 1.0, 1.0, 1.0],
+            Kind::Cursor,
+        )
+    }
+
+    #[test]
+    fn snapshot_cursor_reads_a_cursor_on_another_output_as_hidden() {
+        let scale = Scale::from(1.0);
+        // The pointer sits on a monitor to the right; DrmCompositor drops
+        // the element, so this CRTC's cursor plane is off.
+        for (x, y) in [(2600, 100), (-40, 100), (100, 1500), (2560, 0)] {
+            let off = cursor_element(x, y);
+            assert_eq!(
+                snapshot_cursor(std::slice::from_ref(&off), scale, false, 1, output()),
+                Some(ArmedCursor::Hidden),
+                "surface cursor at {x},{y}"
+            );
+            assert_eq!(
+                snapshot_cursor(std::slice::from_ref(&off), scale, true, 0, output()),
+                Some(ArmedCursor::Hidden),
+                "theme cursor at {x},{y}"
+            );
+        }
+        // Straddling the edge still shows on this CRTC.
+        let edge = cursor_element(2550, 100);
+        assert!(matches!(
+            snapshot_cursor(std::slice::from_ref(&edge), scale, false, 1, output()),
+            Some(ArmedCursor::HardwarePlane { .. })
+        ));
+        assert_eq!(
+            snapshot_cursor(std::slice::from_ref(&edge), scale, true, 0, output()),
+            None,
+            "a composited cursor on this output still blocks async flips"
+        );
+        // A drag icon on another output does not count against the cursor.
+        let cursor = cursor_element(10, 10);
+        let icon = cursor_element(3000, 10);
+        assert!(matches!(
+            snapshot_cursor(&[cursor, icon], scale, false, 2, output()),
+            Some(ArmedCursor::HardwarePlane { .. })
+        ));
     }
 
     fn cursor_at(id: &Id, commit: CommitCounter, x: i32, y: i32, size: i32) -> ArmedCursor {
@@ -874,8 +1025,14 @@ mod tests {
             [1.0, 1.0, 1.0, 1.0],
             Kind::Cursor,
         );
-        snapshot_cursor(std::slice::from_ref(&element), Scale::from(1.0), false, 1)
-            .expect("single hardware cursor")
+        snapshot_cursor(
+            std::slice::from_ref(&element),
+            Scale::from(1.0),
+            false,
+            1,
+            output(),
+        )
+        .expect("single hardware cursor")
     }
 
     #[test]
@@ -1015,70 +1172,28 @@ mod tests {
     }
 
     #[test]
-    fn handoff_state_machine_resets_compositor_and_releases_on_sync_vblank() {
-        // Exercise the pure handoff invariants without requiring a live DRM fd.
-        #[derive(Default)]
-        struct HandoffSim {
-            armed: bool,
-            pending_arm: bool,
-            pending_flip: Option<u32>,
-            current_scanout: Option<u32>,
-            handoff_hold: Option<u32>,
-            needs_reset: bool,
-        }
+    fn redraw_without_a_new_client_buffer_stays_armed() {
+        use AsyncEligibility::{Eligible, FallbackToCompositor, SameBuffer};
+        assert_eq!(armed_frame_plan(Eligible, false), ArmedFramePlan::Flip);
+        assert_eq!(armed_frame_plan(Eligible, true), ArmedFramePlan::Flip);
+        assert_eq!(armed_frame_plan(SameBuffer, false), ArmedFramePlan::Skip);
+        // A quiet client may be starved of the arming buffer.
+        assert_eq!(armed_frame_plan(SameBuffer, true), ArmedFramePlan::Exit);
+        assert_eq!(
+            armed_frame_plan(FallbackToCompositor, false),
+            ArmedFramePlan::Exit
+        );
+    }
 
-        impl HandoffSim {
-            fn sync_scanout_queued(&mut self) {
-                self.pending_arm = true;
-            }
-            fn sync_vblank(&mut self) {
-                self.handoff_hold = None;
-                self.armed = std::mem::take(&mut self.pending_arm);
-            }
-            fn submit_async(&mut self, buf: u32) {
-                assert!(self.armed && self.pending_flip.is_none());
-                self.pending_flip = Some(buf);
-                self.needs_reset = true;
-            }
-            fn async_vblank(&mut self) {
-                let buf = self.pending_flip.take().unwrap();
-                self.current_scanout = Some(buf);
-            }
-            fn exit_to_compositor(&mut self) -> bool {
-                self.armed = false;
-                self.pending_arm = false;
-                if let Some(cur) = self.current_scanout.take() {
-                    self.handoff_hold = Some(cur);
-                }
-                std::mem::take(&mut self.needs_reset)
-            }
-        }
-
-        let mut sim = HandoffSim::default();
-        // Frame 1: sync direct scanout arms on VBlank.
-        sim.sync_scanout_queued();
-        assert!(!sim.armed);
-        sim.sync_vblank();
-        assert!(sim.armed);
-
-        // Frame 2 & 3: async flips swap buffers on async VBlank.
-        sim.submit_async(10);
-        sim.async_vblank();
-        assert_eq!(sim.current_scanout, Some(10));
-        sim.submit_async(11);
-        sim.async_vblank();
-        assert_eq!(sim.current_scanout, Some(11));
-
-        // Frame 4: overlay appears -> exit to compositor requests reset_state
-        // and holds buffer 11 alive across the synchronous frame.
-        assert!(sim.exit_to_compositor());
-        assert!(!sim.armed);
-        assert_eq!(sim.handoff_hold, Some(11));
-        assert!(!sim.exit_to_compositor()); // idempotent if EmptyFrame retries
-        assert_eq!(sim.handoff_hold, Some(11)); // still held until sync VBlank
-
-        // Sync frame completes -> buffer 11 finally released.
-        sim.sync_vblank();
-        assert_eq!(sim.handoff_hold, None);
+    #[test]
+    fn async_flips_stop_while_the_crtc_state_differs_from_the_arming_frame() {
+        assert!(crtc_state_unchanged(false, false, false));
+        assert!(crtc_state_unchanged(false, true, true));
+        // A modeset (mode or VRR) is pending.
+        assert!(!crtc_state_unchanged(true, false, false));
+        // VRR toggled without a modeset: Smithay reports nothing pending,
+        // but only a `DrmCompositor` frame sends `VRR_ENABLED`.
+        assert!(!crtc_state_unchanged(false, false, true));
+        assert!(!crtc_state_unchanged(false, true, false));
     }
 }
