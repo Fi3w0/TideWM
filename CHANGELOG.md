@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Switching from Ocean to Classic or Scroll keeps a fullscreen or maximized window
+  on the monitor it was fullscreen on, even with a shared canvas.
 - Swapping workspaces between monitors now also moves parked Depth Deck windows
   and keeps monitor pins attached to their windows.
 - Moving a tab group's window to another workspace keeps the group there, so

@@ -1734,3 +1734,91 @@ rule {
         .any(|e| e.surface == parked_a));
     println!("swap_workspaces deck and pins checked");
 }
+
+#[test]
+fn ocean_to_classic_keeps_fullscreen_window_on_its_output() {
+    let config = r#"engine = ocean
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+ocean {
+ shared_canvas = true
+ camera_animation_ms = 0
+}
+rule {
+ app_id = a
+ output = A
+}
+rule {
+ app_id = b
+ output = B
+}
+"#;
+    if run_isolated(
+        "ocean_to_classic_keeps_fullscreen_window_on_its_output",
+        config,
+        "ocean to classic fullscreen output checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let _a = map(&mut f, "a");
+    let b = map(&mut f, "b");
+
+    // A shared canvas draws `b` on whichever camera sees it, so aim camera B
+    // at `b` and park camera A far away before going fullscreen.
+    let b_rect = f
+        .state
+        .spatial
+        .ocean
+        .world_rect(&b, f.state.config.gaps, f.state.config.bsp_split_bias)
+        .unwrap();
+    let aim = |f: &mut Fixture, a_x: f64, b_x: f64| {
+        for (name, x) in [("A", a_x), ("B", b_x)] {
+            f.state.spatial.ocean.set_camera_origin(
+                name,
+                crate::ocean::OceanPoint {
+                    x,
+                    y: b_rect.loc.y as f64,
+                },
+            );
+        }
+        f.state.retile();
+        f.dispatch();
+    };
+    aim(&mut f, b_rect.loc.x as f64 + 50_000.0, b_rect.loc.x as f64);
+    f.state
+        .focus_window(Some(b.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    f.state.run_action(crate::config::Action::ToggleFullscreen);
+    f.dispatch();
+    assert_eq!(
+        f.state
+            .fullscreen
+            .get(&b)
+            .map(|entry| entry.output.as_str()),
+        Some("B")
+    );
+
+    // Now swap the cameras so the nearest camera to b's reef is A's.
+    aim(&mut f, b_rect.loc.x as f64, b_rect.loc.x as f64 + 50_000.0);
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+
+    let fs_output = f
+        .state
+        .fullscreen
+        .get(&b)
+        .expect("b should stay fullscreen")
+        .output
+        .clone();
+    assert_eq!(fs_output, "B");
+    assert_eq!(
+        f.state.spatial.workspaces.layout.output_of(&b),
+        Some(fs_output.as_str())
+    );
+    println!("ocean to classic fullscreen output checked");
+}

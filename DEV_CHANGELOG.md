@@ -4,6 +4,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `migrate_ocean_to_classic` picked the reef's output from the nearest camera in
+  shared-canvas mode, which could differ from `FullscreenEntry.output` and
+  trip the `layout.output_of` invariant. A tree holding a fullscreen (then
+  maximized) window now goes to that entry's live output first; floaters prefer it
+  over their pin and entry output. The entries are not edited. Test
+  `ocean_to_classic_keeps_fullscreen_window_on_its_output` (red through the
+  existing debug assertion).
 - `swap_workspaces` retagged trees, floaters and groups but not the Depth Deck or
   `output_pins`. New `ClassicDepthDeck::swap_workspaces` retags entries and the open
   view in one pass (two `move_workspace` calls would collide), and pins that

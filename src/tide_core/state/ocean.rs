@@ -969,16 +969,43 @@ impl Tide {
         let mut reef_slots: Vec<(String, u32, Rectangle<i32, Logical>)> = Vec::new();
 
         for (_, rect, tree) in sorted_reefs {
-            let target_output = (!self.config.ocean.shared_canvas)
-                .then(|| {
+            // Keep fullscreen (and maximized) windows paired with the live
+            // output their override names, even in shared-canvas mode where
+            // another monitor's camera may be closer to the reef.
+            let override_output = tree
+                .windows()
+                .iter()
+                .find_map(|window| {
+                    let surface = window.toplevel()?.wl_surface();
+                    self.fullscreen
+                        .get(surface)
+                        .map(|entry| &entry.output)
+                        .filter(|name| output_viewports.contains_key(*name))
+                        .cloned()
+                })
+                .or_else(|| {
                     tree.windows().iter().find_map(|window| {
-                        entry_outputs
-                            .get(window.toplevel()?.wl_surface())
+                        let surface = window.toplevel()?.wl_surface();
+                        self.maximized
+                            .get(surface)
+                            .map(|entry| &entry.output)
                             .filter(|name| output_viewports.contains_key(*name))
                             .cloned()
                     })
+                });
+            let target_output = override_output
+                .or_else(|| {
+                    (!self.config.ocean.shared_canvas)
+                        .then(|| {
+                            tree.windows().iter().find_map(|window| {
+                                entry_outputs
+                                    .get(window.toplevel()?.wl_surface())
+                                    .filter(|name| output_viewports.contains_key(*name))
+                                    .cloned()
+                            })
+                        })
+                        .flatten()
                 })
-                .flatten()
                 .unwrap_or_else(|| nearest_output(&rect));
             let ws = ws_counters.entry(target_output.clone()).or_insert(1);
             // Skips past any Classic workspace that already holds windows.
@@ -1013,11 +1040,28 @@ impl Tide {
         // Restrict nearest-reef selection to the floater's connected output.
         // An output with only floaters must not lose them to another's reef.
         for (surface, window, world_rect) in floating {
-            let preferred_output = pinned_surfaces
+            let preferred_output = self
+                .fullscreen
                 .get(&surface)
-                .map(|(output, _)| output)
-                .or_else(|| entry_outputs.get(&surface))
-                .filter(|output| output_viewports.contains_key(*output));
+                .map(|entry| &entry.output)
+                .filter(|output| output_viewports.contains_key(*output))
+                .or_else(|| {
+                    self.maximized
+                        .get(&surface)
+                        .map(|entry| &entry.output)
+                        .filter(|output| output_viewports.contains_key(*output))
+                })
+                .or_else(|| {
+                    pinned_surfaces
+                        .get(&surface)
+                        .map(|(output, _)| output)
+                        .filter(|output| output_viewports.contains_key(*output))
+                })
+                .or_else(|| {
+                    entry_outputs
+                        .get(&surface)
+                        .filter(|output| output_viewports.contains_key(*output))
+                });
             let nearest_slot = ocean_classic_slot(
                 world_rect,
                 &reef_slots,
