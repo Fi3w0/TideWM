@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Ocean currents now push floating windows in the Ocean engine. They used to run
+  only for Classic and Scroll floaters, so Ocean windows never felt them.
 - Monitors without an `output` block now come up at their highest refresh
   rate at native size, instead of the 60 Hz mode many high refresh monitors
   flag as preferred. On laptops this can use a bit more power; set `mode`

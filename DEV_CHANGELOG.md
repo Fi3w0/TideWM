@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `update_currents` and `update_float_physics_full` early-outed on Classic's
+  `floating_workspace` alone, so Ocean floaters (kept in `ocean.floating`) never
+  ran. New `Tide::has_floating_windows` checks both registries, like
+  `is_floating`. Test `ocean_currents_run_for_ocean_floating_windows`.
 - Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
   pure functions shared by the DRM backend, output transactions and
   config reload. `pick_default_mode` follows KWin's

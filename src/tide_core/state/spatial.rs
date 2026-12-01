@@ -140,6 +140,11 @@ impl Tide {
             || self.spatial.ocean.floating_rect(surface).is_some()
     }
 
+    pub(super) fn has_floating_windows(&self) -> bool {
+        !self.spatial.workspaces.floating_workspace.is_empty()
+            || self.spatial.ocean.floating_surfaces().next().is_some()
+    }
+
     /// Toggles ambient "sitting on water" sway for `surface`: once on, a
     /// continuous sine-wave offset (`float_physics::ambient_sample`, sampled
     /// fresh every frame in `base_window_visual_sample`) runs until toggled
