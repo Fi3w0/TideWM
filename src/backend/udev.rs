@@ -2531,12 +2531,15 @@ fn render_surface(
         && fullscreen_surface
             .as_ref()
             .is_some_and(|surface| state.tearing_enabled_for_surface(&output.name(), surface));
-    let cursor_snapshot = super::async_flip::snapshot_cursor(
-        &elements,
-        output_scale_f64,
-        has_software_cursor,
-        cursor_surface_count,
-    );
+    let cursor_snapshot = output_phys.and_then(|output_phys| {
+        super::async_flip::snapshot_cursor(
+            &elements,
+            output_scale_f64,
+            has_software_cursor,
+            cursor_surface_count,
+            output_phys,
+        )
+    });
 
     if surface.async_state.is_armed() {
         use super::async_flip::AsyncExitReason;

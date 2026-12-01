@@ -721,26 +721,33 @@ impl AsyncFlipState {
     }
 }
 
-/// Snapshot cursor elements in the front-to-back scene. Returns `None` when a
-/// software-composited cursor or multiple cursor elements exist (which cannot
-/// stay on a single unchanged hardware cursor plane).
+/// Snapshot the cursor as this output's CRTC shows it. The front-to-back
+/// scene starts with `cursor_surface_count` cursor surface elements (drag
+/// icons included), then the theme glyph when `has_software_cursor`. Every
+/// output builds them wherever the pointer is, and `DrmCompositor` drops the
+/// ones that do not touch `output`, so those are left out here too: a pointer
+/// on another monitor reads as a hidden cursor. Returns `None` when a
+/// software-composited cursor or several cursor elements are on this output
+/// (which cannot stay on a single unchanged hardware cursor plane).
 pub(crate) fn snapshot_cursor<E: Element>(
     elements: &[E],
     scale: Scale<f64>,
     has_software_cursor: bool,
     cursor_surface_count: usize,
+    output: Rectangle<i32, Physical>,
 ) -> Option<ArmedCursor> {
-    if has_software_cursor {
+    let on_output = |element: &E| element.geometry(scale).intersection(output).is_some();
+    if has_software_cursor && elements.get(cursor_surface_count).is_none_or(on_output) {
         return None;
     }
-    if cursor_surface_count == 0 {
+    let mut visible = elements
+        .get(..cursor_surface_count)?
+        .iter()
+        .filter(|element| on_output(element));
+    let Some(first) = visible.next() else {
         return Some(ArmedCursor::Hidden);
-    }
-    if cursor_surface_count != 1 {
-        return None;
-    }
-    let first = elements.first()?;
-    if first.kind() != Kind::Cursor {
+    };
+    if visible.next().is_some() || first.kind() != Kind::Cursor {
         return None;
     }
     Some(ArmedCursor::HardwarePlane {
@@ -865,15 +872,15 @@ mod tests {
             Kind::Unspecified,
         );
         assert_eq!(
-            snapshot_cursor::<SolidColorRenderElement>(&[], scale, false, 0),
+            snapshot_cursor::<SolidColorRenderElement>(&[], scale, false, 0, output()),
             Some(ArmedCursor::Hidden)
         );
         assert_eq!(
-            snapshot_cursor::<SolidColorRenderElement>(&[], scale, true, 0),
+            snapshot_cursor::<SolidColorRenderElement>(&[], scale, true, 0, output()),
             None
         );
         assert_eq!(
-            snapshot_cursor(std::slice::from_ref(&cursor), scale, false, 1),
+            snapshot_cursor(std::slice::from_ref(&cursor), scale, false, 1, output()),
             Some(ArmedCursor::HardwarePlane {
                 id: cursor.id().clone(),
                 commit: cursor.current_commit(),
@@ -883,10 +890,65 @@ mod tests {
         );
         // Drag-and-drop or multi-surface cursor trees exit async mode.
         assert_eq!(
-            snapshot_cursor(&[cursor.clone(), cursor], scale, false, 2),
+            snapshot_cursor(&[cursor.clone(), cursor], scale, false, 2, output()),
             None
         );
-        assert_eq!(snapshot_cursor(&[non_cursor], scale, false, 1), None);
+        assert_eq!(
+            snapshot_cursor(&[non_cursor], scale, false, 1, output()),
+            None
+        );
+    }
+
+    fn output() -> Rectangle<i32, Physical> {
+        Rectangle::from_size((2560, 1440).into())
+    }
+
+    fn cursor_element(x: i32, y: i32) -> SolidColorRenderElement {
+        SolidColorRenderElement::new(
+            Id::new(),
+            Rectangle::new((x, y).into(), (24, 24).into()),
+            CommitCounter::default(),
+            [1.0, 1.0, 1.0, 1.0],
+            Kind::Cursor,
+        )
+    }
+
+    #[test]
+    fn snapshot_cursor_reads_a_cursor_on_another_output_as_hidden() {
+        let scale = Scale::from(1.0);
+        // The pointer sits on a monitor to the right; DrmCompositor drops
+        // the element, so this CRTC's cursor plane is off.
+        for (x, y) in [(2600, 100), (-40, 100), (100, 1500), (2560, 0)] {
+            let off = cursor_element(x, y);
+            assert_eq!(
+                snapshot_cursor(std::slice::from_ref(&off), scale, false, 1, output()),
+                Some(ArmedCursor::Hidden),
+                "surface cursor at {x},{y}"
+            );
+            assert_eq!(
+                snapshot_cursor(std::slice::from_ref(&off), scale, true, 0, output()),
+                Some(ArmedCursor::Hidden),
+                "theme cursor at {x},{y}"
+            );
+        }
+        // Straddling the edge still shows on this CRTC.
+        let edge = cursor_element(2550, 100);
+        assert!(matches!(
+            snapshot_cursor(std::slice::from_ref(&edge), scale, false, 1, output()),
+            Some(ArmedCursor::HardwarePlane { .. })
+        ));
+        assert_eq!(
+            snapshot_cursor(std::slice::from_ref(&edge), scale, true, 0, output()),
+            None,
+            "a composited cursor on this output still blocks async flips"
+        );
+        // A drag icon on another output does not count against the cursor.
+        let cursor = cursor_element(10, 10);
+        let icon = cursor_element(3000, 10);
+        assert!(matches!(
+            snapshot_cursor(&[cursor, icon], scale, false, 2, output()),
+            Some(ArmedCursor::HardwarePlane { .. })
+        ));
     }
 
     fn cursor_at(id: &Id, commit: CommitCounter, x: i32, y: i32, size: i32) -> ArmedCursor {
@@ -897,8 +959,14 @@ mod tests {
             [1.0, 1.0, 1.0, 1.0],
             Kind::Cursor,
         );
-        snapshot_cursor(std::slice::from_ref(&element), Scale::from(1.0), false, 1)
-            .expect("single hardware cursor")
+        snapshot_cursor(
+            std::slice::from_ref(&element),
+            Scale::from(1.0),
+            false,
+            1,
+            output(),
+        )
+        .expect("single hardware cursor")
     }
 
     #[test]
