@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- DOCUMENTATION.md now tables every `diagnostics` and `perf` key, including `memory_tier` selection, the split between `perf`'s top-level and per-output tables, byte-valued fields and the `tide_texture_estimate` / `custom_shaders` parts.
 - DOCUMENTATION.md now tables the complete `windows` entry: floating, pinned, pseudo-tiled, fullscreen, urgent, maximized, focused, pid, geometry, the Scroll position object and the Ocean `entry_output`, with an example.
 - DOCUMENTATION.md now tables the exact `outputs`, `workspaces` and `layers` IPC replies, and says that `native_render` belongs to `perf`'s output entries rather than the `outputs` query.
 - `visible_stack_at` checks opacity across the whole drawn surface tree of

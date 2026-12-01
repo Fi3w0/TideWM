@@ -2233,6 +2233,107 @@ added for reading:
 }
 ```
 
+**`diagnostics`**
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `version` | string | Package version of the running build. |
+| `commit` | string or null | Git commit recorded at build time; `null` when the build recorded none. |
+| `dirty` | bool | Whether the build recorded a dirty worktree. |
+| `build_date` | string or null | Build timestamp recorded at build time; `null` when the build recorded none. |
+| `profile` | string | `debug` or `release`. |
+| `backend` | string | `udev` or `winit`. |
+| `uptime_secs` | integer | Seconds since the compositor started. |
+| `spatial_engine` | string | `classic`, `scroll` or `ocean`. |
+| `water_effects` | bool | The `water_effects` config value. |
+| `memory_tier` | string | `ocean/full-rice` when the Ocean engine owns the layout. Otherwise `decorated` when `water_effects`, frost, caustics, shadow, rounding, border, depth, classic_depth or animations is enabled, and `basic` when none is. |
+| `depth` | object | The same object the `depth` query returns. |
+| `config_path` | string | Path of the main config file. |
+| `config_warnings` | array of strings | Warnings from the running config parse; empty when clean. |
+| `xwayland_enabled` | bool | The `xwayland { enabled }` setting, not whether XWayland actually started. |
+| `session_lock` | bool | True while the session is locking or locked. |
+| `layer_surfaces` | integer | Mapped layer-shell surfaces across all outputs. |
+| `keybind_count` | integer | Parsed keybinds. |
+| `mode_count` | integer | Parsed `mode` blocks. |
+| `screencast_feature` | bool | True when built with the `screencast` feature and the screencast manager is present. |
+
+**`perf`**
+
+A `perf` reply mixes process and session keys with an `outputs` array. It is
+one point-in-time snapshot; `tidectl perf` takes two and derives CPU% from
+the `cpu_user_us` / `cpu_system_us` delta.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `version` | string | Package version of the running build. |
+| `backend` | string | `udev` or `winit`. |
+| `native_drm` | object or null | Native DRM only: `atomic_modesetting` (bool), `legacy_async_page_flip` and `atomic_async_page_flip` (bool or null when the capability query failed). `null` on nested sessions. Described below. |
+| `uptime_secs` | integer | Seconds since the compositor started. |
+| `profile` | string | `debug` or `release`. |
+| `spatial_engine` | string | `classic`, `scroll` or `ocean`. |
+| `pss_bytes` | integer, bytes | Proportional set size from `/proc/self/smaps_rollup`. |
+| `rss_bytes` | integer, bytes | Resident set size from the same file. |
+| `cpu_user_us` | integer, microseconds | User CPU time from `getrusage(RUSAGE_SELF)`. |
+| `cpu_system_us` | integer, microseconds | System CPU time from the same call. |
+| `threads` | integer | Threads in the compositor process. |
+| `animation_active` | bool | True while a compositor animation or the Depth artwork is animating. |
+| `native_maintenance` | object or null | Native DRM only: `ticks`, `animation_active_ticks` and `animated_outputs`. `null` on nested sessions. Described below. |
+| `depth` | object | The same object the `depth` query returns. |
+| `water_effects` | bool | The `water_effects` config value. |
+| `builtin_wallpaper` | bool | The `builtin_wallpaper` config value. |
+| `screencast_feature` | bool | True when built with the `screencast` feature and the screencast manager is present. |
+| `session_locked` | bool | True while the session is locking or locked. |
+| `visible_windows` | integer | Windows in the current scene's `Space`, not every protocol-mapped toplevel. |
+| `tide_texture_estimate` | object | See the table below. |
+| `custom_shaders` | object | See the table below. |
+| `outputs` | array | One entry per output, see the table below. |
+
+`tide_texture_estimate`:
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `bytes` | integer, bytes | Total TideWM-owned texture payload. It includes `custom_shaders.stage_bytes`, so the listed parts sum to it only when that key is added. |
+| `backdrop_bytes` | integer, bytes | Backdrop captures for windows and layers. |
+| `backdrop_count` | integer | Live backdrop captures. |
+| `layer_alpha_mask_bytes` | integer, bytes | Layer alpha-mask captures. |
+| `layer_alpha_mask_count` | integer | Live layer alpha-mask captures. |
+| `wallpaper_bytes` | integer, bytes | Built-in wallpaper texture. |
+| `depth_background_bytes` | integer, bytes | Shared Depth artwork texture. |
+| `caustics_bytes` | integer, bytes | Caustics textures. |
+| `workspace_transition_bytes` | integer, bytes | Active water and non-water workspace-transition textures. |
+| `scope` | string | Plain-text statement of what the estimate includes and leaves out. |
+
+`custom_shaders`:
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `enabled` | bool | The `shaders { enabled }` setting. |
+| `definitions` | integer | Configured shader definitions. |
+| `programs` | integer | Compiled shader programs. |
+| `compiles` | integer | Compile attempts. |
+| `compile_failures` | integer | Failed compiles. |
+| `instances` | integer | Live per-window shader instances. |
+| `capture_bytes` | integer, bytes | Share of `backdrop_bytes` that feeds custom effects. |
+| `stage_bytes` | integer, bytes | Offscreen stage outputs for chained effects; included in the estimate total. |
+| `bypassed` | integer | Windows currently bypassing their shader. |
+| `bypasses` | integer | Bypass transitions counted so far. |
+| `updates` | integer | Redraws where a live instance received new content. |
+| `scope` | string | Plain-text statement of what the summary includes and leaves out. |
+
+`outputs` entries:
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Connector name. |
+| `logical_width` | integer | Logical width; `0` when the output has no geometry yet. |
+| `logical_height` | integer | Logical height; `0` when the output has no geometry yet. |
+| `mode_width` | integer | Mode width in physical pixels; `0` before a mode is set. |
+| `mode_height` | integer | Mode height in physical pixels; `0` before a mode is set. |
+| `refresh_hz` | number | Mode refresh in hertz (millihertz divided by 1000); `0.0` before a mode is set. |
+| `scale` | number | Current fractional scale. |
+| `transform` | string | Smithay transform name, with the same values as an `outputs` entry. |
+| `native_render` | object or null | Native DRM only. Cumulative per-output render counters; `null` on nested sessions and virtual outputs. Described below. |
+
 `pick-window` (`tidectl pick-window [--timeout <seconds>]`, IPC `{"request":"pick-window","timeout_ms":30000}`) waits for the next left click and answers with that window's `windows` entry, or `null` over empty space. Escape or another mouse button answers `{"ok":false,"error":"cancelled"}`; the default timeout is 30 seconds (1–120). The click is consumed, one pick waits at a time (a newer one replaces it), and it is refused while the session is locked.
 
 `pick-color` (`tidectl pick-color [--timeout <seconds>]`, IPC `{"request":"pick-color","timeout_ms":30000}`) waits for the next left click the same way and answers with the pixel on screen under the pointer: `{"output":"HDMI-A-2","x":987.2,"y":453.6,"physical_x":1234,"physical_y":567,"r":30,"g":32,"b":48,"a":255,"hex":"#1e2030"}`. `x`/`y` are the global logical pointer position; `physical_x`/`physical_y` are the pixel on that output at its real (possibly fractional) scale, upright as a screenshot of the output shows it on a rotated monitor. The color is read from the same composited frame a screenshot renders (effects included, the cursor left out), and only that one pixel is read back from the GPU. A layer surface with `block_capture` reads as opaque black wherever it is drawn, as it does in captures. A window with `block_capture` reads as opaque black where it shows, unless a surface on top of it (a bar, a menu, another window) is opaque at that point; then that surface is what gets sampled. A translucent surface on top still reads black, since the window would show through it. Escape, another mouse button or the timeout answer `null`, as does a click off every output. Same timeout range, lock refusal and one-pick-at-a-time rule as `pick-window`. `tidectl pick-color` prints `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`; `--json`, before the command or after it, prints the reply.
