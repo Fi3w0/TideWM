@@ -1876,3 +1876,49 @@ rule {
     }
     println!("dormant trees rehomed checked");
 }
+
+#[test]
+fn engine_switch_clears_workspace_scroll_cameras() {
+    let config = r#"engine = scroll
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+scroll {
+ workspaces = separate
+ workspace_scroll = true
+ workspace_scroll_duration = 300ms
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "engine_switch_clears_workspace_scroll_cameras",
+        config,
+        "scroll camera cleared checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let a = map(&mut f, "a");
+    f.state.focus_window(Some(a), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+
+    f.state.run_action(crate::config::Action::WorkspaceStep(1));
+    f.dispatch();
+    assert!(
+        !f.state.render.motion.workspace_scroll_cameras.is_empty(),
+        "WorkspaceStep in Scroll should start a workspace scroll camera"
+    );
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+    assert!(
+        f.state.render.motion.workspace_scroll_cameras.is_empty(),
+        "engine switch must clear workspace_scroll_cameras"
+    );
+    println!("scroll camera cleared checked");
+}

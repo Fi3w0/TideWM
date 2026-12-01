@@ -2745,6 +2745,7 @@ impl Tide {
         self.render.motion.workspace_transitions.clear();
         self.render.motion.workspace_glides.clear();
         self.render.motion.swim_cameras.clear();
+        self.render.motion.workspace_scroll_cameras.clear();
         // Rebuild Space as the new engine's render/input cache.
         self.retile_with_viscosity(false, None);
         // Classic retile maps trees only; restore visible migrated floaters.

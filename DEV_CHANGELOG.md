@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `migrate_spatial_engine` cleared the sibling animation maps but not
+  `render.motion.workspace_scroll_cameras`. Test
+  `engine_switch_clears_workspace_scroll_cameras`.
 - `migrate_classic_to_ocean` dropped trees whose output was gone after
   `unindex_tree_owners` had removed their owners (all heads removed, then
   `create_virtual_output`, which does not adopt orphans). Remaining trees are now

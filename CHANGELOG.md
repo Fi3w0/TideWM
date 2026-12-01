@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Switching engine during a Scroll workspace slide no longer leaves a stale camera
+  animation behind.
 - Switching to Ocean after every monitor was unplugged and a virtual output added
   no longer loses the windows of the unplugged monitors. They land on the first
   live output.
