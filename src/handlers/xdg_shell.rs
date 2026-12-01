@@ -824,6 +824,12 @@ pub fn handle_commit(state: &mut Tide, surface: &WlSurface) {
             }
             PopupKind::InputMethod(ref _input_method) => {}
         }
+        // A popup changes its window's capture size; keep the size a
+        // portal would negotiate for that window in step.
+        #[cfg(feature = "screencast")]
+        if let Ok(root) = find_popup_root_surface(&popup) {
+            state.refresh_screencast_window(&root);
+        }
     }
 }
 

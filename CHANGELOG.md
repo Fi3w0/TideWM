@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Screencasting a single window no longer stops on its first frame when
+  the window has shadow margins or an open menu. Windows too large to
+  capture are left out of the screencast window list instead of offering a
+  stream that never shows a frame.
 - An Ocean camera glide over a settling floating window no longer makes
   TideWM spin the CPU between frames until the glide ends.
 - Switching engines no longer leaves a fullscreen window claiming a monitor

@@ -1033,6 +1033,62 @@ fn destroy_mapped_toplevel_refreshes_screencast_windows() {
         "mapped window must be present in screencast snapshot"
     );
 
+    // The snapshot a portal negotiates must be the buffer a capture fills:
+    // the window with its shadow margins and popups, not its geometry.
+    let capture_size = |f: &Fixture| {
+        let (_, size) = f.state.window_capture_target(&surface).unwrap();
+        Some((size.w as u32, size.h as u32))
+    };
+    let snapshot = |f: &Fixture| f.state.screencast.as_ref().unwrap().window_size(numeric_id);
+    f.request(w + 1, 3, &[10, 10, 300, 200], &[]); // set_window_geometry inside the buffer
+    f.request(w, 6, &[], &[]);
+    f.dispatch();
+    let geometry = f.state.mapped_toplevel_window(&surface).unwrap().geometry();
+    assert_eq!(geometry.size, (300, 200).into());
+    assert_ne!(capture_size(&f), Some((300, 200)));
+    assert_eq!(snapshot(&f), capture_size(&f), "CSD margins");
+
+    // A popup hanging past the window's bottom-right corner grows the
+    // capture; its own commit must refresh the snapshot.
+    let before = capture_size(&f);
+    let positioner = f.next_id;
+    let (popup, popup_xdg, popup_role, viewport, buffer) = (
+        positioner + 1,
+        positioner + 2,
+        positioner + 3,
+        positioner + 4,
+        positioner + 5,
+    );
+    f.next_id += 6;
+    f.request(4, 1, &[positioner], &[]); // xdg_wm_base.create_positioner
+    f.request(positioner, 1, &[100, 100], &[]); // set_size
+                                                // Near the buffer's corner, past the 300x200 geometry, which TideWM
+                                                // accepts like most compositors.
+    f.request(positioner, 2, &[1170, 870, 1, 1], &[]); // set_anchor_rect
+    f.request(positioner, 3, &[8], &[]); // anchor bottom_right
+    f.request(positioner, 4, &[8], &[]); // gravity bottom_right
+    f.request(3, 0, &[popup], &[]);
+    f.request(4, 2, &[popup_xdg, popup], &[]);
+    f.request(popup_xdg, 2, &[popup_role, w + 1, positioner], &[]); // get_popup
+    f.request(popup, 6, &[], &[]);
+    let serial = f
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, op, body)| {
+            (object == popup_xdg && op == 0)
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .expect("the popup is configured");
+    f.request(popup_xdg, 4, &[serial], &[]);
+    f.request(6, 1, &[viewport, popup], &[]);
+    f.request(viewport, 2, &[100, 100], &[]);
+    f.request(5, 1, &[buffer, 0, 0, 0, u32::MAX], &[]);
+    f.request(popup, 1, &[buffer, 0, 0], &[]);
+    f.request(popup, 6, &[], &[]);
+    f.dispatch();
+    assert_ne!(capture_size(&f), before, "the popup grows the capture");
+    assert_eq!(snapshot(&f), capture_size(&f), "popup commit");
+
     // Destroy directly without a null-buffer commit.
     f.request(w + 2, 0, &[], &[]);
     f.request(w + 1, 0, &[], &[]);

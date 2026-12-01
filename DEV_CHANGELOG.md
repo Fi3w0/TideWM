@@ -4,6 +4,19 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Window screencast sizes come from `Tide::screencast_window_snapshot`,
+  built on `window_capture_target`: the popup-inclusive bounding box at the
+  output scale with the 16384 px cap, the same numbers `render_one_capture`
+  and the per-window capture protocols use. The `RecordWindow` snapshots
+  and the picker's window rows used uncapped `window.geometry()`, so a
+  window with CSD margins, a subsurface past its geometry or an open popup
+  negotiated a fixed PipeWire size its first frame did not match, and
+  `pipewire_thread.rs` closed the stream; an oversized window was listed
+  but could never produce a frame. Oversized windows are now left out
+  (`ScreencastState::forget_window`), and an xdg popup commit refreshes its
+  root window's snapshot. This also covers the GLM1-1 audit finding, same
+  root cause. Test: the screencast snapshot fixture now sets a window
+  geometry inside the buffer and opens a popup past the window's corner.
 - `update_buoyancy` no longer requests a redraw for every moving floater on
   each resync. Ocean camera motion marks buoyancy dirty on every tick, and
   the `resynced && moving` branch pinged the redraw wakeup, whose callback

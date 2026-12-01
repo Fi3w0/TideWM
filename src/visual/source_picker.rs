@@ -286,19 +286,16 @@ impl Tide {
         }
         if source_types & WINDOW != 0 {
             for (surface, id) in &self.foreign_toplevel_numeric_ids {
-                let Some(window) = self.mapped_toplevel_window(surface) else {
+                // The size the stream negotiates must be the buffer a
+                // capture fills, popups and shadow margins included.
+                let Some(snapshot) = self.screencast_window_snapshot(surface) else {
                     continue;
                 };
-                let Some(output) = self.capture_output_for_screencast(surface) else {
-                    continue;
-                };
-                let scale = output.current_scale().fractional_scale();
-                let size = window.geometry().size;
                 choices.push(SourceChoice {
                     source: ScreencastSource::Window(*id),
                     source_type: WINDOW,
-                    width: (size.w as f64 * scale).round().max(1.0) as u32,
-                    height: (size.h as f64 * scale).round().max(1.0) as u32,
+                    width: snapshot.width,
+                    height: snapshot.height,
                     label: format!("Window — {}", crate::tab_strip::window_title(surface)),
                 });
             }
