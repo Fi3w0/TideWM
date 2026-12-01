@@ -4,6 +4,25 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Per-window XKB layout tracking (niri's `track-layout "window"`): new
+  `InputConfig.track_layout: TrackLayout` (`global|window`, default
+  `global`) parsed in `devices.rs`'s `apply_input_block` (unknown values
+  warn and stay `Global`). `state/focus.rs`'s `reconcile_keyboard_focus`
+  runs a `window_layout_transition` inside the `old_window != new_window`
+  block: the active group is stored on the losing window's surface data
+  map (`SavedLayout(Cell<u32>)` newtype, niri's `Cell<KeyboardLayout>`
+  shape), the gaining window's saved group (default 0, the first layout)
+  is restored through the pure `layout_to_apply(saved, current)` helper.
+  Going to a layer surface or to no focus keeps the current layout; a
+  single-layout keymap is a natural no-op. The switch happens with
+  keyboard focus cleared first and before the final `keyboard.set_focus`
+  (niri's ordering), so the leaving client never gets a modifiers event
+  for the new group; `notify_keyboard_layout_changed` then emits
+  `layout-changed` for focus-driven switches too. Tests:
+  `tide_core::config::track_layout_tests`,
+  `tide_core::state::focus::tests::layout_to_apply_switches_only_when_the_saved_group_differs`,
+  and the two-window isolated state test
+  `handlers::xdg_shell::track_layout_state_test`.
 - Windowed (fake) fullscreen (niri's `windowed fullscreen`): new
   `Action::ToggleWindowedFullscreen` (`toggle-windowed-fullscreen`) and
   `Tide.windowed_fullscreen: HashSet<WlSurface>` in `state/mod.rs`. The

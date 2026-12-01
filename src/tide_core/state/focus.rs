@@ -9,7 +9,7 @@ use smithay::{
         WindowSurfaceType,
     },
     input::{
-        keyboard::Keysym,
+        keyboard::{Keysym, Layout},
         pointer::{CursorImageStatus, MotionEvent, PointerHandle},
         Seat,
     },
@@ -21,14 +21,14 @@ use smithay::{
     },
     utils::{Logical, Point, Rectangle, Size, SERIAL_COUNTER},
     wayland::{
-        compositor::get_parent,
+        compositor::{get_parent, with_states},
         fractional_scale::with_fractional_scale,
         pointer_constraints::with_pointer_constraint,
         shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer},
     },
 };
 
-use crate::config::Direction;
+use crate::config::{Direction, TrackLayout};
 
 use super::{
     client_scale_for_view_scale, directional_score, is_window, surface_origin,
@@ -726,6 +726,27 @@ impl Tide {
             // Capture the focus target for the IPC event before the
             // `if let Some(surface) = new_window` block below moves it.
             let new_window_for_event = new_window.clone();
+            // Per-window keyboard layout (`input { track_layout = window }`):
+            // the window losing focus remembers the active layout group and
+            // the window gaining focus restores its own (the first layout
+            // when it never saved one). Applied with keyboard focus cleared
+            // and before the `keyboard.set_focus` below -- the ordering niri
+            // uses -- so the leaving client never receives a modifiers event
+            // for the new group, and the entering one gets Enter with
+            // modifiers already matching its restored layout.
+            if self.config.input.track_layout == TrackLayout::Window {
+                if let Some(target) =
+                    self.window_layout_transition(&old_window, new_window.as_ref())
+                {
+                    if let Some(keyboard) = self.seat.get_keyboard() {
+                        keyboard.set_focus(self, None, serial);
+                        keyboard.with_xkb_state(self, |mut context| {
+                            context.set_layout(Layout(target));
+                        });
+                        self.notify_keyboard_layout_changed();
+                    }
+                }
+            }
             if let Some(surface) = old_window {
                 activation_changed |= self.set_window_activated(&surface, false);
                 self.refresh_wlr_toplevel_state(&surface);
@@ -771,6 +792,39 @@ impl Tide {
         if focus_changed || activation_changed {
             self.request_redraw();
         }
+    }
+
+    /// Reads and updates the per-window saved layouts for one focus
+    /// transition under `input { track_layout = window }`: stores the
+    /// active group for `old_window` (whenever a window loses focus, to a
+    /// window, a layer surface or empty focus alike), then returns the
+    /// group to restore for `new_window`. `None` when there is nothing to
+    /// apply: no window is gaining focus (going to a layer or to nothing
+    /// keeps the current layout), or the new window's group -- saved, or
+    /// the first layout for a first focus -- is already active.
+    fn window_layout_transition(
+        &mut self,
+        old_window: &Option<WlSurface>,
+        new_window: Option<&WlSurface>,
+    ) -> Option<u32> {
+        let keyboard = self.seat.get_keyboard()?;
+        let current = keyboard.with_xkb_state(self, |context| {
+            context.xkb().lock().unwrap().active_layout().0
+        });
+        if let Some(surface) = old_window {
+            with_states(surface, |data| {
+                let cell = data
+                    .data_map
+                    .get_or_insert::<SavedLayout, _>(Default::default);
+                cell.0.set(current);
+            });
+        }
+        let saved = new_window.and_then(|surface| {
+            with_states(surface, |data| {
+                data.data_map.get::<SavedLayout>().map(|cell| cell.0.get())
+            })
+        });
+        layout_to_apply(saved, current)
     }
 
     /// Ends a popup grab when logical focus moves away from its root. The
@@ -2395,5 +2449,37 @@ impl Tide {
             })
             .min_by(|(_, a), (_, b)| a.total_cmp(b))
             .map(|(w, _)| w)
+    }
+}
+
+/// Per-surface saved XKB layout group for `input { track_layout = window }`.
+/// A newtype around `Cell<u32>` rather than a bare `Cell<u32>` so it cannot
+/// collide with another `Cell<u32>` user of a surface's data map (niri
+/// stores a `Cell<KeyboardLayout>` the same way).
+#[derive(Default)]
+struct SavedLayout(std::cell::Cell<u32>);
+
+/// The layout group to apply on a focus change under
+/// `input { track_layout = window }`: the newly focused window's saved
+/// group, or the first layout when it never saved one, and `None` when
+/// that group is already active.
+fn layout_to_apply(saved: Option<u32>, current: u32) -> Option<u32> {
+    let target = saved.unwrap_or(0);
+    (target != current).then_some(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layout_to_apply;
+
+    #[test]
+    fn layout_to_apply_switches_only_when_the_saved_group_differs() {
+        // No saved group yet: a first focus starts at the first layout.
+        assert_eq!(layout_to_apply(None, 0), None);
+        assert_eq!(layout_to_apply(None, 2), Some(0));
+        // A saved group applies only when it differs from the active one.
+        assert_eq!(layout_to_apply(Some(1), 1), None);
+        assert_eq!(layout_to_apply(Some(1), 0), Some(1));
+        assert_eq!(layout_to_apply(Some(3), 2), Some(3));
     }
 }

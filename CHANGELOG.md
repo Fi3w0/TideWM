@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- New `input { track_layout = window }` option: each window remembers its
+  own keyboard layout, so switching focus between a Russian and an English
+  window no longer needs a manual layout switch. The default `global` keeps
+  today's behaviour.
 - New `toggle-windowed-fullscreen` action (and `tidectl` action): the
   focused window believes it is fullscreen, so presentations hide their
   toolbars, while TideWM keeps it in its tile or floating rect and keeps

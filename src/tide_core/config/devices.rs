@@ -13,6 +13,19 @@ pub enum AdaptiveSync {
     OnDemand,
 }
 
+/// Per-window XKB layout tracking (`input { track_layout = global|window }`).
+/// `Global` (the default) is today's behaviour: one layout for the whole
+/// session, `switch-layout` and `layout-changed` stay global. `Window`
+/// stores the active layout group in each window's surface data when focus
+/// leaves it and restores the new window's group when focus arrives (niri's
+/// `track-layout "window"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrackLayout {
+    #[default]
+    Global,
+    Window,
+}
+
 #[derive(Debug, Clone)]
 pub struct InputConfig {
     pub repeat_delay: i32,
@@ -21,6 +34,8 @@ pub struct InputConfig {
     /// Clear keyboard focus when hover focus reaches empty desktop/canvas.
     /// False preserves the last focused window while crossing gaps.
     pub unfocus_on_empty: bool,
+    /// Per-window XKB layout tracking, see [`TrackLayout`].
+    pub track_layout: TrackLayout,
     /// xkbcommon rules/model/layout/variant/options. Empty string / `None`
     /// (the default for each) means "let xkbcommon fall back to the
     /// `XKB_DEFAULT_*` env vars," same as `XkbConfig::default()` -- so an
@@ -44,6 +59,7 @@ impl Default for InputConfig {
             repeat_rate: 25,
             focus_follows_mouse: true,
             unfocus_on_empty: false,
+            track_layout: TrackLayout::Global,
             xkb_rules: String::new(),
             xkb_model: String::new(),
             xkb_layout: String::new(),
@@ -471,6 +487,15 @@ pub(super) fn apply_input_block(input: &mut InputConfig, body: &[waves::Entry]) 
                 "repeat_rate" => set_i32(&mut input.repeat_rate, key, value),
                 "focus_follows_mouse" => set_bool(&mut input.focus_follows_mouse, key, value),
                 "unfocus_on_empty" => set_bool(&mut input.unfocus_on_empty, key, value),
+                "track_layout" => match value.trim() {
+                    "global" => input.track_layout = TrackLayout::Global,
+                    "window" => input.track_layout = TrackLayout::Window,
+                    other => tracing::warn!(
+                        key,
+                        value = %other,
+                        "track_layout expects global or window, ignoring"
+                    ),
+                },
                 "xkb_rules" => input.xkb_rules = value.clone(),
                 "xkb_model" => input.xkb_model = value.clone(),
                 "xkb_layout" => input.xkb_layout = value.clone(),

@@ -87,8 +87,8 @@ use devices::{
 };
 pub use devices::{
     parse_mode_str, AdaptiveSync, GpuConfig, GpuSelector, GpuVendor, InputConfig,
-    InputDeviceConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig, VirtualOutputConfig,
-    XwaylandConfig,
+    InputDeviceConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig, TrackLayout,
+    VirtualOutputConfig, XwaylandConfig,
 };
 
 mod shaders;
@@ -1701,3 +1701,7 @@ mod tests;
 #[cfg(test)]
 #[path = "windowed_fullscreen_tests.rs"]
 mod windowed_fullscreen_tests;
+
+#[cfg(test)]
+#[path = "track_layout_tests.rs"]
+mod track_layout_tests;

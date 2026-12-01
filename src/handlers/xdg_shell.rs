@@ -2872,3 +2872,7 @@ mod engine_transition_test;
 #[cfg(test)]
 #[path = "dialog_float_test.rs"]
 mod dialog_float_test;
+
+#[cfg(test)]
+#[path = "track_layout_state_test.rs"]
+mod track_layout_state_test;
