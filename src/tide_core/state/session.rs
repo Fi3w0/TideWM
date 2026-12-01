@@ -910,9 +910,17 @@ impl Tide {
         let any_on = outputs
             .iter()
             .any(|output| self.wlr_output_power_management_state.is_on(output));
-        let target_on = !any_on;
+        self.set_all_outputs_power(!any_on);
+    }
+
+    /// Sets every output's power to the same explicit target, backing both
+    /// `power-on-monitors` and `power-off-monitors`. Unlike `toggle_dpms`
+    /// this is idempotent, so an idle daemon or script can say what it wants
+    /// instead of inspecting the current state first.
+    pub fn set_all_outputs_power(&mut self, on: bool) {
+        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         for output in &outputs {
-            self.set_output_power_state(output, target_on);
+            self.set_output_power_state(output, on);
         }
     }
 

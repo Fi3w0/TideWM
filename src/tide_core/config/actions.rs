@@ -216,6 +216,12 @@ pub enum Action {
     /// Toggles every output's power together (all on, or all off). See
     /// `Tide::toggle_dpms`.
     ToggleDpms,
+    /// Powers every output off explicitly (`power-off-monitors`). Unlike
+    /// `ToggleDpms`, repeating it changes nothing. See
+    /// `Tide::set_all_outputs_power`.
+    PowerOffMonitors,
+    /// Powers every output on explicitly (`power-on-monitors`).
+    PowerOnMonitors,
     /// Switches the XKB layout group: next/previous with wraparound, or an
     /// explicit index/code/name. The action a bar's layout widget needs;
     /// niri's `switch-layout` is the same shape, and the same keymap
@@ -805,6 +811,8 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
             (!path.is_empty()).then(|| Action::LoadConfigFile(path.to_string()))
         }
         "toggle-dpms" => Some(Action::ToggleDpms),
+        "power-off-monitors" => Some(Action::PowerOffMonitors),
+        "power-on-monitors" => Some(Action::PowerOnMonitors),
         "switch-layout" => Some(Action::SwitchLayout(LayoutSwitch::Next)),
         "cycle-focus" => Some(Action::CycleFocus),
         "focus-left" => Some(Action::FocusDirection(Direction::Left)),

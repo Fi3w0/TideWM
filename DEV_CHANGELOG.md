@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `power-off-monitors` / `power-on-monitors` added
+  (`Action::PowerOffMonitors` / `PowerOnMonitors`). Both call the new
+  `Tide::set_all_outputs_power`, which loops `set_output_power_state` over
+  every output; `toggle_dpms` now computes its target and delegates to it.
 - `center-window` added (`Action::CenterWindow`,
   `Tide::center_floating_window`): centers the focused floating window's live
   `Space` rect in `output_tiling_area`, updates its `FloatingTag` rect and

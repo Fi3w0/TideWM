@@ -3334,6 +3334,8 @@ impl Tide {
             Action::ToggleDpms => {
                 self.toggle_dpms();
             }
+            Action::PowerOffMonitors => self.set_all_outputs_power(false),
+            Action::PowerOnMonitors => self.set_all_outputs_power(true),
             Action::SwitchLayout(target) => {
                 let Some(keyboard) = self.seat.get_keyboard() else {
                     return;

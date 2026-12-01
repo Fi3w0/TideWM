@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- New `power-off-monitors` and `power-on-monitors` actions set every monitor
+  on or off directly instead of toggling, so a script or idle daemon can ask
+  for the state it wants.
 - A new `center-window` action puts the focused floating window in the middle
   of its monitor.
 - Changing a monitor's mode while a tearing game is fullscreen no longer

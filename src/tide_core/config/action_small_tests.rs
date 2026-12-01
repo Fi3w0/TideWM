@@ -13,3 +13,17 @@ fn center_window_parses_only_without_arguments() {
     assert!(parse_action("center-window:1").is_none());
     assert!(parse_action("center-window:").is_none());
 }
+
+#[test]
+fn monitor_power_actions_parse_exactly() {
+    assert!(matches!(
+        parse_action("power-off-monitors"),
+        Some(Action::PowerOffMonitors)
+    ));
+    assert!(matches!(
+        parse_action("power-on-monitors"),
+        Some(Action::PowerOnMonitors)
+    ));
+    assert!(parse_action("power-off-monitors:1").is_none());
+    assert!(parse_action("power-on-monitors:").is_none());
+}

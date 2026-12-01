@@ -2102,6 +2102,7 @@ rewriting a line removes or changes it completely.
 
 **Outputs**
 - `toggle-dpms` — toggle every output's power together (all on, or all off)
+- `power-off-monitors` / `power-on-monitors` — set every output's power to an explicit target; unlike `toggle-dpms`, repeating the same action changes nothing
 
 **Keyboard**
 - `switch-layout:next` / `switch-layout:prev` — cycle the XKB layout group, wrapping at the ends. Bare `switch-layout` is `next`. This is the action a bar's layout widget uses; the same toggle a `grp:` xkb option performs can be driven from here instead of a key.

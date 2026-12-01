@@ -65,3 +65,45 @@ fn center_window_centers_the_focused_floater_and_leaves_a_tile_alone() {
     fixture.state.run_action(Action::CenterWindow);
     assert_eq!(fixture.state.space.element_geometry(&window), Some(before));
 }
+
+#[test]
+fn power_actions_set_every_output_without_toggling() {
+    if run_isolated(
+        "TIDEWM_ACTIONS_SMALL_POWER_CHILD",
+        concat!(
+            module_path!(),
+            "::power_actions_set_every_output_without_toggling"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let output = fixture.state.space.outputs().next().cloned().unwrap();
+    let power = |fixture: &Fixture| {
+        fixture
+            .state
+            .wlr_output_power_management_state
+            .is_on(&output)
+    };
+    assert!(power(&fixture));
+
+    fixture.state.run_action(Action::PowerOffMonitors);
+    assert!(!power(&fixture));
+    // Explicit power is a target, not a toggle, so repeating it changes
+    // nothing.
+    fixture.state.run_action(Action::PowerOffMonitors);
+    assert!(!power(&fixture));
+
+    fixture.state.run_action(Action::PowerOnMonitors);
+    assert!(power(&fixture));
+    fixture.state.run_action(Action::PowerOnMonitors);
+    assert!(power(&fixture));
+
+    // `toggle-dpms` still flips the shared state it always did.
+    fixture.state.run_action(Action::ToggleDpms);
+    assert!(!power(&fixture));
+    fixture.state.run_action(Action::ToggleDpms);
+    assert!(power(&fixture));
+}
