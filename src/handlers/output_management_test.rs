@@ -24,7 +24,8 @@ use super::pointer_fixture::{run_isolated, Fixture};
 use crate::{
     state::{
         output_heads::{
-            head_modes, set_output_modes, DisabledHead, HeadMode, OutputBackend, OutputSetup,
+            head_modes, mark_serial_unknown, set_output_modes, DisabledHead, HeadMode,
+            OutputBackend, OutputSetup,
         },
         ClientState,
     },
@@ -87,7 +88,8 @@ fn publish(drm: &Rc<RefCell<FakeDrm>>, state: &mut Tide) {
                 name: name.clone(),
                 make: "test".into(),
                 model: "test".into(),
-                serial_number: name.clone(),
+                // REAL-3 stands for a monitor whose EDID has no serial.
+                serial_number: (name != "REAL-3").then(|| name.clone()),
                 physical_size: (0, 0),
                 modes: modes.clone(),
             })
@@ -142,6 +144,9 @@ impl OutputBackend for FakeBackend {
             },
         );
         set_output_modes(&output, modes);
+        if name == "REAL-2" {
+            mark_serial_unknown(&output);
+        }
         output.change_current_state(
             Some(setup.mode),
             Some(setup.transform),
@@ -176,6 +181,7 @@ struct ClientHead {
     position: Option<(i32, i32)>,
     scale: Option<f64>,
     finished: bool,
+    serial_number: Option<String>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -224,6 +230,7 @@ impl Model {
                     6 => head.position = Some((word(body, 0) as i32, word(body, 1) as i32)),
                     8 => head.scale = Some(f64::from(word(body, 0) as i32) / 256.0),
                     9 => head.finished = true,
+                    12 => head.serial_number = Some(read_string(body)),
                     _ => {}
                 }
             } else if let Some(mode) = self.modes.get_mut(&object) {
@@ -454,6 +461,13 @@ fn output_configurations_are_transactions() {
     assert_eq!(tv_modes[0].1.size, (1280, 720));
     assert_eq!(tv_modes[0].1.refresh, Some(30_000));
     assert_eq!(client.model.current_size("TV"), (1280, 720));
+    // The optional serial_number event is left out when it is unknown.
+    assert_eq!(
+        client.model.heads[&real1].serial_number.as_deref(),
+        Some("REAL-1")
+    );
+    assert_eq!(client.model.heads[&real2].serial_number, None);
+    assert_eq!(client.model.heads[&real3].serial_number, None);
 
     let keep = |head: u32| -> HeadPlan { (head, Some(Vec::new())) };
     let serial = client.serial();

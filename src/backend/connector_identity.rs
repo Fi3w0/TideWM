@@ -2,7 +2,9 @@
 //! prefers, read from the connector's `EDID` property.
 //!
 //! A connector without an EDID, or with one that does not parse, keeps the
-//! old placeholders: make and serial `Unknown`, model the connector name.
+//! old placeholders: make `Unknown`, model the connector name. A missing
+//! serial stays `None` so wlr-output-management leaves the event out;
+//! only `PhysicalProperties`, which needs a string, gets `Unknown`.
 
 use smithay::reexports::drm::control::{connector, Device as ControlDevice};
 
@@ -16,7 +18,7 @@ const UNKNOWN: &str = "Unknown";
 pub(crate) struct ConnectorIdentity {
     pub make: String,
     pub model: String,
-    pub serial_number: String,
+    pub serial_number: Option<String>,
     /// The EDID's first detailed timing, the display's preferred mode.
     pub preferred_timing: Option<NativeTiming>,
 }
@@ -50,13 +52,20 @@ impl ConnectorIdentity {
             model: edid
                 .map(Edid::model)
                 .unwrap_or_else(|| connector_name.to_owned()),
-            serial_number: edid
-                .and_then(Edid::serial)
-                .unwrap_or_else(|| UNKNOWN.to_owned()),
+            serial_number: edid.and_then(Edid::serial),
             preferred_timing: edid
                 .and_then(|edid| edid.preferred_timing)
                 .map(native_timing),
         }
+    }
+}
+
+impl ConnectorIdentity {
+    /// The serial for `PhysicalProperties`, `Unknown` when there is none.
+    pub(crate) fn physical_serial(&self) -> String {
+        self.serial_number
+            .clone()
+            .unwrap_or_else(|| UNKNOWN.to_owned())
     }
 }
 
@@ -96,7 +105,8 @@ mod tests {
         let identity = ConnectorIdentity::from_edid(None, "DP-9");
         assert_eq!(identity.make, "Unknown");
         assert_eq!(identity.model, "DP-9");
-        assert_eq!(identity.serial_number, "Unknown");
+        assert_eq!(identity.serial_number, None);
+        assert_eq!(identity.physical_serial(), "Unknown");
         assert_eq!(identity.preferred_timing, None);
     }
 
@@ -120,7 +130,7 @@ mod tests {
         let identity = ConnectorIdentity::from_edid(Some(&edid), "HDMI-A-9");
         assert_eq!(identity.make, "ZZQ");
         assert_eq!(identity.model, "PANEL");
-        assert_eq!(identity.serial_number, "Unknown");
+        assert_eq!(identity.serial_number, None);
         assert_eq!(
             identity.preferred_timing,
             Some(NativeTiming {

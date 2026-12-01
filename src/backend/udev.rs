@@ -90,7 +90,9 @@ use crate::{
     output_defaults::{auto_scale, ModeCandidate},
     output_layout::{logical_output_size, resolve_output_position},
     state::{
-        output_heads::{head_modes, set_output_modes, DisabledHead, HeadMode, OutputSetup},
+        output_heads::{
+            head_modes, mark_serial_unknown, set_output_modes, DisabledHead, HeadMode, OutputSetup,
+        },
         LockRenderElement, SessionLock, Tide,
     },
 };
@@ -1703,9 +1705,12 @@ fn create_surface_in_mode(
             subpixel: Subpixel::Unknown,
             make: identity.make.clone(),
             model: identity.model.clone(),
-            serial_number: identity.serial_number.clone(),
+            serial_number: identity.physical_serial(),
         },
     );
+    if identity.serial_number.is_none() {
+        mark_serial_unknown(&output);
+    }
     // Smithay derives millihertz from pixel clock, horizontal/vertical totals,
     // and scan flags; DRM's integer vrefresh field loses fractional rates.
     let output_mode = Mode::from(mode);

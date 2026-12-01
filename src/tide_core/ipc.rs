@@ -1310,7 +1310,7 @@ pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
                 "name": output.name(),
                 "make": physical.make,
                 "model": physical.model,
-                "serial": physical.serial_number,
+                "serial": crate::state::output_heads::output_serial(output),
                 "description": output.description(),
                 "position": [loc.x, loc.y],
                 "size": mode.map(|m| [m.size.w, m.size.h]),

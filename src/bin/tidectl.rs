@@ -1286,11 +1286,11 @@ fn output_line(o: &Value) -> String {
         "{name}  {w}x{h}@{:.1}Hz  scale={scale}  pos=({x},{y})  transform={transform}  workspace={workspace}",
         refresh_mhz as f64 / 1000.0
     );
-    let text = |key: &str| o.get(key).and_then(Value::as_str);
-    if let (Some(make), Some(model), Some(serial)) = (text("make"), text("model"), text("serial")) {
-        line.push_str(&format!(
-            "  make={make:?}  model={model:?}  serial={serial:?}"
-        ));
+    // `serial` is null when the monitor reports none.
+    for key in ["make", "model", "serial"] {
+        if let Some(value) = o.get(key).and_then(Value::as_str) {
+            line.push_str(&format!("  {key}={value:?}"));
+        }
     }
     line
 }
@@ -1521,6 +1521,10 @@ mod tests {
             older.as_object_mut().unwrap().remove(key);
         }
         assert!(output_line(&older).ends_with("workspace=1"));
+        // A monitor without a serial reports null and the line skips it.
+        let mut no_serial = entry.clone();
+        no_serial["serial"] = Value::Null;
+        assert!(output_line(&no_serial).ends_with("model=\"PANEL 27\""));
     }
 
     #[test]

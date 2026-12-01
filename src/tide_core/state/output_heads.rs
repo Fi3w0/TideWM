@@ -47,6 +47,23 @@ pub(crate) fn set_output_modes(output: &Output, modes: Vec<HeadMode>) {
     }
 }
 
+/// Marks `output`'s `PhysicalProperties::serial_number` as a placeholder:
+/// Smithay needs a string there, but clients should not see one.
+struct UnknownSerial;
+
+/// Records that the backend does not know `output`'s serial number.
+pub(crate) fn mark_serial_unknown(output: &Output) {
+    output.user_data().insert_if_missing(|| UnknownSerial);
+}
+
+/// `output`'s serial number, or `None` when the backend marked it unknown.
+pub(crate) fn output_serial(output: &Output) -> Option<String> {
+    if output.user_data().get::<UnknownSerial>().is_some() {
+        return None;
+    }
+    Some(output.physical_properties().serial_number)
+}
+
 /// Modes `output` can switch to: the backend's list when one was
 /// published, otherwise only its current mode.
 pub(crate) fn output_modes(output: &Output) -> Vec<HeadMode> {
@@ -153,7 +170,8 @@ pub(crate) struct DisabledHead {
     pub name: String,
     pub make: String,
     pub model: String,
-    pub serial_number: String,
+    /// `None` when the display reports no serial.
+    pub serial_number: Option<String>,
     /// Millimetres, `(0, 0)` when unknown.
     pub physical_size: (i32, i32),
     pub modes: Vec<HeadMode>,
@@ -166,7 +184,8 @@ pub(crate) struct HeadState {
     pub description: String,
     pub make: String,
     pub model: String,
-    pub serial_number: String,
+    /// `None` leaves out the optional `serial_number` event.
+    pub serial_number: Option<String>,
     pub physical_size: (i32, i32),
     pub modes: Vec<HeadMode>,
     /// `None` while the head is disabled.
@@ -306,7 +325,7 @@ impl Tide {
                     description: output.description(),
                     make: props.make,
                     model: props.model,
-                    serial_number: props.serial_number,
+                    serial_number: output_serial(output),
                     physical_size: (props.size.w, props.size.h),
                     modes,
                     enabled: Some(EnabledHead {

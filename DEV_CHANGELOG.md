@@ -21,8 +21,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
   name, else `0x%04X` product code; serial string, else a non-zero
   serial number as `0x%08X`. `src/backend/connector_identity.rs` reads
   the connector's `EDID` blob property and keeps the old placeholders
-  (`Unknown`, connector name, `Unknown`) when there is none or it does
-  not parse (warned). The udev backend feeds it to `PhysicalProperties`
+  (make `Unknown`, model the connector name) when there is none or it
+  does not parse (warned). An unknown serial is `None`: `HeadState` and
+  `DisabledHead` carry `Option<String>` and the wlr handler skips the
+  optional `serial_number` event, like wlroots and niri. Smithay's
+  `PhysicalProperties` still needs a string, so mapped outputs keep
+  `Unknown` there and carry an `UnknownSerial` user-data marker
+  (`output_heads::mark_serial_unknown`, also set by winit) that
+  `output_serial` reads for heads and IPC (`serial: null`). The udev backend feeds it to `PhysicalProperties`
   in `create_surface_in_mode` (so `wl_output`, xdg-output description and
   wlr-output-management heads carry it) and to `publish_disabled_heads`.
   The IPC `outputs` entries gain `make`, `model`, `serial` and
