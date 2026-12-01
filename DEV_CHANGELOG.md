@@ -831,6 +831,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
   could set scale 1000 and overflow the unchecked product. `SetScale`
   itself is unchanged. Test:
   `huge_scale_is_clamped_and_rasterize_rejects_oversized_buffers`.
+- The DRM VBlank handler computed `Duration::from_secs_f64(1000 /
+  mode.refresh)`, which panics for refresh 0 and for negative values. It
+  now uses `live_output_refresh_period`, which already filters `refresh <=
+  0`, and falls back to `Refresh::Unknown`. Test:
+  `live_output_refresh_period` is asserted `None` for refresh 0 and -1
+  (the VBlank call site itself needs a DRM device and is not
+  unit-testable).
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

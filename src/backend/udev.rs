@@ -832,12 +832,8 @@ pub fn init_udev(
                     let Some(surface) = dev.surfaces.get_mut(&crtc) else {
                         return;
                     };
-                    let refresh = surface
-                        .output
-                        .current_mode()
-                        .map(|mode| {
-                            Refresh::fixed(Duration::from_secs_f64(1_000f64 / mode.refresh as f64))
-                        })
+                    let refresh = live_output_refresh_period(&surface.output)
+                        .map(Refresh::fixed)
                         .unwrap_or(Refresh::Unknown);
                     if let Some(mut feedback) = surface.async_state.on_async_vblank() {
                         feedback.presented(
@@ -2925,6 +2921,18 @@ mod tests {
                 output_refresh_period(&output),
                 Duration::from_nanos(1_000_000_000_000 / refresh as u64)
             );
+        }
+        for invalid in [0, -1] {
+            output.change_current_state(
+                Some(Mode {
+                    size: (37, 23).into(),
+                    refresh: invalid,
+                }),
+                None,
+                None,
+                None,
+            );
+            assert_eq!(live_output_refresh_period(&output), None);
         }
     }
 

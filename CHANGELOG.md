@@ -133,6 +133,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   screencast picker or the minimap peek.
 - A monitor scale far outside the normal range no longer makes the welcome
   card allocate huge memory or crash.
+- A monitor that reports a zero or negative refresh rate no longer crashes
+  the compositor when a frame flips.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 
