@@ -163,7 +163,7 @@ zone.
 | `distance` | integer, `0`–`512` | `24` | Pointer activation distance from the full logical output edge. |
 | `gap` | integer, `0`–`256`, or `workspace` | `workspace` | Insets the chosen target, `fullscreen` included. `workspace` inherits the resolved destination workspace/output gap. |
 | `preview` | bool | `true` | Shows or hides the drop rectangle without changing drop behavior. |
-| `preview_color` | color | `#2EC7FF` | Solid preview color (`#RRGGBB` or `rgb(...)`). |
+| `preview_color` | color | `#2EC7FF` | Solid preview color (`#RRGGBB` or `RRGGBB`). |
 | `preview_opacity` | float, `0`–`1` | `0.22` | Preview alpha. `0` makes it invisible without disabling snapping. |
 | `fullscreen` | bool | `true` | Whether the top-center drop zone is active. Independent of `preset`; an explicit `zones` list still overrides it either way. |
 
@@ -841,10 +841,11 @@ minimap {
 }
 ```
 
-### `classic_depth { }`
+### `depth_deck { }`
 
-Enables the Classic spatial engine's per-workspace Depth Deck. This is
-structural parking, separate from the automatic visual cooling in `depth { }`,
+Enables the Classic spatial engine's per-workspace Depth Deck. The block is
+named `depth_deck`; it is separate from `depth { }`. This is
+structural parking, apart from the automatic visual cooling in `depth { }`,
 and defaults off. `depth-down`/`depth-up` are the main workspace-like path:
 they rotate the focused tile forward/backward through that workspace's deck
 without opening a modal UI. The first Down on an empty deck parks the focused
@@ -877,7 +878,7 @@ Set `animation = false` (or duration `0`) for an immediate switch.
 | `wave_alpha` | float, `0`–`1` | `0.72` | Transition strength. `alpha` is an alias. |
 
 ```wave
-classic_depth {
+depth_deck {
     enabled = true
     animation = true
     animation_duration_ms = 420
@@ -1115,7 +1116,7 @@ rounding {
 }
 ```
 
-`corners { }` is accepted as a block alias. Inside a rule, `rounding = 20`, `rounding = off`, and `clip_to_geometry = true` are convenient shorthands.
+Inside `rule { }` and `workspace_rule { }`, `corners { }` is accepted as an alias for `rounding { }`. The global block is only `rounding { }`. Inside a rule, `rounding = 20`, `rounding = off`, and `clip_to_geometry = true` are convenient shorthands.
 
 ### `border { }`
 
@@ -2091,7 +2092,7 @@ rewriting a line removes or changes it completely.
 - `exit-mode` — leave the active mode
 - `toggle-overview` — schematic grid of every workspace on the current output (see README's Features list; not live thumbnails)
 
-**Classic Depth Deck** (all no-op while `classic_depth.enabled = false`)
+**Classic Depth Deck** (all no-op while `depth_deck.enabled = false`)
 - `depth-down` / `depth-up` — rotate the focused tile through its workspace's deck directly; Down on an empty deck parks the focused window first
 - `sink-window` — park the focused ordinary tiled window in this workspace's deck
 - `dive` — toggle the current workspace's deck overlay

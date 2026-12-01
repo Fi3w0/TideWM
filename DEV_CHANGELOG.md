@@ -4,6 +4,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Docs: the Depth Deck section uses `depth_deck { }` (the only block name
+  the parser accepts since 13a8b15), the rounding section limits
+  `corners { }` to `rule`/`workspace_rule` aliases, and `snap.preview_color`
+  documents hex colors only, since the `rgb(...)` value function is gone.
+
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

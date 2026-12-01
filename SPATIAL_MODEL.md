@@ -8,7 +8,7 @@ Pick one with `engine = classic|ocean|scroll` in `config.wave`, or switch the ru
 
 Numbered workspaces per monitor, each with its own tiling tree (BSP, master/stack, cascade or floating).
 
-Classic adds depth through the **Depth Deck**, an opt-in per-workspace parking spot (`classic_depth { enabled = true }`):
+Classic adds depth through the **Depth Deck**, an opt-in per-workspace parking spot (`depth_deck { enabled = true }`):
 
 - **Surface:** your normal tiled and floating windows.
 - **Shallows:** windows you haven't touched in a while dim and cool down a little. This is visual only (see `depth { }`) and never changes the layout.
