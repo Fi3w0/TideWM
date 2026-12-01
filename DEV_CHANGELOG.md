@@ -4,6 +4,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Grab end in a zoomed Ocean (review finding 4): TideWM's grabs end with
+  `unset_grab(.., restore_focus: true)` and Smithay then sends the restored
+  focus an enter or motion itself, without `apply_pointer_client_scale`.
+  `Tide::dispatch_ending_pointer_grab` wraps every dispatch that can end a
+  grab (the four `pointer.button` sites, the gesture move end and both
+  popup grab releases) with the camera's client scale for the surface
+  Smithay restores to. When nothing moved during the grab the
+  `PointerContents` record stays true and takes the new enter serial, so
+  the next refresh sends nothing; otherwise it is dropped and the refresh
+  resends. `refresh_pointer_focus` also no longer returns early when
+  clamping changed the pointer position, even if the window moved by the
+  same offset and the client would hear the same local position.
 - Nested winit (review finding 7): the post-draw tail moved into
   `backend::winit::finish_nested_frame`; when a workspace switch was
   queued it builds the switched scene once and uses it for frame callbacks

@@ -1660,15 +1660,15 @@ impl Tide {
                 // Same shape as the Exclusive-layer early-return further
                 // down, just unconditional.
                 if !matches!(self.session_lock, SessionLock::Unlocked) {
-                    pointer.button(
-                        self,
-                        &ButtonEvent {
-                            button,
-                            state: button_state,
-                            serial,
-                            time: event.time(),
-                        },
-                    );
+                    let button_event = ButtonEvent {
+                        button,
+                        state: button_state,
+                        serial,
+                        time: event.time(),
+                    };
+                    self.dispatch_ending_pointer_grab(&pointer, |state| {
+                        pointer.button(state, &button_event);
+                    });
                     pointer.frame(self);
                     return;
                 }
@@ -1757,15 +1757,15 @@ impl Tide {
                         {
                             self.focus_layer(layer.wl_surface().clone(), serial);
                         }
-                        pointer.button(
-                            self,
-                            &ButtonEvent {
-                                button,
-                                state: button_state,
-                                serial,
-                                time: event.time(),
-                            },
-                        );
+                        let button_event = ButtonEvent {
+                            button,
+                            state: button_state,
+                            serial,
+                            time: event.time(),
+                        };
+                        self.dispatch_ending_pointer_grab(&pointer, |state| {
+                            pointer.button(state, &button_event);
+                        });
                         pointer.frame(self);
                         return;
                     }
@@ -1775,15 +1775,15 @@ impl Tide {
                     // raise, activate, resize, or start a grab on an ordinary
                     // window behind it (important for lock-screen surfaces).
                     if self.exclusive_layer().is_some() {
-                        pointer.button(
-                            self,
-                            &ButtonEvent {
-                                button,
-                                state: button_state,
-                                serial,
-                                time: event.time(),
-                            },
-                        );
+                        let button_event = ButtonEvent {
+                            button,
+                            state: button_state,
+                            serial,
+                            time: event.time(),
+                        };
+                        self.dispatch_ending_pointer_grab(&pointer, |state| {
+                            pointer.button(state, &button_event);
+                        });
                         pointer.frame(self);
                         return;
                     }
@@ -2253,15 +2253,15 @@ impl Tide {
                     }
                 };
 
-                pointer.button(
-                    self,
-                    &ButtonEvent {
-                        button,
-                        state: button_state,
-                        serial,
-                        time: event.time(),
-                    },
-                );
+                let button_event = ButtonEvent {
+                    button,
+                    state: button_state,
+                    serial,
+                    time: event.time(),
+                };
+                self.dispatch_ending_pointer_grab(&pointer, |state| {
+                    pointer.button(state, &button_event);
+                });
                 pointer.frame(self);
             }
             InputEvent::TouchDown { event, .. } => {
@@ -2966,7 +2966,10 @@ impl Tide {
                         completion.mark_complete();
                     }
                     let pointer = self.seat.get_pointer().unwrap();
-                    pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), Event::time(&event));
+                    let time = Event::time(&event);
+                    self.dispatch_ending_pointer_grab(&pointer, |state| {
+                        pointer.unset_grab(state, SERIAL_COUNTER.next_serial(), time);
+                    });
                     return;
                 }
                 if matches!(

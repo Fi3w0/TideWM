@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Clicking with the move modifier on a window in a zoomed Ocean view, without
+  moving the mouse, no longer makes the app see the pointer jump to the
+  wrong spot.
 - In the nested session, a window animating on the workspace you switch to
   keeps animating instead of stalling until something else redraws.
 - Window screencasts and screenshots refuse a window that grew past the
