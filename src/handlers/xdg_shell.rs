@@ -1317,6 +1317,13 @@ impl Tide {
             }
             return;
         };
+        // A fullscreen request made before map takes the output over now,
+        // before this window joins the layout: evicting the old owner
+        // retiles, and that retile must not size this window as a tile
+        // while its pending state already says fullscreen.
+        if pending_fullscreen_output.is_some() {
+            self.preempt_fullscreen_owner(surface, &output);
+        }
         // Recorded independent of whether `pin_output`'s named output was
         // actually live above -- if it wasn't, this window just spawned on
         // the fallback, but the pin remembers where it belongs so
@@ -1432,7 +1439,13 @@ impl Tide {
         // Retile maps the window into Space before rule conversions look it
         // up. Skip its tiled configure when an immediate conversion guarantees
         // a replacement configure, avoiding two client reflows before present.
-        if skips_first_tile_configure(&rule, implicit_float) || flutter_float {
+        // A fullscreen request made before map is one: its pending state
+        // already says fullscreen, so a tile-sized configure would pair that
+        // state with the wrong size.
+        if skips_first_tile_configure(&rule, implicit_float)
+            || flutter_float
+            || pending_fullscreen_output.is_some()
+        {
             self.retile_skip_first_configure(surface);
         } else {
             self.retile();
@@ -2148,7 +2161,7 @@ impl Tide {
     /// `unfullscreen_request` and `fullscreen_request`'s own pre-emption.
     pub(crate) fn do_unfullscreen(&mut self, surface: &ToplevelSurface) {
         let wl_surface = surface.wl_surface();
-        self.pending_fullscreen.remove(wl_surface);
+        let cancelled_intent = self.pending_fullscreen.remove(wl_surface).is_some();
         let entry = self.fullscreen.remove(wl_surface);
         self.spatial
             .workspaces
@@ -2161,6 +2174,11 @@ impl Tide {
             state.states.unset(xdg_toplevel::State::Fullscreen);
         });
         let Some(entry) = entry else {
+            if cancelled_intent {
+                // The pre-map request set the output size; the windowed
+                // configure must not keep it. Map sizes the window anyway.
+                surface.with_pending_state(|state| state.size = None);
+            }
             Self::send_forced_configure(surface);
             return;
         };

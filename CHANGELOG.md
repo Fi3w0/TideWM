@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- A window that asks for fullscreen before it first appears now gets the
+  full screen size from its first configure instead of a tile size first,
+  and one that cancels the request before appearing no longer opens with
+  the fullscreen size.
 - Turning `adaptive_sync` on or off on a still screen, for example in a
   paused fullscreen game, now reaches the monitor right away instead of
   waiting for something on screen to change.

@@ -4,6 +4,17 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Deferred fullscreen (S-I2) at map: `map_toplevel` now preempts the
+  output's fullscreen owner before the new window joins the layout, and
+  skips the window's first tile configure while its pre-map intent is
+  pending. Evicting the old owner retiled through `do_unfullscreen`, and
+  that retile, like the map retile itself, sent the new window a
+  tile-sized configure whose pending state already carried `Fullscreen`.
+  `do_unfullscreen` also clears the pending size when it cancels a pre-map
+  intent, so the windowed configure no longer carries the output size the
+  intent set. Test: `unmapped_fullscreen_request_defers_eviction_until_map`
+  now checks every map-time configure of the new window and a pre-map
+  set/unset pair.
 - `SurfaceData::vrr_commit` (`backend/vrr_commit.rs`) tracks a VRR change
   from `use_vrr` until a `DrmCompositor` frame is queued. On pinned Smithay
   `840be4e` the non-modeset `use_vrr` path stops at a `TEST_ONLY` commit

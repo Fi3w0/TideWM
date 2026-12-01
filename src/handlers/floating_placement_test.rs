@@ -894,12 +894,50 @@ fn unmapped_fullscreen_request_defers_eviction_until_map() {
     f.request(w2 + 1, 4, &[w2_serial], &[]);
     f.request(w2, 1, &[w2 + 4, 0, 0], &[]);
     f.request(w2, 6, &[], &[]);
-    f.dispatch();
+    let events = f.dispatch();
 
     let s2 = f.surface(w2);
     assert!(f.state.fullscreen.contains_key(&s2));
     assert!(!f.state.fullscreen.contains_key(&s1));
     assert_eq!(f.state.fullscreen.len(), 1);
+    // Every configure W2 got at map time is the full output: no tile-sized
+    // configure while its state already says fullscreen.
+    let w2_configures = toplevel_configures(&events, w2 + 2);
+    assert!(!w2_configures.is_empty());
+    for (size, fullscreen) in &w2_configures {
+        assert!(*fullscreen, "W2 left fullscreen at map: {w2_configures:?}");
+        assert_eq!(*size, (1200, 900), "W2 map configures: {w2_configures:?}");
+    }
+
+    // Test 4: fullscreen requested and cancelled before map leaves no
+    // fullscreen size behind in the windowed configure.
+    let w4 = f.next_id;
+    f.next_id += 3;
+    f.request(3, 0, &[w4], &[]);
+    f.request(4, 2, &[w4 + 1, w4], &[]);
+    f.request(w4 + 1, 1, &[w4 + 2], &[]);
+    f.request(w4 + 2, 11, &[0], &[]); // set_fullscreen
+    f.request(w4 + 2, 12, &[], &[]); // unset_fullscreen
+    f.request(w4, 6, &[], &[]); // initial empty commit
+    let events = f.dispatch();
+    let w4_configures = toplevel_configures(&events, w4 + 2);
+    let last = *w4_configures.last().expect("W4 is configured");
+    assert!(!last.1, "W4 is not fullscreen: {w4_configures:?}");
+    assert_ne!(last.0, (1200, 900), "W4 kept the fullscreen size");
+}
+
+/// `(size, fullscreen)` of every `xdg_toplevel.configure` sent to `toplevel`.
+fn toplevel_configures(events: &[(u32, u16, Vec<u8>)], toplevel: u32) -> Vec<((i32, i32), bool)> {
+    events
+        .iter()
+        .filter(|(object, op, _)| (*object, *op) == (toplevel, 0))
+        .map(|(_, _, body)| {
+            let word = |i: usize| u32::from_ne_bytes(body[i * 4..i * 4 + 4].try_into().unwrap());
+            let states = (word(2) / 4) as usize;
+            let fullscreen = (0..states).any(|i| word(3 + i) == 2);
+            ((word(0) as i32, word(1) as i32), fullscreen)
+        })
+        .collect()
 }
 
 #[cfg(feature = "screencast")]
