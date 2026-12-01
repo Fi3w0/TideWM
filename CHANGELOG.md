@@ -137,6 +137,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   the compositor when a frame flips.
 - A virtual output can no longer take the name of a physical monitor that
   is turned off, so the monitor comes back under its own name.
+- Screen sharing a window no longer offers a window that is already
+  closed, and keeps its size right when the window moves to another
+  monitor.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

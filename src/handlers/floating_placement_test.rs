@@ -902,3 +902,144 @@ fn unmapped_fullscreen_request_defers_eviction_until_map() {
     assert_eq!(f.state.fullscreen.len(), 1);
 }
 
+#[cfg(feature = "screencast")]
+#[test]
+fn destroy_mapped_toplevel_refreshes_screencast_windows() {
+    const CHILD: &str = "TIDEWM_SCREENCAST_DESTROY_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "tidewm-screencast-destroy-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("config/tidewm")).unwrap();
+        std::fs::create_dir(root.join("runtime")).unwrap();
+        std::fs::set_permissions(root.join("runtime"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        std::fs::write(
+            root.join("config/tidewm/config.wave"),
+            "engine = classic\nwelcome_hint = false\nwater_effects = false\nanimations {\n enabled = false\n}\n",
+        )
+        .unwrap();
+        let name = concat!(
+            module_path!(),
+            "::destroy_mapped_toplevel_refreshes_screencast_windows"
+        );
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name.split_once("::").unwrap().1, "--nocapture"])
+            .env(CHILD, "1")
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_RUNTIME_DIR", root.join("runtime"))
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(String::from_utf8_lossy(&result.stdout).contains("running 1 test"));
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+
+    let mut event_loop = EventLoop::try_new().unwrap();
+    let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
+    state.screencast = Some(crate::screencast::ScreencastState::new_for_test());
+    let (server, peer) = UnixStream::pair().unwrap();
+    state
+        .display_handle
+        .clone()
+        .insert_client(
+            server,
+            Arc::new(ClientState {
+                compositor_state: CompositorClientState::default(),
+                security_context: None,
+                disconnect_sender: None,
+            }),
+        )
+        .unwrap();
+    peer.set_nonblocking(true).unwrap();
+    let mut f = Fixture {
+        event_loop,
+        state,
+        peer,
+        next_id: 7,
+    };
+
+    let output = Output::new(
+        "cast-output".into(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: "test".into(),
+            model: "test".into(),
+            serial_number: "test".into(),
+        },
+    );
+    output.change_current_state(
+        Some(Mode {
+            size: (1200, 900).into(),
+            refresh: 60_000,
+        }),
+        None,
+        Some(Scale::Integer(1)),
+        None,
+    );
+    output.create_global::<Tide>(&f.state.display_handle);
+    f.state.space.map_output(&output, (0, 0));
+
+    f.request(1, 1, &[2], &[]);
+    let globals = f.dispatch();
+    for (interface, id) in [
+        ("wl_compositor", 3u32),
+        ("xdg_wm_base", 4),
+        ("wp_single_pixel_buffer_manager_v1", 5),
+        ("wp_viewporter", 6),
+    ] {
+        let name = globals
+            .iter()
+            .find_map(|(object, op, body)| {
+                if (*object, *op) != (2, 0) {
+                    return None;
+                }
+                let len = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
+                (std::str::from_utf8(&body[8..8 + len - 1]).unwrap() == interface)
+                    .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+            })
+            .unwrap();
+        let mut tail = string(interface);
+        tail.extend_from_slice(
+            &(if interface == "wl_compositor" {
+                4u32
+            } else {
+                1u32
+            })
+            .to_ne_bytes(),
+        );
+        tail.extend_from_slice(&id.to_ne_bytes());
+        f.request(2, 0, &[name], &tail);
+    }
+    f.dispatch();
+
+    let w = f.window("cast-app", None, (400, 300));
+    let surface = f.surface(w);
+    let numeric_id = f.state.foreign_toplevel_numeric_ids[&surface];
+    assert!(
+        f.state.screencast.as_ref().unwrap().has_window(numeric_id),
+        "mapped window must be present in screencast snapshot"
+    );
+
+    // Destroy directly without a null-buffer commit.
+    f.request(w + 2, 0, &[], &[]);
+    f.request(w + 1, 0, &[], &[]);
+    f.request(w, 0, &[], &[]);
+    f.dispatch();
+    assert!(
+        !f.state.screencast.as_ref().unwrap().has_window(numeric_id),
+        "destroyed window must be removed from screencast snapshot"
+    );
+}

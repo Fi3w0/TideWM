@@ -68,6 +68,8 @@ impl XdgShellHandler for Tide {
         self.forget_window_focus(surface.wl_surface());
         self.retile();
         self.repair_keyboard_focus(preferred_output.as_deref(), SERIAL_COUNTER.next_serial());
+        #[cfg(feature = "screencast")]
+        self.refresh_screencast_windows();
     }
 
     fn app_id_changed(&mut self, surface: ToplevelSurface) {

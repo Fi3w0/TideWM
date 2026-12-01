@@ -2091,6 +2091,8 @@ impl Tide {
                 }
             }
         }
+        #[cfg(feature = "screencast")]
+        self.refresh_screencast_windows();
     }
 
     /// The focused window's own monitor, independent of an unrelated
@@ -2593,6 +2595,8 @@ impl Tide {
                 self.space.unmap_elem(&window);
             }
         }
+        #[cfg(feature = "screencast")]
+        self.refresh_screencast_windows();
     }
 
     /// Adopt durable ownership left behind by a zero-output interval. A

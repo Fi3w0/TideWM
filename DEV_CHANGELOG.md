@@ -843,6 +843,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
   runtime or configured virtual output cannot shadow the head's connector
   name. Test: `virtual_outputs_join_and_leave_the_desktop` creates `DP-2`
   as a disabled head and expects the virtual create to fail.
+- The screencast cross-thread window snapshot is refreshed with
+  `refresh_screencast_windows` at the end of `toplevel_destroyed`,
+  `move_window_to_output` and `migrate_output_windows`; before, only map
+  and unmap commits refreshed it, so a destroyed window without a null
+  commit stayed listed and moved windows kept the old output scale. Test:
+  `destroy_mapped_toplevel_refreshes_screencast_windows` (new
+  `ScreencastState::new_for_test` and `has_window`, test-only).
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
