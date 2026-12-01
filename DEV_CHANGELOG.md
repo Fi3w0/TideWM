@@ -838,6 +838,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `live_output_refresh_period` is asserted `None` for refresh 0 and -1
   (the VBlank call site itself needs a DRM device and is not
   unit-testable).
+- `create_virtual_output` rejects a name held by a disabled physical head
+  (`disabled_head`), and `next_virtual_output_name` skips such names, so a
+  runtime or configured virtual output cannot shadow the head's connector
+  name. Test: `virtual_outputs_join_and_leave_the_desktop` creates `DP-2`
+  as a disabled head and expects the virtual create to fail.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
