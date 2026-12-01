@@ -4,6 +4,19 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `Tide::end_input_sequences` (`input.rs`) ends every live touch and
+  tablet-tool sequence. Smithay keeps each touch slot bound to the surface
+  it went down on and sends later motion and up there whatever the hit test
+  says, and `TouchHandle::cancel` only reaches slots with events since the
+  last frame. `InputState::touch_slots` now tracks the live slots and their
+  last location, so the helper sends each one a motion before `cancel`.
+  Tablet tools get `unset_grab` and a motion onto no surface, which sends
+  the tip and button releases and `proximity_out`. `lock_session`,
+  `open_screencast_picker` and `open_minimap_peek` call it, and libinput
+  `TouchCancel` goes through the same path. A tablet tip lift is no longer
+  swallowed by the picker or the peek; Smithay only sends it where the tip
+  went down. Test: `input_sequence_test.rs` drives a real client through
+  lock (touch, pen, then a fresh touch on the lock surface) and the picker.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

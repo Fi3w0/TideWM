@@ -156,7 +156,8 @@ impl Tide {
     }
 
     /// Entry point for `SessionLockHandler::lock` (`handlers/mod.rs`):
-    /// cancels whatever interactive pointer/popup grab was live (grabs
+    /// cancels whatever interactive pointer/popup grab and touch or pen
+    /// sequence was live (grabs
     /// bypass `surface_under`-based routing entirely, so locking alone
     /// would not stop an in-progress window drag), resolves keyboard/
     /// pointer focus onto the lock surface (or nothing yet, if none is
@@ -205,6 +206,9 @@ impl Tide {
             pointer.unset_grab(self, serial, smithay::backend::input::InputTime::now());
         }
         self.release_popup_grab();
+        // Touch slots and tablet tools stay bound to the surface they went
+        // down on, so end them here; fresh contacts then reach the lock.
+        self.end_input_sequences();
         match self.input.compositor_gesture.take() {
             Some(CompositorGesture::Scroll {
                 output,

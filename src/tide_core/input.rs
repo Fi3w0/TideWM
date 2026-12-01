@@ -7,10 +7,10 @@ use smithay::{
             DeviceCapability, Event, GestureBeginEvent, GestureEndEvent,
             GesturePinchUpdateEvent as BackendGesturePinchUpdateEvent,
             GestureSwipeUpdateEvent as BackendGestureSwipeUpdateEvent, InputBackend, InputEvent,
-            KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
-            ProximityState, Switch, SwitchState, SwitchToggleEvent, TabletToolButtonEvent,
-            TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent, TabletToolTipState,
-            TouchEvent,
+            InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+            PointerMotionEvent, ProximityState, Switch, SwitchState, SwitchToggleEvent,
+            TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent,
+            TabletToolTipState, TouchEvent,
         },
         session::Session,
         winit::WinitVirtualDevice,
@@ -831,6 +831,62 @@ impl Tide {
     /// cached for its libinput device. An unconfigured device, a disconnected
     /// target, and the nested winit device all retain the old first-output
     /// behavior.
+    /// Ends every touch and tablet-tool sequence a client is in the middle
+    /// of. Called when the session locks and when a compositor modal (the
+    /// screencast picker, the minimap peek) starts consuming contacts, so no
+    /// window behind it keeps a finger or a pen tip it never sees lift, and
+    /// the next contact starts fresh on whatever is on top.
+    pub(crate) fn end_input_sequences(&mut self) {
+        self.cancel_touch_sequences();
+        let time = InputTime::now();
+        for tool in self.seat.tablet_seat().get_tools().into_values() {
+            tool.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+            let Some(location) = tool.current_location() else {
+                continue;
+            };
+            // A motion onto no surface sends the focused client the tip
+            // and button releases and proximity_out; the next axis event
+            // enters whatever is under the pen then.
+            tool.motion(
+                self,
+                None,
+                &tablet::tool::MotionEvent {
+                    location,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+            tool.frame(self, time);
+        }
+    }
+
+    /// Sends `wl_touch.cancel` to every client with a finger down. Smithay's
+    /// own cancel only reaches slots with events since the last frame, so
+    /// each live slot first gets a motion at its last location.
+    fn cancel_touch_sequences(&mut self) {
+        let slots: Vec<_> = self.input.touch_slots.drain().collect();
+        let Some(touch) = self.seat.get_touch() else {
+            return;
+        };
+        touch.unset_grab(self);
+        if slots.is_empty() {
+            return;
+        }
+        let time = InputTime::now();
+        for (slot, location) in slots {
+            touch.motion(
+                self,
+                None,
+                &TouchMotionData {
+                    slot,
+                    location,
+                    time,
+                },
+            );
+        }
+        touch.cancel(self);
+    }
+
     fn touch_location<I: InputBackend, E: AbsolutePositionEvent<I>>(
         &self,
         event: &E,
@@ -2290,6 +2346,7 @@ impl Tide {
                         time: event.time(),
                     },
                 );
+                self.input.touch_slots.insert(event.slot(), location);
 
                 // Touch is an activation gesture just like a primary-button
                 // press. Keep the actual wl_touch target above unchanged,
@@ -2331,6 +2388,9 @@ impl Tide {
                     return;
                 };
                 let under = self.surface_under(location);
+                if let Some(last) = self.input.touch_slots.get_mut(&event.slot()) {
+                    *last = location;
+                }
                 touch.motion(
                     self,
                     under,
@@ -2342,6 +2402,8 @@ impl Tide {
                 );
             }
             InputEvent::TouchUp { event, .. } => {
+                // The slot ends here whether or not a modal swallows it.
+                self.input.touch_slots.remove(&event.slot());
                 #[cfg(feature = "screencast")]
                 if self.screencast_picker.is_some() {
                     return;
@@ -2367,11 +2429,7 @@ impl Tide {
                     touch.frame(self);
                 }
             }
-            InputEvent::TouchCancel { .. } => {
-                if let Some(touch) = self.seat.get_touch() {
-                    touch.cancel(self);
-                }
-            }
+            InputEvent::TouchCancel { .. } => self.cancel_touch_sequences(),
             // A tablet tool drives the same on-screen pointer a mouse does
             // (one cursor, one `PointerHandle`), so motion/frame go through
             // `pointer.motion()` exactly like `PointerMotionAbsolute` --
@@ -2478,11 +2536,14 @@ impl Tide {
                 }
             }
             InputEvent::TabletToolTip { event, .. } => {
+                // A modal swallows new contacts but never a lift: Smithay
+                // sends it only to a surface that saw the matching tip down.
+                let lift = matches!(event.tip_state(), TabletToolTipState::Up);
                 #[cfg(feature = "screencast")]
-                if self.screencast_picker.is_some() {
+                if self.screencast_picker.is_some() && !lift {
                     return;
                 }
-                if self.minimap_peek.is_some() {
+                if self.minimap_peek.is_some() && !lift {
                     return;
                 }
                 let tool = self.seat.tablet_seat().get_tool(&event.tool());

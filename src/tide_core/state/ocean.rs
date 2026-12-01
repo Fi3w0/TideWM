@@ -542,6 +542,8 @@ impl Tide {
             &reef_rects,
             &viewports,
         ));
+        // The peek swallows touches and pen tips from here on.
+        self.end_input_sequences();
         self.request_redraw();
     }
 

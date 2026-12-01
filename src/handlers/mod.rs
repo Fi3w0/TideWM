@@ -465,6 +465,10 @@ mod depth_sleep_test;
 mod idle_redraw_test;
 
 #[cfg(test)]
+#[path = "input_sequence_test.rs"]
+mod input_sequence_test;
+
+#[cfg(test)]
 #[path = "kde_decoration_test.rs"]
 mod kde_decoration_test;
 

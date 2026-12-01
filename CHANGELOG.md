@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Locking the screen with a finger or pen on a window no longer lets that
+  finger's release or the pen's next tap reach the window behind the lock;
+  the next touch goes to the lock screen. Opening the screencast picker or
+  the minimap mid-touch no longer leaves the window waiting for a release.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

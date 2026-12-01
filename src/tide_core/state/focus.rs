@@ -4,6 +4,7 @@ use std::{
 };
 
 use smithay::{
+    backend::input::TouchSlot,
     desktop::{
         self, layer_map_for_output, utils::under_from_surface_tree, PopupUngrabStrategy, Window,
         WindowSurfaceType,
@@ -145,6 +146,11 @@ pub(crate) struct InputState {
     /// specific assumptions; a fresh press clears a stale entry if a
     /// release was lost across a backend/session transition.
     pub(crate) suppressed_pointer_buttons: HashSet<u32>,
+    /// Touch slots currently down, with their last location. Smithay keeps
+    /// each slot bound to the surface it went down on and its own cancel
+    /// only reaches slots with unframed events, so ending every sequence
+    /// on lock or modal entry needs to know which slots are live.
+    pub(crate) touch_slots: HashMap<TouchSlot, Point<f64, Logical>>,
     pub(crate) classic_tile_drag: Option<WlSurface>,
     /// Floating move grabs currently under direct manipulation. Kept
     /// separately from viscosity because viscosity may be disabled or may

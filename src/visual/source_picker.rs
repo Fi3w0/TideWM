@@ -331,6 +331,8 @@ impl Tide {
             choices,
             response,
         ));
+        // The picker swallows touches and pen tips from here on.
+        self.end_input_sequences();
         self.request_redraw();
     }
 

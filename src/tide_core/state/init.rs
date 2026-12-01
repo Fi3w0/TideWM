@@ -263,6 +263,7 @@ impl Tide {
                 minimap_trigger_down: false,
                 compositor_gesture: None,
                 suppressed_pointer_buttons: HashSet::new(),
+                touch_slots: HashMap::new(),
                 classic_tile_drag: None,
                 floating_dragging: HashSet::new(),
                 scroll_pointer_refresh_pending: false,
