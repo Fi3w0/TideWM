@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Removing a key from `env { }` now also clears it from the D-Bus activation
+  environment, not only from the systemd user manager, so apps launched by
+  D-Bus stop seeing the removed value after a reload.
 - A hung xwayland-satellite no longer holds up startup for minutes: X11 is
   disabled after one timed-out attempt instead of retrying every display
   number.

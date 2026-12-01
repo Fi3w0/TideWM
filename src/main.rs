@@ -229,10 +229,35 @@ fn apply_user_env(env: &std::collections::HashMap<String, String>) {
     session_env::apply_startup(env, session_defaults::startup_defaults());
 }
 
+/// The commands a reload's `env { }` change must run, in order: the new
+/// values in the D-Bus activation environment, then the removed keys there
+/// too as empty values (D-Bus has no remove operation; same workaround as
+/// the startup cleanup of foreign compositor variables), then the complete
+/// removal from the systemd user manager.
+fn env_change_tasks(change: &session_env::EnvChange) -> Vec<(&'static str, Vec<String>)> {
+    let mut tasks: Vec<(&'static str, Vec<String>)> = Vec::new();
+    if !change.set.is_empty() {
+        let mut args = vec!["--systemd".to_string()];
+        args.extend(change.set.iter().map(|(k, v)| format!("{k}={v}")));
+        tasks.push(("dbus-update-activation-environment", args));
+    }
+    if !change.unset.is_empty() {
+        let mut args = vec!["--systemd".to_string()];
+        args.extend(change.unset.iter().map(|key| format!("{key}=")));
+        tasks.push(("dbus-update-activation-environment", args));
+        let mut args = vec!["--user".to_string(), "unset-environment".to_string()];
+        args.extend(change.unset.iter().cloned());
+        tasks.push(("systemctl", args));
+    }
+    tasks
+}
+
 /// Publishes a reload's `env { }` changes to the systemd user manager and
 /// the D-Bus activation environment, with explicit values (the process
-/// environment is deliberately not rewritten after startup). Same
-/// best-effort, never-blocking contract as the startup export.
+/// environment is deliberately not rewritten after startup). A removed key
+/// becomes an empty value in D-Bus and is unset completely in the systemd
+/// user manager. Same best-effort, never-blocking contract as the startup
+/// export.
 pub(crate) fn export_env_change(change: session_env::EnvChange) {
     if change.is_empty() {
         return;
@@ -241,18 +266,7 @@ pub(crate) fn export_env_change(change: session_env::EnvChange) {
         .name("tidewm-session-environment".to_string())
         .spawn(move || {
             let runner = ProcessSessionEnvironmentRunner;
-            let mut tasks: Vec<(&str, Vec<String>)> = Vec::new();
-            if !change.set.is_empty() {
-                let mut args = vec!["--systemd".to_string()];
-                args.extend(change.set.iter().map(|(k, v)| format!("{k}={v}")));
-                tasks.push(("dbus-update-activation-environment", args));
-            }
-            if !change.unset.is_empty() {
-                let mut args = vec!["--user".to_string(), "unset-environment".to_string()];
-                args.extend(change.unset.iter().cloned());
-                tasks.push(("systemctl", args));
-            }
-            for (program, args) in tasks {
+            for (program, args) in env_change_tasks(&change) {
                 match runner.status(program, &args) {
                     Ok(status) if status.success() => {}
                     Ok(status) => {
@@ -1243,6 +1257,51 @@ mod session_environment_tests {
                 .map(str::to_string)
                 .collect(),
             )
+        );
+    }
+
+    #[test]
+    fn env_change_tasks_clear_removed_keys_in_dbus_and_systemd() {
+        let change = session_env::EnvChange {
+            set: vec![("A".to_string(), "1".to_string())],
+            unset: vec!["B".to_string()],
+        };
+        // The set task, then the removed key as an empty D-Bus value (it
+        // has no remove operation), then the full systemd unset.
+        assert_eq!(
+            env_change_tasks(&change),
+            vec![
+                (
+                    "dbus-update-activation-environment",
+                    vec!["--systemd".to_string(), "A=1".to_string()]
+                ),
+                (
+                    "dbus-update-activation-environment",
+                    vec!["--systemd".to_string(), "B=".to_string()]
+                ),
+                (
+                    "systemctl",
+                    vec![
+                        "--user".to_string(),
+                        "unset-environment".to_string(),
+                        "B".to_string()
+                    ]
+                ),
+            ]
+        );
+        // Nothing changed: nothing to run.
+        assert!(env_change_tasks(&session_env::EnvChange::default()).is_empty());
+        // A set-only change still exports exactly one task.
+        let set_only = session_env::EnvChange {
+            set: vec![("A".to_string(), "1".to_string())],
+            unset: Vec::new(),
+        };
+        assert_eq!(
+            env_change_tasks(&set_only),
+            vec![(
+                "dbus-update-activation-environment",
+                vec!["--systemd".to_string(), "A=1".to_string()]
+            )]
         );
     }
 

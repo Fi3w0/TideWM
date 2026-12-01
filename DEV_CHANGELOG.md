@@ -4,6 +4,19 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `export_env_change` (`src/main.rs`) now builds its commands through
+  `env_change_tasks(&change) -> Vec<(&'static str, Vec<String>)>`, unit
+  tested without spawning helpers. A reload that removes `env { }` keys
+  still exports the new values first and runs
+  `systemctl --user unset-environment` last, but in between it now also
+  passes `KEY=` (empty value) for every removed key to
+  `dbus-update-activation-environment --systemd`, the same workaround the
+  startup cleanup uses for foreign compositor variables, because D-Bus has
+  no remove operation. Trade-off: a D-Bus-activated service that
+  distinguishes an empty variable from an unset one reads an empty value
+  instead of absence; that matches what startup already does.
+  `DOCUMENTATION.md` now describes the split (systemd unset, D-Bus cleared
+  to empty) instead of claiming removed keys are unset in both.
 - `xwayland::setup` now stops after the first timed-out satellite instead of
   retrying all 50 display numbers, so a wedged binary costs one
   `READY_TIMEOUT` (5 s) instead of up to 250 s of startup. The timeout
