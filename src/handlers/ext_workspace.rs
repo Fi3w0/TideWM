@@ -37,22 +37,44 @@
 //!   `assign`, `remove`, and the group's `create_workspace` are all
 //!   capability-gated off (0), so a client hides those UI affordances
 //!   instead of sending requests that would just be silently ignored.
-//! - `commit` is a no-op: nothing here batches multiple in-flight requests
-//!   before applying them (there's only one request type to apply,
-//!   `activate`, and it takes effect immediately), so there's nothing for
-//!   `commit` to flush.
+//! - `activate` requests are queued per manager and applied on that
+//!   manager's `commit`, in request order, as the protocol requires. A
+//!   batch is capped at 64 entries so a client cannot grow it without
+//!   bound; later requests in an over-full batch are dropped.
 
 use smithay::reexports::wayland_protocols::ext::workspace::v1::server::{
     ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1},
     ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1},
     ext_workspace_manager_v1::{self, ExtWorkspaceManagerV1},
 };
+use std::collections::HashMap;
+
 use smithay::reexports::wayland_server::{
-    backend::{ClientId, GlobalId},
+    backend::{ClientId, GlobalId, ObjectId},
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
 
 use crate::Tide;
+
+/// Cap on queued `activate` requests per manager between two `commit`s. A
+/// client can send as many as it likes before committing; this only stops a
+/// hostile one from growing the list without bound.
+const MAX_PENDING_ACTIVATIONS: usize = 64;
+
+/// Queues one `activate` for the next `commit`, in arrival order. Returns
+/// false when the batch is full and the request is dropped.
+fn queue_activation(pending: &mut Vec<(String, u32)>, entry: (String, u32)) -> bool {
+    if pending.len() >= MAX_PENDING_ACTIVATIONS {
+        return false;
+    }
+    pending.push(entry);
+    true
+}
+
+/// Takes a manager's queued activations, leaving it ready for the next batch.
+fn drain_activations(pending: &mut Vec<(String, u32)>) -> Vec<(String, u32)> {
+    std::mem::take(pending)
+}
 
 struct TrackedWorkspace {
     number: u32,
@@ -73,6 +95,9 @@ pub struct ExtWorkspaceState {
     global: GlobalId,
     managers: Vec<(Client, ExtWorkspaceManagerV1)>,
     groups: Vec<TrackedGroup>,
+    /// `activate` requests received since each manager's last `commit`,
+    /// keyed by the manager object. They apply on the commit, in order.
+    pending: HashMap<ObjectId, Vec<(String, u32)>>,
 }
 
 impl ExtWorkspaceState {
@@ -84,6 +109,7 @@ impl ExtWorkspaceState {
             global,
             managers: Vec::new(),
             groups: Vec::new(),
+            pending: HashMap::new(),
         }
     }
 
@@ -315,6 +341,19 @@ impl Tide {
         let dh = self.display_handle.clone();
         self.ext_workspace_state.refresh(&dh, &desired);
     }
+
+    /// Applies one `ext-workspace-v1` activation. `activate` only queues it;
+    /// the manager's `commit` is what calls this, in request order.
+    fn apply_ext_workspace_activation(&mut self, output_name: &str, workspace: u32) {
+        let output = self
+            .space
+            .outputs()
+            .find(|o| &o.name() == output_name)
+            .cloned();
+        if let Some(output) = output {
+            self.switch_workspace(&output, workspace);
+        }
+    }
 }
 
 impl GlobalDispatch<ExtWorkspaceManagerV1, ()> for Tide {
@@ -371,15 +410,21 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for Tide {
         match request {
             ext_workspace_manager_v1::Request::Stop => {
                 manager.finished();
+                state.ext_workspace_state.pending.remove(&manager.id());
                 state
                     .ext_workspace_state
                     .managers
                     .retain(|(_, m)| m != manager);
             }
-            // Nothing here batches multiple in-flight requests before
-            // applying them -- `activate` takes effect immediately -- so
-            // there's nothing for `commit` to flush. See the module doc.
-            ext_workspace_manager_v1::Request::Commit => {}
+            // Apply this manager's queued activations in request order. An
+            // empty batch makes this a no-op.
+            ext_workspace_manager_v1::Request::Commit => {
+                if let Some(mut pending) = state.ext_workspace_state.pending.remove(&manager.id()) {
+                    for (output_name, workspace) in drain_activations(&mut pending) {
+                        state.apply_ext_workspace_activation(&output_name, workspace);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -390,6 +435,7 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for Tide {
         resource: &ExtWorkspaceManagerV1,
         _data: &(),
     ) {
+        state.ext_workspace_state.pending.remove(&resource.id());
         state
             .ext_workspace_state
             .managers
@@ -432,7 +478,7 @@ impl Dispatch<ExtWorkspaceGroupHandleV1, ()> for Tide {
 impl Dispatch<ExtWorkspaceHandleV1, (String, u32)> for Tide {
     fn request(
         state: &mut Self,
-        _client: &Client,
+        client: &Client,
         _resource: &ExtWorkspaceHandleV1,
         request: ext_workspace_handle_v1::Request,
         data: &(String, u32),
@@ -441,15 +487,32 @@ impl Dispatch<ExtWorkspaceHandleV1, (String, u32)> for Tide {
     ) {
         // Deactivate/assign/remove are capability-gated off (0) the same
         // way the group's create_workspace is; only activate is wired up.
+        // It does not switch anything yet: the protocol applies requests on
+        // the manager's `commit`, so queue it under the manager that owns
+        // this handle and wait.
         if let ext_workspace_handle_v1::Request::Activate = request {
-            let (output_name, workspace) = data;
-            let output = state
-                .space
-                .outputs()
-                .find(|o| &o.name() == output_name)
-                .cloned();
-            if let Some(output) = output {
-                state.switch_workspace(&output, *workspace);
+            let manager_id = state
+                .ext_workspace_state
+                .managers
+                .iter()
+                .find(|(owner, _)| owner == client)
+                .map(|(_, manager)| manager.id());
+            let Some(manager_id) = manager_id else {
+                // The manager is gone; Smithay will destroy these handles
+                // with it, so there is nothing left to commit for.
+                return;
+            };
+            let pending = state
+                .ext_workspace_state
+                .pending
+                .entry(manager_id)
+                .or_default();
+            if !queue_activation(pending, data.clone()) {
+                tracing::debug!(
+                    output = %data.0,
+                    workspace = data.1,
+                    "Dropping ext-workspace activate: pending batch is full"
+                );
             }
         }
     }
@@ -465,5 +528,46 @@ impl Dispatch<ExtWorkspaceHandleV1, (String, u32)> for Tide {
                 workspace.instances.retain(|(_, r)| r != resource);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{drain_activations, queue_activation, MAX_PENDING_ACTIVATIONS};
+
+    fn entry(output: &str, workspace: u32) -> (String, u32) {
+        (output.to_string(), workspace)
+    }
+
+    #[test]
+    fn activations_are_applied_in_the_order_they_arrived() {
+        let mut pending = Vec::new();
+        assert!(queue_activation(&mut pending, entry("DP-1", 2)));
+        assert!(queue_activation(&mut pending, entry("DP-1", 3)));
+        assert!(queue_activation(&mut pending, entry("HDMI-A-1", 1)));
+        assert_eq!(
+            drain_activations(&mut pending),
+            vec![entry("DP-1", 2), entry("DP-1", 3), entry("HDMI-A-1", 1)]
+        );
+    }
+
+    #[test]
+    fn a_batch_is_capped_and_the_overflow_is_dropped() {
+        let mut pending = Vec::new();
+        for workspace in 0..MAX_PENDING_ACTIVATIONS as u32 {
+            assert!(queue_activation(&mut pending, entry("DP-1", workspace)));
+        }
+        assert_eq!(pending.len(), MAX_PENDING_ACTIVATIONS);
+        assert!(!queue_activation(&mut pending, entry("DP-1", 64)));
+        assert_eq!(pending.len(), MAX_PENDING_ACTIVATIONS);
+        assert_eq!(pending.last(), Some(&entry("DP-1", 63)));
+    }
+
+    #[test]
+    fn draining_takes_everything_and_leaves_an_empty_batch() {
+        let mut pending = vec![entry("DP-1", 4)];
+        assert_eq!(drain_activations(&mut pending), vec![entry("DP-1", 4)]);
+        assert!(pending.is_empty());
+        assert!(drain_activations(&mut pending).is_empty());
     }
 }

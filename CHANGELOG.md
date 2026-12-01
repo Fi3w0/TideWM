@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- A bar switching workspaces through `ext-workspace-v1` now sees the switch
+  happen when it commits its batch, as the protocol says, instead of
+  instantly on each request.
 - Remote-desktop tools such as wayvnc can move the pointer, click and
   scroll through the virtual-pointer protocol, handled like a real mouse.
 - Newer clipboard managers that speak the newer `ext-data-control-v1`

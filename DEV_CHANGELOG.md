@@ -4,6 +4,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `ext-workspace-v1` `activate` requests now queue per manager
+  (`ExtWorkspaceState::pending`, keyed by the manager `ObjectId`) and apply
+  on that manager's `commit`, in request order, through the existing
+  `switch_workspace` path. The batch is capped at 64 entries; `stop` and
+  `destroyed` drop it. Capability-gated requests stay off.
 - Added `zwlr_virtual_pointer_v1` (`VirtualPointerManagerState` behind
   `trusted_client`, `handlers/virtual_pointer.rs`). Its Smithay events go
   through `process_input_event` unchanged; `MappedInputDevice for
