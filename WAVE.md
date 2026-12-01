@@ -30,8 +30,9 @@ The inside is Lua. Every value is an expression, and statements are first-class:
 
 ```wave
 border {
-    width    = 2
-    gradient = [theme.primary, theme.deep]
+    width       = 2
+    active_from = theme.primary
+    active_to   = theme.deep
 }
 ```
 
@@ -118,7 +119,7 @@ media(comma, spotify)
 
 ```wave
 if tide.gpu.vendor == "nvidia" then
-    udev { disable_overlay_planes = true }
+    allow_tearing = false
 end
 
 for i = 1, 9 do
@@ -145,11 +146,11 @@ desugars to the same registration the function form uses:
 
 ```wave
 script {
-    bind("$mod+Q", "close-window")
+    bind("SUPER+Q", "close-window")
 }
 ```
 
-Same function, same semantics, one registry. The node form is sugar, not a second mechanism, the same way TideWM's IPC socket is the keybind mechanism reachable over a socket, not a second dispatch.
+Same function, same semantics, one registry. A raw `script { }` body is not expanded, so it needs a literal combo (`SUPER+Q`), not `$mod`. The node form is sugar, not a second mechanism, the same way TideWM's IPC socket is the keybind mechanism reachable over a socket, not a second dispatch.
 
 ## The rules that keep it clean
 

@@ -497,6 +497,55 @@ sway {
 }
 ```
 
+### `physics { }`
+
+Optional tiered motion for floating windows. It is explicitly opt-in: `tier`
+defaults to `off`, and `water_effects = false` bypasses it regardless of this
+block. A matching `rule { float_physics = off|light|full }` overrides the tier
+per app. When enabled for a window it takes over from `sway` for that window;
+the two never stack. `light` is a render-only bob-and-drift that decays to
+rest, so an idle desktop ticks no frames. `full` simulates floating windows as
+mass-spring bodies with collisions and an optional traveling wave field, and is
+intended for capable hardware. `toggle-float-ambient` toggles a continuous
+"sitting on water" nudge on the focused floating window (`light` tier).
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `tier` | `off` \| `light` \| `full` | `off` | Selects the mechanic. |
+| `response` | float, `0`–`1` | `0.08` | Fraction of each disturbance converted into displacement (`light`) or velocity (`full`). `gain` is an alias. |
+| `max_offset` | float, `0`–`128` | `24.0` | Hard cap on the combined offset in logical pixels. `amplitude` is an alias. |
+| `frequency` | float, `0.1`–`10` | `1.6` | `light`: oscillations per second. `full`: spring natural frequency. |
+| `damping` | float, `0.1`–`20` | `3.0` | `light`: decay rate. `full`: spring drag. |
+| `bob_ratio` | float, `0`–`2` | `0.6` | `light` only: share of a disturbance always added to the vertical term. |
+| `radius` | float, `0`–`2048` | `256` | Logical pixels around a disturbance within which neighbors are also rocked. `0` limits kicks to the source window. |
+| `falloff` | bool | `true` | Neighbors inside `radius` share a scaled fraction of each disturbance. |
+| `ambient_period_s` | float, `0.5`–`60` | `5.0` | `light` only: period of the `toggle-float-ambient` nudge, in seconds. |
+| `restitution` | float, `0`–`1` | `0.3` | `full` only: collision bounciness. `bounciness` is an alias. |
+| `bounce_off_edges` | bool | `true` | `full` only: windows bounce off their output edge. |
+| `wave { }` | block | enabled | `full` only: `enabled` (bool, default `true`), `amplitude` (float `0`–`128`, default `10`), `wavelength` (float `10`–`4096`, default `400`), `speed` (float `-2000`–`2000`, default `60`). |
+
+```wave
+physics {
+    tier = full
+    response = 0.08
+    max_offset = 24
+    frequency = 1.6
+    damping = 3.0
+    bob_ratio = 0.6
+    radius = 256
+    falloff = true
+    ambient_period_s = 5.0
+    restitution = 0.3
+    bounce_off_edges = true
+    wave {
+        enabled = true
+        amplitude = 10
+        wavelength = 400
+        speed = 60
+    }
+}
+```
+
 ### `currents { }`
 
 Ocean-only ambient current for floating windows. An unfocused floater follows
@@ -1343,7 +1392,10 @@ The motion model preserves the idle-zero-frames rule by default: `fps = 0`
 animates only on frames that are already being rendered for some other reason
 (damage, an active animation elsewhere), so an idle desktop shows static
 caustics that read as part of the wallpaper. A non-zero `fps` opts into
-constant drift at roughly that rate.
+continuous drift at roughly that rate while you are active. After idle
+thresholds with no input the rate steps down, never up: by default to 30 fps
+after 5 minutes, 15 fps after 10 minutes and 10 fps after 30 minutes (each
+capped at `fps`). A tier of 0 freezes the caustics and stops their frames.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -1353,6 +1405,8 @@ constant drift at roughly that rate.
 | `scale` | float | `1.0` | Pattern size multiplier; higher packs more cells per output, clamped to `0.1`–`8`. |
 | `speed` | float | `1.0` | Phase drift speed multiplier, clamped to `0`–`8`. |
 | `fps` | integer | `0` | `0` piggybacks on damage-driven frames. `1`–`60` opts into constant motion at roughly that rate. |
+| `idle_fps` | list of integers | `[30, 15, 10]` | Rates for the idle tiers, a list of one or more. Each tier is capped at `fps`. |
+| `idle_after` | list of durations | `[5m, 10m, 30m]` | Idle time for each tier, ascending, a list of one or more. Pairs with `idle_fps` by position. The key is `idle_after`, not `idle_after_ms`. |
 
 ```
 caustics {
@@ -1758,6 +1812,7 @@ Dialogs float by themselves, with no rule. A window is a dialog when it names a 
 | `shader` | definition name, or `none` | Custom effect from a `shader "<name>" { }` definition, drawn in place of the window's glass while `shaders { enabled = true }`. `none` also opts out of a `workspace_rule` default. See "Custom shaders". |
 | `viscosity` | float, `0`–`4` | Per-app interactive move/resize damping. Last matching rule wins; `0` disables it for the matched app. |
 | `sway` | bool | Per-app opt-in/out for floating sway. Last matching rule wins; unset falls back to `sway.enabled`. |
+| `float_physics` | `off` \| `light` \| `full` | Per-app tier for `physics { }`. Last matching rule wins; unset falls back to `physics.tier`. |
 | `weight` | float, `0`–`1` | Per-app apparent weight for `buoyancy { }`. Last matching rule wins; unset falls back to `buoyancy.default_weight`; `0` opts the matched floater out. |
 | `depth` | bool | Per-app Depth exception. `false` keeps the window awake forever (never covered or slowed); `true` affirms the normal behavior. Last matching rule wins; unset falls back to `depth.enabled`. |
 | `ebb` | `off`, `low`, `balanced`, `aggressive` | Per-app cache-maintenance mode for this window’s rebuildable caches. `off` keeps them out of every Ebb pass; the other values change when its hidden caches become eligible. Last matching rule wins; unset falls back to `ebb.mode`. |
