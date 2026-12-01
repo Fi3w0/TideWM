@@ -962,6 +962,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     state.xwayland_display = _satellite
         .as_ref()
         .map(|satellite| satellite.display_name.clone());
+    if _satellite.is_none() {
+        // No satellite runs, so children must not inherit the host's
+        // DISPLAY (a nested session would otherwise hand X11 apps the
+        // host's X server). TideWM's own process environment is untouched,
+        // and an explicit `env { DISPLAY = ... }` still wins over this.
+        session_env::clear_runtime("DISPLAY");
+    }
     if let Some(satellite) = _satellite.as_ref() {
         state.x11_overlay =
             crate::x11_overlay::start(&event_loop.handle(), &satellite.display_name);

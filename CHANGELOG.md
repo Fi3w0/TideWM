@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Apps spawned by TideWM no longer inherit the host's `DISPLAY` when
+  xwayland-satellite is disabled or failed to start, so a nested session
+  no longer hands X11 apps the host's X server.
 - Removing a key from `env { }` now also clears it from the D-Bus activation
   environment, not only from the systemd user manager, so apps launched by
   D-Bus stop seeing the removed value after a reload.

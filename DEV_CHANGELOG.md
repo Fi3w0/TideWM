@@ -4,6 +4,17 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- After `xwayland::setup` returns no satellite (disabled in the config,
+  probe failure, spawn failure, no free display, or the new timeout
+  bail-out), `main` calls `session_env::clear_runtime("DISPLAY")` so
+  spawned children get no `DISPLAY` at all instead of the host's value,
+  matching niri's "avoid spawning children in the host X11". TideWM's own
+  process environment is untouched, so the winit backend still finds the
+  host X server when nested on X11; helpers that set `DISPLAY` explicitly
+  (`x11_overlay.rs`, `xwayland_settings.rs`) override the runtime map and
+  are unaffected, and an explicit `env { DISPLAY = ... }` still wins. The
+  precedence rule is the already-covered `ChildEnv::lookup` order tested
+  by `runtime_values_sit_between_the_config_and_the_process`.
 - `export_env_change` (`src/main.rs`) now builds its commands through
   `env_change_tasks(&change) -> Vec<(&'static str, Vec<String>)>`, unit
   tested without spawning helpers. A reload that removes `env { }` keys

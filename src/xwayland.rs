@@ -237,7 +237,10 @@ mod tests {
     fn a_timed_out_satellite_is_killed_and_reaped() {
         // Display 59000 has no socket under /tmp/.X11-unix, and `sleep 30`
         // never creates one or exits, so the only way out is the timeout.
-        let mut child = Command::new("sleep").arg("30").spawn().expect("spawn sleep");
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
         let result = wait_until_ready_for(&mut child, 59_000, Duration::from_millis(150));
         assert_eq!(result, Err(TIMED_OUT));
         // The child was killed and reaped, not left behind.
