@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 21 tests for the config value helpers (`parse_list_value`,
+  `list_items`, `parse_u32_list`, the duration parsers, `parse_bool`,
+  `parse_f32_clamped` and the `set_*` mutators).
 - `visible_stack_at` checks opacity across the whole drawn surface tree of
   each window and layer (`surface_tree_opaque_at`): the root, its
   subsurfaces at their `SurfaceView` offsets, and its popups (with their
