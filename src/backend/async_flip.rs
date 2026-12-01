@@ -360,7 +360,18 @@ impl AsyncFlipState {
     /// async flip (in which case the caller must NOT call
     /// `compositor.frame_submitted()`).
     pub(crate) fn on_async_vblank(&mut self) -> Option<OutputPresentationFeedback> {
-        self.handoff.on_async_vblank()
+        self.handoff.on_async_vblank(Instant::now())
+    }
+
+    /// Time left before an armed output that gets no new client buffer
+    /// should hand off, so `DrmCompositor`'s next frame releases the client
+    /// buffer it kept from the arming frame. `None` while not armed or while
+    /// that buffer is still the one on screen.
+    pub(crate) fn arming_buffer_release_in(&self, window: Duration) -> Option<Duration> {
+        if !self.is_armed() {
+            return None;
+        }
+        self.handoff.release_due_in(window, Instant::now())
     }
 
     /// Notify that a synchronous `DrmCompositor` VBlank completed via
@@ -435,6 +446,7 @@ impl AsyncFlipState {
         cursor_snapshot: &ArmedCursor,
         cursor_move_enabled: bool,
         output_transform: Transform,
+        release_window: Duration,
         take_feedback: impl FnOnce(&RenderElementStates) -> OutputPresentationFeedback,
     ) -> AsyncFlipOutcome {
         use AsyncExitReason::{CursorMoved, Other};
@@ -503,6 +515,14 @@ impl AsyncFlipState {
             current_commit,
             &candidate_geometry,
         );
+        if eligibility == AsyncEligibility::SameBuffer
+            && self.handoff.release_due_in(release_window, Instant::now()) == Some(Duration::ZERO)
+        {
+            // Nothing new from the client for a while. It may be waiting for
+            // the arming buffer `DrmCompositor` still holds; one synchronous
+            // frame releases it.
+            return AsyncFlipOutcome::NotEligible(Other);
+        }
         match (eligibility, cursor_target) {
             (AsyncEligibility::FallbackToCompositor, _) | (AsyncEligibility::SameBuffer, None) => {
                 return AsyncFlipOutcome::NotEligible(Other);

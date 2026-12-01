@@ -95,6 +95,8 @@ use crate::{
     },
 };
 
+#[path = "udev_async_release.rs"]
+mod async_release;
 #[path = "udev_output_control.rs"]
 mod output_control;
 
@@ -215,6 +217,9 @@ struct SurfaceData {
     vrr_target: Option<bool>,
     /// Raw drm-rs atomic async page-flip fast-path state beside `DrmCompositor`.
     async_state: super::async_flip::AsyncFlipState,
+    /// A check that gives the arming client buffer back is waiting
+    /// (`udev_async_release.rs`).
+    async_release_check_pending: bool,
 }
 
 struct DeviceData {
@@ -825,6 +830,10 @@ pub fn init_udev(
     event_loop
         .handle()
         .insert_source(drm_notifier, move |event, _meta, state: &mut Tide| {
+            let vblank_crtc = match &event {
+                DrmEvent::VBlank(crtc) => Some(*crtc),
+                DrmEvent::Error(_) => None,
+            };
             let retry = match event {
                 DrmEvent::VBlank(crtc) => {
                     let mut dev = device_for_drm.borrow_mut();
@@ -910,6 +919,13 @@ pub fn init_udev(
                     Rc::clone(&device_for_drm),
                     crtc,
                     delay,
+                );
+            }
+            if let Some(crtc) = vblank_crtc {
+                async_release::schedule_release_check(
+                    &loop_handle_for_drm,
+                    Rc::clone(&device_for_drm),
+                    crtc,
                 );
             }
         })?;
@@ -1813,6 +1829,7 @@ fn create_surface_in_mode(
         powered_off: false,
         vrr_target: None,
         async_state,
+        async_release_check_pending: false,
     })
 }
 
@@ -2561,6 +2578,7 @@ fn render_surface(
                     cursor_snap,
                     state.config.async_cursor_move,
                     output.current_transform(),
+                    async_release::release_window(output),
                     |states| state.take_presentation_feedback(output, states, &scene),
                 );
                 if let Some(report) = surface.async_state.take_cursor_move_report() {

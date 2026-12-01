@@ -17,8 +17,16 @@
 //!   Resetting only in that case keeps Smithay's `reset_state` (which leaks
 //!   a mode blob and misreads `VRR_ENABLED` on this revision) off the
 //!   common exit path.
+//! - How long an async frame has been on screen while `DrmCompositor` still
+//!   owns the client buffer of the arming frame. Smithay releases that
+//!   buffer only when its next frame lands, so a client with two buffers
+//!   (one on screen, one held there) cannot draw again. When the client has
+//!   sent nothing new for a while, the caller hands off to one synchronous
+//!   frame, which releases it.
 //!
 //! Generic over the frame type so the rules are tested without a DRM fd.
+
+use std::time::{Duration, Instant};
 
 pub(crate) struct ScanoutHandoff<F, T> {
     /// Async flip submitted and not yet completed, with the data its VBlank
@@ -30,6 +38,9 @@ pub(crate) struct ScanoutHandoff<F, T> {
     hold: Option<F>,
     /// KMS shows something `DrmCompositor` did not commit.
     diverged: bool,
+    /// When KMS last completed an async flip. While set, the client buffer
+    /// of the arming frame is off screen but still owned by `DrmCompositor`.
+    async_shown_at: Option<Instant>,
 }
 
 impl<F, T> Default for ScanoutHandoff<F, T> {
@@ -39,6 +50,7 @@ impl<F, T> Default for ScanoutHandoff<F, T> {
             current: None,
             hold: None,
             diverged: false,
+            async_shown_at: None,
         }
     }
 }
@@ -61,11 +73,12 @@ impl<F, T> ScanoutHandoff<F, T> {
 
     /// A VBlank arrived. Returns the flip's data when it completed an async
     /// flip; `None` means the VBlank belongs to `DrmCompositor`.
-    pub(crate) fn on_async_vblank(&mut self) -> Option<T> {
+    pub(crate) fn on_async_vblank(&mut self, now: Instant) -> Option<T> {
         let (frame, data) = self.pending.take()?;
         // The completed flip replaced whatever was held on screen.
         self.hold = None;
         self.current = Some(frame);
+        self.async_shown_at = Some(now);
         Some(data)
     }
 
@@ -73,6 +86,7 @@ impl<F, T> ScanoutHandoff<F, T> {
     /// path flipped is scanned out anymore.
     pub(crate) fn on_compositor_vblank(&mut self) {
         self.hold = None;
+        self.async_shown_at = None;
     }
 
     /// Control goes back to `DrmCompositor` for a synchronous frame. The
@@ -82,6 +96,16 @@ impl<F, T> ScanoutHandoff<F, T> {
         if let Some(current) = self.current.take() {
             self.hold = Some(current);
         }
+        self.async_shown_at = None;
+    }
+
+    /// Time left before an armed output with no new client buffer should
+    /// hand off to release the arming buffer `DrmCompositor` holds: `None`
+    /// while no async frame is on screen (that buffer is the one shown),
+    /// zero once `window` has passed since the last async flip completed.
+    pub(crate) fn release_due_in(&self, window: Duration, now: Instant) -> Option<Duration> {
+        let shown_at = self.async_shown_at?;
+        Some(window.saturating_sub(now.saturating_duration_since(shown_at)))
     }
 
     /// A `DrmCompositor` frame was queued. It carries the full state of
@@ -134,10 +158,10 @@ mod tests {
         let (probe_a, a) = frame(10);
         let (probe_b, b) = frame(11);
         handoff.flip_submitted(a, "a");
-        assert_eq!(handoff.on_async_vblank(), Some("a"));
+        assert_eq!(handoff.on_async_vblank(Instant::now()), Some("a"));
         handoff.flip_submitted(b, "b");
         assert!(handoff.flip_pending());
-        assert_eq!(handoff.on_async_vblank(), Some("b"));
+        assert_eq!(handoff.on_async_vblank(Instant::now()), Some("b"));
         assert!(
             !alive(&probe_a),
             "a left the screen when b's flip completed"
@@ -150,7 +174,11 @@ mod tests {
             alive(&probe_b),
             "held while DrmCompositor's frame is queued"
         );
-        assert_eq!(handoff.on_async_vblank(), None, "next VBlank is not ours");
+        assert_eq!(
+            handoff.on_async_vblank(Instant::now()),
+            None,
+            "next VBlank is not ours"
+        );
         handoff.on_compositor_vblank();
         assert!(!alive(&probe_b));
     }
@@ -161,7 +189,7 @@ mod tests {
         let (probe_a, a) = frame(1);
         let (probe_b, b) = frame(2);
         handoff.flip_submitted(a, "a");
-        handoff.on_async_vblank();
+        handoff.on_async_vblank(Instant::now());
         handoff.flip_submitted(b, "b");
 
         handoff.mode_changed();
@@ -171,7 +199,7 @@ mod tests {
         );
         assert!(alive(&probe_b), "KMS is still flipping to b");
         assert_eq!(
-            handoff.on_async_vblank(),
+            handoff.on_async_vblank(Instant::now()),
             Some("b"),
             "the in-flight flip's VBlank still belongs to the async path"
         );
@@ -193,7 +221,7 @@ mod tests {
 
         let (_, a) = frame(1);
         handoff.flip_submitted(a, "a");
-        handoff.on_async_vblank();
+        handoff.on_async_vblank(Instant::now());
         handoff.hand_off();
         // A rolled-back mode switch or a handoff that renders nothing must
         // still see that KMS shows a frame DrmCompositor never committed.
@@ -211,12 +239,53 @@ mod tests {
     }
 
     #[test]
+    fn idle_client_gets_the_arming_buffer_back_after_the_window() {
+        let window = Duration::from_millis(20);
+        let start = Instant::now();
+        let mut handoff = Handoff::default();
+        // Armed, nothing flipped yet: the buffer DrmCompositor holds is the
+        // one on screen, so there is nothing to give back.
+        assert_eq!(handoff.release_due_in(window, start), None);
+
+        let (_, a) = frame(1);
+        handoff.flip_submitted(a, "a");
+        assert_eq!(handoff.release_due_in(window, start), None);
+        handoff.on_async_vblank(start);
+        assert_eq!(
+            handoff.release_due_in(window, start + Duration::from_millis(5)),
+            Some(Duration::from_millis(15))
+        );
+        assert_eq!(
+            handoff.release_due_in(window, start + Duration::from_millis(25)),
+            Some(Duration::ZERO)
+        );
+
+        // A newer flip restarts the window.
+        let (_, b) = frame(2);
+        handoff.flip_submitted(b, "b");
+        handoff.on_async_vblank(start + Duration::from_millis(25));
+        assert_eq!(
+            handoff.release_due_in(window, start + Duration::from_millis(30)),
+            Some(Duration::from_millis(15))
+        );
+
+        // Once control is back with DrmCompositor, it owns the frame shown.
+        handoff.hand_off();
+        assert_eq!(handoff.release_due_in(window, start), None);
+        let (_, c) = frame(3);
+        handoff.flip_submitted(c, "c");
+        handoff.on_async_vblank(start);
+        handoff.on_compositor_vblank();
+        assert_eq!(handoff.release_due_in(window, start), None);
+    }
+
+    #[test]
     fn reset_drops_everything() {
         let mut handoff = Handoff::default();
         let (probe_a, a) = frame(1);
         let (probe_b, b) = frame(2);
         handoff.flip_submitted(a, "a");
-        handoff.on_async_vblank();
+        handoff.on_async_vblank(Instant::now());
         handoff.hand_off();
         handoff.flip_submitted(b, "b");
         handoff.reset();
