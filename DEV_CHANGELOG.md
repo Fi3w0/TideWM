@@ -4,6 +4,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `toggle-scratchpad:<name>` and `move-to-scratchpad:<name>` parse through
+  `valid_scratchpad_name` (non-empty, at most 64 bytes, no control characters).
+  `toggle_scratchpad` only looks a name up; `scratchpad_workspace` (used by
+  move) is the single place that allocates, and re-checks the name. The 4096
+  cap stays and now bounds the table to 256 KiB. Tests
+  `scratchpad_actions_reject_overlong_and_control_names` and
+  `toggle_unknown_named_scratchpad_does_not_allocate`.
 - `resolve_uncycled` used `read_to_string` on any path. New `read_source_file`
   opens with `O_NONBLOCK`, rejects non-regular files, and reads with a
   `take()` bounded by the remaining aggregate budget (model:

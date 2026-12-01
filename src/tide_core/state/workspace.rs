@@ -50,7 +50,7 @@ pub struct WorkspaceState {
     /// machinery, no parallel data structure. Session-scoped: numbers are
     /// allocated in first-use order, which only matters to IPC consumers,
     /// and those should key on the `scratchpad` name field instead.
-    pub(super) scratchpad_named: HashMap<String, u32>,
+    pub(crate) scratchpad_named: HashMap<String, u32>,
     /// Per-output previously-active workspace, updated on every real
     /// `switch_workspace` call -- drives `config.workspace_auto_back_and_forth`
     /// (niri's own feature of the same name). Separate from
@@ -1143,8 +1143,14 @@ impl Tide {
     /// non-scratchpad origin; switching directly between named scratchpads
     /// therefore preserves the real workspace used when toggling back.
     pub fn toggle_scratchpad(&mut self, output: &Output, name: Option<&str>) {
-        let Some(target) = self.scratchpad_workspace(name) else {
-            return;
+        let target = match name {
+            None => SCRATCHPAD_WORKSPACE,
+            Some(name) => {
+                let Some(&workspace) = self.spatial.workspaces.scratchpad_named.get(name) else {
+                    return;
+                };
+                workspace
+            }
         };
         let output_name = output.name();
         let current = self
@@ -1252,6 +1258,9 @@ impl Tide {
         let Some(name) = name else {
             return Some(SCRATCHPAD_WORKSPACE);
         };
+        if !crate::config::valid_scratchpad_name(name) {
+            return None;
+        }
         if let Some(&workspace) = self.spatial.workspaces.scratchpad_named.get(name) {
             return Some(workspace);
         }

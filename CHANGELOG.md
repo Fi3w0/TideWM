@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Named scratchpads must now be 1 to 64 bytes long with no control characters;
+  anything else is skipped with a warning. Toggling a name nothing was moved to
+  does nothing instead of creating an empty scratchpad.
 - A Wave `include` that points at a pipe or device is refused with a warning
   instead of freezing config loading.
 - Switching engine during a Scroll workspace slide no longer leaves a stale camera

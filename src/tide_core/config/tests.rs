@@ -241,6 +241,25 @@ fn scratchpad_actions_parse_bare_and_named_forms() {
 }
 
 #[test]
+fn scratchpad_actions_reject_overlong_and_control_names() {
+    let overlong = "a".repeat(65);
+    assert!(parse_action(&format!("toggle-scratchpad:{overlong}")).is_none());
+    assert!(parse_action(&format!("move-to-scratchpad:{overlong}")).is_none());
+    assert!(parse_action("toggle-scratchpad:bad\nname").is_none());
+    assert!(parse_action("move-to-scratchpad:bad\0name").is_none());
+
+    let max_valid = "a".repeat(64);
+    assert!(matches!(
+        parse_action(&format!("toggle-scratchpad:{max_valid}")),
+        Some(Action::ToggleScratchpad(Some(ref n))) if n == &max_valid
+    ));
+    assert!(matches!(
+        parse_action("toggle-scratchpad:ok"),
+        Some(Action::ToggleScratchpad(Some(ref n))) if n == "ok"
+    ));
+}
+
+#[test]
 fn tag_actions_parse_and_require_a_name() {
     assert!(matches!(
         parse_action("tag-window:work"),

@@ -1922,3 +1922,32 @@ rule {
     );
     println!("scroll camera cleared checked");
 }
+
+#[test]
+fn toggle_unknown_named_scratchpad_does_not_allocate() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+"#;
+    if run_isolated(
+        "toggle_unknown_named_scratchpad_does_not_allocate",
+        config,
+        "unknown scratchpad toggle checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    f.state
+        .run_action(crate::config::Action::ToggleScratchpad(Some(
+            "never-created".into(),
+        )));
+    f.dispatch();
+    assert!(
+        f.state.spatial.workspaces.scratchpad_named.is_empty(),
+        "toggling an unknown scratchpad name must not allocate a slot"
+    );
+    println!("unknown scratchpad toggle checked");
+}
