@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `tidectl subscribe` help lists all 12 channels, including `ebb`, and says
+  "Channel names"; the `cmd_subscribe` doc comment matches
+  `EventKind::ALL`. Test: `help_lists_every_subscribe_channel`.
 - `tidectl` help moved into `help_text()` (printed with `print!`, trailing
   newline included) so tests can assert on it. The FLAGS block now states
   that `--socket` and `-h` are parsed only before the command, matching

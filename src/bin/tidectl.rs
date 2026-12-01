@@ -602,9 +602,10 @@ fn fail(msg: &str) -> ! {
 
 /// `tidectl subscribe [event...]`: opens the long-lived subscribe mode and
 /// prints one JSON line per matching event until the compositor closes the
-/// connection. Event names are the IPC `events` array entries (`window`,
-/// `workspace`, `focus`, `urgent`, `depth`, `config`); with no arguments
-/// every kind is subscribed. A stale socket file (TideWM gone without a
+/// connection. Channel names are the IPC `events` array entries (`window`,
+/// `workspace`, `focus`, `urgent`, `depth`, `config`, `layout`, `output`,
+/// `mode`, `engine`, `scroll`, `ebb`); with no arguments every kind is
+/// subscribed. A stale socket file (TideWM gone without a
 /// clean drop) is removed and auto-discovery runs again, same as the
 /// one-shot path. An explicit `--socket` is never removed or replaced.
 fn cmd_subscribe(socket_path: &Path, auto_discovered: bool, events: &[String]) -> ! {
@@ -1436,9 +1437,9 @@ DEPTH (live overrides; edit depth {} in config.wave to persist):
 STREAMING:
     subscribe [event...]   long-lived: print one JSON line per event
                         ({"event": "...", "data": ...}) until TideWM exits.
-                        Event names: window, workspace, focus, urgent,
+                        Channel names: window, workspace, focus, urgent,
                         depth, config, layout, output, mode, engine,
-                        scroll. No names subscribes to all. Use
+                        scroll, ebb. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
 DIAGNOSTICS:
@@ -1808,5 +1809,13 @@ mod tests {
         // The text is no longer a format string, so escaped braces must not leak.
         assert!(help.contains("mode <name> { }"));
         assert!(help.contains(r#"({"event": "...", "data": ...})"#));
+    }
+
+    #[test]
+    fn help_lists_every_subscribe_channel() {
+        let help = help_text();
+        assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
+        assert!(help.contains("scroll, ebb. No names subscribes to all."));
+        assert!(!help.contains("Event names:"));
     }
 }
