@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 21 tests for Classic snap zones in `src/tide_core/snap.rs`: zone parsing, edge and corner detection, the fullscreen band, gap and size-constrained target rects, and fractional-scale preview rounding.
 - Added 20 tests for Classic layout helpers in `src/tide_core/layout.rs`: gap insets, centered scaling, split-ratio clamping, cascade scoring, and exact master/cascade tiling.
 - `visible_stack_at` checks opacity across the whole drawn surface tree of
   each window and layer (`surface_tree_opaque_at`): the root, its
