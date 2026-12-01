@@ -20,6 +20,12 @@ const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
+/// `wait_until_ready_for` failure reason for a satellite that stayed alive
+/// but never created its socket. `setup` treats this one as final: a wedged
+/// binary would burn the same timeout on every remaining display number, so
+/// X11 is disabled instead of retried.
+const TIMED_OUT: &str = "timed out waiting for the X11 socket";
+
 pub struct Satellite {
     /// PID of the spawned child, kept so the compositor can tell an X11
     /// window apart from a native Wayland one (`rule { xwayland = ... }`)
@@ -83,6 +89,12 @@ pub fn setup(path: &str) -> Option<Satellite> {
                     reason,
                     "xwayland-satellite did not bring up its display; trying the next one"
                 );
+                if reason == TIMED_OUT {
+                    tracing::warn!(
+                        "xwayland-satellite never created its socket, disabling X11 instead of trying more displays"
+                    );
+                    return None;
+                }
             }
         }
     }
@@ -96,8 +108,18 @@ pub fn setup(path: &str) -> Option<Satellite> {
 /// and a socket that never appears are both failures; the child is reaped
 /// or killed-and-reaped so nothing is left behind either way.
 fn wait_until_ready(child: &mut Child, display: u32) -> Result<(), &'static str> {
+    wait_until_ready_for(child, display, READY_TIMEOUT)
+}
+
+/// Testable form of [`wait_until_ready`] with the timeout injected so a
+/// timeout can be exercised without sleeping for `READY_TIMEOUT`.
+fn wait_until_ready_for(
+    child: &mut Child,
+    display: u32,
+    timeout: Duration,
+) -> Result<(), &'static str> {
     let socket = format!("/tmp/.X11-unix/X{display}");
-    let deadline = Instant::now() + READY_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -115,7 +137,7 @@ fn wait_until_ready(child: &mut Child, display: u32) -> Result<(), &'static str>
         }
         if Instant::now() >= deadline {
             kill_and_reap(child);
-            return Err("timed out waiting for the X11 socket");
+            return Err(TIMED_OUT);
         }
         std::thread::sleep(POLL_INTERVAL);
     }
@@ -203,4 +225,30 @@ fn probe(path: &str) -> bool {
 fn display_in_use(n: u32) -> bool {
     std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists()
         || std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use std::time::Duration;
+
+    #[test]
+    fn a_timed_out_satellite_is_killed_and_reaped() {
+        // Display 59000 has no socket under /tmp/.X11-unix, and `sleep 30`
+        // never creates one or exits, so the only way out is the timeout.
+        let mut child = Command::new("sleep").arg("30").spawn().expect("spawn sleep");
+        let result = wait_until_ready_for(&mut child, 59_000, Duration::from_millis(150));
+        assert_eq!(result, Err(TIMED_OUT));
+        // The child was killed and reaped, not left behind.
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+    }
+
+    #[test]
+    fn an_early_satellite_exit_is_not_a_timeout() {
+        let mut child = Command::new("true").spawn().expect("spawn true");
+        let result = wait_until_ready_for(&mut child, 59_000, Duration::from_millis(150));
+        assert_eq!(result, Err("child exited before creating its socket"));
+        assert_ne!(result, Err(TIMED_OUT));
+    }
 }

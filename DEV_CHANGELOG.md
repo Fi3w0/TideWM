@@ -4,6 +4,17 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `xwayland::setup` now stops after the first timed-out satellite instead of
+  retrying all 50 display numbers, so a wedged binary costs one
+  `READY_TIMEOUT` (5 s) instead of up to 250 s of startup. The timeout
+  error is the named constant `TIMED_OUT`, checked in the `Err` arm of the
+  display loop, and `wait_until_ready_for(child, display, timeout)` takes
+  the deadline as a parameter so tests can inject a short one;
+  `wait_until_ready` remains a one-line wrapper on `READY_TIMEOUT`. A child
+  that exits early (the raced-display case the loop exists for) still moves
+  on to the next display number. New unit tests in `src/xwayland.rs` spawn
+  `sleep` and `true` and assert the timeout kills and reaps the child while
+  an early exit reports a different reason.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
