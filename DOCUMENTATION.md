@@ -2334,6 +2334,47 @@ the `cpu_user_us` / `cpu_system_us` delta.
 | `transform` | string | Smithay transform name, with the same values as an `outputs` entry. |
 | `native_render` | object or null | Native DRM only. Cumulative per-output render counters; `null` on nested sessions and virtual outputs. Described below. |
 
+**Events (`subscribe`)**
+
+After the ack, each matching change is one
+`{"event": "<name>", "data": ...}` line. These are the channel names used in
+the `events` filter and echoed in the ack: `window`, `workspace`, `focus`,
+`urgent`, `depth`, `config`, `layout`, `output`, `mode`, `engine`, `scroll`
+and `ebb`. One channel can carry several events: `window` carries three,
+`depth` three and `ebb` two.
+
+| Event | Channel | `data` payload |
+| --- | --- | --- |
+| `window-opened` | `window` | A `windows` entry. |
+| `window-closed` | `window` | `{window_id, app_id, title}`, each the last known value; any of them can be `null`. |
+| `window-changed` | `window` | A `windows` entry. |
+| `workspace-changed` | `workspace` | `{output, from, to}`. |
+| `focus-changed` | `focus` | A `windows` entry, or `null` when focus clears to nothing. |
+| `urgent-changed` | `urgent` | A `windows` entry (or `{window_id}` if the window is already gone) plus `urgent`. |
+| `depth-changed` | `depth` | A `windows` entry (or `{window_id}` if the window is already gone) plus `tier`: `1` asleep, `0` awake. |
+| `depth-settings-changed` | `depth` | The `depth` query object. |
+| `depth-background-changed` | `depth` | The `depth` query object. |
+| `ebb-warning` | `ebb` | The serialized `ebb::Warning`: `code`, `message`, `active`, `first_seen_secs`, `last_seen_secs`, `last_notified_secs`. |
+| `ebb-pressure` | `ebb` | `{source, system_available_bytes, pressure_some_avg10}`; the last two can be `null`. |
+| `config-reloaded` | `config` | `null`. |
+| `layout-changed` | `layout` | `{current_idx, names, codes}`, the same object `keyboard-layouts` returns. |
+| `output-changed` | `output` | `{output, change, info}`; `change` is `added`, `removed` or `changed`, and `info` is an `outputs` entry or `null` after removal. |
+| `mode-changed` | `mode` | `{mode}`: the mode name, or `null` back at the base binds. |
+| `engine-changed` | `engine` | `{from, to}`. |
+| `scroll-changed` | `scroll` | `{output, workspace, offset, columns}`, each column `{width, windows: [window_id...]}`. |
+
+`output-changed`, `mode-changed`, `engine-changed` and `scroll-changed` are
+detected once per event-loop dispatch, so every path that changes the state
+reports it. While a pointer drag or touchpad swipe is in progress,
+`scroll-changed` is held back and sent once with the final state when it ends.
+`layout-changed` fires both for `switch-layout` and for a `grp:` xkb key that
+changes the group, so a bar never has to poll. Window-carrying events embed
+the same object shape the `windows` query returns; XDG title and app-id
+requests emit `window-changed` immediately and do not require a later surface
+commit. A subscriber that falls behind (roughly a quarter-meg of unwritten
+JSON) is disconnected outright rather than let its backlog grow unbounded.
+Wave `on "window-opened" { }` handlers receive the same events.
+
 `pick-window` (`tidectl pick-window [--timeout <seconds>]`, IPC `{"request":"pick-window","timeout_ms":30000}`) waits for the next left click and answers with that window's `windows` entry, or `null` over empty space. Escape or another mouse button answers `{"ok":false,"error":"cancelled"}`; the default timeout is 30 seconds (1–120). The click is consumed, one pick waits at a time (a newer one replaces it), and it is refused while the session is locked.
 
 `pick-color` (`tidectl pick-color [--timeout <seconds>]`, IPC `{"request":"pick-color","timeout_ms":30000}`) waits for the next left click the same way and answers with the pixel on screen under the pointer: `{"output":"HDMI-A-2","x":987.2,"y":453.6,"physical_x":1234,"physical_y":567,"r":30,"g":32,"b":48,"a":255,"hex":"#1e2030"}`. `x`/`y` are the global logical pointer position; `physical_x`/`physical_y` are the pixel on that output at its real (possibly fractional) scale, upright as a screenshot of the output shows it on a rotated monitor. The color is read from the same composited frame a screenshot renders (effects included, the cursor left out), and only that one pixel is read back from the GPU. A layer surface with `block_capture` reads as opaque black wherever it is drawn, as it does in captures. A window with `block_capture` reads as opaque black where it shows, unless a surface on top of it (a bar, a menu, another window) is opaque at that point; then that surface is what gets sampled. A translucent surface on top still reads black, since the window would show through it. Escape, another mouse button or the timeout answer `null`, as does a click off every output. Same timeout range, lock refusal and one-pick-at-a-time rule as `pick-window`. `tidectl pick-color` prints `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`; `--json`, before the command or after it, prints the reply.
@@ -2348,9 +2389,9 @@ in independent mode, and serves as an input/focus hint in shared mode.
 
 `diagnostics` is the compositor-side half of `tidectl doctor`/`report`: version, git commit, build profile and date, backend (`winit`/`udev`), uptime, spatial engine, `water_effects`, config path and current parse warnings, XWayland enablement, session-lock state, layer-surface count, and keybind/mode counts. It exists so a bug report can state exactly which build ran without guessing from the host.
 
-**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to all seven channels. The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list, so a typo'd filter is visible at handshake time instead of silently matching nothing), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. The connection's lifetime is the subscription's lifetime.
+**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to all twelve channels. The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list, so a typo'd filter is visible at handshake time instead of silently matching nothing), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. The connection's lifetime is the subscription's lifetime.
 
-Event kinds: `window-opened` / `window-closed` / `window-changed` (channel `window`), `workspace-changed` (`workspace`), `focus-changed` (`focus`), `urgent-changed` (`urgent`), `depth-changed` / `depth-settings-changed` / `depth-background-changed` (`depth`), `config-reloaded` (`config`), `layout-changed` (`layout`), `output-changed` (`output`), `mode-changed` (`mode`), `engine-changed` (`engine`), `scroll-changed` (`scroll`). `output-changed` carries `{output, change, info}` with `change` one of `added`/`removed`/`changed` (mode, scale, position or transform) and `info` the output's `outputs` entry (`null` once removed). `mode-changed` carries `{mode}` (`null` back at the base binds). `engine-changed` carries `{from, to}`. `scroll-changed` carries `{output, workspace, offset, columns}`, each column `{width, windows: [window_id...]}`, whenever a Scroll strip moves or its columns change. These four are detected once per event-loop dispatch, so every path that changes the state reports it. While a pointer drag or touchpad swipe is in progress, `scroll-changed` is held back and sent once with the final state when it ends. `layout-changed` carries the same object `keyboard-layouts` returns and fires both for `switch-layout` and for a `grp:` xkb key that changes the group, so a bar never has to poll. Window-carrying events embed the same object shape the `windows` query returns; XDG title/app-id requests emit `window-changed` immediately and do not require a later surface commit. `focus-changed` is `null` when focus clears to nothing, and `window-closed` carries the closed window's last-known `window_id`/`app_id`/`title` directly (its tracking state is already gone by the time the event serializes). A subscriber that falls behind (roughly a quarter-meg of unwritten JSON) is disconnected outright rather than let its backlog grow unbounded.
+Event kinds, channels and payloads are in the event table under Reply schemas. `output-changed`, `mode-changed`, `engine-changed` and `scroll-changed` are detected once per event-loop dispatch, so every path that changes the state reports it. While a pointer drag or touchpad swipe is in progress, `scroll-changed` is held back and sent once with the final state when it ends. `layout-changed` carries the same object `keyboard-layouts` returns and fires both for `switch-layout` and for a `grp:` xkb key that changes the group, so a bar never has to poll. Window-carrying events embed the same object shape the `windows` query returns; XDG title/app-id requests emit `window-changed` immediately and do not require a later surface commit. `focus-changed` is `null` when focus clears to nothing, and `window-closed` carries the closed window's last-known `window_id`/`app_id`/`title` directly (its tracking state is already gone by the time the event serializes). A subscriber that falls behind (roughly a quarter-meg of unwritten JSON) is disconnected outright rather than let its backlog grow unbounded.
 
 `tidectl` (built alongside the compositor: `cargo build --bin tidectl`) is a small CLI over this socket, auto-discovering the running instance:
 
