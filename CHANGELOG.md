@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `tidectl --help` now says that `--socket` and `-h` only work before the
+  command, instead of leaving a path after the command silently ignored.
 - `tidectl perf --window` now rejects a value it cannot use, such as zero or
   an absurdly large number, with a clear message instead of crashing.
 - Changing a monitor's mode while a tearing game is fullscreen no longer

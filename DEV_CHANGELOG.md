@@ -4,6 +4,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `tidectl` help moved into `help_text()` (printed with `print!`, trailing
+  newline included) so tests can assert on it. The FLAGS block now states
+  that `--socket` and `-h` are parsed only before the command, matching
+  `main`'s global-flag loop. Test:
+  `help_says_global_flags_go_before_the_command`.
 - `tidectl perf` parses `--window` through `parse_perf_window`, which accepts
   only `0 < seconds <= 86400`, so the `Duration::from_secs_f64` at the
   sampling sleep cannot panic on values such as `1e300`. Test:

@@ -1401,8 +1401,11 @@ fn scratchpad_label(w: &Value) -> Option<String> {
 }
 
 fn print_help() {
-    println!(
-        r#"tidectl - control interface for a running TideWM
+    print!("{}", help_text());
+}
+
+fn help_text() -> String {
+    r#"tidectl - control interface for a running TideWM
 
 USAGE:
     tidectl <query>
@@ -1417,14 +1420,14 @@ QUERIES:
     focused-output      the output keybinds land on (same fields as outputs)
     pointer-output      the output under the mouse, ignoring focus (same fields)
     layers              mapped layer-shell surfaces (namespace, layer, output)
-    active-mode         the currently active `mode <name> {{ }}` block, if any
+    active-mode         the currently active `mode <name> { }` block, if any
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
     keyboard-layouts     current XKB layout (`--json`: current_idx, names, codes)
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
 
-DEPTH (live overrides; edit depth {{}} in config.wave to persist):
+DEPTH (live overrides; edit depth {} in config.wave to persist):
     tidectl depth set --enabled on --after-ms 300000 --wake click|hover
     tidectl depth set --look dim|desaturate|last-frame|color|image
     tidectl depth set --color 1A2B3C|none --image "/path/to/art.png" --fit cover|contain
@@ -1432,7 +1435,7 @@ DEPTH (live overrides; edit depth {{}} in config.wave to persist):
 
 STREAMING:
     subscribe [event...]   long-lived: print one JSON line per event
-                        ({{"event": "...", "data": ...}}) until TideWM exits.
+                        ({"event": "...", "data": ...}) until TideWM exits.
                         Event names: window, workspace, focus, urgent,
                         depth, config, layout, output, mode, engine,
                         scroll. No names subscribes to all. Use
@@ -1491,12 +1494,14 @@ ACTIONS:
 FLAGS:
     --json, -j        print the raw JSON response instead of a formatted view;
                       before any command, or after a query (tidectl outputs --json)
-    --socket <path>   connect to this socket instead of auto-discovering one
-    -h, --help        show this help
+    --socket <path>   connect to this socket instead of auto-discovering one;
+                      must come before the command (after it, it is ignored)
+    -h, --help        show this help (before the command only)
 
 By default tidectl uses $TIDEWM_SOCKET if set, otherwise the newest
-tidewm-*.sock under $XDG_RUNTIME_DIR."#
-    );
+tidewm-*.sock under $XDG_RUNTIME_DIR.
+"#
+    .to_string()
 }
 
 #[cfg(test)]
@@ -1793,5 +1798,15 @@ mod tests {
         );
         let err = read_bounded_to_end(std::io::Cursor::new(b"12345"), 4).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn help_says_global_flags_go_before_the_command() {
+        let help = help_text();
+        assert!(help.contains("must come before the command (after it, it is ignored)"));
+        assert!(help.contains("-h, --help        show this help (before the command only)"));
+        // The text is no longer a format string, so escaped braces must not leak.
+        assert!(help.contains("mode <name> { }"));
+        assert!(help.contains(r#"({"event": "...", "data": ...})"#));
     }
 }
