@@ -243,26 +243,26 @@ impl WlrLayerShellHandler for Tide {
 mod commit_tests;
 
 impl Tide {
-    /// The topmost mapped layer surface across all outputs that wants
-    /// exclusive keyboard interactivity, respecting protocol/render layer
-    /// priority before per-layer stacking order. `None` means normal window
-    /// focus rules apply.
+    /// The topmost mapped layer surface on the Overlay or Top layers across
+    /// all outputs that wants exclusive keyboard interactivity, respecting
+    /// protocol/render layer priority before per-layer stacking order. The
+    /// wlr-layer-shell protocol reserves exclusive keyboard focus for those
+    /// two layers; Bottom and Background never lock out normal windows.
+    /// `None` means normal window focus rules apply.
     pub(crate) fn exclusive_layer(&self) -> Option<desktop::LayerSurface> {
-        [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background]
-            .into_iter()
-            .find_map(|kind| {
-                self.space.outputs().find_map(|output| {
-                    layer_map_for_output(output)
-                        .layers_on(kind)
-                        .rev()
-                        .find(|layer| {
-                            !self.unmapped_layer_surfaces.contains(layer.wl_surface())
-                                && layer.cached_state().keyboard_interactivity
-                                    == KeyboardInteractivity::Exclusive
-                        })
-                        .cloned()
-                })
+        [Layer::Overlay, Layer::Top].into_iter().find_map(|kind| {
+            self.space.outputs().find_map(|output| {
+                layer_map_for_output(output)
+                    .layers_on(kind)
+                    .rev()
+                    .find(|layer| {
+                        !self.unmapped_layer_surfaces.contains(layer.wl_surface())
+                            && layer.cached_state().keyboard_interactivity
+                                == KeyboardInteractivity::Exclusive
+                    })
+                    .cloned()
             })
+        })
     }
 }
 

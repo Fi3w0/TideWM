@@ -110,6 +110,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - A color setting that contains an emoji or other non-ASCII text, for
   example from `tidectl depth set --color`, no longer crashes the
   compositor. It is rejected like any other bad color.
+- A wallpaper or desktop widget on the background or bottom layer that
+  asks for exclusive keyboard focus no longer locks every window out of
+  focus. Only top and overlay layers can hold it.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

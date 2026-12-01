@@ -763,6 +763,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
   over any `&str`. Tests:
   `hex_color_parsers_reject_non_ascii_and_signs_without_panicking` and
   `color_value_from_hex_rejects_non_ascii_and_signs`.
+- `exclusive_layer` scans only `Layer::Overlay` and `Layer::Top`.
+  wlr-layer-shell reserves exclusive keyboard interactivity for those two
+  layers; niri only gives Bottom and Background exclusive focus when no
+  window exists, which TideWM does not need yet. Test:
+  `background_exclusive_layer_never_blocks_window_focus` (a background
+  exclusive layer leaves `exclusive_layer()` empty and a window keeps
+  focus, an overlay one still takes it).
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
