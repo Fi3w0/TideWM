@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `tidectl` global argument scanning moved into `scan_global_flags`, which
+  now also accepts `-V`/`--version` and prints the client version without
+  discovering a socket. Flags after the first command word still pass
+  through unchanged (`tidectl spawn mpv --version`).
 - `TideWM --validate [-c <path>] [--strict]` runs `Config::reload` before
   tracing setup, backend, display and socket creation and exits through
   `validate_outcome`: 0 on a clean load, 1 on a reload error or (with

@@ -49,32 +49,60 @@ const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 /// larger. The client independently enforces the same wire-level envelope.
 const MAX_SUBSCRIPTION_RECORD_BYTES: usize = 256 * 1024;
 
-fn main() {
-    let raw_args: Vec<String> = env::args().skip(1).collect();
+/// Flags parsed before the command word. `rest` is the command and every
+/// argument after it, untouched.
+struct GlobalFlags {
+    json: bool,
+    socket: Option<PathBuf>,
+    version: bool,
+    help: bool,
+    rest: Vec<String>,
+}
 
-    let mut json_output = false;
-    let mut socket_override: Option<PathBuf> = None;
-    let mut args: Vec<String> = Vec::with_capacity(raw_args.len());
-    let mut iter = raw_args.into_iter();
+/// Global flags only before the command: everything after it belongs to the
+/// command (`tidectl spawn mpv --help` must not print ours).
+fn scan_global_flags(raw: Vec<String>) -> Result<GlobalFlags, String> {
+    let mut flags = GlobalFlags {
+        json: false,
+        socket: None,
+        version: false,
+        help: false,
+        rest: Vec::with_capacity(raw.len()),
+    };
+    let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
-        // Global flags only before the command: everything after it belongs
-        // to the command (`tidectl spawn mpv --help` must not print ours).
-        if !args.is_empty() {
-            args.push(arg);
+        if !flags.rest.is_empty() {
+            flags.rest.push(arg);
             continue;
         }
         match arg.as_str() {
-            "--json" | "-j" => json_output = true,
+            "--json" | "-j" => flags.json = true,
             "--socket" => match iter.next() {
-                Some(path) => socket_override = Some(PathBuf::from(path)),
-                None => fail("--socket requires a path argument"),
+                Some(path) => flags.socket = Some(PathBuf::from(path)),
+                None => return Err("--socket requires a path argument".to_string()),
             },
-            "-h" | "--help" => {
-                print_help();
-                std::process::exit(0);
-            }
-            _ => args.push(arg),
+            "-V" | "--version" => flags.version = true,
+            "-h" | "--help" => flags.help = true,
+            _ => flags.rest.push(arg),
         }
+    }
+    Ok(flags)
+}
+
+fn main() {
+    let flags =
+        scan_global_flags(env::args().skip(1).collect()).unwrap_or_else(|message| fail(&message));
+    let mut json_output = flags.json;
+    let socket_override = flags.socket;
+    let mut args = flags.rest;
+
+    if flags.version {
+        println!("tidectl {}", env!("CARGO_PKG_VERSION"));
+        std::process::exit(0);
+    }
+    if flags.help {
+        print_help();
+        std::process::exit(0);
     }
 
     if args.is_empty() {
@@ -1485,6 +1513,7 @@ FLAGS:
     --json, -j        print the raw JSON response instead of a formatted view;
                       before any command, or after a query (tidectl outputs --json)
     --socket <path>   connect to this socket instead of auto-discovering one
+    -V, --version     print the tidectl version and exit
     -h, --help        show this help
 
 By default tidectl uses $TIDEWM_SOCKET if set, otherwise the newest
@@ -1495,6 +1524,30 @@ tidewm-*.sock under $XDG_RUNTIME_DIR."#
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_flag_is_global_but_passes_through_after_a_command() {
+        for raw in [vec!["--version"], vec!["-V"]] {
+            let flags = scan_global_flags(raw.into_iter().map(String::from).collect()).unwrap();
+            assert!(flags.version);
+            assert!(flags.rest.is_empty());
+        }
+        let flags = scan_global_flags(
+            ["spawn", "mpv", "--version"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+        )
+        .unwrap();
+        assert!(!flags.version);
+        assert_eq!(flags.rest, ["spawn", "mpv", "--version"]);
+        // Help still exits for the client, and a socket flag stays global.
+        let flags = scan_global_flags(vec!["--help".into()]).unwrap();
+        assert!(flags.help);
+        let flags = scan_global_flags(vec!["-j".into(), "outputs".into()]).unwrap();
+        assert!(flags.json);
+        assert_eq!(flags.rest, ["outputs"]);
+    }
 
     #[test]
     fn output_lines_carry_the_monitor_identity() {

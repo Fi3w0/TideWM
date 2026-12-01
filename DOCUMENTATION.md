@@ -2164,6 +2164,7 @@ tidectl eval "theme.primary"               # evaluate on the live session Lua
 tidectl eval "tide.workspace"              # the tide table is refreshed first
 tidectl subscribe focus workspace window   # long-lived event stream, one JSON line per event
 --json                          # before any command, or after a query (tidectl outputs --json)
+--version, -V                   # print the tidectl version and exit, before any command
 ```
 
 `tidectl subscribe [event...]` is the one long-lived CLI command: it opens the subscribe mode above and prints each `{"event": "<kind>", "data": ...}` line verbatim until TideWM exits (socket EOF ends the process cleanly, so a supervisor can restart it). With no event names every channel is subscribed. A bar or panel runs it as a persistent process and parses stdout — instant, event-driven updates with no polling; the QuickShell Tide rice uses exactly this instead of its old fixed-rate `tidectl` polls.
