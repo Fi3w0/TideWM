@@ -62,6 +62,9 @@ pub(crate) struct PointerContents {
 /// Size, fullscreen and maximized of the window under the pointer.
 type PointerToplevel = (Size<i32, Logical>, bool, bool);
 
+/// The origin and scale a window is drawn at, for mapping a point into it.
+type ViewTransform = (Point<f64, Logical>, f64);
+
 /// Marks an xwayland-satellite surface that bound `wp_fractional_scale`.
 /// Smithay keeps that private, and placement pre-fills a preferred scale on
 /// every window, so without the mark the first scale satellite hears looks
@@ -357,11 +360,15 @@ impl Tide {
             })
     }
 
-    fn surface_under_placement(
+    /// Where `pos` lands on `placement`'s window, in its root surface's
+    /// coordinates, with the origin and scale the window is drawn at
+    /// (`None` while a Scroll resize stretches it). `None` when `pos` misses
+    /// the window and its popups.
+    pub(super) fn placement_local_point(
         &self,
         placement: &crate::placement::PlacedWindow,
         pos: Point<f64, Logical>,
-    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+    ) -> Option<(Point<f64, Logical>, Option<ViewTransform>)> {
         let rect = self.placement_input_rect(placement);
         let scrolling =
             self.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll);
@@ -403,7 +410,15 @@ impl Tide {
         {
             return None;
         }
+        Some((local, view_scale))
+    }
 
+    fn surface_under_placement(
+        &self,
+        placement: &crate::placement::PlacedWindow,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let (local, view_scale) = self.placement_local_point(placement, pos)?;
         let fallback_origin = view_scale.map(|(origin, _)| origin).unwrap_or(pos - local);
         placement
             .window

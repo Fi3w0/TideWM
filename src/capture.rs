@@ -941,37 +941,40 @@ impl Tide {
             return;
         }
 
-        let excluded_rects: Vec<Rectangle<i32, BufferCoords>> = if locked {
-            // Only `above_lock_screen` layers are even rendered while
-            // locked (`lock_render_elements`); `block_capture` still has to
-            // black those specific ones out here or a screenshot could read
-            // a namespace the maintainer explicitly excluded, same hazard
-            // `block_capture` exists for in the unlocked branch below.
-            let scale = output.current_scale().fractional_scale();
-            let layer_map = layer_map_for_output(&output);
-            layer_map
-                .layers()
-                .filter(|layer| {
-                    self.config.layer_above_lock_screen(layer.namespace())
-                        && self.config.layer_blocks_capture(layer.namespace())
-                })
-                .filter_map(|layer| layer_map.layer_geometry(layer))
-                .map(|geo| logical_rect_to_buffer(geo, size, scale, Transform::Normal))
-                .collect()
-        } else {
-            let scale = output.current_scale().fractional_scale();
-            let layer_map = layer_map_for_output(&output);
-            layer_map
-                .layers()
-                .filter(|layer| self.config.layer_blocks_capture(layer.namespace()))
-                .filter_map(|layer| layer_map.layer_geometry(layer))
-                // Must use the same transform the capture render above
-                // used (now always Normal), or the black-out rects land
-                // mirrored/rotated relative to the actual image content.
-                .map(|geo| logical_rect_to_buffer(geo, size, scale, Transform::Normal))
-                .collect()
-        };
+        let scale = output.current_scale().fractional_scale();
+        let excluded_rects: Vec<Rectangle<i32, BufferCoords>> = self
+            .blocked_layer_geometries(&output, locked)
+            .into_iter()
+            // Must use the same transform the capture render above used
+            // (now always Normal), or the black-out rects land
+            // mirrored/rotated relative to the actual image content.
+            .map(|geo| logical_rect_to_buffer(geo, size, scale, Transform::Normal))
+            .collect();
         self.finish_capture_readback(renderer, target, size, rect, excluded_rects, completion);
+    }
+
+    /// The output-local geometry of every drawn `block_capture` layer
+    /// surface on `output`, which output captures black out after
+    /// rendering. Unmapped layer surfaces draw nothing and are left out.
+    /// While `locked` only `above_lock_screen` layers are drawn
+    /// (`lock_render_elements`), and `block_capture` still applies to them.
+    pub(crate) fn blocked_layer_geometries(
+        &self,
+        output: &Output,
+        locked: bool,
+    ) -> Vec<Rectangle<i32, Logical>> {
+        if !self.config.has_layer_capture_exclusions() {
+            return Vec::new();
+        }
+        let layer_map = layer_map_for_output(output);
+        let geometries = layer_map
+            .layers()
+            .filter(|layer| !self.unmapped_layer_surfaces.contains(layer.wl_surface()))
+            .filter(|layer| self.config.layer_blocks_capture(layer.namespace()))
+            .filter(|layer| !locked || self.config.layer_above_lock_screen(layer.namespace()))
+            .filter_map(|layer| layer_map.layer_geometry(layer))
+            .collect();
+        geometries
     }
 
     /// Output captures black out a `block_capture` layer's rect after
@@ -983,20 +986,12 @@ impl Tide {
         output: &Output,
         glass_layers: &mut std::collections::HashMap<WlSurface, Vec<OutputRenderElements>>,
     ) {
-        if !self.config.has_layer_capture_exclusions() {
-            return;
-        }
         let scale = output.current_scale().fractional_scale();
-        let blocked: Vec<Rectangle<i32, Physical>> = {
-            let layer_map = layer_map_for_output(output);
-            let rects = layer_map
-                .layers()
-                .filter(|layer| self.config.layer_blocks_capture(layer.namespace()))
-                .filter_map(|layer| layer_map.layer_geometry(layer))
-                .map(|geometry| geometry.to_physical_precise_round(scale))
-                .collect();
-            rects
-        };
+        let blocked: Vec<Rectangle<i32, Physical>> = self
+            .blocked_layer_geometries(output, false)
+            .into_iter()
+            .map(|geometry| geometry.to_physical_precise_round(scale))
+            .collect();
         if blocked.is_empty() {
             return;
         }
@@ -1035,21 +1030,14 @@ impl Tide {
         if blocked_window {
             return true;
         }
-        if !self.config.has_layer_capture_exclusions() {
-            return false;
-        }
         let output_loc = self
             .space
             .output_geometry(output)
             .map(|geo| geo.loc)
             .unwrap_or_default();
-        let layer_map = layer_map_for_output(output);
-        let blocked_layer = layer_map
-            .layers()
-            .filter(|layer| self.config.layer_blocks_capture(layer.namespace()))
-            .filter_map(|layer| layer_map.layer_geometry(layer))
-            .any(|geo| Rectangle::new(geo.loc + output_loc, geo.size).overlaps(target));
-        blocked_layer
+        self.blocked_layer_geometries(output, false)
+            .into_iter()
+            .any(|geo| Rectangle::new(geo.loc + output_loc, geo.size).overlaps(target))
     }
 
     fn finish_capture_readback(

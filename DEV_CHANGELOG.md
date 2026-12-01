@@ -4,6 +4,25 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `pick-color` privacy check (`color_pick_blocked`, review finding 5) now
+  follows the drawn stack instead of `window_under` before layers. New
+  `state/visible_stack.rs` (`Tide::visible_stack_at`) walks what the frame
+  shows at a point in `desktop_render_elements` order (fullscreen windows,
+  Overlay and Top layers with `layer_rule` z-order, other windows, Bottom
+  and Background), using visual bounds rather than input regions, skipping
+  unmapped layers, and stops at the first surface opaque at the point:
+  render alpha 1, outside a clipped rounded corner, no custom shader
+  instance, inside the committed opaque region (`RendererSurfaceState::
+  opaque_regions`, the whole surface for a buffer without alpha). A
+  `block_capture` window anywhere in that list reads black, so an opaque
+  panel on top is sampled and a translucent one is not. The window mapping
+  is shared with hit testing through the new
+  `Tide::placement_local_point` (split out of `surface_under_placement`).
+  Blocked layers still read black over their whole rect, matching the
+  output capture black-out. `Tide::blocked_layer_geometries` replaces four
+  copies of the blocked-layer scan in `capture.rs` and leaves out
+  `unmapped_layer_surfaces`; Smithay already gives a layer without a buffer
+  an empty geometry, so this is defensive and pinned by a test.
 - Grab end in a zoomed Ocean (review finding 4): TideWM's grabs end with
   `unset_grab(.., restore_focus: true)` and Smithay then sends the restored
   focus an enter or motion itself, without `apply_pointer_client_scale`.

@@ -24,6 +24,8 @@ pub(crate) use render::RENDER_PLACEMENTS_CALLS;
 mod scroll;
 mod session;
 mod spatial;
+mod visible_stack;
+pub(crate) use visible_stack::VisibleSurface;
 mod workspace;
 
 use std::{

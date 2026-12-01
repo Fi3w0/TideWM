@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `tidectl pick-color` over a bar or menu that sits on top of a
+  `block_capture` window now returns the bar's color instead of black.
+  Anything translucent on top still reads black, so the window never shows
+  through.
 - Clicking with the move modifier on a window in a zoomed Ocean view, without
   moving the mouse, no longer makes the app see the pointer jump to the
   wrong spot.

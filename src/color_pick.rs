@@ -17,7 +17,6 @@ use smithay::{
             ExportMem,
         },
     },
-    desktop::layer_map_for_output,
     output::Output,
     utils::{Buffer as BufferCoords, Logical, Physical, Point, Rectangle, Size, Transform},
 };
@@ -25,7 +24,7 @@ use smithay::{
 use crate::{
     capture::{CaptureCompletion, PendingCapture},
     ipc::WindowPick,
-    state::SessionLock,
+    state::{SessionLock, VisibleSurface},
     Tide,
 };
 
@@ -202,40 +201,36 @@ impl Tide {
         Some((sample, output))
     }
 
-    /// Whether the pixel at `position` belongs to `block_capture` content: a
-    /// window whose rules block capture, or a layer surface that does. Capture
-    /// would show either as black, so the sample does too without rendering.
+    /// Whether `block_capture` content reaches the pixel at `position`.
+    /// A drawn `block_capture` layer covers its whole rect, as output
+    /// captures black it out after rendering. A `block_capture` window
+    /// counts when it is drawn there and nothing opaque covers it at that
+    /// point; a panel or window on top that hides it is what gets sampled.
     fn color_pick_blocked(&self, output: &Output, position: Point<f64, Logical>) -> bool {
-        let window_blocked = self
-            .window_under(position)
-            .and_then(|(window, _)| {
-                window
-                    .toplevel()
-                    .map(|toplevel| toplevel.wl_surface().clone())
-            })
-            .is_some_and(|surface| self.resolve_window_rules_for(&surface).block_capture);
-        if window_blocked {
-            return true;
-        }
-        if !self.config.has_layer_capture_exclusions() {
-            return false;
-        }
         let origin = self
             .space
             .output_geometry(output)
             .map(|geo| geo.loc)
             .unwrap_or_default();
-        let layer_map = layer_map_for_output(output);
-        let blocked = layer_map
-            .layers()
-            .filter(|layer| self.config.layer_blocks_capture(layer.namespace()))
-            .filter_map(|layer| layer_map.layer_geometry(layer))
+        let layer_blocked = self
+            .blocked_layer_geometries(output, false)
+            .into_iter()
             .any(|geo| {
                 Rectangle::new(geo.loc + origin, geo.size)
                     .to_f64()
                     .contains(position)
             });
-        blocked
+        if layer_blocked {
+            return true;
+        }
+        self.visible_stack_at(output, position)
+            .iter()
+            .any(|visible| match visible {
+                VisibleSurface::Window(surface) => {
+                    self.resolve_window_rules_for(surface).block_capture
+                }
+                VisibleSurface::Layer(namespace) => self.config.layer_blocks_capture(namespace),
+            })
     }
 }
 
