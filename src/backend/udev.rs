@@ -226,6 +226,8 @@ struct SurfaceData {
     /// property change is not retried every rendered frame; a policy change
     /// (including entering/leaving fullscreen for on-demand mode) retries.
     vrr_target: Option<bool>,
+    /// A VRR change accepted by `use_vrr` that no queued frame carried yet.
+    vrr_commit: super::vrr_commit::VrrCommit,
     /// Raw drm-rs atomic async page-flip fast-path state beside `DrmCompositor`.
     async_state: super::async_flip::AsyncFlipState,
     /// Generation of the check that gives the arming client buffer back,
@@ -1883,6 +1885,7 @@ fn create_surface_in_mode(
         failed_frames: 0,
         powered_off: false,
         vrr_target: None,
+        vrr_commit: super::vrr_commit::VrrCommit::default(),
         async_state,
         async_release_check_pending: None,
     })
@@ -2237,11 +2240,14 @@ fn render_surface(
     {
         surface.vrr_target = Some(vrr_requested);
         match surface.compositor.use_vrr(vrr_requested) {
-            Ok(()) => tracing::info!(
-                output = output.name(),
-                enabled = vrr_requested,
-                "Adaptive-sync (VRR) state changed"
-            ),
+            Ok(()) => {
+                surface.vrr_commit.changed();
+                tracing::info!(
+                    output = output.name(),
+                    enabled = vrr_requested,
+                    "Adaptive-sync (VRR) state changed"
+                )
+            }
             Err(error) => tracing::warn!(
                 %error,
                 output = output.name(),
@@ -2914,6 +2920,7 @@ fn render_surface(
             let retry = match surface.compositor.queue_frame(Some(feedback)) {
                 Ok(()) => {
                     surface.async_state.note_sync_scanout_queued(pending_arm);
+                    surface.vrr_commit.frame_queued();
                     sample.submitted = true;
                     surface.pending = true;
                     // A previously armed timer may still fire, but it will
@@ -2933,7 +2940,10 @@ fn render_surface(
                     // set. Reset it so the retry commits every plane. This is
                     // the only async exit that needs `reset_state`, which
                     // leaks a mode blob on this Smithay revision.
-                    if surface.async_state.take_compositor_divergence() {
+                    // A VRR change with nothing else to draw needs the same
+                    // full commit, or KMS keeps the old setting until damage.
+                    let diverged = surface.async_state.take_compositor_divergence();
+                    if diverged || surface.vrr_commit.needs_forced_commit() {
                         if let Err(e) = surface.compositor.reset_state() {
                             tracing::warn!(%e, "Failed to reset DRM compositor state after async flip");
                         }

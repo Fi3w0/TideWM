@@ -4,6 +4,19 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `SurfaceData::vrr_commit` (`backend/vrr_commit.rs`) tracks a VRR change
+  from `use_vrr` until a `DrmCompositor` frame is queued. On pinned Smithay
+  `840be4e` the non-modeset `use_vrr` path stops at a `TEST_ONLY` commit
+  and marks the value current at once; only the next real atomic commit
+  sends `VRR_ENABLED`. With no damage (an unchanged fullscreen buffer, for
+  instance after leaving async flips), `queue_frame` returned
+  `EmptyFrame`, the retry saw a clean output and KMS kept the old setting
+  until the next damage. While the change is unsent, `EmptyFrame` now takes
+  the same `reset_state` path as an async divergence, so the retry commits.
+  That reset leaks one mode blob per VRR change on this Smithay revision,
+  and enabling VRR goes out as one `ALLOW_MODESET` commit because the reset
+  reads `VRR_ENABLED` back as off. Unit test only; native behavior on a VRR
+  panel is unverified.
 - Window screencast sizes come from `Tide::screencast_window_snapshot`,
   built on `window_capture_target`: the popup-inclusive bounding box at the
   output scale with the 16384 px cap, the same numbers `render_one_capture`

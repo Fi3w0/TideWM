@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Turning `adaptive_sync` on or off on a still screen, for example in a
+  paused fullscreen game, now reaches the monitor right away instead of
+  waiting for something on screen to change.
 - Screencasting a single window no longer stops on its first frame when
   the window has shadow margins or an open menu. Windows too large to
   capture are left out of the screencast window list instead of offering a

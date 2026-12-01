@@ -15,4 +15,5 @@ pub(crate) mod presentation;
 mod scene;
 mod session;
 pub mod udev;
+mod vrr_commit;
 pub mod winit;
