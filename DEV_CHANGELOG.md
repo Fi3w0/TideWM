@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `remembered_floating_sizes` grew without bound per `app_id`. New
+  `remember_floating_size` truncates keys to 128 bytes on a char boundary and
+  evicts one arbitrary entry at 256; the lookup uses the same truncation. Test
+  `remembered_floating_size_caps_entries_and_key_length`.
 - `toggle-scratchpad:<name>` and `move-to-scratchpad:<name>` parse through
   `valid_scratchpad_name` (non-empty, at most 64 bytes, no control characters).
   `toggle_scratchpad` only looks a name up; `scratchpad_workspace` (used by

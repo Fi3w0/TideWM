@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Remembered floating sizes (`persistent_size`) keep at most 256 apps, with app
+  ids cut to 128 bytes. Past 256, an arbitrary older app is forgotten.
 - Named scratchpads must now be 1 to 64 bytes long with no control characters;
   anything else is skipped with a warning. Toggling a name nothing was moved to
   does nothing instead of creating an empty scratchpad.
