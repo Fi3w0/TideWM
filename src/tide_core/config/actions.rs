@@ -261,6 +261,10 @@ pub enum Action {
     /// Places the focused Classic floating window into one configured snap
     /// zone. Pointer drops and keyboard actions share the same target math.
     Snap(crate::snap::SnapZone),
+    /// Puts the focused floating window in the middle of its output's usable
+    /// area. A no-op on a tiled, fullscreen or maximized window, and in
+    /// Ocean. See `Tide::center_floating_window`.
+    CenterWindow,
     /// Groups the focused tiled window with its neighbor in `Direction`
     /// into one shared tab slot. See `Tide::group_direction`.
     GroupDirection(Direction),
@@ -819,6 +823,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "move-right" => Some(Action::MoveFloating(Direction::Right)),
         "move-up" => Some(Action::MoveFloating(Direction::Up)),
         "move-down" => Some(Action::MoveFloating(Direction::Down)),
+        "center-window" => Some(Action::CenterWindow),
         "group-left" => Some(Action::GroupDirection(Direction::Left)),
         "group-right" => Some(Action::GroupDirection(Direction::Right)),
         "group-up" => Some(Action::GroupDirection(Direction::Up)),

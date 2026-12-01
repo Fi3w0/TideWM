@@ -3443,4 +3443,45 @@ impl Tide {
         };
         self.apply_snap_target(&window, &target);
     }
+
+    /// Puts the focused floating window in the middle of its output's usable
+    /// area (already minus layer-shell exclusive zones). A no-op on a tiled
+    /// window, a fullscreen or maximized one, and under Ocean, which has no
+    /// single fixed viewport to center against.
+    pub fn center_floating_window(&mut self) {
+        let Some(surface) = self.focused_window_surface() else {
+            return;
+        };
+        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+            tracing::debug!("center-window has no effect in Ocean, use ocean-center-focused");
+            return;
+        }
+        if self.spatial.workspaces.layout.contains(&surface) {
+            return;
+        }
+        if self.fullscreen.contains_key(&surface) || self.maximized.contains_key(&surface) {
+            return;
+        }
+        let Some(window) = self.mapped_toplevel_window(&surface) else {
+            return;
+        };
+        let Some(output) = self.output_for_window(&window) else {
+            return;
+        };
+        let Some(area) = self.output_tiling_area(&output) else {
+            return;
+        };
+        let Some(mut rect) = self.space.element_geometry(&window) else {
+            return;
+        };
+        // A window larger than the usable area cannot be centered: pin its
+        // top-left corner to the area instead of pushing it off the edge.
+        rect.loc.x = area.loc.x + (area.size.w - rect.size.w).max(0) / 2;
+        rect.loc.y = area.loc.y + (area.size.h - rect.size.h).max(0) / 2;
+        self.space.map_element(window, rect.loc, false);
+        if let Some(tag) = self.spatial.workspaces.floating_workspace.get_mut(&surface) {
+            tag.rect = rect;
+        }
+        self.retile();
+    }
 }

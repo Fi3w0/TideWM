@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `center-window` added (`Action::CenterWindow`,
+  `Tide::center_floating_window`): centers the focused floating window's live
+  `Space` rect in `output_tiling_area`, updates its `FloatingTag` rect and
+  retiles. No-op on a tiled, fullscreen or maximized window, and under Ocean.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

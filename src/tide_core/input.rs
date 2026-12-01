@@ -3469,6 +3469,7 @@ impl Tide {
             Action::Snap(zone) => {
                 self.keyboard_snap(zone);
             }
+            Action::CenterWindow => self.center_floating_window(),
             Action::GroupDirection(direction) => {
                 self.group_direction(direction);
             }
