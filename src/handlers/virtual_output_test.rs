@@ -302,7 +302,7 @@ fn virtual_outputs_join_and_leave_the_desktop() {
             name: "DP-2".into(),
             make: "Test".into(),
             model: "Panel".into(),
-            serial_number: String::new(),
+            serial_number: None,
             physical_size: (0, 0),
             modes: Vec::new(),
         }]);
