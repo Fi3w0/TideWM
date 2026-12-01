@@ -4,6 +4,37 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- EDID monitor identity without libdisplay-info. `src/backend/edid.rs`
+  parses the base block only (header, EDID 1.x, checksum; extension
+  blocks and any bytes past 128 are ignored, short or garbled blobs are
+  rejected with an `EdidError`): PNP ID (top bit clear, letters 1 to 26),
+  product code, serial number field, the product name (0xFC) and serial
+  (0xFF) display descriptors, and the first descriptor as the preferred
+  detailed timing. Descriptor text stops at 0x0A, keeps printable ASCII,
+  is trimmed and capped at 64 bytes. Make/model/serial follow
+  libdisplay-info's rules so descriptions match wlroots compositors and
+  niri: manufacturer name from a short table copied from hwdata
+  `pnp.ids` (`src/backend/pnp_vendors.rs`), else the PNP ID; product
+  name, else `0x%04X` product code; serial string, else a non-zero
+  serial number as `0x%08X`. `src/backend/connector_identity.rs` reads
+  the connector's `EDID` blob property and keeps the old placeholders
+  (`Unknown`, connector name, `Unknown`) when there is none or it does
+  not parse (warned). The udev backend feeds it to `PhysicalProperties`
+  in `create_surface_in_mode` (so `wl_output`, xdg-output description and
+  wlr-output-management heads carry it) and to `publish_disabled_heads`.
+  The IPC `outputs` entries gain `make`, `model`, `serial` and
+  `description`; `tidectl outputs` prints them at the end of each line.
+  Unit tests build synthetic EDIDs (no real EDID or serial in the tree),
+  including a 2000-iteration pseudo-random block run.
+- Preferred mode fallback (`src/backend/native_mode.rs`). The native mode
+  is the first kernel `DRM_MODE_TYPE_PREFERRED` mode, else the mode
+  matching the EDID's first detailed timing (same size, interlace
+  doubling height, refresh within 500 mHz, closest wins). udev's
+  `mode_candidates` marks it `preferred` for `pick_default_mode` (KWin's
+  EDID native-size guess) and `startup_modes`; `advertised_preferred_mode`
+  adds the automatic mode as the last fallback, so heads and `wl_output`
+  always flag one preferred mode (a connector without a flagged mode
+  used to list none). `DrmScanEvent::Changed` re-reads the EDID timing.
 - Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
   pure functions shared by the DRM backend, output transactions and
   config reload. `pick_default_mode` follows KWin's

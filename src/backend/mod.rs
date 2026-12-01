@@ -1,6 +1,10 @@
 mod async_flip;
+mod connector_identity;
+mod edid;
 mod multigpu;
+mod native_mode;
 pub(crate) mod perf;
+mod pnp_vendors;
 pub(crate) mod presentation;
 mod scene;
 mod session;

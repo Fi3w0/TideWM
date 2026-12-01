@@ -1259,27 +1259,40 @@ fn print_outputs(data: &Value) {
         return;
     };
     for o in outputs {
-        let name = o.get("name").and_then(Value::as_str).unwrap_or("?");
-        let size = o.get("size").and_then(Value::as_array);
-        let (w, h) = size
-            .and_then(|s| Some((s.first()?.as_i64()?, s.get(1)?.as_i64()?)))
-            .unwrap_or((0, 0));
-        let refresh_mhz = o.get("refresh_mhz").and_then(Value::as_i64).unwrap_or(0);
-        let scale = o.get("scale").and_then(Value::as_f64).unwrap_or(1.0);
-        let transform = o.get("transform").and_then(Value::as_str).unwrap_or("?");
-        let workspace = o
-            .get("active_workspace")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let pos = o.get("position").and_then(Value::as_array);
-        let (x, y) = pos
-            .and_then(|p| Some((p.first()?.as_i64()?, p.get(1)?.as_i64()?)))
-            .unwrap_or((0, 0));
-        println!(
-            "{name}  {w}x{h}@{:.1}Hz  scale={scale}  pos=({x},{y})  transform={transform}  workspace={workspace}",
-            refresh_mhz as f64 / 1000.0
-        );
+        println!("{}", output_line(o));
     }
+}
+
+/// One `outputs` entry as a text line. The monitor's make, model and serial
+/// (from its EDID, or placeholders) follow when the compositor reports them.
+fn output_line(o: &Value) -> String {
+    let name = o.get("name").and_then(Value::as_str).unwrap_or("?");
+    let size = o.get("size").and_then(Value::as_array);
+    let (w, h) = size
+        .and_then(|s| Some((s.first()?.as_i64()?, s.get(1)?.as_i64()?)))
+        .unwrap_or((0, 0));
+    let refresh_mhz = o.get("refresh_mhz").and_then(Value::as_i64).unwrap_or(0);
+    let scale = o.get("scale").and_then(Value::as_f64).unwrap_or(1.0);
+    let transform = o.get("transform").and_then(Value::as_str).unwrap_or("?");
+    let workspace = o
+        .get("active_workspace")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let pos = o.get("position").and_then(Value::as_array);
+    let (x, y) = pos
+        .and_then(|p| Some((p.first()?.as_i64()?, p.get(1)?.as_i64()?)))
+        .unwrap_or((0, 0));
+    let mut line = format!(
+        "{name}  {w}x{h}@{:.1}Hz  scale={scale}  pos=({x},{y})  transform={transform}  workspace={workspace}",
+        refresh_mhz as f64 / 1000.0
+    );
+    let text = |key: &str| o.get(key).and_then(Value::as_str);
+    if let (Some(make), Some(model), Some(serial)) = (text("make"), text("model"), text("serial")) {
+        line.push_str(&format!(
+            "  make={make:?}  model={model:?}  serial={serial:?}"
+        ));
+    }
+    line
 }
 
 fn print_workspaces(data: &Value) {
@@ -1482,6 +1495,33 @@ tidewm-*.sock under $XDG_RUNTIME_DIR."#
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_lines_carry_the_monitor_identity() {
+        let entry = json!({
+            "name": "DP-9",
+            "make": "Example Corp",
+            "model": "PANEL 27",
+            "serial": "0x0000BEEF",
+            "size": [2560, 1440],
+            "refresh_mhz": 59_951,
+            "scale": 1.0,
+            "transform": "Normal",
+            "active_workspace": 1,
+            "position": [0, 0],
+        });
+        assert_eq!(
+            output_line(&entry),
+            "DP-9  2560x1440@60.0Hz  scale=1  pos=(0,0)  transform=Normal  workspace=1  \
+             make=\"Example Corp\"  model=\"PANEL 27\"  serial=\"0x0000BEEF\""
+        );
+        // A compositor without the identity keys keeps the old line.
+        let mut older = entry.clone();
+        for key in ["make", "model", "serial"] {
+            older.as_object_mut().unwrap().remove(key);
+        }
+        assert!(output_line(&older).ends_with("workspace=1"));
+    }
 
     #[test]
     fn queries_take_a_trailing_json_flag_but_commands_keep_theirs() {

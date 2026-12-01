@@ -98,6 +98,11 @@ use crate::{
 #[path = "udev_output_control.rs"]
 mod output_control;
 
+use super::{
+    connector_identity::ConnectorIdentity,
+    native_mode::{native_mode_index, NativeTiming},
+};
+
 const SUPPORTED_COLOR_FORMATS: &[smithay::backend::allocator::Fourcc] = &[
     smithay::backend::allocator::Fourcc::Argb8888,
     smithay::backend::allocator::Fourcc::Xrgb8888,
@@ -1414,21 +1419,12 @@ fn connector_type_name(connector: &connector::Info) -> String {
     )
 }
 
-/// The connector's own preferred mode (its EDID native mode). Clients see
-/// this flagged as preferred even when TideWM drives another mode.
-fn connector_preferred_mode(modes: &[DrmMode]) -> Option<DrmMode> {
-    modes
-        .iter()
-        .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
-        .copied()
-}
-
-/// The mode a connector comes up in when the config names none: the native
-/// size at its highest refresh rate, by KWin's rule in
-/// `output_defaults::pick_default_mode`.
-fn pick_default_mode(connector: &connector::Info) -> Option<DrmMode> {
-    let modes = connector.modes();
-    let candidates: Vec<ModeCandidate> = modes
+/// `connector`'s modes as [`ModeCandidate`]s. When the kernel flags no mode
+/// preferred, the one matching the EDID's preferred timing stands in
+/// (`native_mode::native_mode_index`).
+fn mode_candidates(connector: &connector::Info, edid: Option<NativeTiming>) -> Vec<ModeCandidate> {
+    let mut candidates: Vec<ModeCandidate> = connector
+        .modes()
         .iter()
         .map(|mode| ModeCandidate {
             width: i32::from(mode.size().0),
@@ -1440,8 +1436,40 @@ fn pick_default_mode(connector: &connector::Info) -> Option<DrmMode> {
             generated: false,
         })
         .collect();
+    if let Some(native) = native_mode_index(&candidates, edid) {
+        candidates[native].preferred = true;
+    }
+    candidates
+}
+
+/// The display's native mode: the kernel's preferred mode, else the EDID's
+/// preferred timing.
+fn connector_preferred_mode(
+    connector: &connector::Info,
+    edid: Option<NativeTiming>,
+) -> Option<DrmMode> {
+    let index = native_mode_index(&mode_candidates(connector, edid), None)?;
+    connector.modes().get(index).copied()
+}
+
+/// The mode clients see flagged as preferred, even when TideWM drives
+/// another one: the native mode, else the automatic mode, so a connector
+/// that reports no preferred mode still advertises one.
+fn advertised_preferred_mode(
+    connector: &connector::Info,
+    edid: Option<NativeTiming>,
+) -> Option<DrmMode> {
+    connector_preferred_mode(connector, edid).or_else(|| pick_default_mode(connector, edid))
+}
+
+/// The mode a connector comes up in when the config names none: the native
+/// size at its highest refresh rate, by KWin's rule in
+/// `output_defaults::pick_default_mode`.
+fn pick_default_mode(connector: &connector::Info, edid: Option<NativeTiming>) -> Option<DrmMode> {
+    let candidates = mode_candidates(connector, edid);
     let is_vga = connector.interface() == connector::Interface::VGA;
-    crate::output_defaults::pick_default_mode(&candidates, is_vga).map(|index| modes[index])
+    crate::output_defaults::pick_default_mode(&candidates, is_vga)
+        .and_then(|index| connector.modes().get(index).copied())
 }
 
 /// Config-driven mode selection: `requested` (an `OutputConfig::mode` string
@@ -1450,7 +1478,11 @@ fn pick_default_mode(connector: &connector::Info) -> Option<DrmMode> {
 /// preserving whole-Hz config compatibility while distinguishing fractional
 /// modes such as 59.94 and 60. Falls back to [`pick_default_mode`] if
 /// `requested` is `None` or matches nothing.
-fn pick_mode(connector: &connector::Info, requested: Option<&str>) -> Option<DrmMode> {
+fn pick_mode(
+    connector: &connector::Info,
+    edid: Option<NativeTiming>,
+    requested: Option<&str>,
+) -> Option<DrmMode> {
     let modes = connector.modes();
     if let Some(requested) = requested {
         if let Some((w, h, refresh)) = crate::config::parse_mode_str(requested) {
@@ -1482,15 +1514,19 @@ fn pick_mode(connector: &connector::Info, requested: Option<&str>) -> Option<Drm
             );
         }
     }
-    pick_default_mode(connector)
+    pick_default_mode(connector, edid)
 }
 
 /// Modes to try, in order, when bringing up `connector` without an output
 /// transaction: the configured or automatic mode, then the connector's
 /// preferred mode in case the faster automatic one fails to light up.
-fn startup_modes(connector: &connector::Info, requested: Option<&str>) -> Vec<DrmMode> {
-    let mut modes: Vec<DrmMode> = pick_mode(connector, requested).into_iter().collect();
-    if let Some(preferred) = connector_preferred_mode(connector.modes()) {
+fn startup_modes(
+    connector: &connector::Info,
+    edid: Option<NativeTiming>,
+    requested: Option<&str>,
+) -> Vec<DrmMode> {
+    let mut modes: Vec<DrmMode> = pick_mode(connector, edid, requested).into_iter().collect();
+    if let Some(preferred) = connector_preferred_mode(connector, edid) {
         if !modes.contains(&preferred) {
             modes.push(preferred);
         }
@@ -1499,14 +1535,15 @@ fn startup_modes(connector: &connector::Info, requested: Option<&str>) -> Vec<Dr
 }
 
 /// Every mode `connector` reports, in the kernel's order, for
-/// wlr-output-management.
-fn connector_head_modes(connector: &connector::Info) -> Vec<HeadMode> {
-    head_modes(connector.modes().iter().map(|mode| {
-        (
-            Mode::from(*mode),
-            mode.mode_type().contains(ModeTypeFlags::PREFERRED),
-        )
-    }))
+/// wlr-output-management, with [`advertised_preferred_mode`] flagged.
+fn connector_head_modes(connector: &connector::Info, edid: Option<NativeTiming>) -> Vec<HeadMode> {
+    let preferred = advertised_preferred_mode(connector, edid);
+    head_modes(
+        connector
+            .modes()
+            .iter()
+            .map(|mode| (Mode::from(*mode), Some(*mode) == preferred)),
+    )
 }
 
 /// Whether the config turns this connector off with `enabled = false`.
@@ -1529,17 +1566,18 @@ fn publish_disabled_heads(dev: &DeviceData, state: &mut Tide) {
         })
         .map(|(connector, _)| {
             let name = connector_type_name(connector);
+            let identity = ConnectorIdentity::read(&dev.drm, connector, &name);
             let (width, height) = connector.size().unwrap_or((0, 0));
             DisabledHead {
-                name: name.clone(),
-                make: "Unknown".into(),
-                model: name,
-                serial_number: "Unknown".into(),
+                name,
+                make: identity.make,
+                model: identity.model,
+                serial_number: identity.serial_number,
                 physical_size: (
                     i32::try_from(width).unwrap_or(0),
                     i32::try_from(height).unwrap_or(0),
                 ),
-                modes: connector_head_modes(connector),
+                modes: connector_head_modes(connector, identity.preferred_timing),
             }
         })
         .collect();
@@ -1569,6 +1607,7 @@ fn create_surface(
         .iter()
         .find(|o| o.name == connector_name)
         .cloned();
+    let identity = ConnectorIdentity::read(drm, connector, &connector_name);
 
     let modes = match setup {
         Some(setup) => vec![connector
@@ -1578,6 +1617,7 @@ fn create_surface(
             .copied()?],
         None => startup_modes(
             connector,
+            identity.preferred_timing,
             output_config.as_ref().and_then(|c| c.mode.as_deref()),
         ),
     };
@@ -1601,6 +1641,7 @@ fn create_surface(
             state,
             setup,
             output_config.as_ref(),
+            &identity,
             mode,
         );
         if surface.is_some() || attempt + 1 == attempts {
@@ -1623,6 +1664,7 @@ fn create_surface_in_mode(
     state: &mut Tide,
     setup: Option<OutputSetup>,
     output_config: Option<&crate::config::OutputConfig>,
+    identity: &ConnectorIdentity,
     mode: DrmMode,
 ) -> Option<SurfaceData> {
     let connector_name = connector_type_name(connector);
@@ -1659,15 +1701,18 @@ fn create_surface_in_mode(
         PhysicalProperties {
             size: (phys_w as i32, phys_h as i32).into(),
             subpixel: Subpixel::Unknown,
-            make: "Unknown".into(),
-            model: connector_name.clone(),
-            serial_number: "Unknown".into(),
+            make: identity.make.clone(),
+            model: identity.model.clone(),
+            serial_number: identity.serial_number.clone(),
         },
     );
     // Smithay derives millihertz from pixel clock, horizontal/vertical totals,
     // and scan flags; DRM's integer vrefresh field loses fractional rates.
     let output_mode = Mode::from(mode);
-    set_output_modes(&output, connector_head_modes(connector));
+    set_output_modes(
+        &output,
+        connector_head_modes(connector, identity.preferred_timing),
+    );
     // An `output` block's scale wins; otherwise the scale follows the
     // panel's physical size and this mode.
     let scale = Scale::Fractional(match setup {
@@ -1744,7 +1789,7 @@ fn create_surface_in_mode(
     // Clients see the connector's own preferred mode flagged as preferred,
     // which may differ from the faster mode TideWM picked.
     output.set_preferred(
-        connector_preferred_mode(connector.modes())
+        advertised_preferred_mode(connector, identity.preferred_timing)
             .map(Mode::from)
             .unwrap_or(output_mode),
     );
@@ -1886,8 +1931,11 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
                 crtc: Some(crtc),
             } => {
                 if let Some(surface) = dev.surfaces.get(&crtc) {
-                    set_output_modes(&surface.output, connector_head_modes(&connector));
-                    if let Some(preferred) = connector_preferred_mode(connector.modes()) {
+                    let name = connector_type_name(&connector);
+                    let edid =
+                        ConnectorIdentity::read(&dev.drm, &connector, &name).preferred_timing;
+                    set_output_modes(&surface.output, connector_head_modes(&connector, edid));
+                    if let Some(preferred) = advertised_preferred_mode(&connector, edid) {
                         surface.output.set_preferred(Mode::from(preferred));
                     }
                 }
