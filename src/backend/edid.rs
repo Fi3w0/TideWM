@@ -28,6 +28,10 @@ const DESCRIPTOR_COUNT: usize = 4;
 /// Display descriptor tags.
 const TAG_SERIAL: u8 = 0xFF;
 const TAG_PRODUCT_NAME: u8 = 0xFC;
+/// Feature support byte and its "first detailed timing is the preferred
+/// timing" bit (EDID 1.3 and earlier).
+const FEATURES: usize = 24;
+const FEATURE_PREFERRED_TIMING: u8 = 0x02;
 /// Longest string kept from any EDID text field.
 const MAX_TEXT_LEN: usize = 64;
 
@@ -134,7 +138,9 @@ impl Edid {
             serial_number: u32::from_le_bytes([base[12], base[13], base[14], base[15]]),
             product_name,
             serial_text,
-            preferred_timing: detailed_timing(&base[DESCRIPTORS_OFFSET..][..DESCRIPTOR_LEN]),
+            preferred_timing: has_preferred_timing(base)
+                .then(|| detailed_timing(&base[DESCRIPTORS_OFFSET..][..DESCRIPTOR_LEN]))
+                .flatten(),
         })
     }
 
@@ -157,6 +163,15 @@ impl Edid {
             .clone()
             .or_else(|| (self.serial_number != 0).then(|| format!("0x{:08X}", self.serial_number)))
     }
+}
+
+/// Whether the first descriptor holds the display's preferred timing. From
+/// EDID 1.4 it always does (the feature bit then only says whether it is
+/// also the native format); before 1.4 only when the feature bit is set.
+/// This is the rule the kernel uses for `DRM_MODE_TYPE_PREFERRED`, so the
+/// fallback picks the mode the kernel would have flagged.
+fn has_preferred_timing(base: &[u8; BLOCK_LEN]) -> bool {
+    base[19] >= 4 || base[FEATURES] & FEATURE_PREFERRED_TIMING != 0
 }
 
 /// Three five-bit letters, 1 = 'A', packed big-endian with the top bit
@@ -340,6 +355,34 @@ mod tests {
         // A letter past 'Z'.
         let blob = Builder::new().raw_pnp((27 << 10) | (1 << 5) | 1).build();
         assert_eq!(Edid::parse(&blob).unwrap().make(), None);
+    }
+
+    #[test]
+    fn edid_before_1_4_needs_the_preferred_timing_bit() {
+        let mut builder = Builder::new().pnp("ZZQ").timing(0, false);
+        builder.block[19] = 3;
+        builder.block[24] = 0;
+        assert_eq!(
+            Edid::parse(&builder.build()).unwrap().preferred_timing,
+            None
+        );
+
+        let mut builder = Builder::new().pnp("ZZQ").timing(0, false);
+        builder.block[19] = 3;
+        builder.block[24] = 0x02;
+        assert!(Edid::parse(&builder.build())
+            .unwrap()
+            .preferred_timing
+            .is_some());
+
+        // From 1.4 the first detailed timing is always the preferred one;
+        // the bit only says whether it is also the native format.
+        let mut builder = Builder::new().pnp("ZZQ").timing(0, false);
+        builder.block[24] = 0;
+        assert!(Edid::parse(&builder.build())
+            .unwrap()
+            .preferred_timing
+            .is_some());
     }
 
     #[test]

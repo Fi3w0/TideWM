@@ -35,6 +35,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
   adds the automatic mode as the last fallback, so heads and `wl_output`
   always flag one preferred mode (a connector without a flagged mode
   used to list none). `DrmScanEvent::Changed` re-reads the EDID timing.
+  Before EDID 1.4 the first detailed timing only counts as preferred when
+  feature bit 0x02 of byte 24 is set, the same rule the kernel uses for
+  `DRM_MODE_TYPE_PREFERRED` (1.4 always treats it as preferred).
 - Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
   pure functions shared by the DRM backend, output transactions and
   config reload. `pick_default_mode` follows KWin's
