@@ -2118,6 +2118,69 @@ Normal process termination through SIGINT, SIGTERM, or SIGHUP exits through the 
 
 Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`, `pointer-output`, `layers`, `active-mode`, `keyboard-layouts`, `diagnostics`, `depth`. Each `outputs` entry carries the connector `name` plus the monitor's `make`, `model` and `serial` and the `description` (`make - model - name`) that `wl_output`, xdg-output and wlr-output-management also report; the text form of `tidectl outputs` ends each line with them. On native DRM they come from the monitor's EDID: the make is the manufacturer name from the hwdata PNP ID list built into TideWM (the names libdisplay-info, wlroots compositors and niri report) and the three-letter PNP ID when the list lacks it, the model is the EDID product name (else the product code as `0x%04X`), and the serial is the EDID serial string (else the serial number as `0x%08X`). A monitor without a readable EDID reports make `Unknown` and the connector name as model. An unknown serial is `null` in `outputs`, left off the `tidectl outputs` line, and not sent to wlr-output-management clients (the event is optional, and wlroots and niri skip it too); the nested window reports `Smithay`, and virtual outputs `TideWM`/`Virtual`/their name. Each `windows` entry carries `pid`, `geometry` (`x`/`y`/`width`/`height` in global logical pixels, `null` while unmapped) and, in Scroll, a `scroll` object with `column`, `row`, `column_width` and `row_weight`. `focused-output` returns the output keybinds land on, in the same shape as one `outputs` entry. `pointer-output` returns the output under the mouse in the same shape, regardless of keyboard focus or where windows are open (`null` without a pointer), for launchers and shell popups that should open on the monitor the user is looking at. `layers` lists every mapped layer-shell surface with `namespace`, `layer` (`background`/`bottom`/`top`/`overlay`), `output`, `geometry` and `pid`. `keyboard-layouts` returns `{"current_idx": N, "names": [...], "codes": [...]}` — the zero-based active layout, every keymap layout name, and the configured `xkb_layout` codes positionally (the same `current_idx`/`names` pair niri's `keyboard-layouts` request reports, so a client written for one needs no new parsing for the other). `{"request": "eval", "expression": "<wave expression>"}` evaluates on the live session Lua (config variables, section tables, and the refreshed `tide` table) and returns the value as JSON.
 
+### Reply schemas
+
+Every one-shot reply is `{"ok": true, "data": ...}` on success and
+`{"ok": false, "error": "..."}` on failure. The tables below describe the
+`data` value. A key marked absent is left out entirely, which is different
+from a key present with `null`.
+
+**`outputs`**
+
+`outputs` is an array of output entries. `focused-output` returns the entry
+for the output keybinds land on, `pointer-output` the entry under the pointer,
+and each `output-changed` event carries one in `info`; all three are `null`
+when no output matches.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Connector name, for example `DP-1`; the nested window is `winit-0`, and virtual outputs use their configured name. |
+| `make` | string | Monitor manufacturer from EDID; `Unknown` without one. |
+| `model` | string | EDID product name, else the product code as `0x%04X`, else the connector name. |
+| `serial` | string or null | EDID serial, else the serial number as `0x%08X`; `null` when unknown. |
+| `description` | string | `make - model - name`, the same string `wl_output` and wlr-output-management see. |
+| `position` | `[x, y]`, integers | Top-left in the global logical layout. |
+| `size` | `[w, h]`, integers, or null | Current mode in physical pixels; `null` before a mode is set. |
+| `refresh_mhz` | integer or null | Current mode refresh in millihertz; `null` before a mode is set. |
+| `scale` | number | Current fractional scale. |
+| `transform` | string | Smithay transform name: `Normal`, `_90`, `_180`, `_270`, `Flipped`, `Flipped90`, `Flipped180` or `Flipped270`. The leading underscore is part of the name. |
+| `virtual` | bool | True for a compositor-only virtual output. |
+| `active_workspace` | integer or null | Active workspace number; `null` in Ocean, which has no workspaces. |
+| `scroll.offset` | number | Only inside the `scroll` object, which is absent outside Scroll. Strip view offset in logical pixels; negative when centering moved the view before the first column. |
+| `scroll.orientation` | string | Only inside `scroll`. `horizontal` or `vertical`, from the `scroll` block. |
+| `scroll.workspaces` | string | Only inside `scroll`. `separate` or `sections`, from the `scroll` block. |
+| `camera_origin` | `[x, y]`, numbers | Ocean only. Camera origin in world coordinates. |
+| `camera_zoom` | number | Ocean only. Current camera zoom. |
+
+The `outputs` query itself has no `native_render` key. `perf` adds one to
+each of its output entries on the native DRM backend, described below.
+
+**`workspaces`**
+
+An array, empty in Ocean. It lists each output's advertised workspaces: the
+ones with a window, the active one, and `1..=workspace_count` when that key is
+set.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `output` | string | Connector name. |
+| `workspace` | integer | Workspace number. |
+| `active` | bool | True for the output's active workspace. |
+| `window_count` | integer | Tiled windows in the workspace plus floating windows tagged to it. |
+| `scratchpad` | string | Only for scratchpad workspaces. The configured name, or `""` for the unnamed scratchpad. |
+
+**`layers`**
+
+An array of every mapped layer-shell surface.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `namespace` | string | Client namespace from the layer surface. |
+| `layer` | string | `background`, `bottom`, `top` or `overlay`. |
+| `output` | string | Connector the layer is mapped on. |
+| `geometry` | object or null | `{x, y, width, height}` in logical pixels relative to the output; `null` if the map does not hold the layer. |
+| `pid` | integer or null | Owning process; `null` when unknown. |
+
 `pick-window` (`tidectl pick-window [--timeout <seconds>]`, IPC `{"request":"pick-window","timeout_ms":30000}`) waits for the next left click and answers with that window's `windows` entry, or `null` over empty space. Escape or another mouse button answers `{"ok":false,"error":"cancelled"}`; the default timeout is 30 seconds (1–120). The click is consumed, one pick waits at a time (a newer one replaces it), and it is refused while the session is locked.
 
 `pick-color` (`tidectl pick-color [--timeout <seconds>]`, IPC `{"request":"pick-color","timeout_ms":30000}`) waits for the next left click the same way and answers with the pixel on screen under the pointer: `{"output":"HDMI-A-2","x":987.2,"y":453.6,"physical_x":1234,"physical_y":567,"r":30,"g":32,"b":48,"a":255,"hex":"#1e2030"}`. `x`/`y` are the global logical pointer position; `physical_x`/`physical_y` are the pixel on that output at its real (possibly fractional) scale, upright as a screenshot of the output shows it on a rotated monitor. The color is read from the same composited frame a screenshot renders (effects included, the cursor left out), and only that one pixel is read back from the GPU. A layer surface with `block_capture` reads as opaque black wherever it is drawn, as it does in captures. A window with `block_capture` reads as opaque black where it shows, unless a surface on top of it (a bar, a menu, another window) is opaque at that point; then that surface is what gets sampled. A translucent surface on top still reads black, since the window would show through it. Escape, another mouse button or the timeout answer `null`, as does a click off every output. Same timeout range, lock refusal and one-pick-at-a-time rule as `pick-window`. `tidectl pick-color` prints `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`; `--json`, before the command or after it, prints the reply.
@@ -2164,7 +2227,7 @@ tidectl subscribe focus workspace window   # long-lived event stream, one JSON l
 
 `tidectl perf [--window <secs>] [--json]` takes two IPC `perf` snapshots spaced by the window (default 3s) and prints a compact PSS/RSS/thread-count/render-state summary. CPU% comes from the delta of the compositor's own `getrusage` microsecond counters between the two snapshots, so it's always about the right process and needs no `CLK_TCK` constant. It also reports the ARGB pixel payload of TideWM-owned backdrop, custom shader stage, built-in-wallpaper, caustics, and active workspace-transition textures, derived from their live allocations, plus a `custom_shaders` summary while that feature is on. That estimate excludes client buffers and driver metadata, while GPU-busy% still requires a vendor-specific tool.
 
-On the native DRM backend, each entry in `outputs` also includes `native_render`: cumulative submitted/empty/failed frames, primary scanout and cursor-plane counts, synchronization/fence counts, backdrop renders/skips and shader-chain updates. Its `scene`, `backdrops`, `render`, `queue`, `fence_wait` and `total` objects contain `samples`, `total_ns` and `max_ns`. Subtract counters from two snapshots for a window; `max_ns` is the maximum since that output connected. These durations measure CPU-side preparation/submission and actual blocking waits, not GPU execution. A required-sync frame with no actual fence is not counted as a GPU wait. After an empty frame the output waits one estimated refresh before it may render again; `estimated_vblank_idle` counts those waits that ended with nothing to draw, so the output went idle instead of rendering another empty frame. Counters reset when an output disconnects; nested outputs report `null`.
+On the native DRM backend, each entry in the `perf` reply's `outputs` array also includes `native_render`: cumulative submitted/empty/failed frames, primary scanout and cursor-plane counts, synchronization/fence counts, backdrop renders/skips and shader-chain updates. Its `scene`, `backdrops`, `render`, `queue`, `fence_wait` and `total` objects contain `samples`, `total_ns` and `max_ns`. Subtract counters from two snapshots for a window; `max_ns` is the maximum since that output connected. These durations measure CPU-side preparation/submission and actual blocking waits, not GPU execution. A required-sync frame with no actual fence is not counted as a GPU wait. After an empty frame the output waits one estimated refresh before it may render again; `estimated_vblank_idle` counts those waits that ended with nothing to draw, so the output went idle instead of rendering another empty frame. Counters reset when an output disconnects; nested outputs report `null`.
 
 The top-level `native_drm` object reports `atomic_modesetting` and the driver's
 `legacy_async_page_flip` and `atomic_async_page_flip` capabilities. A failed
