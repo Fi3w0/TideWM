@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Floating or pinning a tile that is part of a tab group no longer strands the
+  other tabs. The group breaks up and the next tab takes the tile.
 - Ocean currents now push floating windows in the Ocean engine. They used to run
   only for Classic and Scroll floaters, so Ocean windows never felt them.
 - Monitors without an `output` block now come up at their highest refresh

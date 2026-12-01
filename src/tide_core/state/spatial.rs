@@ -1586,6 +1586,17 @@ impl Tide {
     /// snaps it into whatever slot the layout gives it, same as any other
     /// tiled window.
     pub fn toggle_floating(&mut self, surface: &WlSurface) {
+        let is_tiled = if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
+        {
+            self.spatial.ocean.is_tiled(surface)
+        } else {
+            self.spatial.workspaces.layout.contains(surface)
+        };
+        if is_tiled && self.group_of(surface).is_some() {
+            // Groups live in tiled leaves; leave the group first so parked
+            // tabs promote into the slot instead of becoming orphaned.
+            self.ungroup(surface);
+        }
         if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
             let was_tiled = self.spatial.ocean.is_tiled(surface);
             let changed = if was_tiled {

@@ -4,6 +4,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `toggle_floating` (also reached by `toggle_pin`, rules and Ocean drag-detach)
+  removed a grouped active leaf while the group still named it, leaving the
+  parked client with no owner. It now calls `ungroup` first when the window is
+  a tiled group member. `leave_group` also removes a stale active member in
+  Classic and Scroll and re-homes the promoted tab instead of returning with
+  the group unchanged; Ocean keeps the old early return. Tests
+  `floating_or_pinning_grouped_tile_promotes_parked_tab_{classic,scroll}`.
 - `update_currents` and `update_float_physics_full` early-outed on Classic's
   `floating_workspace` alone, so Ocean floaters (kept in `ocean.floating`) never
   ran. New `Tide::has_floating_windows` checks both registries, like

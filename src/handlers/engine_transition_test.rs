@@ -1059,6 +1059,102 @@ rule {
     println!("scroll group left checked");
 }
 
+fn assert_float_or_pin_ungroups_cleanly(action: crate::config::Action) {
+    let mut f = two_output_fixture();
+    let a1 = map(&mut f, "a");
+    let a2 = map(&mut f, "a");
+    f.state
+        .focus_window(Some(a2.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+
+    f.state.run_action(crate::config::Action::GroupDirection(
+        crate::config::Direction::Left,
+    ));
+    f.dispatch();
+    let group = f.state.group_of(&a2).expect("a2 should be grouped with a1");
+    assert_eq!(f.state.group_of(&a1), Some(group));
+
+    f.state.run_action(action);
+    f.dispatch();
+
+    assert_eq!(f.state.group_of(&a1), None, "2-tab group should dissolve");
+    assert_eq!(f.state.group_of(&a2), None, "2-tab group should dissolve");
+    let a2_owners = owners(&f.state, &a2);
+    let a1_owners = owners(&f.state, &a1);
+    assert!(
+        matches!(a2_owners.as_slice(), [Owner::Floating { .. }]),
+        "floated/pinned member should be Floating, got {a2_owners:?}"
+    );
+    assert!(
+        matches!(a1_owners.as_slice(), [Owner::Tiled { .. }]),
+        "surviving tab should be promoted to Tiled, got {a1_owners:?}"
+    );
+
+    // Close the floated/pinned window and verify the survivor stays tiled.
+    let id = a2.id().protocol_id();
+    f.request(id + 3, 0, &[], &[]);
+    f.request(id + 2, 0, &[], &[]);
+    f.request(id + 1, 0, &[], &[]);
+    f.request(id, 0, &[], &[]);
+    f.dispatch();
+
+    let survivor_owners = owners(&f.state, &a1);
+    assert!(
+        matches!(survivor_owners.as_slice(), [Owner::Tiled { .. }]),
+        "surviving tab must stay Tiled after floated tab closes, got {survivor_owners:?}"
+    );
+}
+
+#[test]
+fn floating_or_pinning_grouped_tile_promotes_parked_tab_classic() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "floating_or_pinning_grouped_tile_promotes_parked_tab_classic",
+        config,
+        "classic group float/pin checked",
+    ) {
+        return;
+    }
+    assert_float_or_pin_ungroups_cleanly(crate::config::Action::ToggleFloating);
+    assert_float_or_pin_ungroups_cleanly(crate::config::Action::TogglePin);
+    println!("classic group float/pin checked");
+}
+
+#[test]
+fn floating_or_pinning_grouped_tile_promotes_parked_tab_scroll() {
+    let config = r#"engine = scroll
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "floating_or_pinning_grouped_tile_promotes_parked_tab_scroll",
+        config,
+        "scroll group float/pin checked",
+    ) {
+        return;
+    }
+    assert_float_or_pin_ungroups_cleanly(crate::config::Action::ToggleFloating);
+    assert_float_or_pin_ungroups_cleanly(crate::config::Action::TogglePin);
+    println!("scroll group float/pin checked");
+}
+
 #[test]
 fn scroll_leaving_a_new_window_restores_the_view_it_replaced() {
     if run_isolated(
