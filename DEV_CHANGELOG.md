@@ -4,6 +4,15 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `TideWM --validate [-c <path>] [--strict]` runs `Config::reload` before
+  tracing setup, backend, display and socket creation and exits through
+  `validate_outcome`: 0 on a clean load, 1 on a reload error or (with
+  `--strict`) a warning, with `ok`, `warning:` and `error:` lines split
+  between stdout and stderr. A missing file is reported as
+  `tidewm: cannot read config` instead of being created by `Config::load`.
+  Argument handling moved into testable `parse_arg_list`, which records
+  `--config` without touching the process-global override; `--spawn` is
+  refused with `--validate` and `--strict` without `--validate`.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

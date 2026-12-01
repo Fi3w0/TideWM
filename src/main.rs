@@ -767,20 +767,25 @@ fn portal_frontend_stale(
     }
 }
 
-/// Parsed CLI arguments (`-c`/`--config`, `-s`/`--spawn`; `-v`/`--version`
-/// and `-h`/`--help` exit immediately from `parse_args` itself, since
-/// neither needs the rest of `main` to run at all).
+/// Parsed CLI arguments (`-c`/`--config`, `-s`/`--spawn`, `--validate`,
+/// `--strict`; `-v`/`--version` and `-h`/`--help` still exit immediately
+/// from the flag loop, since neither needs the rest of `main` to run at
+/// all).
 struct Args {
     spawn: Option<String>,
+    config: Option<std::path::PathBuf>,
+    validate: bool,
+    strict: bool,
 }
 
-/// Must run before `Tide::new` (which calls `Config::load`) -- setting
-/// `--config`'s override any later wouldn't affect the load that already
-/// happened. Exits the process directly for `--version`/`--help` or a bad
-/// invocation, rather than threading an exit code back through `main`.
-fn parse_args() -> Args {
+/// The flag loop, without the process environment, so argument handling is
+/// testable. `--config` is only recorded here; `parse_args` applies the
+/// process-global override.
+fn parse_arg_list(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut spawn = None;
-    let mut args = std::env::args().skip(1);
+    let mut config = None;
+    let mut validate = false;
+    let mut strict = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-v" | "--version" => {
@@ -792,19 +797,107 @@ fn parse_args() -> Args {
                 std::process::exit(0);
             }
             "-c" | "--config" => match args.next() {
-                Some(path) => {
-                    config::set_config_path_override(std::path::PathBuf::from(path));
-                }
-                None => fail("--config requires a path argument"),
+                Some(path) => config = Some(std::path::PathBuf::from(path)),
+                None => return Err("--config requires a path argument".to_string()),
             },
             "-s" | "--spawn" => match args.next() {
                 Some(command) => spawn = Some(command),
-                None => fail("--spawn requires a command argument"),
+                None => return Err("--spawn requires a command argument".to_string()),
             },
-            other => fail(&format!("unrecognized argument '{other}' (see --help)")),
+            "--validate" => validate = true,
+            "--strict" => strict = true,
+            other => return Err(format!("unrecognized argument '{other}' (see --help)")),
         }
     }
-    Args { spawn }
+    if strict && !validate {
+        return Err("--strict needs --validate".to_string());
+    }
+    if validate && spawn.is_some() {
+        return Err("--spawn cannot be combined with --validate".to_string());
+    }
+    Ok(Args {
+        spawn,
+        config,
+        validate,
+        strict,
+    })
+}
+
+/// Must run before `Tide::new` (which calls `Config::load`) -- setting
+/// `--config`'s override any later wouldn't affect the load that already
+/// happened. Exits the process directly for `--version`/`--help` or a bad
+/// invocation, rather than threading an exit code back through `main`.
+fn parse_args() -> Args {
+    let args = match parse_arg_list(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(message) => fail(&message),
+    };
+    if let Some(path) = &args.config {
+        config::set_config_path_override(path.clone());
+    }
+    args
+}
+
+/// `--validate`'s output: exit code plus the stdout and stderr lines, kept
+/// apart so each goes to the stream scripts expect.
+struct ValidateOutcome {
+    code: i32,
+    stdout: Vec<String>,
+    stderr: Vec<String>,
+}
+
+/// Maps a config reload result to an exit code and output. Pure, so the
+/// error, clean, warning and `--strict` cases are testable without a config
+/// file or a process-global path override.
+fn validate_outcome(result: Result<Vec<String>, String>, strict: bool) -> ValidateOutcome {
+    match result {
+        Ok(warnings) if warnings.is_empty() => ValidateOutcome {
+            code: 0,
+            stdout: vec!["ok".to_string()],
+            stderr: Vec::new(),
+        },
+        Ok(warnings) => ValidateOutcome {
+            code: if strict { 1 } else { 0 },
+            stdout: Vec::new(),
+            stderr: warnings
+                .into_iter()
+                .map(|warning| format!("warning: {warning}"))
+                .collect(),
+        },
+        Err(error) => ValidateOutcome {
+            code: 1,
+            stdout: Vec::new(),
+            stderr: vec![format!("error: {error}")],
+        },
+    }
+}
+
+/// `TideWM --validate`: re-read the config exactly as a hot reload would,
+/// without starting a backend, display or socket. `warn`-level tracing is
+/// on because the lowering diagnostics are logged rather than returned.
+/// Exits before this is reached when `--validate` is absent.
+fn run_validate(strict: bool) -> i32 {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(tracing::Level::WARN)
+        .init();
+    let path = config::Config::path();
+    // `Config::reload` would report a missing file as a parse failure and
+    // `Config::load` would create the starter files; validating for CI must
+    // do neither, so report the read failure plainly and stop.
+    if let Err(error) = std::fs::File::open(&path) {
+        eprintln!("tidewm: cannot read config {}: {error}", path.display());
+        return 1;
+    }
+    let result = config::Config::reload().map(|(_, warnings)| warnings);
+    let outcome = validate_outcome(result, strict);
+    for line in outcome.stdout {
+        println!("{line}");
+    }
+    for line in outcome.stderr {
+        eprintln!("{line}");
+    }
+    outcome.code
 }
 
 fn fail(msg: &str) -> ! {
@@ -828,6 +921,9 @@ fn print_help() {
                 .to_string(),
             "    -v, --version          Print version and exit".to_string(),
             "    -h, --help             Print this help and exit".to_string(),
+            "    --validate             Check the config file, print every error and warning, exit"
+                .to_string(),
+            "    --strict               With --validate, exit 1 on warnings too".to_string(),
         ]
         .join("\n")
     );
@@ -846,6 +942,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(xwayland_settings::run_helper());
     }
     let args = parse_args();
+
+    // Config validation is a read-only, headless mode: no display, backend
+    // or socket is created, and the process exits with the validation
+    // result. Runs before tracing setup below, which `run_validate` owns.
+    if args.validate {
+        std::process::exit(run_validate(args.strict));
+    }
 
     // Log to stderr, not fmt()'s default stdout: a display-manager session
     // (SDDM) wires stdout to /dev/null and only stderr to
@@ -1581,6 +1684,49 @@ mod session_environment_tests {
 #[cfg(test)]
 mod spawn_split_tests {
     use super::split_command as argv;
+    use super::{parse_arg_list, validate_outcome};
+
+    #[test]
+    fn validate_flags_parse_without_applying_the_config_override() {
+        let parse = |list: &[&str]| parse_arg_list(list.iter().map(|arg| arg.to_string()));
+        let parsed = parse(&["--validate", "--strict", "-c", "x"]).unwrap();
+        assert!(parsed.validate);
+        assert!(parsed.strict);
+        assert_eq!(parsed.config, Some(std::path::PathBuf::from("x")));
+        assert!(parsed.spawn.is_none());
+        // `--strict` alone is meaningless, and `--validate` is a read-only
+        // mode that contradicts launching a command.
+        assert_eq!(
+            parse(&["--strict"]).err().as_deref(),
+            Some("--strict needs --validate")
+        );
+        assert_eq!(
+            parse(&["--validate", "-s", "kitty"]).err().as_deref(),
+            Some("--spawn cannot be combined with --validate")
+        );
+    }
+
+    #[test]
+    fn validate_outcome_reports_clean_warnings_errors_and_strict() {
+        let clean = validate_outcome(Ok(Vec::new()), false);
+        assert_eq!(clean.code, 0);
+        assert_eq!(clean.stdout, ["ok"]);
+        assert!(clean.stderr.is_empty());
+
+        let warned = validate_outcome(Ok(vec!["dropped bind".to_string()]), false);
+        assert_eq!(warned.code, 0);
+        assert!(warned.stdout.is_empty());
+        assert_eq!(warned.stderr, ["warning: dropped bind"]);
+
+        let strict = validate_outcome(Ok(vec!["dropped bind".to_string()]), true);
+        assert_eq!(strict.code, 1);
+        assert_eq!(strict.stderr, ["warning: dropped bind"]);
+
+        let failed = validate_outcome(Err("in file x.wave: parse error at 3:4".to_string()), false);
+        assert_eq!(failed.code, 1);
+        assert!(failed.stdout.is_empty());
+        assert_eq!(failed.stderr, ["error: in file x.wave: parse error at 3:4"]);
+    }
 
     #[test]
     fn keeps_plain_whitespace_behavior() {

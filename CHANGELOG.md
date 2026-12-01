@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `TideWM --validate` checks a config file from a shell, a packaging
+  script or CI without starting a session; `--strict` makes warnings fail
+  the check too.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

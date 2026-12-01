@@ -18,6 +18,12 @@ Full reference for configuring and controlling TideWM: every config key, every a
 | `-s, --spawn <command>` | Spawn one specific command right after startup, instead of nothing. Quoted arguments work, but no shell parsing (same rule as the `spawn` config key). |
 | `-v, --version` | Print the version and exit. |
 | `-h, --help` | Print usage and exit. |
+| `--validate` | Re-read the config once and exit without starting a session: 0 when the running compositor would accept it, 1 when it would reject it. Only `-c, --config` and `--strict` may accompany it. |
+| `--strict` | With `--validate`, exit 1 on warnings too. |
+
+`TideWM --validate [-c <path>]` is the headless config check for packaging scripts, CI and a look before relogging. Nothing is created: a missing file is an error instead of a first-run default, and no display, backend or socket is opened. A clean file prints `ok` on stdout and exits 0. A parse, include or evaluation error exits 1 and its message is printed unchanged on stderr, with the file and line the Wave parser already reports. `--strict` makes warnings fail the check too.
+
+Warnings from the lowering pass (dropped keybinds, bad env keys, shader and include problems) are printed as `warning: ...` lines and do not change the exit code unless `--strict` is given. Those warning lines do not carry a file and line yet, because lowered entries have no source position. `tide.gpu.vendor` and the other hardware conditionals see an empty `tide` table because no backend is started, so validate hardware-specific branches on the target machine. CI example: `TideWM --validate -c config.wave`.
 
 When launched inside an existing desktop session, the nested output follows the host window's monitor refresh and scale. Moving it between monitors updates refresh even when size and scale stay the same. If the host temporarily reports no refresh, TideWM retains the last known rate; before any monitor report it uses a 60 Hz fallback. Reported valid rates are not restricted to a fixed hardware range. Frame deadlines skip missed periods instead of adding rendering time to each period; the host compositor still controls actual presentation.
 
