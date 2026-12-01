@@ -11,6 +11,7 @@ use smithay::{
     utils::{Clock, Monotonic},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
+        content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         dmabuf::DmabufState,
         foreign_toplevel_list::ForeignToplevelListState,
@@ -229,6 +230,7 @@ impl Tide {
         let loop_signal = event_loop.get_signal();
 
         let idle_inhibit_manager_state = IdleInhibitManagerState::new::<Self>(&dh);
+        let content_type_state = ContentTypeState::new::<Self>(&dh);
         let idle_notifier_state = IdleNotifierState::<Self>::new(&dh, loop_handle.clone());
 
         let (depth_wake, depth_source) =
@@ -495,6 +497,7 @@ impl Tide {
             tab_style_generation: 0,
             pending_captures: Vec::new(),
             idle_inhibit_manager_state,
+            content_type_state,
             idle_notifier_state,
             idle_inhibitors: HashMap::new(),
             seat,

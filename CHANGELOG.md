@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- TideWM now advertises `wp-content-type-v1`, so games and video players
+  can say what they show. Window listings report the value as
+  `content_type`; nothing about how windows are drawn or paced changes
+  yet.
 - `tidectl binds` (IPC `binds`) lists every active keybind, including
   mode binds, so a shell can draw a cheat sheet without parsing the
   config file itself.

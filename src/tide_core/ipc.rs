@@ -24,13 +24,17 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::json;
-use smithay::reexports::{
-    calloop::{
-        generic::Generic,
-        timer::{TimeoutAction, Timer},
-        EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+use smithay::{
+    reexports::{
+        calloop::{
+            generic::Generic,
+            timer::{TimeoutAction, Timer},
+            EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+        },
+        wayland_protocols::wp::content_type::v1::server::wp_content_type_v1,
+        wayland_server::protocol::wl_surface::WlSurface,
     },
-    wayland_server::protocol::wl_surface::WlSurface,
+    wayland::content_type::ContentTypeSurfaceCachedState,
 };
 
 use crate::{config, state::Tide};
@@ -1891,6 +1895,19 @@ fn read_self_cpu_us() -> Option<(u64, u64)> {
     Some((to_us(ru.ru_utime), to_us(ru.ru_stime)))
 }
 
+/// The IPC-facing lowercase name for a client's `wp-content-type-v1` hint.
+/// Unknown future values read as `none`, which is also what a client that
+/// never bound the protocol reports.
+fn content_type_name(content_type: wp_content_type_v1::Type) -> &'static str {
+    match content_type {
+        wp_content_type_v1::Type::Photo => "photo",
+        wp_content_type_v1::Type::Video => "video",
+        wp_content_type_v1::Type::Game => "game",
+        wp_content_type_v1::Type::None => "none",
+        _ => "none",
+    }
+}
+
 fn window_json(
     state: &Tide,
     window: &smithay::desktop::Window,
@@ -1962,6 +1979,12 @@ fn window_json(
         // Recent-use position for external switchers: 0 is the most recently
         // focused window, null for one that never held focus.
         "focus_rank": state.input.focus_history.iter().position(|s| s == surface),
+        "content_type": smithay::wayland::compositor::with_states(surface, |states| {
+            let mut guard = states
+                .cached_state
+                .get::<ContentTypeSurfaceCachedState>();
+            content_type_name(*guard.current().content_type())
+        }),
         "pid": state.client_pid(surface),
         "geometry": state.space.element_geometry(window).map(|g| json!({
             "x": g.loc.x, "y": g.loc.y, "width": g.size.w, "height": g.size.h,
@@ -2298,6 +2321,15 @@ mod tests {
         assert_eq!(binds[2]["mode"], "nav");
         assert_eq!(binds[2]["combo"], "Escape");
         assert_eq!(binds[2]["action"], "exit-mode");
+    }
+
+    #[test]
+    fn content_type_names_are_lowercase_and_unknown_values_report_none() {
+        use smithay::reexports::wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type;
+        assert_eq!(content_type_name(Type::None), "none");
+        assert_eq!(content_type_name(Type::Photo), "photo");
+        assert_eq!(content_type_name(Type::Video), "video");
+        assert_eq!(content_type_name(Type::Game), "game");
     }
 
     #[test]

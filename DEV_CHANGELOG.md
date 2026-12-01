@@ -4,6 +4,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `Tide` owns a `ContentTypeState`, created in `init.rs` near the idle
+  inhibitor global; no handler trait is needed because `delegate_dispatch2!`
+  covers Smithay's `GlobalData` dispatch. `window_json` reads the committed
+  `ContentTypeSurfaceCachedState` and maps the non-exhaustive
+  `wp_content_type_v1::Type` to lowercase strings, defaulting unknown and
+  `None` values to `"none"`.
 - `Keybind` retains `combo` and `action_text` as written in the config,
   filled in `parse_keybind`; test literals in `input.rs` and
   `welcome.rs` pass empty strings. `binds_json` merges `config.keybinds`
