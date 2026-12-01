@@ -116,6 +116,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - A new window that asks for fullscreen before it appears no longer pulls
   another fullscreen window out of fullscreen. The hand-over now happens
   when the new window really maps.
+- Taskbars and docks that connect after a window exists now see right away
+  whether it is active, fullscreen or maximized, instead of an empty
+  state.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

@@ -782,6 +782,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
   unfullscreen. Test:
   `unmapped_fullscreen_request_defers_eviction_until_map` covers the
   pre-map request, a never-mapped client and the hand-over at map.
+- `WlrForeignToplevelHandle::init_instance` replays `last_sent_state` (via
+  `replay_state`) instead of an empty `state` array, because `send_state`
+  skips a send when the flags equal `last_sent_state` and a late binder
+  would never get the real state. A brand-new toplevel has no
+  `last_sent_state` and still starts empty. Test:
+  `replay_state_returns_last_broadcast_or_empty`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
