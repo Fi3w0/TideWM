@@ -3529,6 +3529,7 @@ impl Tide {
                 }
             }
             Action::WorkspaceStep(step) => self.workspace_step(step),
+            Action::FocusWorkspacePrevious => self.focus_previous_workspace(),
             Action::MoveToWorkspace(workspace) => {
                 if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
                     tracing::warn!(

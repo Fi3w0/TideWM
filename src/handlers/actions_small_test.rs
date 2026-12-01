@@ -107,3 +107,44 @@ fn power_actions_set_every_output_without_toggling() {
     fixture.state.run_action(Action::ToggleDpms);
     assert!(power(&fixture));
 }
+
+#[test]
+fn focus_workspace_previous_alternates_between_the_last_two_workspaces() {
+    if run_isolated(
+        "TIDEWM_ACTIONS_SMALL_WORKSPACE_CHILD",
+        concat!(
+            module_path!(),
+            "::focus_workspace_previous_alternates_between_the_last_two_workspaces"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let output = fixture.state.space.outputs().next().cloned().unwrap();
+    let name = output.name();
+    let active = |fixture: &Fixture| {
+        fixture
+            .state
+            .spatial
+            .workspaces
+            .layout
+            .active_workspace(&name)
+    };
+
+    // No history yet: nothing to go back to.
+    fixture.state.run_action(Action::FocusWorkspacePrevious);
+    assert_eq!(active(&fixture), 1);
+
+    fixture.state.switch_workspace_immediate(&output, 3);
+    fixture.state.switch_workspace_immediate(&output, 5);
+    assert_eq!(active(&fixture), 5);
+
+    fixture.state.run_action(Action::FocusWorkspacePrevious);
+    assert_eq!(active(&fixture), 3);
+    // The switch recorded 5 as the new previous, so a second press
+    // alternates instead of moving further back.
+    fixture.state.run_action(Action::FocusWorkspacePrevious);
+    assert_eq!(active(&fixture), 5);
+}

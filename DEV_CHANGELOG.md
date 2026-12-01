@@ -4,6 +4,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `focus-workspace-previous` added (alias `workspace-previous`,
+  `Action::FocusWorkspacePrevious`): reads `WorkspaceState::workspace_previous`
+  for the action output and calls `switch_workspace`, which records the
+  current workspace as the next previous. No-op in Ocean, from a scratchpad,
+  with no history, or when the entry equals the active workspace.
 - `power-off-monitors` / `power-on-monitors` added
   (`Action::PowerOffMonitors` / `PowerOnMonitors`). Both call the new
   `Tide::set_all_outputs_power`, which loops `set_output_power_state` over

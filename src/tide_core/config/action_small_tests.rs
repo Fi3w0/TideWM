@@ -27,3 +27,17 @@ fn monitor_power_actions_parse_exactly() {
     assert!(parse_action("power-off-monitors:1").is_none());
     assert!(parse_action("power-on-monitors:").is_none());
 }
+
+#[test]
+fn focus_workspace_previous_parses_with_both_names() {
+    assert!(matches!(
+        parse_action("focus-workspace-previous"),
+        Some(Action::FocusWorkspacePrevious)
+    ));
+    assert!(matches!(
+        parse_action("workspace-previous"),
+        Some(Action::FocusWorkspacePrevious)
+    ));
+    assert!(parse_action("workspace-previous:1").is_none());
+    assert!(parse_action("focus-workspace-previous:").is_none());
+}

@@ -1464,7 +1464,7 @@ ACTIONS:
         switch-preset-width(-back), set-column-width:<+10%|50%|800>, maximize-column, expand-column, center-column, center-visible-columns, move-column-to-workspace:<n|name>, set-window-height:<+10%|50%|400>, reset-window-height, switch-preset-height(-back),
         focus-column-first/last, focus-column-right-or-first,
         focus-column-left-or-last, focus-window-top/bottom, move-column-first/last, move-column-to-index:<n>, toggle-column-tabbed,
-        workspace-down/up (focus-workspace-down/up),
+        workspace-down/up (focus-workspace-down/up), focus-workspace-previous,
         snap:top-left/top-right/bottom-left/bottom-right, snap:fullscreen,
         toggle-overview
 

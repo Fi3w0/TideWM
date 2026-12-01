@@ -695,6 +695,54 @@ impl Tide {
         self.request_redraw();
     }
 
+    /// `focus-workspace-previous`: switch back to the workspace this output
+    /// was on before the current one. The switch itself records the current
+    /// workspace as the new previous, so pressing it again goes back.
+    pub(crate) fn focus_previous_workspace(&mut self) {
+        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+            return;
+        }
+        // Same output choice as `workspace_step`: follow a visible focused
+        // window, and on an empty workspace reuse the output of the last
+        // step so the action does not jump to the pointer's monitor.
+        let output = if self.focused_window_surface().is_some() {
+            self.primary_output()
+        } else {
+            self.spatial
+                .workspaces
+                .workspace_step_output
+                .as_deref()
+                .and_then(|name| self.output_by_name(name))
+                .or_else(|| self.primary_output())
+        };
+        let Some(output) = output else {
+            return;
+        };
+        let output_name = output.name();
+        self.spatial.workspaces.workspace_step_output = Some(output_name.clone());
+        let current = self
+            .spatial
+            .workspaces
+            .layout
+            .active_workspace(&output_name);
+        if is_scratchpad_workspace(current) {
+            return;
+        }
+        let Some(previous) = self
+            .spatial
+            .workspaces
+            .workspace_previous
+            .get(&output_name)
+            .copied()
+        else {
+            return;
+        };
+        if previous == current {
+            return;
+        }
+        self.switch_workspace(&output, previous);
+    }
+
     pub fn switch_workspace(&mut self, output: &Output, workspace: u32) {
         if self.exclusive_layer().is_some() {
             return;

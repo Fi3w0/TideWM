@@ -298,6 +298,10 @@ pub enum Action {
     /// output. In Scroll with `scroll.workspace_scroll`, the camera slides
     /// vertically instead of switching instantly.
     WorkspaceStep(i32),
+    /// `focus-workspace-previous`: jump back to the workspace that was
+    /// active on this output before the current one. See
+    /// `Tide::focus_previous_workspace`.
+    FocusWorkspacePrevious,
     MoveToWorkspace(WorkspaceRef),
     /// Moves the focused Scroll column, all its windows, to a workspace.
     MoveColumnToWorkspace(WorkspaceRef),
@@ -629,6 +633,9 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     }
     if matches!(action, "workspace-down" | "focus-workspace-down") {
         return Some(Action::WorkspaceStep(1));
+    }
+    if matches!(action, "workspace-previous" | "focus-workspace-previous") {
+        return Some(Action::FocusWorkspacePrevious);
     }
     if let Some(n) = action.strip_prefix("workspace:") {
         return Some(Action::SwitchWorkspace(parse_workspace_ref(n)));
