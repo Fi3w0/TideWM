@@ -19,7 +19,9 @@ use smithay::{
 };
 
 use super::{
-    output_heads::{default_head_mode, match_mode, output_modes, HeadMode, OutputSetup},
+    output_heads::{
+        default_head_mode, match_mode, output_modes, output_serial, HeadMode, OutputSetup,
+    },
     Tide,
 };
 use crate::output_defaults::auto_scale;
@@ -351,11 +353,29 @@ impl Tide {
                 return Err(format!("{name}: this backend cannot change modes"));
             }
 
+            // The block that addresses this head: by connector name, or by
+            // the monitor's `make model serial` description (niri's second
+            // addressing form). Facts come from the live output when it has
+            // one, else the disabled head the backend published.
+            let (make, model, serial) = match output.as_ref() {
+                Some(output) => {
+                    let physical = output.physical_properties();
+                    (physical.make, physical.model, output_serial(output))
+                }
+                None => match disabled {
+                    Some(head) => (
+                        head.make.clone(),
+                        head.model.clone(),
+                        head.serial_number.clone(),
+                    ),
+                    None => (String::new(), String::new(), None),
+                },
+            };
             let configured = self
                 .config
                 .outputs
                 .iter()
-                .find(|config| &config.name == name);
+                .find(|config| config.matches(name, &make, &model, serial.as_deref()));
             let transform = enable
                 .transform
                 .or_else(|| output.as_ref().map(Output::current_transform))

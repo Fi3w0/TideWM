@@ -630,7 +630,8 @@ pub fn init_udev(
         } = event
         {
             let name = connector_type_name(&connector);
-            if disabled_in_config(state, &name) {
+            let identity = ConnectorIdentity::read(&drm, &connector, &name);
+            if disabled_in_config(state, &identity, &name) {
                 tracing::info!(
                     name,
                     "Output disabled in config; listing it as a disabled head"
@@ -1569,12 +1570,17 @@ fn connector_head_modes(connector: &connector::Info, edid: Option<NativeTiming>)
 }
 
 /// Whether the config turns this connector off with `enabled = false`.
-fn disabled_in_config(state: &Tide, connector_name: &str) -> bool {
-    state
-        .config
-        .outputs
-        .iter()
-        .any(|config| config.name == connector_name && !config.enabled)
+/// The block may address the monitor by connector name or by its
+/// `make model serial` description, like every other output lookup.
+fn disabled_in_config(state: &Tide, identity: &ConnectorIdentity, connector_name: &str) -> bool {
+    state.config.outputs.iter().any(|config| {
+        config.matches(
+            connector_name,
+            &identity.make,
+            &identity.model,
+            identity.serial_number.as_deref(),
+        ) && !config.enabled
+    })
 }
 
 /// Lists connected connectors that have no scanout surface as disabled
@@ -1623,13 +1629,20 @@ fn create_surface(
     setup: Option<OutputSetup>,
 ) -> Option<SurfaceData> {
     let connector_name = connector_type_name(connector);
+    let identity = ConnectorIdentity::read(drm, connector, &connector_name);
     let output_config = state
         .config
         .outputs
         .iter()
-        .find(|o| o.name == connector_name)
+        .find(|o| {
+            o.matches(
+                &connector_name,
+                &identity.make,
+                &identity.model,
+                identity.serial_number.as_deref(),
+            )
+        })
         .cloned();
-    let identity = ConnectorIdentity::read(drm, connector, &connector_name);
 
     let modes = match setup {
         Some(setup) => vec![connector
@@ -1912,7 +1925,8 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
                     continue;
                 }
                 let name = connector_type_name(&connector);
-                if disabled_in_config(state, &name) {
+                let identity = ConnectorIdentity::read(&dev.drm, &connector, &name);
+                if disabled_in_config(state, &identity, &name) {
                     tracing::info!(
                         name,
                         "Output disabled in config; listing it as a disabled head"

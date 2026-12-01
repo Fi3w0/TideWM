@@ -219,14 +219,15 @@ impl Default for XwaylandConfig {
 
 /// Per-output override, matched against the udev backend's connector name
 /// (e.g. `"eDP-1"`, `"DP-2"` -- see `connector_type_name` in
-/// `backend/udev.rs`). Purely opt-in: an output with no matching entry
-/// keeps the existing auto behavior (native size at its highest refresh
-/// rate, auto-positioned to the right of whatever's already mapped, a scale
-/// from its physical size, no rotation; see `output_defaults`). Only
-/// applies to the udev backend -- winit's single simulated output has no
-/// real mode list to pick from and its transform is a rendering-pipeline
-/// requirement, not a monitor-orientation choice, so overriding it isn't
-/// meaningful the way it is for a real connector.
+/// `backend/udev.rs`) or the monitor's `make model serial` description
+/// (see [`OutputConfig::matches`]). Purely opt-in: an output with no
+/// matching entry keeps the existing auto behavior (native size at its
+/// highest refresh rate, auto-positioned to the right of whatever's
+/// already mapped, a scale from its physical size, no rotation; see
+/// `output_defaults`). Only applies to the udev backend -- winit's single
+/// simulated output has no real mode list to pick from and its transform
+/// is a rendering-pipeline requirement, not a monitor-orientation choice,
+/// so overriding it isn't meaningful the way it is for a real connector.
 #[derive(Debug, Clone)]
 pub struct OutputConfig {
     pub name: String,
@@ -250,6 +251,23 @@ pub struct OutputConfig {
     /// Per-output tearing override; `None` falls back to global `allow_tearing`.
     /// Setting `Some(false)` also suppresses tearing rules on this monitor.
     pub allow_tearing: Option<bool>,
+}
+
+impl OutputConfig {
+    /// Whether this block addresses the given monitor: by exact connector
+    /// name, as before, or by the monitor's `make model serial`
+    /// description compared ASCII case-insensitively, with a missing
+    /// serial read as `Unknown` (niri's second addressing form). The
+    /// header is never tokenised: the whole string must match, so a
+    /// serial containing spaces stays one field, and a connector-name
+    /// block never matches a description by accident.
+    pub fn matches(&self, connector: &str, make: &str, model: &str, serial: Option<&str>) -> bool {
+        if self.name == connector {
+            return true;
+        }
+        self.name
+            .eq_ignore_ascii_case(&format!("{make} {model} {}", serial.unwrap_or("Unknown")))
+    }
 }
 
 impl Default for OutputConfig {

@@ -4,6 +4,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `OutputConfig::matches(connector, make, model, serial)` in
+  `config/devices.rs`: exact connector name, or the whole
+  `make model serial` string ASCII case-insensitively with `Unknown` for
+  a missing serial (niri's `OutputName::matches` shape, whole-string
+  only, never tokenised). Used by `backend/udev.rs`'s `create_surface`
+  (identity read moved ahead of the lookup) and `disabled_in_config`
+  (both callers now read the connector identity; a connector that goes
+  on to create its surface reads the EDID twice, once per hotplug), and
+  by `resolve_output_configuration`'s `configured` lookup, which takes
+  facts from the live output's `physical_properties()`/`output_serial`
+  or from the published disabled head. First match in config order wins,
+  as before; `output_lifecycle`'s virtual-output lookup stays name-only.
 - `config/rules.rs`: the three rule-block lowerings are now
   `lower_{window,workspace,layer}_rule_block_with(body, warnings)` and
   log through `rule_warn`, which also records the diagnostic for the

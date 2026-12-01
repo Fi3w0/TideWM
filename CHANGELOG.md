@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- An `output` block can now address a monitor by its `make model serial`
+  description (as `tidectl outputs` prints them) as well as by connector
+  name, so the same block follows the monitor to whichever port it is
+  plugged into.
 - Misspelled keys and unusable values inside `rule { }`, `layer_rule { }`
   and `workspace_rule { }` blocks now show up in the error panel and
   `tidectl diagnostics`, with a "did you mean" suggestion when the key
