@@ -423,6 +423,7 @@ impl Tide {
                 buoyancy_dirty: true,
                 buoyancy_camera_revision: 0,
                 buoyancy_camera_was_moving: false,
+                buoyancy_visible_on: HashMap::new(),
             },
             loop_handle,
             loop_signal,

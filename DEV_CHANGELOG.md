@@ -4,6 +4,16 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `update_buoyancy` no longer requests a redraw for every moving floater on
+  each resync. Ocean camera motion marks buoyancy dirty on every tick, and
+  the `resynced && moving` branch pinged the redraw wakeup, whose callback
+  runs `advance_frame_clocks` again before the CRTC's VBlank, so a glide
+  over a settling floater kept the event loop busy until it ended.
+  `PhysicsState::buoyancy_visible_on` records which outputs showed each
+  eligible floater at the last resync; a resync now wakes only for a
+  moving floater that appeared on a new output. An output already showing
+  it re-arms through `output_has_active_animation`. Test:
+  `camera_glide_does_not_rewake_a_settling_floater`.
 - `migrate_spatial_engine` runs `reconcile_fullscreen_owners` after the
   engine migration and before the rebuild retile. Migrations move whole
   trees, so a dormant Classic tree re-homed onto the first live output kept

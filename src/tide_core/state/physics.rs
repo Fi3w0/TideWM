@@ -69,6 +69,9 @@ pub(crate) struct FloatPhysicsState {
     pub(crate) buoyancy_dirty: bool,
     pub(crate) buoyancy_camera_revision: u64,
     pub(crate) buoyancy_camera_was_moving: bool,
+    /// Which output names showed each eligible floater at the last resync,
+    /// so a resync wakes only an output a moving floater just appeared on.
+    pub(crate) buoyancy_visible_on: HashMap<WlSurface, HashSet<String>>,
 }
 
 impl Tide {
@@ -534,6 +537,7 @@ impl Tide {
         }
         if !self.buoyancy_enabled() {
             self.physics.window_buoyancy.clear();
+            self.physics.buoyancy_visible_on.clear();
             self.physics.buoyancy_dirty = false;
             return;
         }
@@ -547,10 +551,13 @@ impl Tide {
             return;
         }
 
-        let resynced = self.physics.buoyancy_dirty;
+        // Floaters that just appeared on an output they were not on at the
+        // last resync. Camera motion resyncs every tick; a floater already
+        // on screen keeps its own output animating, so only these wake one.
+        let mut appeared = HashSet::new();
         if self.physics.buoyancy_dirty {
             let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-            let mut candidates = HashSet::new();
+            let mut candidates: HashMap<WlSurface, HashSet<String>> = HashMap::new();
             for output in outputs {
                 let Some(placements) = self.render_placements(&output) else {
                     continue;
@@ -565,13 +572,16 @@ impl Tide {
                     if self.fullscreen.contains_key(surface) || self.window_is_pinned(surface) {
                         continue;
                     }
-                    candidates.insert(surface.clone());
+                    candidates
+                        .entry(surface.clone())
+                        .or_default()
+                        .insert(output.name());
                 }
             }
 
             let mut eligible = HashSet::new();
             let now = Instant::now();
-            for surface in candidates {
+            for (surface, shown_on) in candidates {
                 let weight = self
                     .resolve_window_rules_for(&surface)
                     .weight
@@ -580,6 +590,16 @@ impl Tide {
                 if weight <= f64::EPSILON {
                     continue;
                 }
+                let before = self.physics.buoyancy_visible_on.get(&surface);
+                if shown_on
+                    .iter()
+                    .any(|output| before.is_none_or(|before| !before.contains(output)))
+                {
+                    appeared.insert(surface.clone());
+                }
+                self.physics
+                    .buoyancy_visible_on
+                    .insert(surface.clone(), shown_on);
                 eligible.insert(surface.clone());
                 self.physics
                     .window_buoyancy
@@ -589,6 +609,9 @@ impl Tide {
             }
             self.physics
                 .window_buoyancy
+                .retain(|surface, _| eligible.contains(surface));
+            self.physics
+                .buoyancy_visible_on
                 .retain(|surface, _| eligible.contains(surface));
             self.physics.buoyancy_dirty = false;
         }
@@ -607,9 +630,8 @@ impl Tide {
             };
             let was_moving = state.needs_frame();
             state.tick(now, target, settle);
-            // A resync may have brought a moving window into view.
             let moving = state.needs_frame();
-            if starts_moving(was_moving, moving) || (resynced && moving) {
+            if starts_moving(was_moving, moving) || (moving && appeared.contains(surface)) {
                 changed.insert(surface.clone());
             }
         }

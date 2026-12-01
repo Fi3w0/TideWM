@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- An Ocean camera glide over a settling floating window no longer makes
+  TideWM spin the CPU between frames until the glide ends.
 - Switching engines no longer leaves a fullscreen window claiming a monitor
   it is not on. A fullscreen window moved from an unplugged monitor stays
   fullscreen where it lands, and when two fullscreen windows from one
