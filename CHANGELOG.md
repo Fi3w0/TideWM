@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Misspelled keys and unusable values inside `rule { }`, `layer_rule { }`
+  and `workspace_rule { }` blocks now show up in the error panel and
+  `tidectl diagnostics`, with a "did you mean" suggestion when the key
+  name is close to a real one.
 - Unknown top-level config keys and blocks now show up in the error panel
   and `tidectl diagnostics` with a "did you mean" suggestion, and blocks
   that moved to a new name (like `corners`) are told the replacement.

@@ -4,6 +4,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `config/rules.rs`: the three rule-block lowerings are now
+  `lower_{window,workspace,layer}_rule_block_with(body, warnings)` and
+  log through `rule_warn`, which also records the diagnostic for the
+  error panel; `#[cfg(test)]` wrappers keep the old one-argument names
+  for the direct-call tests. Every warning names the offending key and
+  value; the three catch-all arms hint via `closest_match` against
+  `RULE_KEYS`/`WORKSPACE_RULE_KEYS`/`LAYER_RULE_KEYS` (RULE_KEYS adds
+  `shadow`/`rounding`/`border`, which the batch list missed).
+  `rule { ripple = ... }` moved from a `"none"`-guarded arm to a nested
+  match so a bad value warns about the value instead of "unknown key";
+  `set_bool`/`set_opt_bool` value warnings stay log-only (no warnings
+  access, unchanged).
 - `config/values.rs` gained `closest_match` (case-insensitive Levenshtein,
   accepted at distance at most 2 and below the input's length; an exact
   case-insensitive match is not a typo). `RawConfig` carries

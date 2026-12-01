@@ -73,7 +73,11 @@ pub use decoration::{
 
 mod rules;
 pub(crate) use rules::WindowMatchFacts;
+#[cfg(test)]
 use rules::{lower_layer_rule_block, lower_window_rule_block, lower_workspace_rule_block};
+use rules::{
+    lower_layer_rule_block_with, lower_window_rule_block_with, lower_workspace_rule_block_with,
+};
 pub use rules::{GlassMode, LayerRule, TearingPolicy, WindowOpacity, WindowRule, WorkspaceRule};
 
 mod devices;
@@ -1719,9 +1723,18 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
             }
         }
         "gpu" => apply_gpu_block(&mut raw.gpu, body),
-        "rule" => raw.window_rules.push(lower_window_rule_block(body)),
-        "layer_rule" => raw.layer_rules.push(lower_layer_rule_block(body)),
-        "workspace_rule" => raw.workspace_rules.push(lower_workspace_rule_block(body)),
+        "rule" => raw.window_rules.push(lower_window_rule_block_with(
+            body,
+            &mut raw.lowering_warnings,
+        )),
+        "layer_rule" => raw.layer_rules.push(lower_layer_rule_block_with(
+            body,
+            &mut raw.lowering_warnings,
+        )),
+        "workspace_rule" => raw.workspace_rules.push(lower_workspace_rule_block_with(
+            body,
+            &mut raw.lowering_warnings,
+        )),
         "mode" => {
             let name = header.trim();
             if name.is_empty() {
