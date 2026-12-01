@@ -238,6 +238,17 @@ pub(crate) struct ArmedScanout {
     /// The cursor plane was found lit on this CRTC once in this armed
     /// session, so the legacy move ioctl moves the plane Smithay programmed.
     pub cursor_plane_checked: bool,
+    /// `VRR_ENABLED` as the arming `DrmCompositor` frame committed it.
+    pub vrr: bool,
+}
+
+/// Whether the CRTC still has the state the arming frame committed, so an
+/// `FB_ID`-only async commit shows the right thing. A pending modeset, or a
+/// VRR change Smithay accepted without one (`use_vrr` then updates its
+/// current state at once and `commit_pending` stays false), needs a
+/// `DrmCompositor` frame: only that sends `VRR_ENABLED`.
+pub(crate) fn crtc_state_unchanged(commit_pending: bool, armed_vrr: bool, vrr: bool) -> bool {
+    !commit_pending && armed_vrr == vrr
 }
 
 /// Pure eligibility verdict for one candidate frame against an armed scanout.
@@ -431,12 +442,19 @@ impl AsyncFlipState {
         let Some(fb_id_prop) = self.primary_fb_id_prop else {
             return AsyncFlipOutcome::NotEligible(Other);
         };
-        if drm_surface.is_legacy() || drm_surface.commit_pending() || self.handoff.flip_pending() {
+        if drm_surface.is_legacy() || self.handoff.flip_pending() {
             return AsyncFlipOutcome::NotEligible(Other);
         }
         let Some(armed) = self.armed.as_ref() else {
             return AsyncFlipOutcome::NotEligible(Other);
         };
+        if !crtc_state_unchanged(
+            drm_surface.commit_pending(),
+            armed.vrr,
+            drm_surface.vrr_enabled(),
+        ) {
+            return AsyncFlipOutcome::NotEligible(Other);
+        }
         if armed.surface.upgrade().ok().as_ref() != Some(fullscreen_surface) {
             return AsyncFlipOutcome::NotEligible(Other);
         }
@@ -666,6 +684,7 @@ impl AsyncFlipState {
             last_commit: element.current_commit(),
             cursor,
             cursor_plane_checked: false,
+            vrr: vrr_enabled,
         })
     }
 
@@ -1016,5 +1035,17 @@ mod tests {
         let mut moved = base.clone();
         moved.dst.loc.x = 1;
         assert_ne!(base, moved);
+    }
+
+    #[test]
+    fn async_flips_stop_while_the_crtc_state_differs_from_the_arming_frame() {
+        assert!(crtc_state_unchanged(false, false, false));
+        assert!(crtc_state_unchanged(false, true, true));
+        // A modeset (mode or VRR) is pending.
+        assert!(!crtc_state_unchanged(true, false, false));
+        // VRR toggled without a modeset: Smithay reports nothing pending,
+        // but only a `DrmCompositor` frame sends `VRR_ENABLED`.
+        assert!(!crtc_state_unchanged(false, false, true));
+        assert!(!crtc_state_unchanged(false, true, false));
     }
 }
