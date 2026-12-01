@@ -2532,3 +2532,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ipc_parse_tests.rs"]
+mod parse_tests;

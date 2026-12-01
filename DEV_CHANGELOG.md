@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 17 tests for IPC request deserialization.
 - Added 15 tests for the small config value parsers.
 - Added 17 tests for the config keybind parser.
 - Added 14 tests for the config action parser.
