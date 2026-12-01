@@ -370,6 +370,48 @@ impl WindowOpacity {
 }
 
 impl WindowRule {
+    /// Whether this rule applies to a window with `facts`: the blank-rule
+    /// gate plus every criterion this rule sets. `matches`/`matches_initial`
+    /// each vacuously pass when a rule sets none of the fields they check, so
+    /// a rule using only spawn-time criteria (say, just `initial_class`) must
+    /// skip the live-fact check entirely rather than calling `matches` with
+    /// no live criteria to test -- `matches`'s own blank-rule guard would
+    /// then reject it outright regardless of `app_id`/`title`. Shared by
+    /// `Config::resolve_window_rules` and `Config::matching_window_rules` so
+    /// "which rules matched" can never drift from the folded result.
+    pub(crate) fn applies(&self, facts: &WindowMatchFacts<'_>) -> bool {
+        let has_live = self.has_live_criteria();
+        let has_initial = self.has_initial_criteria();
+        let has_tag = self.has_tag_criteria();
+        let has_on_workspace = self.has_on_workspace_criteria();
+        if !has_live && !has_initial && !has_tag && !has_on_workspace {
+            return false;
+        }
+        if has_live
+            && !self.matches(
+                facts.app_id,
+                facts.title,
+                facts.pid,
+                facts.is_xwayland,
+                facts.urgent,
+            )
+        {
+            return false;
+        }
+        if has_initial
+            && !self.matches_initial(facts.initial_app_id, facts.initial_title, facts.at_startup)
+        {
+            return false;
+        }
+        if has_tag && !self.matches_tags(facts.tags) {
+            return false;
+        }
+        if has_on_workspace && !self.matches_on_workspace(facts.on_workspace) {
+            return false;
+        }
+        true
+    }
+
     /// A rule with no identifying criterion at all never matches anything,
     /// rather than silently matching every window -- a blank rule is far
     /// more likely to be a config mistake than an intentional "match all".

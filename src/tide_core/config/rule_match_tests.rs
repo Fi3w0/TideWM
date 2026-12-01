@@ -117,3 +117,41 @@ fn window_rule_title_regex_not_and_string_exclusion_combine() {
     assert!(rule.matches(None, Some("Normal tab"), None, false, false));
     assert!(rule.matches(None, None, None, false, false));
 }
+
+#[test]
+fn matching_window_rules_reports_indexes_in_config_order() {
+    let entries = [
+        waves::Entry::Block(
+            "rule".into(),
+            String::new(),
+            vec![
+                waves::Entry::Assign("app_id".into(), "kitty".into()),
+                waves::Entry::Assign("float".into(), "true".into()),
+            ],
+        ),
+        waves::Entry::Block(
+            "rule".into(),
+            String::new(),
+            vec![waves::Entry::Assign("app_id".into(), "firefox".into())],
+        ),
+        waves::Entry::Block(
+            "rule".into(),
+            String::new(),
+            vec![waves::Entry::Assign("tag".into(), "work".into())],
+        ),
+    ];
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    let tags: HashSet<String> = ["work".to_string()].into_iter().collect();
+    let facts = WindowMatchFacts {
+        app_id: Some("kitty"),
+        tags: Some(&tags),
+        ..Default::default()
+    };
+    assert_eq!(config.matching_window_rules(facts), vec![0, 2]);
+
+    let facts = WindowMatchFacts {
+        app_id: Some("mpv"),
+        ..Default::default()
+    };
+    assert_eq!(config.matching_window_rules(facts), Vec::<usize>::new());
+}

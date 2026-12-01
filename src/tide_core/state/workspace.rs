@@ -506,6 +506,21 @@ impl Tide {
         surface: &WlSurface,
         on_workspace: Option<u32>,
     ) -> crate::config::WindowRule {
+        self.with_rule_facts(surface, on_workspace, |facts| {
+            self.config.resolve_window_rules(facts)
+        })
+    }
+
+    /// Gathers every `WindowMatchFacts` field for `surface` and runs `f`
+    /// while the borrowed identity strings are still alive. A closure keeps
+    /// the owned app id/title (and the spawn-time snapshot) in scope without
+    /// cloning them per rule, unlike returning the facts by value.
+    fn with_rule_facts<R>(
+        &self,
+        surface: &WlSurface,
+        on_workspace: Option<u32>,
+        f: impl FnOnce(crate::config::WindowMatchFacts<'_>) -> R,
+    ) -> R {
         // How long after compositor launch a newly-mapped window still
         // counts as `at_startup` (niri) -- long enough to cover a
         // `spawn`-launched app's typical cold-start time, short enough to
@@ -530,19 +545,27 @@ impl Tide {
             .unwrap_or_else(|| (app_id.clone(), title.clone()));
         let at_startup = self.start_time.elapsed() < STARTUP_GRACE_PERIOD;
         let tags = self.window_tags.get(surface);
-        self.config
-            .resolve_window_rules(crate::config::WindowMatchFacts {
-                app_id: app_id.as_deref(),
-                title: title.as_deref(),
-                pid,
-                is_xwayland,
-                urgent,
-                initial_app_id: initial_app_id.as_deref(),
-                initial_title: initial_title.as_deref(),
-                at_startup,
-                tags,
-                on_workspace,
-            })
+        f(crate::config::WindowMatchFacts {
+            app_id: app_id.as_deref(),
+            title: title.as_deref(),
+            pid,
+            is_xwayland,
+            urgent,
+            initial_app_id: initial_app_id.as_deref(),
+            initial_title: initial_title.as_deref(),
+            at_startup,
+            tags,
+            on_workspace,
+        })
+    }
+
+    /// Zero-based indexes of every `rule { }` block that applies to `surface`
+    /// right now, for `tidectl window-rules`. Read-only: it gathers the same
+    /// facts a rule resolve uses and never touches placement.
+    pub(crate) fn matching_rule_indexes(&self, surface: &WlSurface) -> Vec<usize> {
+        self.with_rule_facts(surface, self.workspace_of_surface(surface), |facts| {
+            self.config.matching_window_rules(facts)
+        })
     }
 
     /// The workspace a mapped window currently belongs to, tiled or

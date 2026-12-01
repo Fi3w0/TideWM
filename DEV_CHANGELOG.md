@@ -4,6 +4,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added the `window-rules` IPC query and `tidectl window-rules <ID>`. The
+  per-rule test that `resolve_window_rules` used to inline moved into
+  `WindowRule::applies`, shared with `Config::matching_window_rules`; the
+  compositor gathers the same facts through `Tide::with_rule_facts` (a
+  closure, so the borrowed app id/title and spawn-time snapshot are never
+  cloned per rule) and `Tide::matching_rule_indexes`. The reply is
+  `{"window_id", "matched", "total"}`, read-only and available for hidden
+  windows. `resolve_window_rules` still returns the identical folded rule.
 - Added `app_id_regex_not` and `title_regex_not` to `rule { }`. They accept a
   single regex or a list, compile once at lowering, and an invalid pattern is
   dropped on its own while the remaining entries stay active. A window whose

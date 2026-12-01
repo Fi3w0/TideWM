@@ -878,43 +878,7 @@ impl Config {
     pub(crate) fn resolve_window_rules(&self, facts: WindowMatchFacts) -> WindowRule {
         let mut effective = WindowRule::default();
         for rule in &self.window_rules {
-            // `matches`/`matches_initial` each vacuously pass when a rule
-            // sets none of the fields they check, so a rule using only
-            // spawn-time criteria (say, just `initial_class`) must skip the
-            // live-fact check entirely rather than calling `matches` with
-            // no live criteria to test -- `matches`'s own blank-rule guard
-            // would then reject it outright regardless of `app_id`/`title`.
-            let has_live = rule.has_live_criteria();
-            let has_initial = rule.has_initial_criteria();
-            let has_tag = rule.has_tag_criteria();
-            let has_on_workspace = rule.has_on_workspace_criteria();
-            if !has_live && !has_initial && !has_tag && !has_on_workspace {
-                continue;
-            }
-            if has_live
-                && !rule.matches(
-                    facts.app_id,
-                    facts.title,
-                    facts.pid,
-                    facts.is_xwayland,
-                    facts.urgent,
-                )
-            {
-                continue;
-            }
-            if has_initial
-                && !rule.matches_initial(
-                    facts.initial_app_id,
-                    facts.initial_title,
-                    facts.at_startup,
-                )
-            {
-                continue;
-            }
-            if has_tag && !rule.matches_tags(facts.tags) {
-                continue;
-            }
-            if has_on_workspace && !rule.matches_on_workspace(facts.on_workspace) {
+            if !rule.applies(&facts) {
                 continue;
             }
             if rule.workspace.is_some() {
@@ -1041,6 +1005,19 @@ impl Config {
             }
         }
         effective
+    }
+
+    /// Zero-based indexes, in config order, of every `rule { }` block that
+    /// applies to a window with `facts` right now. Same per-rule test
+    /// `resolve_window_rules` folds with, so `tidectl window-rules` answers
+    /// "which rules matched" from exactly the logic that placed the window.
+    pub(crate) fn matching_window_rules(&self, facts: WindowMatchFacts) -> Vec<usize> {
+        self.window_rules
+            .iter()
+            .enumerate()
+            .filter(|(_, rule)| rule.applies(&facts))
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// Whether any `[[layer_rule]]` matching `namespace` sets
