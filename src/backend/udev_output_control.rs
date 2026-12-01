@@ -144,6 +144,9 @@ impl OutputBackend for UdevOutputBackend {
     fn disable(&mut self, state: &mut Tide, output: &Output) -> Result<(), String> {
         let mut guard = self.device.borrow_mut();
         let dev = &mut *guard;
+        // Without DRM master the CRTC cannot be cleared, and a rollback could
+        // not enable the head again (`enable` needs an active session too).
+        require_active(dev)?;
         let crtc = crtc_of(dev, output)?;
         let Some(surface) = dev.surfaces.remove(&crtc) else {
             return Err(format!("{} has no scanout surface", output.name()));
