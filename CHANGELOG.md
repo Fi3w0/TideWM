@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `tidectl completions bash|zsh|fish` prints a shell completion script for
+  every command and subscribe channel.
 - `tidectl --version` (or `-V`) prints the client's own version and exits
   without contacting the compositor.
 - `TideWM --validate` checks a config file from a shell, a packaging

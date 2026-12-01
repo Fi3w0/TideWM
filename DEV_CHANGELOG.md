@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `tidectl completions bash|zsh|fish` prints a completion script built from
+  `tidectl_completions::COMMANDS` and `EVENTS` with no extra crate. Tests
+  guard the script against the `QUERIES` list and every event channel, and
+  unknown shell names exit 1 with a usage line.
 - `tidectl` global argument scanning moved into `scan_global_flags`, which
   now also accepts `-V`/`--version` and prints the client version without
   discovering a socket. Flags after the first command word still pass

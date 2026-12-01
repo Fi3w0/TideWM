@@ -25,6 +25,7 @@
 //! A bar widget runs it as a persistent process and parses stdout instead
 //! of polling the one-shot queries -- instant updates, no busy loop.
 
+mod tidectl_completions;
 mod tidectl_diagnostics;
 mod tidectl_ebb;
 
@@ -117,6 +118,18 @@ fn main() {
     // Host-side commands: run before any socket work, so a compositor that
     // won't even start can still be diagnosed.
     match args[0].as_str() {
+        "completions" => {
+            match args
+                .get(1)
+                .and_then(|shell| tidectl_completions::script(shell))
+            {
+                Some(text) => {
+                    print!("{text}");
+                    return;
+                }
+                None => fail("usage: tidectl completions bash|zsh|fish"),
+            }
+        }
         "doctor" => {
             let json_output =
                 parse_doctor_args(&args[1..], json_output).unwrap_or_else(|message| fail(&message));
@@ -1475,6 +1488,9 @@ DIAGNOSTICS:
                         tidewm-report.txt) for attaching to a GitHub issue;
                         embeds the doctor quick check, stays compact unless
                         problems were detected
+
+SHELL:
+    completions bash|zsh|fish  print a shell completion script
 
 ACTIONS:
     Any action a `bind` accepts in config.wave works here too, e.g.:
