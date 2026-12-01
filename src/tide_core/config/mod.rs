@@ -1697,3 +1697,7 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "windowed_fullscreen_tests.rs"]
+mod windowed_fullscreen_tests;

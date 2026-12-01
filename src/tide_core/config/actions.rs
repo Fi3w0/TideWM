@@ -142,6 +142,13 @@ pub enum Action {
     CloseWindow,
     ToggleFloating,
     ToggleFullscreen,
+    /// Windowed (fake) fullscreen: the client believes it is fullscreen (its
+    /// `xdg_toplevel` state carries `Fullscreen`, so it hides toolbars or
+    /// enters presentation mode) while TideWM keeps it in its tile or
+    /// floating rect and keeps every other window visible. Client-facing
+    /// state only; see `Tide::toggle_windowed_fullscreen`. Useful to share a
+    /// fullscreen slide deck without taking the whole monitor.
+    ToggleWindowedFullscreen,
     /// "Border fullscreen": fills the output and is pinned to the visible
     /// viewport regardless of the Ocean camera (via `space.map_element`,
     /// bypassing world/camera tracking entirely, same as Classic's
@@ -778,6 +785,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "close-window" => Some(Action::CloseWindow),
         "toggle-floating" => Some(Action::ToggleFloating),
         "toggle-fullscreen" => Some(Action::ToggleFullscreen),
+        "toggle-windowed-fullscreen" => Some(Action::ToggleWindowedFullscreen),
         "toggle-border-fullscreen" | "toggle-maximize" => Some(Action::ToggleBorderFullscreen),
         "resize-to-monitor" => Some(Action::ResizeToMonitor),
         "toggle-pin" => Some(Action::TogglePin),

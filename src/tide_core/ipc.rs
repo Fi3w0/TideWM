@@ -1881,6 +1881,9 @@ fn window_json(
         "pinned": state.window_is_pinned(surface),
         "pseudo_tiled": state.spatial.workspaces.pseudo_tiled.contains(surface),
         "fullscreen": state.fullscreen.contains_key(surface),
+        // Windowed (fake) fullscreen is a client-facing state the client
+        // believes in; the real `fullscreen` field above stays false for it.
+        "windowed_fullscreen": state.windowed_fullscreen.contains(surface),
         "urgent": state.urgent.contains(surface),
         // While fullscreen, `maximized` is retained internally only as the
         // mode to restore on exit; it is not the current protocol/placement

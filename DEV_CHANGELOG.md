@@ -4,6 +4,24 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Windowed (fake) fullscreen (niri's `windowed fullscreen`): new
+  `Action::ToggleWindowedFullscreen` (`toggle-windowed-fullscreen`) and
+  `Tide.windowed_fullscreen: HashSet<WlSurface>` in `state/mod.rs`. The
+  toggle drives the same client-facing toplevel state niri's
+  `request_windowed_fullscreen` does: set `Fullscreen`, unset `Maximized`,
+  reconfigure, and nothing else. No `FullscreenEntry`, size, pin, placement
+  or render-path change, so all three engines keep the window in its tile
+  or float. Real fullscreen pre-empts it: `do_fullscreen_request` drops the
+  membership on entry, and `do_unfullscreen` gained an early return that
+  exits windowed mode for a client's own `unset_fullscreen` too (shared
+  `leave_windowed_fullscreen` helper restores `Maximized` iff `self.maximized`
+  still holds an entry). `detach_mapped_toplevel` forgets the membership on
+  unmap/destroy. `ipc.rs`'s `window_json` reports `windowed_fullscreen`
+  while `fullscreen` stays false. Wlr-foreign-toplevel state is unchanged:
+  it mirrors `self.fullscreen` only. Tests:
+  `tide_core::config::windowed_fullscreen_tests` and
+  `handlers::windowed_fullscreen_test` (classic round trip plus scroll and
+  ocean tile checks, `run_isolated` fixtures).
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

@@ -505,6 +505,10 @@ mod pointer_scale_test;
 mod virtual_output_test;
 
 #[cfg(test)]
+#[path = "windowed_fullscreen_test.rs"]
+mod windowed_fullscreen_test;
+
+#[cfg(test)]
 mod decoration_tests {
     use super::decoration_configure_needed;
     use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;

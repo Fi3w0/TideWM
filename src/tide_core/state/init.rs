@@ -505,6 +505,7 @@ impl Tide {
             udev_gpu: None,
             session: None,
             fullscreen: HashMap::new(),
+            windowed_fullscreen: HashSet::new(),
             pending_fullscreen: HashMap::new(),
             maximized: HashMap::new(),
             swallowed: HashMap::new(),
