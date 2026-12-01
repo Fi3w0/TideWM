@@ -1065,4 +1065,223 @@ mod tests {
         assert_eq!(state.float_shift("to", 5, 138.0), Some(-10));
         assert_eq!(state.float_shift("from", 4, 1.0), None);
     }
+
+    #[test]
+    fn preset_widths_sort_dedupe_and_enforce_the_size_limit() {
+        let presets = PresetWidths::new(&[0.75, 0.25, 0.5, 0.5]).unwrap();
+        assert_eq!(presets.as_slice(), &[0.25, 0.5, 0.75]);
+        assert!(PresetWidths::new(&[]).is_none());
+
+        let maximum: Vec<f64> = (0..MAX_PRESET_WIDTHS)
+            .map(|index| 0.05 + index as f64 * 0.05)
+            .collect();
+        assert!(PresetWidths::new(&maximum).is_some());
+        let mut too_many = maximum;
+        too_many.push(0.99);
+        assert!(PresetWidths::new(&too_many).is_none());
+
+        // No range check here; the config parser validates widths separately.
+        let loose = PresetWidths::new(&[0.0, -0.5, 0.5]).unwrap();
+        assert_eq!(loose.as_slice(), &[-0.5, 0.0, 0.5]);
+
+        // `total_cmp` sorts NaN last but `dedup` cannot see two NaNs as
+        // equal, so NaN reaches the stored list. The config parser rejects
+        // non-finite widths before this point, so configs cannot trigger it.
+        let nan = PresetWidths::new(&[0.5, f64::NAN]).unwrap();
+        assert_eq!(nan.as_slice().len(), 2);
+        assert!(nan.as_slice()[1].is_nan());
+        let nans = PresetWidths::new(&[f64::NAN, f64::NAN]).unwrap();
+        assert_eq!(nans.as_slice().len(), 2);
+        assert!(nans.as_slice().iter().all(|width| width.is_nan()));
+    }
+
+    #[test]
+    fn size_change_parses_percent_and_pixel_forms() {
+        let parse = SizeChange::parse;
+        assert_eq!(
+            parse("50%"),
+            Some(SizeChange::Percent {
+                hundredths: 5000,
+                relative: false,
+            })
+        );
+        assert_eq!(
+            parse("+10%"),
+            Some(SizeChange::Percent {
+                hundredths: 1000,
+                relative: true,
+            })
+        );
+        assert_eq!(
+            parse("-10%"),
+            Some(SizeChange::Percent {
+                hundredths: -1000,
+                relative: true,
+            })
+        );
+        assert_eq!(
+            parse("-0%"),
+            Some(SizeChange::Percent {
+                hundredths: 0,
+                relative: true,
+            })
+        );
+        assert_eq!(
+            parse("+0%"),
+            Some(SizeChange::Percent {
+                hundredths: 0,
+                relative: true,
+            })
+        );
+        assert_eq!(parse("0%"), None);
+        // A leading sign wins over the zero check, so this is a relative 0.
+        assert_eq!(
+            parse("-0.0%"),
+            Some(SizeChange::Percent {
+                hundredths: 0,
+                relative: true,
+            })
+        );
+        // Hundredths round half away from zero.
+        assert_eq!(
+            parse("12.345%"),
+            Some(SizeChange::Percent {
+                hundredths: 1235,
+                relative: false,
+            })
+        );
+        assert_eq!(
+            parse("1000%"),
+            Some(SizeChange::Percent {
+                hundredths: 100_000,
+                relative: false,
+            })
+        );
+        assert_eq!(parse("1000.01%"), None);
+
+        assert_eq!(
+            parse("800"),
+            Some(SizeChange::Pixels {
+                pixels: 800,
+                relative: false,
+            })
+        );
+        assert_eq!(
+            parse("+80"),
+            Some(SizeChange::Pixels {
+                pixels: 80,
+                relative: true,
+            })
+        );
+        assert_eq!(
+            parse("-80"),
+            Some(SizeChange::Pixels {
+                pixels: -80,
+                relative: true,
+            })
+        );
+        assert_eq!(parse("0"), None);
+        // "-0" starts with a sign, so it is accepted as a relative zero.
+        assert_eq!(
+            parse("-0"),
+            Some(SizeChange::Pixels {
+                pixels: 0,
+                relative: true,
+            })
+        );
+
+        // Surrounding and pre-sign spaces are trimmed.
+        assert_eq!(parse(" 50% "), parse("50%"));
+        assert_eq!(parse("50 %"), parse("50%"));
+        // `parse::<f64>` accepts an exponent.
+        assert_eq!(
+            parse("1e2%"),
+            Some(SizeChange::Percent {
+                hundredths: 10_000,
+                relative: false,
+            })
+        );
+        for bad in [
+            "%",
+            "abc",
+            "NaN%",
+            "inf%",
+            "2147483648",
+            "+2147483648",
+        ] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn size_change_applies_absolute_and_relative_shares_with_bounds() {
+        let percent = SizeChange::Percent {
+            hundredths: 5000,
+            relative: false,
+        };
+        assert!((percent.apply(0.3, 800.0) - 0.5).abs() < 1e-9);
+
+        let wider = SizeChange::Percent {
+            hundredths: 1000,
+            relative: true,
+        };
+        assert!((wider.apply(0.3, 800.0) - 0.4).abs() < 1e-9);
+        let narrower = SizeChange::Percent {
+            hundredths: -1000,
+            relative: true,
+        };
+        assert!((narrower.apply(0.3, 800.0) - 0.2).abs() < 1e-9);
+        assert_eq!(wider.apply(0.95, 800.0), 1.0);
+        assert_eq!(narrower.apply(0.1, 800.0), 0.1);
+
+        let pixels = SizeChange::Pixels {
+            pixels: 400,
+            relative: false,
+        };
+        assert!((pixels.apply(0.2, 800.0) - 0.5).abs() < 1e-9);
+        let wide_pixels = SizeChange::Pixels {
+            pixels: 800,
+            relative: false,
+        };
+        // A zero or negative viewport is raised to one pixel.
+        assert_eq!(wide_pixels.apply(0.2, 0.0), 1.0);
+        assert_eq!(wide_pixels.apply(0.2, -50.0), 1.0);
+
+        // NaN `current` is not reachable from config; `clamp` keeps it NaN.
+        assert!(wider.apply(f64::NAN, 800.0).is_nan());
+    }
+
+    #[test]
+    fn preset_navigation_handles_ends_tolerance_and_empty_lists() {
+        let presets = [0.25, 0.5, 0.75];
+        assert_eq!(next_preset(&[], 0.5), None);
+        assert_eq!(previous_preset(&[], 0.5), None);
+
+        // A one-element list answers from any current width.
+        for current in [0.0, 0.4, 5.0] {
+            assert_eq!(next_preset(&[0.4], current), Some(0.4));
+            assert_eq!(previous_preset(&[0.4], current), Some(0.4));
+        }
+
+        // A current width equal to a preset moves past it.
+        assert_eq!(next_preset(&presets, 0.5), Some(0.75));
+        assert_eq!(previous_preset(&presets, 0.5), Some(0.25));
+        // A current width between presets picks the neighbour.
+        assert_eq!(next_preset(&presets, 0.4), Some(0.5));
+        assert_eq!(previous_preset(&presets, 0.6), Some(0.5));
+        // Past the ends wraps around.
+        assert_eq!(next_preset(&presets, 0.9), Some(0.25));
+        assert_eq!(previous_preset(&presets, 0.1), Some(0.75));
+
+        // Within 1e-3 of a preset counts as equal and is skipped.
+        assert_eq!(next_preset(&presets, 0.4995), Some(0.75));
+        assert_eq!(previous_preset(&presets, 0.5005), Some(0.25));
+        // Further away counts as below or above it.
+        assert_eq!(next_preset(&presets, 0.498), Some(0.5));
+        assert_eq!(previous_preset(&presets, 0.502), Some(0.5));
+
+        // NaN compares false everywhere, so both directions wrap.
+        assert_eq!(next_preset(&presets, f64::NAN), Some(0.25));
+        assert_eq!(previous_preset(&presets, f64::NAN), Some(0.75));
+    }
 }
