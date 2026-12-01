@@ -1701,3 +1701,5 @@ mod tests;
 mod action_parse_tests;
 #[cfg(test)]
 mod keybind_parse_tests;
+#[cfg(test)]
+mod parse_helper_tests;
