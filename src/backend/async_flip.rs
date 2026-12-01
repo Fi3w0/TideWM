@@ -52,6 +52,7 @@ use smithay::{
             Device as ControlDevice,
         },
         wayland_server::{
+            backend::ObjectId,
             protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
             Resource, Weak,
         },
@@ -61,6 +62,7 @@ use smithay::{
 };
 
 use super::{
+    async_buffers::ClientBuffers,
     async_handoff::ScanoutHandoff,
     perf::{scanout_blocker, ScanoutBlocker},
 };
@@ -330,6 +332,9 @@ pub(crate) struct AsyncFlipState {
     pending_arm: Option<ArmedScanout>,
     armed: Option<ArmedScanout>,
     handoff: ScanoutHandoff<PresentedAsyncFrame, OutputPresentationFeedback>,
+    /// Buffers the fullscreen client showed, to tell whether it can run out
+    /// while `DrmCompositor` holds the arming one.
+    client_buffers: ClientBuffers<ObjectId, Weak<WlBuffer>>,
     /// Suppresses repeated rejection ioctls while the same surface, geometry,
     /// and VRR state remain active after a non-EBUSY DRM error.
     rejected_for: Option<(Weak<WlSurface>, AsyncScanoutGeometry, bool)>,
@@ -361,6 +366,7 @@ impl AsyncFlipState {
             pending_arm: None,
             armed: None,
             handoff: ScanoutHandoff::default(),
+            client_buffers: ClientBuffers::default(),
             rejected_for: None,
             logged_rejection: false,
         }
@@ -398,10 +404,21 @@ impl AsyncFlipState {
     /// buffer it kept from the arming frame. `None` while not armed or while
     /// that buffer is still the one on screen.
     pub(crate) fn arming_buffer_release_in(&self, window: Duration) -> Option<Duration> {
-        if !self.is_armed() {
+        if !self.is_armed() || !self.client_may_starve() {
             return None;
         }
         self.handoff.release_due_in(window, Instant::now())
+    }
+
+    /// The client has not shown enough live buffers to prove it has one to
+    /// spare while `DrmCompositor` holds the arming buffer.
+    fn client_may_starve(&self) -> bool {
+        self.client_buffers.can_starve(|buffer| buffer.is_alive())
+    }
+
+    fn note_client_buffer(&mut self, surface: &WlSurface, buffer: &WlBuffer) {
+        self.client_buffers
+            .note(surface.id(), buffer.downgrade(), |seen| seen.is_alive());
     }
 
     /// Notify that a synchronous `DrmCompositor` VBlank completed via
@@ -451,6 +468,7 @@ impl AsyncFlipState {
         self.pending_arm = None;
         self.armed = None;
         self.handoff.reset();
+        self.client_buffers.clear();
         self.fb_cache.clear();
         self.rejected_for = None;
         self.logged_rejection = false;
@@ -548,8 +566,8 @@ impl AsyncFlipState {
         // Nothing new from the client for a while means it may be waiting
         // for the arming buffer `DrmCompositor` still holds; one synchronous
         // frame releases it.
-        let release_due =
-            self.handoff.release_due_in(release_window, Instant::now()) == Some(Duration::ZERO);
+        let release_due = self.client_may_starve()
+            && self.handoff.release_due_in(release_window, Instant::now()) == Some(Duration::ZERO);
         let plan = armed_frame_plan(eligibility, release_due);
         if plan == ArmedFramePlan::Exit {
             return AsyncFlipOutcome::NotEligible(Other);
@@ -592,6 +610,7 @@ impl AsyncFlipState {
                     armed.last_buffer = wl_buffer.downgrade();
                     armed.last_commit = current_commit;
                 }
+                self.note_client_buffer(fullscreen_surface, wl_buffer);
                 self.handoff.flip_submitted(
                     PresentedAsyncFrame {
                         _buffer: buffer,
@@ -723,6 +742,7 @@ impl AsyncFlipState {
             self.rejected_for = None;
             self.logged_rejection = false;
         }
+        self.note_client_buffer(fullscreen_surface, wl_buffer);
         Some(ArmedScanout {
             surface: fullscreen_surface.downgrade(),
             geometry,

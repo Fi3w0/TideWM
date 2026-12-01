@@ -9,7 +9,9 @@
 //! stayed quiet for a few refresh periods and, if so, redraws: the armed
 //! output sees the same buffer and hands off to one synchronous frame, which
 //! releases the held buffer. A client that simply drew nothing new costs one
-//! synchronous frame of the same picture, then tearing arms again.
+//! synchronous frame of the same picture, then tearing arms again. Clients
+//! that have shown three or more live buffers have a spare and never get
+//! this timer (`async_buffers.rs`), so slow games keep tearing.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 

@@ -1,3 +1,4 @@
+mod async_buffers;
 mod async_flip;
 mod async_handoff;
 mod multigpu;
