@@ -4846,3 +4846,16 @@ fn xwayland_pins_the_x11_scale_unless_turned_off() {
     );
     assert!(!xwayland.pin_x11_scale);
 }
+
+#[test]
+fn keybinds_keep_the_configured_combo_and_action_text() {
+    let raw = lower_entries(&[waves::Entry::Bind(
+        "Super+Q".into(),
+        "close-window".into(),
+    )]);
+    let (config, warnings) = Config::from_raw(raw);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(config.keybinds.len(), 1);
+    assert_eq!(config.keybinds[0].combo, "Super+Q");
+    assert_eq!(config.keybinds[0].action_text, "close-window");
+}

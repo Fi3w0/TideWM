@@ -4,6 +4,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `Keybind` retains `combo` and `action_text` as written in the config,
+  filled in `parse_keybind`; test literals in `input.rs` and
+  `welcome.rs` pass empty strings. `binds_json` merges `config.keybinds`
+  and `config.modes`, sorts by `(mode, combo)` with `None` first, and
+  omits `rescue_keybinds`. `Config::test_default`/`test_keybind` are
+  `cfg(test)` helpers for cross-module tests.
 - `window_json` adds `focus_rank` from `state.input.focus_history`
   (`position` of the surface, null when absent), so `windows`,
   `focused-window`, `pick-window` and window events share it. A handler

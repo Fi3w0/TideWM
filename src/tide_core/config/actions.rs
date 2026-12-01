@@ -10,6 +10,12 @@ pub struct Keybind {
     pub held_keysyms: Vec<Keysym>,
     pub keysym: Keysym,
     pub action: Action,
+    /// The combo exactly as written in the config, for the IPC `binds`
+    /// query. Matching uses the parsed fields above, not this text.
+    pub combo: String,
+    /// The action string exactly as written in the config, for the IPC
+    /// `binds` query. `action` above is the parsed form.
+    pub action_text: String,
 }
 
 impl Keybind {
@@ -493,6 +499,7 @@ pub(super) fn parse_keybind(
         held_keysyms.push(held);
     }
 
+    let action_text = action.to_string();
     let Some(action) = parse_action(action) else {
         warnings.push(format!(
             "Unknown action \"{action}\" for keybind \"{combo}\", skipped"
@@ -519,6 +526,8 @@ pub(super) fn parse_keybind(
         held_keysyms,
         keysym,
         action,
+        combo: combo.to_string(),
+        action_text,
     })
 }
 

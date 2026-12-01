@@ -1011,6 +1011,8 @@ mod tests {
             held_keysyms: Vec::new(),
             keysym: xkb::keysym_from_name(key, xkb::KEYSYM_CASE_INSENSITIVE),
             action,
+            combo: String::new(),
+            action_text: String::new(),
         }
     }
 

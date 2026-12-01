@@ -151,6 +151,8 @@ enum Request {
     /// The cheap alternative to `diagnostics` for a client that only wants
     /// to know which build and IPC revision it is talking to.
     Version,
+    /// Every active keybind, top-level and per-mode, for a cheat sheet.
+    Binds,
     Depth,
     SetDepth {
         #[serde(flatten)]
@@ -1143,6 +1145,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
         }
         Request::Diagnostics => json!({ "ok": true, "data": diagnostics_json(state) }),
         Request::Version => json!({ "ok": true, "data": version_json() }),
+        Request::Binds => json!({ "ok": true, "data": binds_json(&state.config) }),
         Request::EbbRun { deep } => match state.queue_ebb_pass(deep) {
             Ok(()) => json!({"ok":true,"data":{"queued":true,"deep":deep}}),
             Err(error) => json!({"ok":false,"error":error}),
@@ -1306,6 +1309,36 @@ fn resolve_window_response(
     let (surface, id) = candidates[0];
     let (app_id, title) = state.toplevel_identity(surface);
     json!({ "ok": true, "data": { "window_id": id, "app_id": app_id, "title": title } })
+}
+
+/// Every keybind currently in effect, top-level (`mode: null`) and from
+/// every named mode. Sorted because both sources come from hash maps;
+/// `None` sorts before any mode name, so the base table comes first.
+/// `rescue_keybinds` are deliberately absent: they are not active binds.
+fn binds_json(config: &config::Config) -> serde_json::Value {
+    let mut binds: Vec<(Option<&str>, &str, &str)> = config
+        .keybinds
+        .iter()
+        .map(|bind| (None, bind.combo.as_str(), bind.action_text.as_str()))
+        .collect();
+    for (mode, mode_binds) in &config.modes {
+        for bind in mode_binds {
+            binds.push((
+                Some(mode.as_str()),
+                bind.combo.as_str(),
+                bind.action_text.as_str(),
+            ));
+        }
+    }
+    binds.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    json!(binds
+        .into_iter()
+        .map(|(mode, combo, action)| json!({
+            "mode": mode,
+            "combo": combo,
+            "action": action,
+        }))
+        .collect::<Vec<_>>())
 }
 
 pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
@@ -2234,6 +2267,37 @@ mod tests {
             Request::CursorPosition => {}
             other => panic!("expected CursorPosition, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn binds_lists_top_level_and_mode_binds_sorted() {
+        let mut config = config::Config::test_default();
+        config.keybinds.clear();
+        config.modes.clear();
+        config.keybinds.push(config::Config::test_keybind(
+            "Super+Z",
+            "close-window",
+        ));
+        config.keybinds.push(config::Config::test_keybind(
+            "Super+A",
+            "toggle-floating",
+        ));
+        config.modes.insert(
+            "nav".into(),
+            vec![config::Config::test_keybind("Escape", "exit-mode")],
+        );
+        let binds = binds_json(&config);
+        let binds = binds.as_array().unwrap();
+        assert_eq!(binds.len(), 3);
+        assert_eq!(binds[0]["mode"], serde_json::Value::Null);
+        assert_eq!(binds[0]["combo"], "Super+A");
+        assert_eq!(binds[0]["action"], "toggle-floating");
+        assert_eq!(binds[1]["mode"], serde_json::Value::Null);
+        assert_eq!(binds[1]["combo"], "Super+Z");
+        assert_eq!(binds[1]["action"], "close-window");
+        assert_eq!(binds[2]["mode"], "nav");
+        assert_eq!(binds[2]["combo"], "Escape");
+        assert_eq!(binds[2]["action"], "exit-mode");
     }
 
     #[test]

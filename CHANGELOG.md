@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `tidectl binds` (IPC `binds`) lists every active keybind, including
+  mode binds, so a shell can draw a cheat sheet without parsing the
+  config file itself.
 - Window listings, including the `windows` query, now carry `focus_rank`
   so a task switcher can order windows by recent use without polling the
   compositor's own Alt+Tab state.

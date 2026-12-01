@@ -810,6 +810,7 @@ const QUERIES: &[&str] = &[
     "layout",
     "diagnostics",
     "version",
+    "binds",
     "depth",
     "eval",
     "pick-window",
@@ -935,6 +936,8 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "diagnostics" => Err("usage: tidectl diagnostics [--json]".into()),
         "version" if rest.is_empty() => Ok(json!({ "request": "version" })),
         "version" => Err("usage: tidectl version [--json]".into()),
+        "binds" if rest.is_empty() => Ok(json!({ "request": "binds" })),
+        "binds" => Err("usage: tidectl binds [--json]".into()),
         "eval" if !rest.is_empty() => Ok(json!({
             "request": "eval",
             "expression": rest.join(" ")
@@ -1209,6 +1212,7 @@ fn print_response(command: &str, data: &Value) {
             }
         }
         "layers" => print_layers(data),
+        "binds" => print_binds(data),
         "cursor-position" => println!("{}", format_cursor_position(data)),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
         "ebb" => print_ebb_stats(data),
@@ -1267,6 +1271,17 @@ fn print_layers(data: &Value) {
             text("layer"),
             text("output")
         );
+    }
+}
+
+fn print_binds(data: &Value) {
+    for bind in data.as_array().into_iter().flatten() {
+        let combo = bind["combo"].as_str().unwrap_or("?");
+        let action = bind["action"].as_str().unwrap_or("?");
+        match bind["mode"].as_str() {
+            Some(mode) => println!("[{mode}] {combo} -> {action}"),
+            None => println!("{combo} -> {action}"),
+        }
     }
 }
 
@@ -1439,6 +1454,7 @@ QUERIES:
                         resolve a notification source; ambiguous matches fail
     keyboard-layouts     current XKB layout (`--json`: current_idx, names, codes)
     version             TideWM version, commit and IPC revision
+    binds               every active keybind (mode, combo and action)
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
 
@@ -1603,6 +1619,16 @@ mod tests {
             format_cursor_position(&json!({"x":-1.5,"y":720.0,"output":"DP-1"})),
             format!("x={:.1} y={:.1} output=DP-1", -1.5_f64, 720.0_f64)
         );
+    }
+
+    #[test]
+    fn binds_query_has_no_arguments() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            build_request(&args(&["binds"])).unwrap(),
+            json!({"request":"binds"})
+        );
+        assert!(build_request(&args(&["binds", "now"])).is_err());
     }
 
     #[test]
