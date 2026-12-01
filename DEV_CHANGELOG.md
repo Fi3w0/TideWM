@@ -4,6 +4,19 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `migrate_spatial_engine` runs `reconcile_fullscreen_owners` after the
+  engine migration and before the rebuild retile. Migrations move whole
+  trees, so a dormant Classic tree re-homed onto the first live output kept
+  its `FullscreenEntry` on the disconnected connector, and an Ocean reef
+  holding fullscreen tiles from two outputs went to the first override's
+  output while the other entry still named its old one (debug builds hit
+  the `assert_state_invariants` ownership check). Each entry is compared
+  with `owned_output_for_toplevel`, the ownership-only tail of
+  `preferred_output_for_toplevel` split out for this: matching entries on
+  live outputs stay, a mismatched one moves to its owner when that output
+  is live and unclaimed, and otherwise `do_unfullscreen` runs and a
+  `window-changed` event goes out. Tests: two engine-transition fixtures
+  for the dormant tree and the shared reef.
 - `Tide::end_input_sequences` (`input.rs`) ends every live touch and
   tablet-tool sequence. Smithay keeps each touch slot bound to the surface
   it went down on and sends later motion and up there whatever the hit test

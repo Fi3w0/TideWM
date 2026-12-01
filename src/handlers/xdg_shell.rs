@@ -1985,7 +1985,7 @@ impl Tide {
     }
 
     /// (fullscreen, maximized) as IPC reports them.
-    fn sizing_state(&self, surface: &WlSurface) -> (bool, bool) {
+    pub(crate) fn sizing_state(&self, surface: &WlSurface) -> (bool, bool) {
         (
             self.fullscreen.contains_key(surface),
             self.maximized.contains_key(surface),
@@ -1994,7 +1994,7 @@ impl Tide {
 
     /// A client asking for fullscreen or maximize itself (every game does)
     /// is a window change shells must hear about, exactly like the keybind.
-    fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool)) {
+    pub(crate) fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool)) {
         if surface.is_alive() && self.sizing_state(surface) != before {
             self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged {
                 surface: surface.clone(),
@@ -2027,13 +2027,17 @@ impl Tide {
         self.pointer_output_for_surface(surface)
             .or_else(|| self.rendered_output_for_surface(surface))
             .map(|output| output.name())
-            .or_else(|| {
-                self.spatial
-                    .workspaces
-                    .layout
-                    .output_of(surface)
-                    .map(str::to_string)
-            })
+            .or_else(|| self.owned_output_for_toplevel(surface))
+    }
+
+    /// The output the ownership model gives `surface`, without asking where
+    /// it is drawn or where the pointer is.
+    pub(crate) fn owned_output_for_toplevel(&self, surface: &WlSurface) -> Option<String> {
+        self.spatial
+            .workspaces
+            .layout
+            .output_of(surface)
+            .map(str::to_string)
             .or_else(|| {
                 self.spatial
                     .workspaces
