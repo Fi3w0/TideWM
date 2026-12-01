@@ -1305,8 +1305,13 @@ pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
         .map(|output| {
             let loc = output.current_location();
             let mode = output.current_mode();
+            let physical = output.physical_properties();
             let mut entry = json!({
                 "name": output.name(),
+                "make": physical.make,
+                "model": physical.model,
+                "serial": crate::state::output_heads::output_serial(output),
+                "description": output.description(),
                 "position": [loc.x, loc.y],
                 "size": mode.map(|m| [m.size.w, m.size.h]),
                 "refresh_mhz": mode.map(|m| m.refresh),

@@ -155,6 +155,7 @@ For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orient
 | Workspaces, scratchpads, pinning, window groups (tabs), fullscreen, maximize | Done |
 | Classic, Ocean and Scroll engines, live switching | Done |
 | Multi-monitor, hotplug, mixed scale, dragging tiles between monitors | Done |
+| Monitor identity and preferred mode | Make, model and serial come from TideWM's own bounds-checked EDID base-block parser (`src/backend/edid.rs`, no libdisplay-info) and reach `wl_output`, xdg-output, wlr-output-management heads and `tidectl outputs`. A connector that flags no preferred mode falls back to the EDID's first detailed timing, then the automatic mode (`src/backend/native_mode.rs`). Unit tested with synthetic EDIDs; native check pending. |
 | Layer shell (bars, launchers, wallpapers, lock screens) | Done |
 | XWayland | Via xwayland-satellite. Native 0.91.32 retest exposed client moves after mapping; 0.91.33 follows owner moves through optional RECORD support. Native acceptance, late-record association and Ocean/Scroll anchoring remain follow-ups. X11 apps get the largest output scale through a helper that owns XSETTINGS and pins `Xft.dpi` (`pin_x11_scale`, default on; nested readback verified, native retest pending). |
 | Screenshots, per-window capture, clipboard, session lock | Done; per-window capture canvas and rendering use the same source-output scale, preserving client subsurfaces/popups. |

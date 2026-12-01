@@ -76,9 +76,9 @@ fn first_max_by_key<K: Ord>(
 /// preferred; otherwise the fastest mode at the native size wins when it
 /// reaches 50 Hz (VGA connectors skip this step and stay conservative);
 /// otherwise the biggest, fastest mode of at least 50 Hz; otherwise the
-/// biggest, fastest mode. KWin also guesses a native size from the EDID
-/// when nothing is flagged preferred; TideWM does not parse the EDID, so
-/// that case uses the 50 Hz step.
+/// biggest, fastest mode. Like KWin, the DRM backend falls back to the
+/// EDID's preferred timing when the kernel flags no mode preferred
+/// (`backend::native_mode`), and passes that mode in as `preferred`.
 pub(crate) fn pick_default_mode(modes: &[ModeCandidate], is_vga: bool) -> Option<usize> {
     let biggest_fastest = |index: usize| modes[index].biggest_fastest();
     let all = 0..modes.len();

@@ -156,6 +156,7 @@ pub fn init_winit(
                 serial_number: "Unknown".into(),
             },
         );
+        crate::state::output_heads::mark_serial_unknown(&output);
         // Unlike udev.rs's per-connector globals (see `SurfaceData::global`
         // there), discarding this `GlobalId` is fine: winit has exactly one
         // simulated output that lives for the whole process and is never

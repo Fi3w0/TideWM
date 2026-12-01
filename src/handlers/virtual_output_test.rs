@@ -227,6 +227,16 @@ fn virtual_outputs_join_and_leave_the_desktop() {
         .collect();
     assert!(flags.contains(&("TV".to_owned(), serde_json::json!(true))));
     assert!(flags.contains(&("REAL-1".to_owned(), serde_json::json!(false))));
+    let tv_entry = outputs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "TV")
+        .unwrap();
+    assert_eq!(tv_entry["make"], "TideWM");
+    assert_eq!(tv_entry["model"], "Virtual");
+    assert_eq!(tv_entry["serial"], "TV");
+    assert_eq!(tv_entry["description"], "TideWM - Virtual - TV");
 
     // A monitor that reconnects is appended to Space's insertion-ordered
     // output list, which can leave a virtual output first. With no focused

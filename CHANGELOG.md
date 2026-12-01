@@ -59,6 +59,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   other tabs. The group breaks up and the next tab takes the tile.
 - Ocean currents now push floating windows in the Ocean engine. They used to run
   only for Classic and Scroll floaters, so Ocean windows never felt them.
+- Monitors now report their real make, model and serial (read from the
+  monitor itself) to `wlr-randr`, kanshi and `tidectl outputs`, so kanshi
+  can match a monitor by its description. Every monitor also lists a
+  preferred mode, even when its connector does not mark one.
 - Monitors without an `output` block now come up at their highest refresh
   rate at native size, instead of the 60 Hz mode many high refresh monitors
   flag as preferred. On laptops this can use a bit more power; set `mode`
