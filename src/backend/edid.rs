@@ -218,12 +218,13 @@ fn detailed_timing(descriptor: &[u8]) -> Option<DetailedTiming> {
     })
 }
 
-/// Text up to the 0x0A terminator, keeping printable ASCII only, trimmed
-/// and capped at [`MAX_TEXT_LEN`]. `None` when nothing is left.
+/// Text up to the 0x0A terminator (or a NUL, which some displays use
+/// instead), keeping printable ASCII only, trimmed and capped at
+/// [`MAX_TEXT_LEN`]. `None` when nothing is left.
 pub(crate) fn sanitize_text(bytes: &[u8]) -> Option<String> {
     let text: String = bytes
         .iter()
-        .take_while(|byte| **byte != b'\n')
+        .take_while(|byte| **byte != b'\n' && **byte != 0)
         .filter(|byte| (0x20..=0x7E).contains(*byte))
         .map(|byte| char::from(*byte))
         .collect();
@@ -475,6 +476,8 @@ mod tests {
             Some("MONITOR".into())
         );
         assert_eq!(sanitize_text(b"\xFF\xFE\x00"), None);
+        // A NUL ends the text too; what follows it is stale.
+        assert_eq!(sanitize_text(b"PANEL\x00STALE12"), Some("PANEL".into()));
         assert_eq!(sanitize_text(b"   \n"), None);
         assert_eq!(
             sanitize_text(&[b'A'; 200]).map(|s| s.len()),

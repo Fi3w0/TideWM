@@ -10,7 +10,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
   rejected with an `EdidError`): PNP ID (top bit clear, letters 1 to 26),
   product code, serial number field, the product name (0xFC) and serial
   (0xFF) display descriptors, and the first descriptor as the preferred
-  detailed timing. Descriptor text stops at 0x0A, keeps printable ASCII,
+  detailed timing. Descriptor text stops at 0x0A or NUL, keeps printable ASCII,
   is trimmed and capped at 64 bytes. Make/model/serial follow
   libdisplay-info's rules so descriptions match wlroots compositors and
   niri: manufacturer name from a short table copied from hwdata
