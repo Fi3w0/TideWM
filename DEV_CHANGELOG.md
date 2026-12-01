@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 20 tests for the Ocean, compass, minimap, float physics, Depth and
+  Scroll blocks, including nested `wave`, `reef` and `bookmark` entries and
+  duplicate-name replacement.
 - Added 12 tests for the small effect blocks (`snap`, `vessels`, `sway`,
   `currents`, `buoyancy`, `swim`), covering every key, its aliases, the
   clamp and reject boundaries, and foreign or repeated entries.
