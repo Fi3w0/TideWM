@@ -869,9 +869,13 @@ pub fn init_udev(
                             // so the clock read and seq 0 are as precise as it
                             // gets -- HwClock/HwCompletion flags are
                             // deliberately not claimed.
-                            Ok(user_data) => {
+                            // `Ok(None)`: no `DrmCompositor` frame was pending,
+                            // so this VBlank replaced nothing the async path
+                            // holds on screen.
+                            Ok(None) => {}
+                            Ok(Some(user_data)) => {
                                 surface.async_state.on_compositor_vblank();
-                                if let Some(mut feedback) = user_data.flatten() {
+                                if let Some(mut feedback) = user_data {
                                     feedback.presented(
                                         state.clock.now(),
                                         refresh,
