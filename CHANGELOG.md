@@ -119,6 +119,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Taskbars and docks that connect after a window exists now see right away
   whether it is active, fullscreen or maximized, instead of an empty
   state.
+- Depth's media detection no longer drops its PipeWire connection for 30
+  seconds on routine harmless errors, so a video that just started is not
+  treated as idle.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

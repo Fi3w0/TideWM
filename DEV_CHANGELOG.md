@@ -788,6 +788,15 @@ Every TideWM release in full technical detail, newest first. For a short summary
   would never get the real state. A brand-new toplevel has no
   `last_sent_state` and still starts empty. Test:
   `replay_state_returns_last_broadcast_or_empty`.
+- The media watcher's PipeWire core `error` callback ignored `id` and
+  `res`, so a routine per-object error (for example `-ENOENT` from a
+  registry bind racing a vanished node) tore the watcher down and cleared
+  `media.chains` until the 30 s retry. Only a broken pipe on the core
+  object (`is_fatal_core_error`: id `PW_ID_CORE`, `-EPIPE`, the test niri
+  uses in `screencasting/pw_utils.rs`) marks the connection lost.
+  `channel::Event::Closed` from a dead watcher thread now counts as
+  `Message::Unavailable`. Test:
+  `fatal_core_error_matches_only_core_epipe`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

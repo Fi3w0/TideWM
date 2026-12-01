@@ -144,10 +144,10 @@ mod watch {
         pub(super) fn spawn(loop_handle: &LoopHandle<'static, Tide>) -> Option<Self> {
             let (sender, source) = channel::channel();
             let token = loop_handle
-                .insert_source(source, |event, _, state: &mut Tide| {
-                    if let channel::Event::Msg(message) = event {
-                        state.media_watch_message(message);
-                    }
+                .insert_source(source, |event, _, state: &mut Tide| match event {
+                    channel::Event::Msg(message) => state.media_watch_message(message),
+                    channel::Event::Closed => state
+                        .media_watch_message(Message::Unavailable("watcher thread ended".into())),
                 })
                 .ok()?;
             let (stop, stop_rx) = mpsc::channel();
@@ -201,6 +201,13 @@ mod watch {
         pids
     }
 
+    /// Only a broken pipe on the PipeWire core object (id 0) means the daemon
+    /// connection itself died; per-object errors such as `-ENOENT` from a
+    /// racing `registry.bind` are routine and must not tear down the watcher.
+    fn is_fatal_core_error(id: u32, res: i32) -> bool {
+        id == pw::core::PW_ID_CORE && res == -libc::EPIPE
+    }
+
     fn run(sender: &channel::Sender<Message>, stop: &mpsc::Receiver<()>) -> Result<(), String> {
         pw::init();
         let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
@@ -212,7 +219,12 @@ mod watch {
         let lost_for_core = lost.clone();
         let _core_listener = core
             .add_listener_local()
-            .error(move |_, _, _, _| lost_for_core.set(true))
+            .error(move |id, _seq, res, message| {
+                tracing::debug!(id, res, message, "PipeWire core error");
+                if is_fatal_core_error(id, res) {
+                    lost_for_core.set(true);
+                }
+            })
             .register();
 
         let nodes: Nodes = Rc::default();
@@ -372,6 +384,13 @@ mod watch {
                 super::running_pids(&nodes, &clients),
                 BTreeSet::from([2, 4200, 5100, 6300])
             );
+        }
+
+        #[test]
+        fn fatal_core_error_matches_only_core_epipe() {
+            assert!(super::is_fatal_core_error(0, -32));
+            assert!(!super::is_fatal_core_error(57, -2));
+            assert!(!super::is_fatal_core_error(0, -2));
         }
     }
 }
