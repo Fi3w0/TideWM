@@ -4,6 +4,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `focus-window-previous` added (`Action::FocusWindowPrevious`,
+  `Tide::focus_previous_window`): walks `input.focus_history` past the
+  focused entry, keeps the first surface `mapped_toplevel_window` still
+  knows, and calls `activate_toplevel`, which reveals its workspace and moves
+  it to the front of the history. The pure selection is
+  `previous_in_history`, re-exported under `cfg(test)` for its table test.
 - `focus-workspace-previous` added (alias `workspace-previous`,
   `Action::FocusWorkspacePrevious`): reads `WorkspaceState::workspace_previous`
   for the action output and calls `switch_workspace`, which records the

@@ -229,6 +229,10 @@ pub enum Action {
     /// of a key. See `Tide::run_action`.
     SwitchLayout(LayoutSwitch),
     CycleFocus,
+    /// `focus-window-previous`: focus the window that had focus before the
+    /// current one, in MRU order, even across workspaces. See
+    /// `Tide::focus_previous_window`.
+    FocusWindowPrevious,
     FocusDirection(Direction),
     /// Focus the nearest monitor on that side, using live logical geometry.
     FocusMonitor(Direction),
@@ -822,6 +826,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "power-on-monitors" => Some(Action::PowerOnMonitors),
         "switch-layout" => Some(Action::SwitchLayout(LayoutSwitch::Next)),
         "cycle-focus" => Some(Action::CycleFocus),
+        "focus-window-previous" => Some(Action::FocusWindowPrevious),
         "focus-left" => Some(Action::FocusDirection(Direction::Left)),
         "focus-right" => Some(Action::FocusDirection(Direction::Right)),
         "focus-up" => Some(Action::FocusDirection(Direction::Up)),

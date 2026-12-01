@@ -1964,6 +1964,25 @@ impl Tide {
         self.focus_window_from_pointer(Some(surface), SERIAL_COUNTER.next_serial());
     }
 
+    /// `focus-window-previous`: focus the window that had focus before the
+    /// current one, in MRU order, even when it lives on another workspace.
+    /// `activate_toplevel` reveals a hidden workspace and moves the target
+    /// to the front of the history, so pressing it again goes back.
+    pub(crate) fn focus_previous_window(&mut self) {
+        if self.activation_blocked() {
+            return;
+        }
+        let history = self.input.focus_history.clone();
+        let focused = self.focused_window_surface();
+        let previous = previous_in_history(&history, focused.as_ref(), |surface| {
+            self.mapped_toplevel_window(surface).is_some()
+        });
+        let Some(surface) = previous else {
+            return;
+        };
+        self.activate_toplevel(&surface);
+    }
+
     /// Cycles keyboard focus to the next mapped window (tiled or floating)
     /// and raises it to the top of the stack if it floats. This is the only
     /// way to reach a window that's fully covered by another one, since you
@@ -2396,4 +2415,16 @@ impl Tide {
             .min_by(|(_, a), (_, b)| a.total_cmp(b))
             .map(|(w, _)| w)
     }
+}
+
+/// Picks the first still-alive entry in `history` after the focused one.
+/// Index 0 is skipped only when it is the current focus: when focus already
+/// sits further back, the front is the window focus came from.
+pub(crate) fn previous_in_history<T: PartialEq + Clone>(
+    history: &[T],
+    focused: Option<&T>,
+    alive: impl Fn(&T) -> bool,
+) -> Option<T> {
+    let skip = usize::from(history.first().is_some_and(|first| focused == Some(first)));
+    history[skip..].iter().find(|entry| alive(entry)).cloned()
 }

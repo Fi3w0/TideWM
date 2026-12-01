@@ -3397,6 +3397,7 @@ impl Tide {
             Action::CycleFocus => {
                 self.cycle_focus();
             }
+            Action::FocusWindowPrevious => self.focus_previous_window(),
             Action::FocusDirection(direction) => {
                 self.focus_direction(direction);
             }

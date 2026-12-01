@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- A new `focus-window-previous` action focuses the window you were on
+  before this one, even on another workspace, and pressing it again
+  alternates between the two.
 - A new `focus-workspace-previous` action jumps back to the workspace you
   were on before, and pressing it again alternates between the two.
 - New `power-off-monitors` and `power-on-monitors` actions set every monitor

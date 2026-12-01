@@ -1,8 +1,9 @@
 //! State-level coverage for the small bindable actions added together in
 //! this batch, on the real-protocol pointer fixture.
 
-use super::pointer_fixture::{run_isolated, Fixture, SURFACE};
+use super::pointer_fixture::{run_isolated, Fixture, NEXT_ID, SURFACE};
 use crate::config::{Action, Direction};
+use smithay::reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource};
 
 const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\n";
 
@@ -147,4 +148,90 @@ fn focus_workspace_previous_alternates_between_the_last_two_workspaces() {
     // alternates instead of moving further back.
     fixture.state.run_action(Action::FocusWorkspacePrevious);
     assert_eq!(active(&fixture), 5);
+}
+
+/// Maps a second toplevel on the fixture's client and returns its surface.
+fn add_window(fixture: &mut Fixture) -> WlSurface {
+    let surface = NEXT_ID;
+    fixture.request(3, 0, &[surface], &[]); // wl_compositor.create_surface
+    fixture.request(4, 2, &[surface + 1, surface], &[]); // get_xdg_surface
+    fixture.request(surface + 1, 1, &[surface + 2], &[]); // get_toplevel
+    fixture.request(6, 1, &[surface + 3, surface], &[]); // get_viewport
+    fixture.request(surface, 6, &[], &[]); // initial commit
+    let serial = fixture
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, opcode, body)| {
+            (object == surface + 1 && opcode == 0)
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    fixture.request(surface + 1, 4, &[serial], &[]); // ack_configure
+    fixture.request(surface + 3, 2, &[400, 300], &[]); // set_destination
+    fixture.request(5, 1, &[surface + 4, u32::MAX, 0, 0, u32::MAX], &[]); // buffer
+    fixture.request(surface, 1, &[surface + 4, 0, 0], &[]); // attach
+    fixture.request(surface, 6, &[], &[]); // commit
+    fixture.dispatch();
+    fixture
+        .state
+        .space
+        .elements()
+        .find_map(|window| {
+            window
+                .toplevel()
+                .map(|toplevel| toplevel.wl_surface().clone())
+                .filter(|candidate| candidate.id().protocol_id() == surface)
+        })
+        .unwrap()
+}
+
+#[test]
+fn focus_window_previous_returns_to_the_last_focused_window() {
+    if run_isolated(
+        "TIDEWM_ACTIONS_SMALL_WINDOW_CHILD",
+        concat!(
+            module_path!(),
+            "::focus_window_previous_returns_to_the_last_focused_window"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let a = fixture
+        .state
+        .space
+        .elements()
+        .next()
+        .and_then(|window| window.toplevel())
+        .map(|toplevel| toplevel.wl_surface().clone())
+        .unwrap();
+    let b = add_window(&mut fixture);
+
+    // Focus `a` with `b` one step back in the history.
+    fixture.state.input.focus_history = vec![b.clone(), a.clone()];
+    fixture.state.activate_toplevel(&a);
+    assert_eq!(fixture.state.focused_window_surface(), Some(a.clone()));
+    assert_eq!(fixture.state.input.focus_history.first(), Some(&a));
+
+    fixture.state.run_action(Action::FocusWindowPrevious);
+    assert_eq!(fixture.state.focused_window_surface(), Some(b.clone()));
+    // Activation moved `b` to the front, so the next press alternates.
+    fixture.state.run_action(Action::FocusWindowPrevious);
+    assert_eq!(fixture.state.focused_window_surface(), Some(a));
+}
+
+#[test]
+fn previous_window_selection_skips_the_focus_and_dead_entries() {
+    use crate::tide_core::state::previous_in_history;
+
+    assert_eq!(previous_in_history::<u8>(&[], None, |_| true), None);
+    assert_eq!(previous_in_history(&[1], Some(&1), |_| true), None);
+    assert_eq!(previous_in_history(&[1, 2], Some(&1), |_| true), Some(2));
+    assert_eq!(previous_in_history(&[2, 1], None, |_| true), Some(2));
+    assert_eq!(
+        previous_in_history(&[1, 2, 3], Some(&1), |entry| *entry != 2),
+        Some(3)
+    );
 }

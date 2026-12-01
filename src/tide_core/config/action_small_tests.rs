@@ -41,3 +41,13 @@ fn focus_workspace_previous_parses_with_both_names() {
     assert!(parse_action("workspace-previous:1").is_none());
     assert!(parse_action("focus-workspace-previous:").is_none());
 }
+
+#[test]
+fn focus_window_previous_parses_only_without_arguments() {
+    assert!(matches!(
+        parse_action("focus-window-previous"),
+        Some(Action::FocusWindowPrevious)
+    ));
+    assert!(parse_action("focus-window-previous:1").is_none());
+    assert!(parse_action("focus-window-previous:").is_none());
+}
