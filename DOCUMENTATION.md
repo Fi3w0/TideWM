@@ -2182,6 +2182,17 @@ that ioctl as `samples`, `total_ns` and `max_ns`. The fullscreen blocker
 counters skip the cursor that Smithay assigned to the cursor plane and count
 any composited cursors.
 
+Each output paces its own animations. `animation_rearms` counts frames after
+which something on that output still animated, so it asked for its next frame
+itself, and `redraw_requests` counts redraw wakeups that named that output.
+An output with no animation of its own keeps `animation_rearms` near 0 while
+another output animates. The top-level `native_maintenance` object counts the
+native maintenance timer's `ticks`, the `animation_active_ticks` among them,
+and `animated_outputs` (outputs pacing their own animation, summed over
+ticks). The timer wakes about once a second while every animation is on
+screen, and at the slowest output's refresh only for animation no output
+shows. Nested sessions report `native_maintenance: null`.
+
 **Diagnostics.** Two host-side commands run entirely outside the socket, so they work even when TideWM won't start:
 
 - `tidectl doctor` runs a quick health check battery (compositor reachability, build profile, config warnings, PipeWire, xdg-desktop-portal, GPU, XWayland, journal errors, core dumps, compositor memory) and prints one `PASS`/`WARN`/`FAIL`/`SKIP` line per check. Exit code 0 = nothing wrong, 1 = warnings, 2 = failures. `tidectl doctor --json` emits the same checks as machine-readable JSON.

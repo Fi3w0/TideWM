@@ -82,6 +82,55 @@ Every TideWM release in full technical detail, newest first. For a short summary
   state has no mode and blob id 0, and the first modeset's
   `destroy_property_blob(0)` returns `ENOENT`. One per output; no blob
   leaks.
+- Per-output animation pacing (`src/backend/animation_pacing.rs`, TODO
+  "Global animation timer cadence", M-51 partial). Each output already
+  re-armed its own frame from `output_has_active_animation` after a render,
+  like niri's `unfinished_animations_remain` per `OutputState`, but the udev
+  maintenance timer ran at the fastest live mode whenever the global
+  `has_active_animation()` was true, so one animated border stepped physics,
+  placement walks and `refresh_space()` on every output at up to 180 Hz.
+  The timer now samples each powered output (`OutputPacing::sample`) and
+  `maintenance_delay` returns 1 s while every animation is on an output that
+  paces itself, the slowest powered output's retrace only for animation no
+  output shows, and caustics deadlines as before (a due frame waits one
+  retrace of its own output). An animating output whose chain is idle (no
+  VBlank pending, no estimated-VBlank retry, e.g. after a failed queue) gets
+  one `request_output_redraw` from the timer. `advance_frame_clocks` (depth,
+  urgent pulses, float physics, currents, buoyancy) now also runs in the
+  estimated-VBlank retry before rendering, so a chain of empty frames moves
+  its own physics instead of relying on the fast timer.
+- A frame that fails to render or queue (`EBUSY` around a modeset or VRR
+  change) left no VBlank and no retry timer. With the 1 s maintenance
+  cadence an animating output could freeze for up to a second; before, it
+  waited for any unrelated redraw request. `render_surface` now schedules
+  the estimated-VBlank retry after a failure: one retrace first, doubling
+  per consecutive failure (`SurfaceData::failed_frames`,
+  `animation_pacing::failed_frame_retry`) up to 1 s so a persistent
+  failure does not warn at the refresh rate.
+- Scoped damage: `spawn_ripple` requests only the ripple's output (urgent
+  repeats no longer repaint every output every interval) and a settled
+  workspace-scroll camera requests only its output's final frame.
+- calloop's ping source drains the eventfd before its callback, so a
+  redraw request made by `advance_frame_clocks` inside the redraw-wakeup
+  callback re-armed that callback and spun the loop while float physics,
+  currents or buoyancy moved. Float physics now requests redraws only for
+  bodies `sync_float_physics_bodies` just created (a kick still requests its
+  own); a request after every fixed step pinged the wakeup right before the
+  render that path was about to do, walked every output again and inflated
+  `redraw_requests`. Currents and buoyancy request only when an effect
+  starts moving (`starts_moving`) or a buoyancy resync finds a moving
+  window; a settle or a paused new drift no longer wakes the loop, since
+  the output re-armed on its last moving frame.
+- New counters: per output `native_render.animation_rearms` and
+  `redraw_requests`; top-level `native_maintenance` (`ticks`,
+  `animation_active_ticks`, `animated_outputs`). Tests: pure cadence cases
+  in `animation_pacing.rs` and a two-output protocol fixture
+  (`src/handlers/output_pacing_test.rs`) proving an animated border keeps
+  only its own output animating with a 1 s maintenance delay, and a ripple
+  requests only its output. The idle empty-frame wakeup item is not closed:
+  idle maintenance still requests no frame (existing `idle_redraw_test`), and
+  the new counters separate re-arms from external requests for the native
+  trace.
 - Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
   pure functions shared by the DRM backend, output transactions and
   config reload. `pick_default_mode` follows KWin's

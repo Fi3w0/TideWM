@@ -1737,6 +1737,8 @@ fn perf_snapshot_json(state: &mut Tide) -> serde_json::Value {
         "cpu_system_us": cpu_system_us,
         "threads": threads,
         "animation_active": state.has_active_animation() || state.render.motion.depth_background.animating(),
+        "native_maintenance": (state.backend_name == "udev")
+            .then_some(&state.render.motion.native_maintenance),
         "depth": depth_json(state),
         "water_effects": state.config.water_effects,
         "builtin_wallpaper": state.config.builtin_wallpaper,

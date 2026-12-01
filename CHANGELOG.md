@@ -22,6 +22,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Turning a monitor on and moving or turning off another in one change
   (for example with `wlr-randr` or `kanshi`) now puts the new monitor where
   you asked.
+- An animation on one monitor no longer makes TideWM wake at that monitor's
+  refresh rate for the others: an animated border, a ripple or floating
+  physics now only paces the monitor that shows it, which saves CPU on
+  multi-monitor setups. Animations look the same.
 - Monitors without an `output` block now come up at their highest refresh
   rate at native size, instead of the 60 Hz mode many high refresh monitors
   flag as preferred. On laptops this can use a bit more power; set `mode`
