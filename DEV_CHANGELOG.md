@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 12 tests for the small effect blocks (`snap`, `vessels`, `sway`,
+  `currents`, `buoyancy`, `swim`), covering every key, its aliases, the
+  clamp and reject boundaries, and foreign or repeated entries.
 - Added 14 tests for the spatial enum and workspace list parsers
   (`parse_viscosity`, `parse_layout_algorithm`, `parse_master_orientation`,
   `parse_split_bias`, `parse_workspace_gaps`, `parse_workspace_names`).
