@@ -638,9 +638,14 @@ to the largest real viewport that uses Ocean, or set a positive dimension to
 make that world zone intentionally fixed/larger. Once populated, independent
 reefs expand only for their own monitor; another monitor's reef cannot limit
 their growth. Implicit per-monitor regions start at that monitor's viewport.
-Numbered `workspace:N`
-actions become compatibility jumps to reef/bookmark `N`; they do not create
-workspaces. Reef and configured-bookmark declarations are startup-owned;
+Numbered `workspace:N` and
+`workspace-on:<output>:N` actions jump to the Nth still-open window on that
+view (app slot N, in the order windows opened) and center the camera on it; a
+number past the open window count does nothing, and with no windows open the
+camera goes to the world origin. A named `workspace:<name>` jumps to the
+bookmark of that name. They do not create workspaces, and
+`move-to-workspace` does nothing under Ocean. Reef and configured-bookmark
+declarations are startup-owned;
 runtime saved bookmarks last for the session. The remaining Ocean camera,
 zoom, guide, depth and shared-canvas toggles/tuning hot-reload. Switching from
 shared to independent splits mixed tiling trees by monitor; enabling shared
@@ -1993,8 +1998,11 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 
 **Windows**
 - `close-window`
+- `close-app:<app_id>` — send a graceful close request to every mapped window of that app ID (a dock's "quit app")
 - `toggle-floating`
 - `toggle-fullscreen`
+- `toggle-border-fullscreen` (alias `toggle-maximize`) — fill the output and stay pinned to the visible viewport while keeping borders and decoration, unlike `toggle-fullscreen` (the shipped `Super+M` bind); in Ocean it ignores the camera. Same geometry as a client-requested maximize.
+- `toggle-float-ambient` — toggle a continuous ambient nudge on the focused floating window (see `physics { }`)
 - `toggle-pin`
 - `toggle-output-pin` — pin/unpin the focused window to whichever output it's currently on, the runtime counterpart to `rule { pin_output }`. Unlike `toggle-pin` (workspace-sticky, floating-only), this has nothing to do with tiling state.
 - `toggle-pseudo-tile`
@@ -2061,14 +2069,14 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `cycle-tab-next` / `cycle-tab-prev`
 
 **Workspaces**
-- `workspace:<N>` — Classic switches to workspace `N`; Ocean jumps to numeric bookmark/reef `N` without creating a workspace
-- `workspace-on:<output-name>:<N>` — the same switch on the named output instead of the focused one; meant for bars, where a click on one monitor's workspace strip must not switch the monitor that holds the focused window (`tidectl workspace-on DP-4 3`)
+- `workspace:<N>` — Classic switches to workspace `N`; Ocean jumps to open window `N` (app slot) and centers the camera on it, without creating a workspace
+- `workspace-on:<output-name>:<N>` — the same switch on the named output instead of the focused one; meant for bars, where a click on one monitor's workspace strip must not switch the monitor that holds the focused window (`tidectl workspace-on DP-4 3`). Under Ocean a numbered ref jumps to that app slot on the named output; a named ref does nothing
 - `workspace-down` / `workspace-up` (aliases `focus-workspace-down` / `focus-workspace-up`) — step one numbered workspace on the focused output; in Scroll the step slides vertically as a camera move. Clamps at workspace 1 (workspace 0 is the scratchpad)
-- `move-to-workspace:<N>` — move the focused window to workspace `N`
+- `move-to-workspace:<N>` — move the focused window to workspace `N`. Under Ocean it does nothing and logs a warning
 - `swap-workspaces:<output-name>` — swap this output's and the named output's active-workspace content
 - `workspace:<name>` / `move-to-workspace:<name>` — same two actions, addressed by a `workspace_name` alias instead of a number (see below) — a workspace's real identity is always its number, this is just another way to spell it
 
-**Ocean camera** (removed from keyboard matching while Classic is selected). `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
+**Ocean camera** (removed from keyboard matching unless Ocean is the live engine, so they are also dropped in Scroll and the key reaches the focused client). `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
 - `ocean-pan-left` / `ocean-pan-right` / `ocean-pan-up` / `ocean-pan-down` — glide only the current output camera by `ocean.camera_step` screen pixels
 - `ocean-zoom-in` / `ocean-zoom-out` / `ocean-zoom-reset` — scale the continuous world around the output center
 - `ocean-center-focused` — center the camera on the focused window without moving that window in world space
@@ -2077,8 +2085,8 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `ocean-save-bookmark:<name>` — store the current camera position for this session without rewriting config
 - `depth-down` / `depth-up` — travel to the next/previous meaningful world Y: a reef origin or explicitly floating/sunk window, never a local tile row
 - `sink-window` — make the focused window a world floater and place it immediately below the current viewport
-- `ocean-dredge-window` — pull the nearest floating window below the viewport into its center
-- `ocean-surface-window` — place the focused window at world Y=0 and center the camera on it
+- `ocean-dredge-window` (alias `dredge-window`) — pull the nearest floating window below the viewport into its center
+- `ocean-surface-window` (alias `surface-window`) — place the focused window at world Y=0 and center the camera on it
 
 The generated example uses `$move = CTRL` for camera arrows and keyboard zoom,
 while pointer-anchored wheel zoom uses `drag_modifier`. Depth examples use
@@ -2095,7 +2103,7 @@ rewriting a line removes or changes it completely.
 - `depth-down` / `depth-up` — rotate the focused tile through its workspace's deck directly; Down on an empty deck parks the focused window first
 - `sink-window` — park the focused ordinary tiled window in this workspace's deck
 - `dive` — toggle the current workspace's deck overlay
-- `depth-next` / `depth-prev` — move the selected deck card, wrapping
+- `depth-next` / `depth-prev` (alias `depth-previous`) — move the selected deck card, wrapping
 - `depth-select` — exact-slot swap recall, or ordinary tiled restore with no compatible focus target
 - `depth-cancel` — close the deck without changing windows
 
@@ -2249,7 +2257,10 @@ Everything else on the original protocol/rice compatibility list is implemented.
 `tidectl focus-app <app_id>` selects the most recently focused matching live
 window, including hidden workspaces. Both navigate to the existing owner;
 neither transfers a window to a different monitor. The equivalent bind actions
-are `focus-window:<ID>` and `focus-app:<app_id>`. IDs last only for the current
+are `focus-window:<ID>` and `focus-app:<app_id>`. `close-app:<app_id>` sends a
+graceful close request to every mapped window of that app ID (a dock's "quit
+app"); an app that confirms before closing handles it itself, anything stuck
+must be killed by the caller. IDs last only for the current
 mapping lifetime; a closed/remapped window must be resolved again.
 
 For notification producers, `tidectl --json resolve-window --pid <PID>` walks
