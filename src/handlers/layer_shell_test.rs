@@ -439,6 +439,7 @@ fn wallpaper_frames_preserve_drag_and_exclusive_zone_changes_retile() {
         Some(2)
     );
     crate::ipc::navigation_regression(&mut fixture.state, &windows, &outputs[1]);
+    crate::ipc::focus_rank_regression(&mut fixture.state, &windows);
     if let Some(node) = std::env::var_os("TIDEWM_SYNC_TEST_NODE") {
         native_syncobj_commit_lifecycle(&mut fixture, &surface, &node);
     }

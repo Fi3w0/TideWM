@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `window_json` adds `focus_rank` from `state.input.focus_history`
+  (`position` of the surface, null when absent), so `windows`,
+  `focused-window`, `pick-window` and window events share it. A handler
+  test helper seeds the history and checks 0, 1 and null.
 - `Request::CursorPosition` replies with `pointer.current_location()` in
   global logical coordinates and `pointer_output()`'s name, or an error
   when the seat has no pointer. `tidectl` formats it to one decimal.

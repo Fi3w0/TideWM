@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Window listings, including the `windows` query, now carry `focus_rank`
+  so a task switcher can order windows by recent use without polling the
+  compositor's own Alt+Tab state.
 - `tidectl cursor-position` (IPC `cursor-position`) reports where the
   pointer is and which monitor holds it, so a shell can open launchers
   where the user is looking.

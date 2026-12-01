@@ -1926,6 +1926,9 @@ fn window_json(
         "maximized": state.maximized.contains_key(surface)
             && !state.fullscreen.contains_key(surface),
         "focused": focused == Some(surface),
+        // Recent-use position for external switchers: 0 is the most recently
+        // focused window, null for one that never held focus.
+        "focus_rank": state.input.focus_history.iter().position(|s| s == surface),
         "pid": state.client_pid(surface),
         "geometry": state.space.element_geometry(window).map(|g| json!({
             "x": g.loc.x, "y": g.loc.y, "width": g.size.w, "height": g.size.h,
@@ -2088,6 +2091,28 @@ pub(crate) fn navigation_regression(
     state.take_redraw_requests();
     state.reload_config();
     assert!(state.take_redraw_requests().is_global(), "a static appearance reload must schedule a frame without relying on a toast or animated wallpaper");
+}
+
+#[cfg(test)]
+pub(crate) fn focus_rank_regression(state: &mut Tide, windows: &[smithay::desktop::Window]) {
+    let Some(first_window) = windows.first() else {
+        return;
+    };
+    let Some(second_window) = windows.get(1) else {
+        return;
+    };
+    let first = first_window.toplevel().unwrap().wl_surface().clone();
+    let second = second_window.toplevel().unwrap().wl_surface().clone();
+    let rank = |state: &Tide, window: &smithay::desktop::Window| {
+        window_json(state, window, None).unwrap()["focus_rank"].clone()
+    };
+    state.input.focus_history.clear();
+    state.input.focus_history.push(second.clone());
+    state.input.focus_history.push(first);
+    assert_eq!(rank(state, second_window), 0);
+    assert_eq!(rank(state, first_window), 1);
+    state.input.focus_history.retain(|surface| surface != &second);
+    assert!(rank(state, second_window).is_null());
 }
 
 #[cfg(test)]
