@@ -208,6 +208,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - A color that fails to parse no longer gets a warning suggesting an
   `rgb(...)` form that Wave does not support. The warning now names the
   accepted `#RRGGBB` or `RRGGBB` spellings.
+- A bad `caustics.idle_fps` or `caustics.idle_after` value now gets a
+  warning that shows the list form the key expects, with the correct key
+  name.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

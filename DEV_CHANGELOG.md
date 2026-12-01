@@ -1140,6 +1140,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
   keys and `workspace_transition.color`/`foam_color` claimed `rgb(...)`
   support. `parse_ripple_color` is hex-only (`decode_hex_rgb`), so the
   messages now name only `#RRGGBB` or `RRGGBB`.
+- `apply_caustics_block` warned about space-separated integers for
+  `idle_fps`/`idle_after` and called the second key `idle_after_ms`. Lists
+  have been bracketed since the space-separated form was removed and the
+  key is `idle_after`; the messages now show `[30, 15, 10]` and
+  `[5m, 10m, 30m]`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 
