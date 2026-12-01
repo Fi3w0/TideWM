@@ -21,6 +21,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
   urgent pulses, float physics, currents, buoyancy) now also runs in the
   estimated-VBlank retry before rendering, so a chain of empty frames moves
   its own physics instead of relying on the fast timer.
+- A frame that fails to render or queue (`EBUSY` around a modeset or VRR
+  change) left no VBlank and no retry timer. With the 1 s maintenance
+  cadence an animating output could freeze for up to a second; before, it
+  waited for any unrelated redraw request. `render_surface` now schedules
+  the estimated-VBlank retry after a failure: one retrace first, doubling
+  per consecutive failure (`SurfaceData::failed_frames`,
+  `animation_pacing::failed_frame_retry`) up to 1 s so a persistent
+  failure does not warn at the refresh rate.
 - Scoped damage: `spawn_ripple` requests only the ripple's output (urgent
   repeats no longer repaint every output every interval) and a settled
   workspace-scroll camera requests only its output's final frame.

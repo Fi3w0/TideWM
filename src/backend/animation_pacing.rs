@@ -76,6 +76,19 @@ pub(crate) fn maintenance_delay(animation_active: bool, outputs: &[OutputPacing]
     next
 }
 
+/// Delay before re-rendering an output whose last `consecutive` frames
+/// failed to render or queue (for example `EBUSY` during a modeset). A failed
+/// frame leaves no VBlank and no estimated-VBlank timer, so without this an
+/// animating output froze until the next maintenance tick. The first retry
+/// waits one retrace; repeats double up to the idle cadence so a persistent
+/// failure does not log at the refresh rate.
+pub(crate) fn failed_frame_retry(period: Duration, consecutive: u32) -> Duration {
+    let doublings = consecutive.saturating_sub(1).min(16);
+    period
+        .saturating_mul(1 << doublings)
+        .min(IDLE_MAINTENANCE.max(period))
+}
+
 /// Advance the clocks a frame samples. Every wake that may render runs this
 /// first, so an output's frame chain moves its own physics without help
 /// from the maintenance timer.
@@ -97,6 +110,19 @@ mod tests {
             animating,
             caustics,
         }
+    }
+
+    #[test]
+    fn failed_frames_retry_from_one_retrace_and_back_off() {
+        let period = Duration::from_micros(6_944);
+        assert_eq!(failed_frame_retry(period, 1), period);
+        assert_eq!(failed_frame_retry(period, 2), period * 2);
+        assert_eq!(failed_frame_retry(period, 4), period * 8);
+        // A persistent failure settles at the idle cadence, never slower.
+        assert_eq!(failed_frame_retry(period, 9), IDLE_MAINTENANCE);
+        assert_eq!(failed_frame_retry(period, u32::MAX), IDLE_MAINTENANCE);
+        // A mode-less output already retries at the idle cadence.
+        assert_eq!(failed_frame_retry(IDLE_MAINTENANCE, 1), IDLE_MAINTENANCE);
     }
 
     #[test]

@@ -208,6 +208,8 @@ struct SurfaceData {
     /// another render opportunity without turning the regular poll into a
     /// busy retry loop.
     empty_frame_retry_pending: Option<u64>,
+    /// Consecutive frames that failed to render or queue; paces their retry.
+    failed_frames: u32,
     /// DPMS-off state. Rendering is skipped until power-on marks it dirty;
     /// the next ordinary queue re-enables scanout after `clear()`.
     powered_off: bool,
@@ -1808,6 +1810,7 @@ fn create_surface_in_mode(
         pending: false,
         dirty: true,
         empty_frame_retry_pending: None,
+        failed_frames: 0,
         powered_off: false,
         vrr_target: None,
         async_state,
@@ -2883,6 +2886,19 @@ fn render_surface(
         surface.dirty = true;
         sample.animation_rearm = true;
     }
+
+    // A failed frame leaves no VBlank and no retry timer; retry it on the
+    // estimated-VBlank timer instead of waiting for another wake.
+    let empty_frame_retry = if sample.failed {
+        surface.failed_frames = surface.failed_frames.saturating_add(1);
+        Some(animation_pacing::failed_frame_retry(
+            output_refresh_period(output),
+            surface.failed_frames,
+        ))
+    } else {
+        surface.failed_frames = 0;
+        empty_frame_retry
+    };
 
     sample.total = frame_start.elapsed();
     state.ebb.watch.frame(sample.empty);
