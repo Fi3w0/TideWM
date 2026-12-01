@@ -15,7 +15,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   monitor, and no longer drops to vsync when something redraws before the
   game sends a new frame.
 - A tearing game that uses only two buffers no longer freezes waiting for
-  one of them back.
+  one of them back. Games with three or more buffers, including slow ones,
+  keep tearing without extra vsync frames.
 - Turning a monitor off is refused while you are switched to another
   console, so a failed change can still be undone.
 - Turning a monitor on and moving or turning off another in one change

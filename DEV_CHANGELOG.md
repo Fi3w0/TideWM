@@ -54,6 +54,19 @@ Every TideWM release in full technical detail, newest first. For a short summary
   VBlank (`async_release_check_pending`) that redraws when that window is
   due, so a starved client gets its buffer back after one synchronous
   frame. A client that just drew nothing new costs that one frame.
+  `src/backend/async_buffers.rs` (`ClientBuffers`) remembers up to three
+  distinct live `wl_buffer`s the fullscreen surface showed (arming and
+  async flips, across armed sessions, pruned when destroyed or when the
+  surface changes). With three, the client has a spare while one buffer is
+  held and one is on screen, so `arming_buffer_release_in` and the
+  `release_due` check skip the release; a slow triple-buffered game pays at
+  most one release frame. The release timer now carries a generation
+  (`async_release_check_pending: Option<u64>`,
+  `DeviceData::next_async_release_generation`) so a timer from a replaced
+  surface on the same CRTC does nothing.
+- The VBlank handler no longer calls `on_compositor_vblank` for
+  `frame_submitted() == Ok(None)` (no `DrmCompositor` frame pending), which
+  could drop the handoff hold on a VBlank that replaced nothing.
 - `UdevOutputBackend::disable` checks `require_active` like `enable` and
   `test_mode`, so a transaction cannot turn a head off without DRM master
   and then fail to turn it back on in the rollback.
