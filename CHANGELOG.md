@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Window rules can now exclude apps by pattern too: `app_id_regex_not` and
+  `title_regex_not`.
 - Window rules can now exclude apps: `app_id_not` and `title_not` match every
   window except the listed ones.
 

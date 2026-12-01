@@ -73,6 +73,12 @@ pub struct WindowRule {
     /// frame, not only when the window first maps.
     pub app_id_regex: Option<regex::Regex>,
     pub title_regex: Option<regex::Regex>,
+    /// Compile-once exclusion regexes: the rule applies only when the app ID
+    /// matches none of them. Unanchored like `app_id_regex`.
+    pub app_id_regex_not: Vec<regex::Regex>,
+    /// Compile-once exclusion regexes for the title, unanchored like
+    /// `title_regex`.
+    pub title_regex_not: Vec<regex::Regex>,
     /// Exact PID match (sway's `[pid=...]` criterion). Never `Some` unless
     /// a window's real client PID is known at match time; a dead/unknown
     /// client never satisfies this even if the rule would otherwise match.
@@ -381,6 +387,8 @@ impl WindowRule {
             && self.title_not.is_empty()
             && self.app_id_regex.is_none()
             && self.title_regex.is_none()
+            && self.app_id_regex_not.is_empty()
+            && self.title_regex_not.is_empty()
             && self.pid.is_none()
             && self.is_xwayland.is_none()
             && self.urgent.is_none()
@@ -421,6 +429,24 @@ impl WindowRule {
                 .title_not
                 .iter()
                 .any(|excluded| title.contains(&excluded.to_lowercase()))
+            {
+                return false;
+            }
+        }
+        if let Some(app_id) = app_id {
+            if self
+                .app_id_regex_not
+                .iter()
+                .any(|pattern| pattern.is_match(app_id))
+            {
+                return false;
+            }
+        }
+        if let Some(title) = title {
+            if self
+                .title_regex_not
+                .iter()
+                .any(|pattern| pattern.is_match(title))
             {
                 return false;
             }
@@ -522,6 +548,8 @@ impl WindowRule {
             || !self.title_not.is_empty()
             || self.app_id_regex.is_some()
             || self.title_regex.is_some()
+            || !self.app_id_regex_not.is_empty()
+            || !self.title_regex_not.is_empty()
             || self.pid.is_some()
             || self.is_xwayland.is_some()
             || self.urgent.is_some()
@@ -677,6 +705,24 @@ pub struct WorkspaceRule {
     pub on_created_empty: Option<String>,
 }
 
+/// The patterns a negative regex key names: a Wave list or one string.
+/// Empty/blank values produce no patterns and a warning, like the string
+/// exclusion matchers.
+fn negative_regex_items(key: &str, value: &str) -> Vec<String> {
+    match parse_list_value(value) {
+        Some(items) => items,
+        None if value.trim().starts_with('[') => {
+            tracing::warn!(key, "Expected a non-empty rule regex list, ignoring");
+            Vec::new()
+        }
+        None if !value.trim().is_empty() => vec![value.trim().to_string()],
+        None => {
+            tracing::warn!(key, "Expected a non-empty rule regex, ignoring");
+            Vec::new()
+        }
+    }
+}
+
 pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
     let mut rule = WindowRule::default();
     for entry in body {
@@ -714,6 +760,28 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                     Ok(pattern) => rule.title_regex = Some(pattern),
                     Err(err) => tracing::warn!(value, %err, "Invalid title_regex, ignoring"),
                 },
+                // List or single string, like `app_id_not`. Every valid
+                // pattern is kept; an invalid one is dropped on its own.
+                "app_id_regex_not" => {
+                    for item in negative_regex_items("app_id_regex_not", value) {
+                        match regex::Regex::new(&item) {
+                            Ok(pattern) => rule.app_id_regex_not.push(pattern),
+                            Err(err) => {
+                                tracing::warn!(value = item, %err, "Invalid app_id_regex_not, ignoring")
+                            }
+                        }
+                    }
+                }
+                "title_regex_not" => {
+                    for item in negative_regex_items("title_regex_not", value) {
+                        match regex::Regex::new(&item) {
+                            Ok(pattern) => rule.title_regex_not.push(pattern),
+                            Err(err) => {
+                                tracing::warn!(value = item, %err, "Invalid title_regex_not, ignoring")
+                            }
+                        }
+                    }
+                }
                 "pid" => match value.parse() {
                     Ok(n) => rule.pid = Some(n),
                     Err(_) => tracing::warn!(value, "Expected an integer PID, ignoring"),

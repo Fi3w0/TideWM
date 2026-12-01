@@ -75,3 +75,45 @@ fn negative_only_rule_floats_everything_except_the_excluded_apps() {
     });
     assert!(!kitty.float);
 }
+
+#[test]
+fn window_rule_app_id_regex_not_blocks_unanchored_matches() {
+    let rule = lower_window_rule_block(&[waves::Entry::Assign(
+        "app_id_regex_not".into(),
+        "^steam_app_".into(),
+    )]);
+    assert!(!rule.matches(Some("steam_app_570"), None, None, false, false));
+    assert!(rule.matches(Some("mpv"), None, None, false, false));
+    assert!(rule.matches(None, None, None, false, false));
+
+    // Unanchored, exactly like `app_id_regex`.
+    let unanchored = lower_window_rule_block(&[waves::Entry::Assign(
+        "app_id_regex_not".into(),
+        "steam".into(),
+    )]);
+    assert!(!unanchored.matches(Some("steam_app_570"), None, None, false, false));
+}
+
+#[test]
+fn window_rule_negative_regex_list_drops_only_the_invalid_pattern() {
+    let rule = lower_window_rule_block(&[waves::Entry::Assign(
+        "app_id_regex_not".into(),
+        "[\"[\", \"^steam_app_\", \"^wine\"]".into(),
+    )]);
+    assert_eq!(rule.app_id_regex_not.len(), 2);
+    assert!(!rule.matches(Some("steam_app_570"), None, None, false, false));
+    assert!(!rule.matches(Some("wine-preloader"), None, None, false, false));
+    assert!(rule.matches(Some("mpv"), None, None, false, false));
+}
+
+#[test]
+fn window_rule_title_regex_not_and_string_exclusion_combine() {
+    let rule = lower_window_rule_block(&[
+        waves::Entry::Assign("title_regex_not".into(), "(?i)private browsing".into()),
+        waves::Entry::Assign("title_not".into(), "splash".into()),
+    ]);
+    assert!(!rule.matches(None, Some("A Private Browsing window"), None, false, false));
+    assert!(!rule.matches(None, Some("Splash screen"), None, false, false));
+    assert!(rule.matches(None, Some("Normal tab"), None, false, false));
+    assert!(rule.matches(None, None, None, false, false));
+}

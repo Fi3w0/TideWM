@@ -4,6 +4,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added `app_id_regex_not` and `title_regex_not` to `rule { }`. They accept a
+  single regex or a list, compile once at lowering, and an invalid pattern is
+  dropped on its own while the remaining entries stay active. A window whose
+  app id or title matches any listed pattern fails the rule; a window with no
+  app id or title still passes.
 - Added `app_id_not` and `title_not` list matchers to `rule { }`. Both take a
   single string or a Wave list, repeated keys accumulate, and they compare
   case-insensitively (exact for app ids, substring for titles). They are part
