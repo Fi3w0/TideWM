@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `lower_ocean_reef` bounds reef `x`/`y` to +/-1073741824 and
+  `width`/`height` to 1..=1048576 before they reach the BSP split and
+  float-placement arithmetic, so out-of-range config values are dropped
+  with a warning instead of overflowing an `i32` sum in a debug build.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

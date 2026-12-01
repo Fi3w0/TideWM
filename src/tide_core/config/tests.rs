@@ -1382,6 +1382,50 @@ fn ocean_selector_reefs_bookmarks_and_actions_parse_without_resolution_defaults(
 }
 
 #[test]
+fn ocean_reef_out_of_range_coordinates_are_ignored_and_the_rest_is_kept() {
+    let entries = wave_entries(
+        "engine = ocean\n\
+             ocean {\n\
+                 reef far {\n\
+                     x = 2147483000\n\
+                     y = 0\n\
+                     width = 1920\n\
+                     height = 1080\n\
+                 }\n\
+                 reef near {\n\
+                     x = 5\n\
+                     y = 6\n\
+                     width = 100\n\
+                     height = 200\n\
+                 }\n\
+             }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+
+    let far = config
+        .ocean
+        .reefs
+        .iter()
+        .find(|reef| reef.name == "far")
+        .expect("far reef should parse");
+    assert_eq!(far.x, 0);
+    assert_eq!(far.y, 0);
+    assert_eq!(far.width, Some(1920));
+    assert_eq!(far.height, Some(1080));
+
+    let near = config
+        .ocean
+        .reefs
+        .iter()
+        .find(|reef| reef.name == "near")
+        .expect("near reef should parse");
+    assert_eq!(near.x, 5);
+    assert_eq!(near.y, 6);
+    assert_eq!(near.width, Some(100));
+    assert_eq!(near.height, Some(200));
+}
+
+#[test]
 fn parsed_keybinds_are_authoritative_and_never_merge_hidden_defaults() {
     let dir = TestDir::new("mod-frees-super");
     let main = dir.write(
