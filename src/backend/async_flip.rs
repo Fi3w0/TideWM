@@ -251,6 +251,32 @@ pub(crate) fn crtc_state_unchanged(commit_pending: bool, armed_vrr: bool, vrr: b
     !commit_pending && armed_vrr == vrr
 }
 
+/// What an armed output does with one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArmedFramePlan {
+    /// Flip the client's new buffer.
+    Flip,
+    /// Nothing new to flip: stay armed and skip the frame (moving the
+    /// cursor first when it moved).
+    Skip,
+    /// Hand off to a synchronous `DrmCompositor` frame.
+    Exit,
+}
+
+/// Plans an armed frame. A redraw while the client has no new buffer (a
+/// cursor move, another output's damage, an animation tick) skips the frame
+/// instead of leaving tearing for a synchronous commit of the same buffer,
+/// unless the client has been quiet long enough that it may be waiting for
+/// the arming buffer `DrmCompositor` holds (`release_due`).
+pub(crate) fn armed_frame_plan(eligibility: AsyncEligibility, release_due: bool) -> ArmedFramePlan {
+    match eligibility {
+        AsyncEligibility::Eligible => ArmedFramePlan::Flip,
+        AsyncEligibility::SameBuffer if release_due => ArmedFramePlan::Exit,
+        AsyncEligibility::SameBuffer => ArmedFramePlan::Skip,
+        AsyncEligibility::FallbackToCompositor => ArmedFramePlan::Exit,
+    }
+}
+
 /// Pure eligibility verdict for one candidate frame against an armed scanout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AsyncEligibility {
@@ -282,9 +308,13 @@ pub(crate) enum AsyncFlipOutcome {
     /// DRM rejected the async atomic commit (e.g. `EINVAL` / `EBUSY`); caller
     /// should count the rejection and fall back to `DrmCompositor`.
     Rejected,
-    /// The cursor plane was moved and the client has no new buffer. Nothing
-    /// was flipped, so the caller skips this frame and stays in async mode.
-    CursorOnly { render_states: RenderElementStates },
+    /// The client has no new buffer; the cursor plane was moved if the
+    /// cursor moved. Nothing was flipped, so the caller skips this frame and
+    /// stays in async mode.
+    Skipped {
+        cursor_plane: bool,
+        render_states: RenderElementStates,
+    },
 }
 
 pub(crate) struct AsyncFlipState {
@@ -515,19 +545,14 @@ impl AsyncFlipState {
             current_commit,
             &candidate_geometry,
         );
-        if eligibility == AsyncEligibility::SameBuffer
-            && self.handoff.release_due_in(release_window, Instant::now()) == Some(Duration::ZERO)
-        {
-            // Nothing new from the client for a while. It may be waiting for
-            // the arming buffer `DrmCompositor` still holds; one synchronous
-            // frame releases it.
+        // Nothing new from the client for a while means it may be waiting
+        // for the arming buffer `DrmCompositor` still holds; one synchronous
+        // frame releases it.
+        let release_due =
+            self.handoff.release_due_in(release_window, Instant::now()) == Some(Duration::ZERO);
+        let plan = armed_frame_plan(eligibility, release_due);
+        if plan == ArmedFramePlan::Exit {
             return AsyncFlipOutcome::NotEligible(Other);
-        }
-        match (eligibility, cursor_target) {
-            (AsyncEligibility::FallbackToCompositor, _) | (AsyncEligibility::SameBuffer, None) => {
-                return AsyncFlipOutcome::NotEligible(Other);
-            }
-            _ => {}
         }
         if let Some(location) = cursor_target {
             if !self.move_cursor_plane(drm_surface, location) {
@@ -540,11 +565,12 @@ impl AsyncFlipState {
             // `move_cursor_plane` marked KMS as diverged: a queued handoff
             // frame sends `DrmCompositor`'s current cursor plane state, and
             // an empty one makes the caller reset it first.
-            if eligibility == AsyncEligibility::SameBuffer {
-                return AsyncFlipOutcome::CursorOnly {
-                    render_states: zero_copy_states(target_id, output_phys),
-                };
-            }
+        }
+        if plan == ArmedFramePlan::Skip {
+            return AsyncFlipOutcome::Skipped {
+                cursor_plane: matches!(cursor_snapshot, ArmedCursor::HardwarePlane { .. }),
+                render_states: zero_copy_states(target_id, output_phys),
+            };
         }
 
         let fb_handle: framebuffer::Handle = *fb.as_ref().as_ref();
@@ -1123,6 +1149,20 @@ mod tests {
         let mut moved = base.clone();
         moved.dst.loc.x = 1;
         assert_ne!(base, moved);
+    }
+
+    #[test]
+    fn redraw_without_a_new_client_buffer_stays_armed() {
+        use AsyncEligibility::{Eligible, FallbackToCompositor, SameBuffer};
+        assert_eq!(armed_frame_plan(Eligible, false), ArmedFramePlan::Flip);
+        assert_eq!(armed_frame_plan(Eligible, true), ArmedFramePlan::Flip);
+        assert_eq!(armed_frame_plan(SameBuffer, false), ArmedFramePlan::Skip);
+        // A quiet client may be starved of the arming buffer.
+        assert_eq!(armed_frame_plan(SameBuffer, true), ArmedFramePlan::Exit);
+        assert_eq!(
+            armed_frame_plan(FallbackToCompositor, false),
+            ArmedFramePlan::Exit
+        );
     }
 
     #[test]

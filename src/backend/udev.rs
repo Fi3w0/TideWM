@@ -2587,12 +2587,15 @@ fn render_surface(
                     sample.cursor_move_ioctl = report.ioctl;
                 }
                 match outcome {
-                    super::async_flip::AsyncFlipOutcome::CursorOnly { render_states } => {
-                        // Only the cursor moved and the client has nothing
-                        // new, so no flip and no VBlank: handle it like an
+                    super::async_flip::AsyncFlipOutcome::Skipped {
+                        cursor_plane,
+                        render_states,
+                    } => {
+                        // The client has nothing new (at most the cursor
+                        // moved), so no flip and no VBlank: handle it like an
                         // empty frame and stay armed.
                         sample.empty = true;
-                        sample.cursor_plane = true;
+                        sample.cursor_plane = cursor_plane;
                         state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
                         state.send_window_frames(output, state.start_time.elapsed(), placements);
                         state.has_active_animation();
