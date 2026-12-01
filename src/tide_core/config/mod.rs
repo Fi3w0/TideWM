@@ -1698,4 +1698,6 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod spatial_parse_tests;
+#[cfg(test)]
 mod value_helper_tests;

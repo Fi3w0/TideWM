@@ -4,6 +4,9 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 14 tests for the spatial enum and workspace list parsers
+  (`parse_viscosity`, `parse_layout_algorithm`, `parse_master_orientation`,
+  `parse_split_bias`, `parse_workspace_gaps`, `parse_workspace_names`).
 - Added 21 tests for the config value helpers (`parse_list_value`,
   `list_items`, `parse_u32_list`, the duration parsers, `parse_bool`,
   `parse_f32_clamped` and the `set_*` mutators).
