@@ -1524,12 +1524,20 @@ env {
 
 ### `input { device <name> { } }`
 
-Per-device output mapping and calibration are available on the standalone udev backend. The block header is the exact, case-sensitive descriptive name reported by `libinput list-devices`. This follows Hyprland's exact device-name selection while using niri's `map-to-output` and six-number calibration semantics. Multiple matching blocks fold in config order, with the last value for each field winning.
+Per-device output mapping, calibration and libinput pointer settings are available on the standalone udev backend. The block header is the exact, case-sensitive descriptive name reported by `libinput list-devices`. This follows Hyprland's exact device-name selection while using niri's `map-to-output` and six-number calibration semantics. Multiple matching blocks fold in config order, with the last value for each field winning.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `map_to_output` | output name | unset | Maps absolute pointer, touch, and tablet coordinates into that output's logical geometry. Relative devices are confined to the same output. If the output is disconnected, the device temporarily uses TideWM's ordinary fallback and binds again when the output returns. |
 | `calibration_matrix` | list of 6 finite floats | unset | Sends `[a, b, c, d, e, f]` to libinput as the first two rows of its affine calibration matrix: `x' = ax + by + c`, `y' = dx + ey + f`. Removing the key on reload restores the device's libinput/udev default matrix. |
+| `accel_speed` | float | unset | `-1.0` (slowest) to `1.0` (fastest). Out-of-range and non-finite values are ignored. |
+| `accel_profile` | string | unset | `adaptive` or `flat`. |
+| `natural_scroll` | bool | unset | Reverse scroll direction for this device. |
+| `left_handed` | bool | unset | Swap left and right buttons for this device. |
+| `middle_emulation` | bool | unset | Emulate a middle click from a simultaneous left+right press. |
+| `enabled` | bool | unset | `false` disables the device completely; `true` re-enables it. Unset leaves the current send-events mode alone, so a touchpad toggled off with `toggle-touchpad` stays off. |
+
+These pointer settings override the `mouse { }` and `touchpad { }` blocks for this device. Removing one of them on reload does not restore libinput's default; restart TideWM or set the value explicitly. `calibration_matrix` keeps its existing reset behaviour.
 
 ```
 input {

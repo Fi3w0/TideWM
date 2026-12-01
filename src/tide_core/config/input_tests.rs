@@ -70,3 +70,67 @@ fn numlock_lowers_to_true_and_defaults_off() {
     )]);
     assert!(!Config::from_raw(invalid).0.input.numlock);
 }
+
+#[test]
+fn device_blocks_fold_libinput_overrides_in_order() {
+    let raw = lower_entries(&[waves::Entry::Block(
+        "input".into(),
+        "".into(),
+        vec![
+            waves::Entry::Block(
+                "device".into(),
+                "Mouse".into(),
+                vec![
+                    waves::Entry::Assign("accel_speed".into(), "-0.25".into()),
+                    waves::Entry::Assign("accel_profile".into(), "flat".into()),
+                ],
+            ),
+            waves::Entry::Block(
+                "device".into(),
+                "Mouse".into(),
+                vec![
+                    waves::Entry::Assign("natural_scroll".into(), "true".into()),
+                    waves::Entry::Assign("accel_speed".into(), "0.5".into()),
+                    waves::Entry::Assign("enabled".into(), "false".into()),
+                ],
+            ),
+        ],
+    )]);
+
+    let mouse = raw.input.resolve_device("Mouse");
+    assert_eq!(mouse.accel_speed, Some(0.5));
+    assert_eq!(mouse.accel_profile.as_deref(), Some("flat"));
+    assert_eq!(mouse.natural_scroll, Some(true));
+    assert_eq!(mouse.enabled, Some(false));
+
+    let unknown = raw.input.resolve_device("Other Mouse");
+    assert_eq!(unknown.accel_speed, None);
+    assert_eq!(unknown.accel_profile, None);
+    assert_eq!(unknown.natural_scroll, None);
+    assert_eq!(unknown.left_handed, None);
+    assert_eq!(unknown.middle_emulation, None);
+    assert_eq!(unknown.enabled, None);
+}
+
+#[test]
+fn device_blocks_ignore_invalid_accel_speed() {
+    let raw = lower_entries(&[waves::Entry::Block(
+        "input".into(),
+        "".into(),
+        vec![waves::Entry::Block(
+            "device".into(),
+            "Mouse".into(),
+            vec![
+                waves::Entry::Assign("accel_speed".into(), "2".into()),
+                waves::Entry::Assign("left_handed".into(), "true".into()),
+                waves::Entry::Assign("accel_speed".into(), "NaN".into()),
+                waves::Entry::Assign("middle_emulation".into(), "true".into()),
+            ],
+        )],
+    )]);
+
+    let mouse = raw.input.resolve_device("Mouse");
+    assert_eq!(mouse.accel_speed, None);
+    assert_eq!(mouse.left_handed, Some(true));
+    assert_eq!(mouse.middle_emulation, Some(true));
+}

@@ -4,6 +4,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `InputDeviceConfig` gains `accel_speed`, `accel_profile`,
+  `natural_scroll`, `left_handed`, `middle_emulation` and `enabled`;
+  `resolve` folds them in block order and `apply_device_overrides` applies
+  them after the class blocks at registration and on config reload.
 - `input.numlock` defaults to false and is applied once in `Tide::new`
   through `apply_startup_numlock` after either `add_keyboard` path.
 - `input { mouse { } }` lowers to `MouseConfig`; `apply_mouse_config`

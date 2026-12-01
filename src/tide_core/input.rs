@@ -432,6 +432,43 @@ fn apply_device_calibration(
     }
 }
 
+/// Applies a matching `input { device "<name>" { } }` block. Class blocks
+/// (`touchpad`, `mouse`) run first, so these fields win. `toggle-touchpad`
+/// also runs before this, so an `enabled = false` device block still wins;
+/// an unset `enabled` leaves send-events mode alone and cannot re-enable a
+/// touchpad the user toggled off.
+fn apply_device_overrides(config: &InputDeviceConfig, device: &mut InputDevice) {
+    if let Some(enabled) = config.enabled {
+        let mode = if enabled {
+            SendEventsMode::ENABLED
+        } else {
+            SendEventsMode::DISABLED
+        };
+        warn_on_config_err(device.config_send_events_set_mode(mode), "enabled");
+    }
+    if let Some(speed) = config.accel_speed {
+        warn_on_config_err(device.config_accel_set_speed(speed), "accel_speed");
+    }
+    if let Some(profile) = &config.accel_profile {
+        apply_accel_profile(device, profile);
+    }
+    if let Some(enabled) = config.natural_scroll {
+        warn_on_config_err(
+            device.config_scroll_set_natural_scroll_enabled(enabled),
+            "natural_scroll",
+        );
+    }
+    if let Some(enabled) = config.left_handed {
+        warn_on_config_err(device.config_left_handed_set(enabled), "left_handed");
+    }
+    if let Some(enabled) = config.middle_emulation {
+        warn_on_config_err(
+            device.config_middle_emulation_set_enabled(enabled),
+            "middle_emulation",
+        );
+    }
+}
+
 fn absolute_position_on_output(
     position: Point<f64, Logical>,
     geometry: Rectangle<i32, Logical>,
@@ -547,6 +584,7 @@ impl Tide {
         }
         let device_config = self.config.input.resolve_device(device.name().as_ref());
         apply_device_calibration(&device_config, device, false);
+        apply_device_overrides(&device_config, device);
         if !self.input.known_input_devices.contains(device) {
             self.input.known_input_devices.push(device.clone());
         }
@@ -586,6 +624,7 @@ impl Tide {
             let reset =
                 previous.calibration_matrix.is_some() && current.calibration_matrix.is_none();
             apply_device_calibration(&current, device, reset);
+            apply_device_overrides(&current, device);
         }
         self.refresh_input_device_outputs();
     }

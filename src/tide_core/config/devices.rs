@@ -94,6 +94,24 @@ impl InputDeviceConfig {
             if let Some(matrix) = device.calibration_matrix {
                 resolved.calibration_matrix = Some(matrix);
             }
+            if let Some(speed) = device.accel_speed {
+                resolved.accel_speed = Some(speed);
+            }
+            if let Some(profile) = &device.accel_profile {
+                resolved.accel_profile = Some(profile.clone());
+            }
+            if let Some(enabled) = device.natural_scroll {
+                resolved.natural_scroll = Some(enabled);
+            }
+            if let Some(enabled) = device.left_handed {
+                resolved.left_handed = Some(enabled);
+            }
+            if let Some(enabled) = device.middle_emulation {
+                resolved.middle_emulation = Some(enabled);
+            }
+            if let Some(enabled) = device.enabled {
+                resolved.enabled = Some(enabled);
+            }
         }
         resolved
     }
@@ -110,6 +128,16 @@ pub struct InputDeviceConfig {
     pub name: String,
     pub map_to_output: Option<String>,
     pub calibration_matrix: Option<[f32; 6]>,
+    /// Libinput pointer overrides for this exact device. Class blocks
+    /// (`mouse`, `touchpad`) apply first, then these fields win.
+    pub accel_speed: Option<f64>,
+    pub accel_profile: Option<String>,
+    pub natural_scroll: Option<bool>,
+    pub left_handed: Option<bool>,
+    pub middle_emulation: Option<bool>,
+    /// `Some(false)` disables the device through libinput; `None` leaves
+    /// its current send-events mode untouched.
+    pub enabled: Option<bool>,
 }
 
 /// Global libinput touchpad settings (udev backend only -- winit's nested
@@ -555,6 +583,20 @@ fn lower_input_device_block(header: &str, body: &[waves::Entry]) -> Option<Input
                     "calibration_matrix needs exactly six finite numbers, ignoring"
                 ),
             },
+            "accel_speed" => match parse_accel_speed(value) {
+                Some(speed) => device.accel_speed = Some(speed),
+                None => tracing::warn!(
+                    device = name,
+                    key,
+                    value,
+                    "Expected accel_speed from -1.0 to 1.0, ignoring"
+                ),
+            },
+            "accel_profile" => device.accel_profile = Some(value.clone()),
+            "natural_scroll" => set_opt_bool(&mut device.natural_scroll, key, value),
+            "left_handed" => set_opt_bool(&mut device.left_handed, key, value),
+            "middle_emulation" => set_opt_bool(&mut device.middle_emulation, key, value),
+            "enabled" => set_opt_bool(&mut device.enabled, key, value),
             other => tracing::warn!(
                 device = name,
                 key = %other,
