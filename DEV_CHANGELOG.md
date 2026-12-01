@@ -31,8 +31,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
   bodies `sync_float_physics_bodies` just created (a kick still requests its
   own); a request after every fixed step pinged the wakeup right before the
   render that path was about to do, walked every output again and inflated
-  `redraw_requests`. Currents and buoyancy request on start, stop or resync
-  and leave the continuing frames to each output's own re-arm.
+  `redraw_requests`. Currents and buoyancy request only when an effect
+  starts moving (`starts_moving`) or a buoyancy resync finds a moving
+  window; a settle or a paused new drift no longer wakes the loop, since
+  the output re-armed on its last moving frame.
 - New counters: per output `native_render.animation_rearms` and
   `redraw_requests`; top-level `native_maintenance` (`ticks`,
   `animation_active_ticks`, `animated_outputs`). Tests: pure cadence cases

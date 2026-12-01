@@ -198,3 +198,86 @@ fn float_physics_does_not_rewake_its_own_output() {
     }
     float_physics_requests_only_its_start();
 }
+/// Runs `tick` until it reports that the effect stopped moving, asserting
+/// that no call asks `output` for a frame. An output showing a moving effect
+/// re-arms its own frames, and these clocks run right before a render on
+/// every render path, so a request here only wakes the loop again.
+fn assert_no_request_while_moving(
+    fixture: &mut Fixture,
+    output: &Output,
+    what: &str,
+    mut tick: impl FnMut(&mut Fixture) -> bool,
+) {
+    let mut moved = false;
+    for step in 0..200 {
+        std::thread::sleep(Duration::from_millis(10));
+        let moving = tick(fixture);
+        let requests = fixture.state.take_redraw_requests();
+        assert!(
+            !requests.includes(output),
+            "{what}, step {step}: a running effect asked its own output for a frame"
+        );
+        moved |= moving;
+        if moved && !moving {
+            return;
+        }
+    }
+    assert!(moved, "{what} never moved");
+}
+
+fn buoyancy_requests_only_its_start() {
+    let (mut fixture, first, _, surface) = two_outputs();
+    fixture.state.toggle_floating(&surface);
+    for _ in 0..2 {
+        fixture.dispatch();
+    }
+    fixture.state.refresh_space();
+    // Settle whatever the float toggle started.
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(10));
+        fixture.state.update_buoyancy();
+        if !fixture
+            .state
+            .physics
+            .window_buoyancy
+            .values()
+            .any(crate::buoyancy::BuoyancyState::needs_frame)
+        {
+            break;
+        }
+    }
+    assert!(fixture.state.physics.window_buoyancy.contains_key(&surface));
+
+    // Losing focus starts the sink: one request.
+    fixture
+        .state
+        .focus_window(None, SERIAL_COUNTER.next_serial());
+    fixture.state.take_redraw_requests();
+    let mut started = false;
+    for _ in 0..3 {
+        fixture.state.update_buoyancy();
+        started |= fixture.state.take_redraw_requests().includes(&first);
+    }
+    assert!(started, "the sink did not ask its output to start");
+    assert_no_request_while_moving(&mut fixture, &first, "buoyancy", |fixture| {
+        fixture.state.update_buoyancy();
+        fixture
+            .state
+            .physics
+            .window_buoyancy
+            .values()
+            .any(crate::buoyancy::BuoyancyState::needs_frame)
+    });
+}
+
+#[test]
+fn buoyancy_does_not_rewake_its_own_output() {
+    if run_isolated(
+        "TIDEWM_OUTPUT_PACING_BUOYANCY_CHILD",
+        concat!(module_path!(), "::buoyancy_does_not_rewake_its_own_output"),
+        &format!("engine = classic\nwater_effects = true\nborder {{\n animate = false\n}}\nbuoyancy {{\n enabled = true\n}}\n{BASE}"),
+    ) {
+        return;
+    }
+    buoyancy_requests_only_its_start();
+}

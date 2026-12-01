@@ -501,17 +501,14 @@ impl Tide {
                 .physics
                 .window_currents
                 .get(&surface)
-                .map(crate::currents::CurrentDrift::needs_frame);
+                .is_some_and(crate::currents::CurrentDrift::needs_frame);
             let drift = self
                 .physics
                 .window_currents
                 .entry(surface.clone())
                 .or_insert_with(|| crate::currents::CurrentDrift::new(now, phase, paused));
             drift.tick(now, paused);
-            // Each output showing a moving drift re-arms its own frames, so
-            // only a start or a stop needs a wake from here. Asking on every
-            // tick re-armed the redraw wakeup that runs this tick.
-            if was_moving != Some(drift.needs_frame()) {
+            if starts_moving(was_moving, drift.needs_frame()) {
                 changed.insert(surface);
             }
         }
@@ -612,11 +609,9 @@ impl Tide {
             };
             let was_moving = state.needs_frame();
             state.tick(now, target, settle);
-            // Outputs showing a transition re-arm their own frames; a start,
-            // a stop or a resync needs one wake. Asking on every tick
-            // re-armed the redraw wakeup that runs this tick.
+            // A resync may have brought a moving window into view.
             let moving = state.needs_frame();
-            if moving != was_moving || (resynced && moving) {
+            if starts_moving(was_moving, moving) || (resynced && moving) {
                 changed.insert(surface.clone());
             }
         }
@@ -1587,5 +1582,27 @@ impl Tide {
         skip_configure_for: Option<&WlSurface>,
     ) {
         self.retile_filtered(interactive, skip_configure_for, None);
+    }
+}
+
+/// Whether a cosmetic effect's clock must wake the outputs showing it. Only
+/// a start needs one: while the effect moves, every output showing it
+/// re-arms its own frames, and the frame after it stops is already armed.
+/// The clocks run right before a render on every render path, so asking on
+/// every tick (or for a still, new effect) only re-armed the redraw wakeup.
+fn starts_moving(was_moving: bool, moving: bool) -> bool {
+    moving && !was_moving
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_start_wakes_the_outputs() {
+        assert!(super::starts_moving(false, true));
+        assert!(!super::starts_moving(true, true));
+        // Settling: the output re-armed on its last moving frame.
+        assert!(!super::starts_moving(true, false));
+        // A new effect created still (a paused drift) has nothing to draw.
+        assert!(!super::starts_moving(false, false));
     }
 }
