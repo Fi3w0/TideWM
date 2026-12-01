@@ -4,6 +4,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `migrate_classic_to_ocean` dropped trees whose output was gone after
+  `unindex_tree_owners` had removed their owners (all heads removed, then
+  `create_virtual_output`, which does not adopt orphans). Remaining trees are now
+  pushed as reefs on the first live output at free workspace slots, with room
+  reserved on its island so they cannot overlap the next island, and a warning
+  is logged. Whether `create_virtual_output` should adopt orphans stays an open
+  owner decision. Test
+  `classic_to_ocean_rehomes_dormant_trees_after_zero_output_virtual_output`.
 - `migrate_ocean_to_classic` picked the reef's output from the nearest camera in
   shared-canvas mode, which could differ from `FullscreenEntry.output` and
   trip the `layout.output_of` invariant. A tree holding a fullscreen (then

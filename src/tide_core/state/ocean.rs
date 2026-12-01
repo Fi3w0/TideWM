@@ -819,7 +819,23 @@ impl Tide {
                 .unwrap_or(1);
             max_workspaces.insert(output_name.clone(), max_workspace);
         }
-        let island_x = ocean_island_origins(&output_viewports, &max_workspaces, reef_gap);
+        // Reserve room on the first live output's island for any dormant
+        // trees whose outputs are no longer connected so re-homing them
+        // below cannot overlap another output's island.
+        let mut island_max_workspaces = max_workspaces.clone();
+        if let Some((first_output, _)) = output_viewports.first() {
+            let orphaned_trees = trees
+                .iter()
+                .filter(|(name, _, _)| !output_viewports.iter().any(|(live, _)| live == name))
+                .count();
+            if orphaned_trees > 0 {
+                let entry = island_max_workspaces
+                    .entry(first_output.clone())
+                    .or_insert(1);
+                *entry = entry.saturating_add(orphaned_trees as u32);
+            }
+        }
+        let island_x = ocean_island_origins(&output_viewports, &island_max_workspaces, reef_gap);
 
         // Clear Classic-only pseudo-tile state; groups and pin semantics migrate.
         self.spatial.workspaces.pseudo_tiled.clear();
@@ -855,6 +871,40 @@ impl Tide {
             self.spatial
                 .ocean
                 .set_camera_origin(output_name, crate::ocean::OceanPoint { x: cam_x, y: 0.0 });
+        }
+
+        // Re-home any remaining trees that belonged to disconnected outputs
+        // (for instance after a zero-output interval followed by a virtual
+        // output) onto the first live output instead of dropping them.
+        if !trees.is_empty() {
+            if let Some((target_output, geometry)) = output_viewports.first() {
+                let base_x = island_x.get(target_output).copied().unwrap_or(0);
+                let viewport = geometry.size;
+                let base_max = max_workspaces.get(target_output).copied().unwrap_or(1);
+                for (n, (output_name, workspace, tree)) in trees.into_iter().enumerate() {
+                    let ws = base_max.saturating_add(1).saturating_add(n as u32);
+                    let reef_x = ocean_reef_x(base_x, ws, viewport.w, reef_gap);
+                    let reef_rect = Rectangle::new(Point::from((reef_x, 0)), viewport);
+                    let reef_name = self
+                        .config
+                        .workspace_names
+                        .iter()
+                        .find_map(|(name, number)| (*number == workspace).then(|| name.clone()))
+                        .unwrap_or_else(|| format!("ws-{workspace}"));
+                    tracing::warn!(
+                        from = %output_name,
+                        to = %target_output,
+                        workspace,
+                        "Re-homing dormant workspace tree from disconnected output during Classic to Ocean migration"
+                    );
+                    self.spatial.ocean.push_migrated_reef(
+                        reef_name,
+                        reef_rect,
+                        tree,
+                        target_output,
+                    );
+                }
+            }
         }
 
         // Floating windows translate to world coordinates around their

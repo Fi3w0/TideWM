@@ -1822,3 +1822,57 @@ rule {
     );
     println!("ocean to classic fullscreen output checked");
 }
+
+#[test]
+fn classic_to_ocean_rehomes_dormant_trees_after_zero_output_virtual_output() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "classic_to_ocean_rehomes_dormant_trees_after_zero_output_virtual_output",
+        config,
+        "dormant trees rehomed checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let w1 = map(&mut f, "a");
+    let w2 = map(&mut f, "a");
+
+    // Disconnect every physical output so the trees stay dormant under the dead output name.
+    let outputs: Vec<_> = f.state.space.outputs().cloned().collect();
+    for output in outputs {
+        f.state.disconnect_output(&output);
+    }
+    assert_eq!(f.state.space.outputs().count(), 0);
+
+    // Add a virtual output (which does not adopt orphaned trees) and switch Classic -> Ocean.
+    f.state
+        .create_virtual_output(
+            None,
+            (1200, 900),
+            None,
+            crate::state::VirtualOutputOrigin::Runtime,
+        )
+        .expect("virtual output should be created");
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Ocean));
+    f.dispatch();
+
+    for (label, surface) in [("w1", &w1), ("w2", &w2)] {
+        let found = owners(&f.state, surface);
+        assert_eq!(
+            found.len(),
+            1,
+            "{label} must keep an owner after Classic -> Ocean re-homing, got {found:?}"
+        );
+    }
+    println!("dormant trees rehomed checked");
+}

@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Switching to Ocean after every monitor was unplugged and a virtual output added
+  no longer loses the windows of the unplugged monitors. They land on the first
+  live output.
 - Switching from Ocean to Classic or Scroll keeps a fullscreen or maximized window
   on the monitor it was fullscreen on, even with a shared canvas.
 - Swapping workspaces between monitors now also moves parked Depth Deck windows
