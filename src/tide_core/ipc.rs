@@ -2167,7 +2167,10 @@ pub(crate) fn focus_rank_regression(state: &mut Tide, windows: &[smithay::deskto
     state.input.focus_history.push(first);
     assert_eq!(rank(state, second_window), 0);
     assert_eq!(rank(state, first_window), 1);
-    state.input.focus_history.retain(|surface| surface != &second);
+    state
+        .input
+        .focus_history
+        .retain(|surface| surface != &second);
     assert!(rank(state, second_window).is_null());
 }
 
@@ -2297,14 +2300,12 @@ mod tests {
         let mut config = config::Config::test_default();
         config.keybinds.clear();
         config.modes.clear();
-        config.keybinds.push(config::Config::test_keybind(
-            "Super+Z",
-            "close-window",
-        ));
-        config.keybinds.push(config::Config::test_keybind(
-            "Super+A",
-            "toggle-floating",
-        ));
+        config
+            .keybinds
+            .push(config::Config::test_keybind("Super+Z", "close-window"));
+        config
+            .keybinds
+            .push(config::Config::test_keybind("Super+A", "toggle-floating"));
         config.modes.insert(
             "nav".into(),
             vec![config::Config::test_keybind("Escape", "exit-mode")],

@@ -4849,10 +4849,7 @@ fn xwayland_pins_the_x11_scale_unless_turned_off() {
 
 #[test]
 fn keybinds_keep_the_configured_combo_and_action_text() {
-    let raw = lower_entries(&[waves::Entry::Bind(
-        "Super+Q".into(),
-        "close-window".into(),
-    )]);
+    let raw = lower_entries(&[waves::Entry::Bind("Super+Q".into(), "close-window".into())]);
     let (config, warnings) = Config::from_raw(raw);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(config.keybinds.len(), 1);
