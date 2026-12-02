@@ -2,8 +2,21 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
-## Unreleased
+## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 
+- Showing a scratchpad now moves keyboard focus to its window, and hiding
+  it gives focus back to the workspace underneath. Before, in Scroll the
+  keyboard stayed on a window of the workspace you had just left, so
+  typing went into a window you could not see.
+- `tidectl` now answers with an error for a workspace name, Ocean bookmark
+  or mode that does not exist (`tidectl workspace web` without a
+  `workspace_name` for it, `tidectl mode typo`), instead of saying `ok`
+  and doing nothing. Keybinds behave as before.
+- A flood of `tidectl` connections no longer writes one log line per
+  refused client; TideWM logs once every 10 seconds with a count.
+- The `workspace_name` and `workspace_gaps` examples in the documentation
+  now show the quoted form (`workspace_name = "3 web"`) that actually
+  parses.
 - An `output` block can now address a monitor by its `make model serial`
   description (as `tidectl outputs` prints them) as well as by connector
   name, so the same block follows the monitor to whichever port it is

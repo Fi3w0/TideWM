@@ -2,8 +2,33 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 
+- `state/focus.rs`: `refocus_after_hide` now skips windows whose owning
+  workspace is not the active one on their output. Scroll keeps the
+  outgoing workspace's windows mapped in `Space` (that is what slides),
+  so the focus-history pick found the window that was just hidden; a
+  `toggle-scratchpad` (and any Scroll switch that ran through
+  `apply_workspace_switch`) left keyboard focus on it. The ownership
+  lookup moved out of `activate_toplevel` into `workspace_owner` and
+  `on_hidden_workspace` (pinned windows are never hidden; Ocean has no
+  owner). Covered by `handlers/scratchpad_focus_test.rs` in Classic and
+  Scroll.
+- `ipc.rs`: `run_ipc_action` refuses, through `unresolved_action_target`,
+  a `workspace:<name>`, `workspace-on:<o>:<name>`, `move-to-workspace:<name>`
+  or `move-column-to-workspace:<name>` with no `workspace_names` entry
+  (Classic and Scroll), a `workspace:<name>` with no Ocean bookmark
+  (`OceanSpace::has_bookmark`, Ocean), and `mode:<name>` with no `mode`
+  block. Checked when each action runs, so a batch stops at the bad step
+  after the earlier ones ran (runtime bookmarks can be created mid-batch).
+  The keybind path still warns and ignores. Test:
+  `handlers/ipc_action_errors_test.rs` (via the new `#[cfg(test)]`
+  `ipc::test_response`).
+- `ipc.rs`: the connection-limit warning goes through
+  `DroppedClientWarning`, at most once per 10 s with the number of clients
+  dropped since the previous line (a 300-connection flood wrote 239 lines).
+- `DOCUMENTATION.md`: `workspace_name = 3 web` and `workspace_gaps = 3 0`
+  were Lua syntax errors; the examples now use the quoted string form.
 - `OutputConfig::matches(connector, make, model, serial)` in
   `config/devices.rs`: exact connector name, or the whole
   `make model serial` string ASCII case-insensitively with `Unknown` for
