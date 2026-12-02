@@ -1072,9 +1072,9 @@ impl Tide {
             )
         });
 
-        let repeat_delay = Duration::from_millis(self.config.input.repeat_delay.max(0) as u64);
-        self.accessibility.as_ref().unwrap().process_key(
-            repeat_delay,
+        self.accessibility.as_ref().unwrap().process_key_gated(
+            &self.session_lock,
+            Duration::from_millis(self.config.input.repeat_delay.max(0) as u64),
             time,
             key_state == KeyState::Released,
             mods,

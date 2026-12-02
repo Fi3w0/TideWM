@@ -1267,9 +1267,9 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
     }
 }
 
-/// `quit` needs one event-loop turn of grace so the tiny success response
-/// registered by the connection callback can reach the client before the
-/// loop stops. Other actions remain synchronous, preserving batch order.
+/// `quit` waits one event-loop turn so its success response reaches the
+/// client first; other actions run synchronously in batch order. Not
+/// lock-gated on purpose: the 0600 socket means the session owner, as in niri.
 fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String> {
     if let Some(err) = unresolved_action_target(state, &action) {
         return Err(err);

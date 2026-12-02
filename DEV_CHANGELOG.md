@@ -2,6 +2,74 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- `state/depth_sleep.rs`: `depth_busy_windows` now also returns
+  `depth_focus_chain`, the focused window and every `dialog_parent` above
+  it (`xdg_toplevel.set_parent` or an xdg-foreign import; xwayland-satellite
+  maps X11 `WM_TRANSIENT_FOR` onto `set_parent`, so X11 dialogs are
+  covered). A repeated surface ends the walk, so a parent cycle cannot
+  loop. Before, Depth slept an editor while its modal Save dialog held
+  focus. Test: `handlers/depth_sleep_test.rs`
+  `depth_keeps_the_parent_of_a_focused_dialog_awake`.
+- `handlers/ext_workspace.rs`: Ocean has no workspaces, so
+  `refresh_ext_workspaces` advertises none while Ocean owns the layout
+  (the IPC `workspaces` query already answered `[]` there), and
+  `migrate_spatial_engine` already re-advertises on every engine switch.
+  The check sits in the ext-workspace refresh, not in
+  `advertised_workspaces`, because `state/workspace.rs` is on the
+  archcheck size ratchet and IPC gates Ocean itself.
+  `apply_ext_workspace_activation` returns early under Ocean (a client can
+  still hold a handle from before the switch) and while
+  `activation_blocked()` (session locking or locked, or an exclusive
+  layer), then runs `Action::SwitchWorkspaceOn(output, Number(n))` through
+  `run_action`, the entry keybinds and IPC use, instead of calling
+  `switch_workspace` directly. The inline tests moved to
+  `handlers/ext_workspace_tests.rs`, with two new ones: an Ocean switch
+  empties every group and a stale activation leaves the active workspace
+  alone, and a locked session ignores an activation that works once
+  unlocked. Audit finding 4 (gemini-code-audit-2026-11-30).
+- `handlers/wlr_foreign_toplevel_lock.rs` (new): `close`,
+  `set_maximized`/`unset_maximized` and `set_fullscreen`/`unset_fullscreen`
+  are dropped while `session_lock` is not `Unlocked`. `activate` was
+  already refused by `activate_toplevel`; minimize is a no-op. IPC
+  `action` stays allowed while locked on purpose: the socket is `0600`, so
+  a caller is the session owner, the same trust niri gives its socket; the
+  doc comment on `ipc::run_ipc_action` says so. Inline tests moved to
+  `handlers/wlr_foreign_toplevel_tests.rs`, plus a raw-protocol test that
+  binds the manager, locks, and checks that no `xdg_toplevel.close`,
+  maximize or fullscreen reaches the window.
+- `tide_core/wave_lua.rs` (new, split out of `wave.rs` with the text-only
+  loaders): `new_lua` calls `Lua::set_memory_limit(LUA_MEMORY_LIMIT)`,
+  64 MiB, an internal constant with no config key. It covers the session
+  VM, staged reloads, `tidectl eval`, `on` handlers and the test
+  `evaluate`, which all come from `new_lua`. The instruction budget never
+  counted allocation, so `string.rep("x", 2^31)` was one instruction and
+  2 GiB. Measured on a copy of a large real config (17 KiB of Wave over
+  five files): 19 KiB for the empty state, 117 KiB after loading, 48 KiB
+  after a full GC, so the cap is over 500 times the real need. Test:
+  `config_lua_memory_is_capped` (a 512 MiB `string.rep` fails, the state
+  stays usable). Audit finding 2c.
+- `backend/seat.rs` (new): the `wl_seat` is named after libseat's
+  `session.seat()` on the native backend and `winit` only when nested, as
+  niri does. `main.rs` opens the libseat session before `Tide::new` so
+  the seat is created with the right name; `Tide::new` takes the seat
+  name, and `udev::init_udev` takes the already opened session. The
+  smallvil comments around the seat creation went with it. Audit D3.
+- `accessibility/lock_gate.rs` (new): `process_key_gated` skips the
+  KeyboardMonitor while the session is not `Unlocked`: no `KeyEvent` is
+  queued and the key passes (fail open, like the DBus backpressure path),
+  so a lock-screen password never streams to a watcher. A release behind
+  the lock drops the suppressed-key and recipient records, so a key
+  grabbed before locking is not treated as held after unlocking. This
+  also stops Orca shortcuts on the lock screen, the trade-off the audit
+  named. `accessibility/dbus.rs`: `SetKeyGrabs` drops `Control_L/R` and
+  `Alt_L/R` from the bare-modifier list, because a grabbed modifier's
+  first press skips XKB and would break Ctrl+Alt+F<N>. A client that
+  grabs a full keystroke or the whole keyboard can still swallow the VT
+  key itself. Inline tests moved to `accessibility/tests.rs`, with tests
+  for both. Audit finding 1.
+
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 
 - `state/focus.rs`: `refocus_after_hide` now skips windows whose owning
