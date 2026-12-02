@@ -20,8 +20,12 @@ pub(super) struct Stream {
 
 #[interface(name = "org.gnome.Mutter.ScreenCast.Stream")]
 impl Stream {
-    /// Exposes `size` and `cursor-mode` so consumers can negotiate PipeWire
-    /// formats before frames arrive.
+    /// Only the `size` key: real Mutter's `Parameters` dict is documented
+    /// to carry more (`position`, `cursor-mode`, `mapping-id`...) but
+    /// `size` is the one every consumer actually needs before a stream
+    /// exists to negotiate PipeWire formats against, and the only one
+    /// this module has verified data for. Add the rest if a real client
+    /// turns out to require them.
     #[zbus(property)]
     fn parameters(&self) -> HashMap<String, OwnedValue> {
         let mut params = HashMap::new();

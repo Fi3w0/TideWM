@@ -13,8 +13,10 @@ use zbus::zvariant::{NoneValue, OwnedObjectPath};
 use super::portal::{remove_session_if_same, sender_of, SessionEntry, SessionMap};
 
 /// Registered at the frontend-supplied `session_handle` path for every
-/// created session. `org.freedesktop.impl.portal.Session` is shared by every
-/// portal interface that has sessions.
+/// created session. `org.freedesktop.impl.portal.Session` (unlike
+/// `org.freedesktop.impl.portal.ScreenCast` above) is shared by every portal
+/// interface that has sessions, so this type intentionally doesn't know
+/// anything ScreenCast-specific beyond how to tear one down.
 pub(super) struct SessionObject {
     pub(super) path: OwnedObjectPath,
     pub(super) sessions: Arc<Mutex<SessionMap>>,
@@ -23,7 +25,8 @@ pub(super) struct SessionObject {
 
 #[interface(name = "org.freedesktop.impl.portal.Session")]
 impl SessionObject {
-    /// Lowercase per `org.freedesktop.impl.portal.Session.xml`.
+    /// Lowercase per `org.freedesktop.impl.portal.Session.xml` -- see the
+    /// `Portal::version` doc comment above for why the case matters here.
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
         1
@@ -49,8 +52,10 @@ impl SessionObject {
         remove_session_if_same(&mut sessions, &self.path, &self.entry);
         drop(sessions);
 
-        // Matches `dbus.rs`'s `Session::stop`: defer removal so the object
-        // server's read lock on `self` is released first.
+        // Matches `dbus.rs`'s `Session::stop`: this method call holds the
+        // object server's read lock on `self`, so removing the interface
+        // from within the same call would deadlock. Deferring to a detached
+        // task lets this call return first.
         let removal_connection = emitter.connection().clone();
         let path = self.path.clone();
         let task = emitter.connection().executor().spawn(
@@ -103,8 +108,11 @@ pub(super) async fn close_portal_session(
     }
 }
 
-/// Watches `NameOwnerChanged` for portal clients that disconnect without
-/// calling `Session.Close()`.
+/// Spawned once alongside `dbus.rs`'s own Mutter-interface disconnect
+/// watcher, on the same connection. A second, independent
+/// `NameOwnerChanged` subscription is simpler and safer to reason about
+/// than threading this module's session map through the existing watcher's
+/// private state, at the cost of one extra lightweight signal subscription.
 pub(super) async fn watch_disconnects(
     connection: &zbus::Connection,
     sessions: Arc<Mutex<SessionMap>>,
