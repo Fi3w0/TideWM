@@ -2172,6 +2172,11 @@ pub(crate) fn focus_rank_regression(state: &mut Tide, windows: &[smithay::deskto
         .focus_history
         .retain(|surface| surface != &second);
     assert!(rank(state, second_window).is_null());
+    // A client that never bound wp-content-type reports `none`.
+    assert_eq!(
+        window_json(state, first_window, None).unwrap()["content_type"],
+        "none"
+    );
 }
 
 #[cfg(test)]
@@ -2282,9 +2287,10 @@ mod tests {
             other => panic!("expected Version, got {other:?}"),
         }
         let version = version_json();
-        assert_eq!(version["ipc_version"], IPC_VERSION);
+        assert_eq!(version["ipc_version"], 1);
         assert_eq!(version["version"], env!("CARGO_PKG_VERSION"));
         assert!(version["dirty"].is_boolean());
+        assert!(version["commit"].is_string() || version["commit"].is_null());
     }
 
     #[test]
@@ -2292,6 +2298,14 @@ mod tests {
         match serde_json::from_str(r#"{"request":"cursor-position"}"#).unwrap() {
             Request::CursorPosition => {}
             other => panic!("expected CursorPosition, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn binds_request_parses() {
+        match serde_json::from_str(r#"{"request":"binds"}"#).unwrap() {
+            Request::Binds => {}
+            other => panic!("expected Binds, got {other:?}"),
         }
     }
 
@@ -2325,7 +2339,7 @@ mod tests {
     }
 
     #[test]
-    fn content_type_names_are_lowercase_and_unknown_values_report_none() {
+    fn content_type_names_are_lowercase() {
         use smithay::reexports::wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type;
         assert_eq!(content_type_name(Type::None), "none");
         assert_eq!(content_type_name(Type::Photo), "photo");

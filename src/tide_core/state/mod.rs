@@ -589,8 +589,8 @@ pub struct Tide {
     pub idle_inhibit_manager_state: IdleInhibitManagerState,
     /// `wp_content_type_manager_v1`: the global exists so clients can declare
     /// photo/video/game content. TideWM reads the value for IPC only and does
-    /// not change rendering or VRR based on it yet. Dropping the state would
-    /// remove the global, so keep it.
+    /// not change rendering or VRR based on it yet. Held here, like the other
+    /// protocol states, as the owner of the global.
     #[allow(dead_code)]
     pub content_type_state: ContentTypeState,
     /// `ext-idle-notifier-v1`, for an external tool (a swayidle-style daemon)
