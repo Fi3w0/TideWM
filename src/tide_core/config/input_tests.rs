@@ -41,6 +41,7 @@ fn mouse_block_rejects_out_of_range_and_non_finite_accel() {
                 waves::Entry::Assign("left_handed".into(), "true".into()),
                 waves::Entry::Assign("accel_speed".into(), "NaN".into()),
                 waves::Entry::Assign("middle_emulation".into(), "true".into()),
+                waves::Entry::Assign("accel_speed".into(), "-1.5".into()),
                 waves::Entry::Assign("unknown_key".into(), "1".into()),
             ],
         )],
