@@ -34,6 +34,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
   stricter session filter (`RUST_LOG=error`) is restored. Used by the
   startup load, `reload_in` and `reload_staged_from`; `--validate` caps
   its own tracing at ERROR and prints the list once.
+- Section globals follow the merged section. `_block` (`wave.rs`) only
+  created the `name` table when the global was nil, so a second header-less
+  `name { }` block (two includes defining `border`) left the first block's
+  table in place and `tidectl eval "border.active_from"` returned the stale
+  value while lowering applied the later one. A header-less block whose
+  existing global is a table tracked in `_blocks` now copies its fields into
+  that table (later fields win, earlier-only fields stay). Globals not
+  created by a block (`math`, the registration functions) are still never
+  touched, and headed blocks (`output "eDP-1" { }`) keep first-wins. The
+  `tidectl` help and docs `eval` example is `tide.workspace`, valid on a
+  config with no `theme { }` block. Tests: `repeated_section_blocks_merge_into_one_global_table`,
+  `section_blocks_never_clobber_non_section_globals`.
 - Ripples follow their window's drawn position. `spawn_ripple` stored the
   center in output-local screen space once, but placements move under it:
   the Scroll vertical workspace camera and swim previews add a

@@ -1494,7 +1494,7 @@ QUERIES:
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
     keyboard-layouts     current XKB layout (alias: layout; `--json`: current_idx, names, codes)
-    eval <expression>   evaluate a Wave expression on the running session (tidectl eval "theme.primary")
+    eval <expression>   evaluate a Wave expression on the running session (tidectl eval "tide.workspace")
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
 
@@ -1970,7 +1970,7 @@ mod tests {
         let help = help_text();
         assert!(help.contains("current XKB layout (alias: layout;"));
         assert!(help.contains("eval <expression>"));
-        assert!(help.contains("tidectl eval \"theme.primary\""));
+        assert!(help.contains("tidectl eval \"tide.workspace\""));
         assert!(help.contains("tidectl reload"));
         assert!(help.contains("perf [--window|-w <s>]"));
         assert!(help.contains("report [--output|-o <path>]"));

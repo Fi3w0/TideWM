@@ -14,6 +14,12 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   not just in the session log. Before, only shader and Ebb warnings did.
   This includes unknown actions in `switch_events` and touchpad gestures,
   and `--validate` prints each warning once. (#28)
+- `tidectl eval` and config expressions now read the merged section when a
+  config defines the same section more than once, for example `border { }`
+  in two included files. Before, `border.active_from` could answer the
+  earlier block's value while the later one was the one applied. The
+  `tidectl --help` and docs examples for `eval` now use `tide.workspace`,
+  which works on any config.
 - A window's water ripple now stays on its window when the view moves: a
   workspace slide or switch, a Scroll camera move or an Ocean canvas pan no
   longer leaves the ripple behind above or below the window. A window on a

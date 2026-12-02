@@ -1929,13 +1929,28 @@ fn install_env(
                     // Section globals: `theme { }` makes `theme` a Lua
                     // table so `theme.primary` reads as an expression.
                     // Never clobber an existing global (math, string, the
-                    // registration functions themselves).
+                    // registration functions themselves). A later
+                    // header-less block of a section an earlier block
+                    // created folds its fields into that table (later
+                    // fields win, earlier-only fields stay), matching how
+                    // the applied config reads repeated sections.
                     let globals = lua.globals();
-                    if globals.get::<Value>(keyword.as_str())?.is_nil() {
-                        globals.set(keyword.as_str(), body_table)?;
-                        globals
-                            .get::<mlua::Table>("_blocks")?
-                            .set(keyword.as_str(), true)?;
+                    let blocks = globals.get::<mlua::Table>("_blocks")?;
+                    match globals.get::<Value>(keyword.as_str())? {
+                        Value::Nil => {
+                            globals.set(keyword.as_str(), body_table)?;
+                            blocks.set(keyword.as_str(), true)?;
+                        }
+                        Value::Table(existing)
+                            if header.is_empty()
+                                && blocks.get::<bool>(keyword.as_str()).unwrap_or(false) =>
+                        {
+                            for pair in body_table.pairs::<Value, Value>() {
+                                let (key, value) = pair?;
+                                existing.set(key, value)?;
+                            }
+                        }
+                        _ => {}
                     }
                     let body = inner.borrow().clone();
                     top(&s3)
@@ -3354,6 +3369,57 @@ mod tests {
                 "".into(),
                 vec![Entry::Assign("gradient".into(), "[8EDDFF, 5C90A6]".into()),]
             )
+        );
+    }
+
+    /// Resolves a config on a caller-owned Lua state and evaluates `expr`
+    /// against the globals the load left behind, like `tidectl eval`.
+    fn eval_after_resolve(files: &[(&str, &str)], expr: &str) -> String {
+        let dir = std::env::temp_dir().join(format!(
+            "tidewm-wave-section-globals-{}-{}",
+            std::process::id(),
+            expr.len()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, body) in files {
+            std::fs::write(dir.join(name), body).unwrap();
+        }
+        let lua = new_lua().unwrap();
+        resolve_with_lua(&lua, &TideInfo::default(), &dir.join(files[0].0)).expect("resolves");
+        let out: String = lua
+            .load(format!("return tostring({expr})"))
+            .eval()
+            .expect("expression evaluates");
+        let _ = std::fs::remove_dir_all(&dir);
+        out
+    }
+
+    #[test]
+    fn repeated_section_blocks_merge_into_one_global_table() {
+        let files = [
+            (
+                "config.wave",
+                "include \"look.wave\"\ninclude \"theme.wave\"\n",
+            ),
+            ("look.wave", "border {\n    width = 2\n    radius = 9\n}\n"),
+            ("theme.wave", "border {\n    width = 6\n}\n"),
+        ];
+        // The later block's field wins, the earlier-only field stays.
+        assert_eq!(eval_after_resolve(&files, "border.width"), "6");
+        assert_eq!(eval_after_resolve(&files, "border.radius"), "9");
+    }
+
+    #[test]
+    fn section_blocks_never_clobber_non_section_globals() {
+        let src = "math {\n    pi = 3\n}\nmath {\n    pi = 4\n}\n";
+        assert_eq!(
+            eval_after_resolve(&[("config.wave", src)], "type(math.floor)"),
+            "function"
+        );
+        assert_eq!(
+            eval_after_resolve(&[("config.wave", src)], "tostring(math.pi == 3)"),
+            "false"
         );
     }
 
