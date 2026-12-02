@@ -1401,6 +1401,7 @@ impl Tide {
                                 let ripple_passed =
                                     self.render.motion.ripples.iter().any(|ripple| {
                                         !ripple.finished()
+                                            && !ripple.hidden
                                             && ripple.output == output_name
                                             && ripple.element_rect().overlaps(local_rect)
                                     });

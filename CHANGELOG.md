@@ -4,6 +4,11 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- A window's water ripple now stays on its window when the view moves: a
+  workspace slide or switch, a Scroll camera move or an Ocean canvas pan no
+  longer leaves the ripple behind above or below the window. A window on a
+  hidden workspace no longer ripples over the workspace you are looking
+  at. Ripples with `anchor = cursor` stay where the pointer was.
 - `tidectl pick-color` over an opaque menu that a bar opens on top of a
   `block_capture` window now returns the menu's color instead of black.
 - A window that asks for fullscreen before it first appears now gets the

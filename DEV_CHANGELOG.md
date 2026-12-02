@@ -4,6 +4,25 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Ripples follow their window's drawn position. `spawn_ripple` stored the
+  center in output-local screen space once, but placements move under it:
+  the Scroll vertical workspace camera and swim previews add a
+  `view_offset`, Ocean bakes its camera into the placement rect, and the
+  Scroll strip reveal moves the column after map. The ripple stayed at the
+  spawn spot while its window slid or panned away. `Ripple::follow`
+  (`RippleFollow`: surface plus center offset from the window's drawn
+  top-left) is bound at spawn from `rendered_rect_on_output`, or on the
+  first frame that draws the window. `sync_ripple_anchors` re-centers it
+  from the frame's own placements (`ripple_frame_elements` now takes them
+  in winit, udev and capture), and sets `Ripple::hidden` while the window
+  is alive but not drawn on that output; water glass ignores hidden
+  ripples. `RippleAnchor::Cursor` ripples stay screen-fixed. Workspace
+  engines also skip `spawn_ripple` for a window not in `Space` (hidden
+  workspace, parked tab), which drew urgent pulses at the hidden window's
+  layout slot over the visible workspace. Radius, timing and colours are
+  unchanged; an Ocean zoom mid-ripple moves only the center. Tests:
+  `ripple_position_test` (Scroll slide, cursor anchor, hidden workspace,
+  Ocean pan, map ripple in each engine).
 - `visible_stack_at` checks opacity across the whole drawn surface tree of
   each window and layer (`surface_tree_opaque_at`): the root, its
   subsurfaces at their `SurfaceView` offsets, and its popups (with their
