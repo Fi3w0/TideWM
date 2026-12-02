@@ -59,6 +59,8 @@ use smithay::reexports::wayland_server::{
 
 use crate::Tide;
 
+mod sync;
+
 /// Cap on queued `activate` requests per manager between two `commit`s. A
 /// client can send as many as it likes before committing; this only stops a
 /// hostile one from growing the list without bound.
@@ -80,6 +82,7 @@ fn queue_activation(pending: &mut Vec<(String, u32)>, entry: (String, u32)) -> b
 
 struct TrackedWorkspace {
     number: u32,
+    name: String,
     instances: Vec<(Client, ExtWorkspaceHandleV1)>,
     active: bool,
 }
@@ -144,6 +147,7 @@ impl ExtWorkspaceState {
         group_handle: &ExtWorkspaceGroupHandleV1,
         output_name: &str,
         number: u32,
+        name: &str,
         active: bool,
     ) -> Option<ExtWorkspaceHandleV1> {
         let ws_handle = client
@@ -154,7 +158,7 @@ impl ExtWorkspaceState {
             )
             .ok()?;
         manager.workspace(&ws_handle);
-        ws_handle.name(number.to_string());
+        ws_handle.name(name.to_string());
         ws_handle.state(if active {
             ext_workspace_handle_v1::State::Active
         } else {
@@ -164,171 +168,20 @@ impl ExtWorkspaceState {
         group_handle.workspace_enter(&ws_handle);
         Some(ws_handle)
     }
-
-    /// Diffs tracked groups/workspaces against `desired` -- one entry per
-    /// live output, each carrying its workspace numbers and which one is
-    /// active -- and pushes exactly the changes to every bound manager,
-    /// finishing with one `done()` per manager if anything changed at all.
-    /// Mirrors `WlrOutputManagementState::refresh`'s per-output diff shape,
-    /// generalized one level for workspaces-within-a-group. Called from
-    /// output add/remove, workspace switch, and config reload (see
-    /// `Tide::refresh_ext_workspaces` below).
-    pub fn refresh(&mut self, dh: &DisplayHandle, desired: &[(String, Vec<(u32, bool)>)]) {
-        let mut changed = false;
-
-        // Remove groups for outputs no longer live.
-        let mut i = 0;
-        while i < self.groups.len() {
-            if desired
-                .iter()
-                .any(|(name, _)| *name == self.groups[i].output_name)
-            {
-                i += 1;
-                continue;
-            }
-            changed = true;
-            let group = self.groups.remove(i);
-            for workspace in &group.workspaces {
-                for (_, instance) in &workspace.instances {
-                    instance.removed();
-                }
-            }
-            for (_, instance) in &group.instances {
-                instance.removed();
-            }
-        }
-
-        // Add groups for newly live outputs; their workspaces are filled
-        // in by the per-group loop below, which runs for every group
-        // whether just-added or pre-existing.
-        for (output_name, _) in desired {
-            if self.groups.iter().any(|g| &g.output_name == output_name) {
-                continue;
-            }
-            changed = true;
-            let mut group = TrackedGroup {
-                output_name: output_name.clone(),
-                instances: Vec::new(),
-                workspaces: Vec::new(),
-            };
-            for (client, manager) in &self.managers {
-                if let Some(group_handle) = Self::create_group(dh, client, manager) {
-                    group.instances.push((client.clone(), group_handle));
-                }
-            }
-            self.groups.push(group);
-        }
-
-        // Diff workspaces within each surviving/new group.
-        for (output_name, workspaces) in desired {
-            let Some(group_idx) = self
-                .groups
-                .iter()
-                .position(|g| &g.output_name == output_name)
-            else {
-                continue;
-            };
-
-            // Remove workspaces no longer present.
-            let mut wi = 0;
-            while wi < self.groups[group_idx].workspaces.len() {
-                let number = self.groups[group_idx].workspaces[wi].number;
-                if workspaces.iter().any(|(n, _)| *n == number) {
-                    wi += 1;
-                    continue;
-                }
-                changed = true;
-                let tracked = self.groups[group_idx].workspaces.remove(wi);
-                for (client, instance) in &tracked.instances {
-                    if let Some((_, group_instance)) = self.groups[group_idx]
-                        .instances
-                        .iter()
-                        .find(|(c, _)| c == client)
-                    {
-                        group_instance.workspace_leave(instance);
-                    }
-                    instance.removed();
-                }
-            }
-
-            // Add workspaces newly present.
-            for (number, active) in workspaces {
-                if self.groups[group_idx]
-                    .workspaces
-                    .iter()
-                    .any(|w| w.number == *number)
-                {
-                    continue;
-                }
-                changed = true;
-                let mut tracked = TrackedWorkspace {
-                    number: *number,
-                    instances: Vec::new(),
-                    active: *active,
-                };
-                let group_instances = self.groups[group_idx].instances.clone();
-                for (client, group_instance) in &group_instances {
-                    let Some((_, manager)) = self.managers.iter().find(|(c, _)| c == client) else {
-                        continue;
-                    };
-                    if let Some(ws_handle) = Self::create_workspace(
-                        dh,
-                        client,
-                        manager,
-                        group_instance,
-                        output_name,
-                        *number,
-                        *active,
-                    ) {
-                        tracked.instances.push((client.clone(), ws_handle));
-                    }
-                }
-                self.groups[group_idx].workspaces.push(tracked);
-            }
-
-            // Update the active bit on survivors whose state changed.
-            for (number, active) in workspaces {
-                let Some(tracked) = self.groups[group_idx]
-                    .workspaces
-                    .iter_mut()
-                    .find(|w| w.number == *number)
-                else {
-                    continue;
-                };
-                if tracked.active == *active {
-                    continue;
-                }
-                changed = true;
-                tracked.active = *active;
-                for (_, instance) in &tracked.instances {
-                    instance.state(if *active {
-                        ext_workspace_handle_v1::State::Active
-                    } else {
-                        ext_workspace_handle_v1::State::empty()
-                    });
-                }
-            }
-        }
-
-        if changed {
-            for (_, manager) in &self.managers {
-                manager.done();
-            }
-        }
-    }
 }
 
 impl Tide {
     /// Rebuilds the desired-state snapshot from live compositor state and
     /// hands it to `ExtWorkspaceState::refresh`. Called from output
     /// add/remove (both backends, next to the existing
-    /// `refresh_output_heads` calls), `apply_workspace_switch`,
-    /// and `reload_config` (a live `workspace_count` change should show up
-    /// immediately, same as everything else hot-reloadable). Ocean has no
-    /// workspaces, so it advertises none; the engine switch calls this too.
+    /// `refresh_output_heads` calls), `apply_workspace_switch`, workspace
+    /// rename and reorder, and `reload_config` (a live `workspace_count`
+    /// change should show up immediately, same as everything else
+    /// hot-reloadable). Ocean has no workspaces, so it advertises none; the
+    /// engine switch calls this too.
     pub(crate) fn refresh_ext_workspaces(&mut self) {
         let ocean = self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean;
-        let desired: Vec<(String, Vec<(u32, bool)>)> = self
+        let desired: Vec<(String, Vec<sync::DesiredWorkspace>)> = self
             .space
             .outputs()
             .map(|output| output.name())
@@ -338,7 +191,14 @@ impl Tide {
                     .advertised_workspaces(&name)
                     .into_iter()
                     .filter(|_| !ocean)
-                    .map(|number| (number, number == active))
+                    .map(|number| sync::DesiredWorkspace {
+                        number,
+                        name: self
+                            .workspace_name(&name, number)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| number.to_string()),
+                        active: number == active,
+                    })
                     .collect();
                 (name, workspaces)
             })
@@ -391,6 +251,7 @@ impl GlobalDispatch<ExtWorkspaceManagerV1, ()> for Tide {
                     &group_handle,
                     &group.output_name,
                     workspace.number,
+                    &workspace.name,
                     workspace.active,
                 ) {
                     workspace.instances.push((client.clone(), ws_handle));

@@ -1,0 +1,204 @@
+use super::{warnings, Action, WorkspaceRef, WorkspaceRule};
+
+/// Byte-length cap for runtime workspace names, matching named scratchpads
+/// and virtual output names.
+pub(crate) const MAX_WORKSPACE_NAME_BYTES: usize = 64;
+
+/// A runtime workspace name must be non-empty, within the byte cap, and free
+/// of control characters.
+pub(crate) fn valid_workspace_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.trim().is_empty()
+        && name.len() <= MAX_WORKSPACE_NAME_BYTES
+        && name.chars().all(|c| !c.is_control())
+}
+
+/// Parses a workspace reference: plain u32 is a number, anything else is a
+/// workspace name alias resolved at use time.
+pub(super) fn parse_workspace_ref(n: &str) -> WorkspaceRef {
+    match n.parse::<u32>() {
+        Ok(n) => WorkspaceRef::Number(n),
+        Err(_) => WorkspaceRef::Name(n.to_string()),
+    }
+}
+
+/// Matches an output selector (`output { }` header or `workspace_rule { output }`)
+/// against a monitor's connector name or `make model serial` description
+/// (ASCII case-insensitive, missing serial read as `Unknown`).
+pub fn output_selector_matches(
+    selector: &str,
+    connector: &str,
+    make: &str,
+    model: &str,
+    serial: Option<&str>,
+) -> bool {
+    if selector == connector {
+        return true;
+    }
+    selector.eq_ignore_ascii_case(&format!("{make} {model} {}", serial.unwrap_or("Unknown")))
+}
+
+pub(super) fn parse_workspace_action(action: &str) -> Option<Action> {
+    if action == "move-workspace-up" {
+        return Some(Action::MoveWorkspaceUp);
+    }
+    if action == "move-workspace-down" {
+        return Some(Action::MoveWorkspaceDown);
+    }
+    if let Some(rest) = action
+        .strip_prefix("move-workspace-to-index:")
+        .or_else(|| action.strip_prefix("move-workspace-to-index "))
+    {
+        if !rest.chars().all(|c| !c.is_control()) {
+            return None;
+        }
+        return rest
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n >= 1 && !crate::state::is_scratchpad_workspace(*n))
+            .map(Action::MoveWorkspaceToIndex);
+    }
+    if action == "unset-workspace-name" {
+        return Some(Action::UnsetWorkspaceName { workspace: None });
+    }
+    if let Some(rest) = action.strip_prefix("unset-workspace-name:") {
+        if !rest.chars().all(|c| !c.is_control()) {
+            return None;
+        }
+        let target = rest.trim();
+        return (!target.is_empty()).then(|| Action::UnsetWorkspaceName {
+            workspace: Some(parse_workspace_ref(target)),
+        });
+    }
+    if let Some(rest) = action.strip_prefix("unset-workspace-name ") {
+        if !rest.chars().all(|c| !c.is_control()) {
+            return None;
+        }
+        let rest = rest.trim();
+        let target = rest
+            .strip_prefix("--workspace=")
+            .or_else(|| rest.strip_prefix("--workspace "))?
+            .trim();
+        return (!target.is_empty()).then(|| Action::UnsetWorkspaceName {
+            workspace: Some(parse_workspace_ref(target)),
+        });
+    }
+    if let Some(raw) = action.strip_prefix("set-workspace-name:") {
+        return parse_set_workspace_name(None, raw);
+    }
+    if let Some(raw) = action.strip_prefix("set-workspace-name ") {
+        if !raw.chars().all(|c| !c.is_control()) {
+            return None;
+        }
+        let trimmed = raw.trim_start();
+        if trimmed == "--workspace" {
+            return None;
+        }
+        if let Some(after_flag) = trimmed
+            .strip_prefix("--workspace=")
+            .or_else(|| trimmed.strip_prefix("--workspace "))
+        {
+            let after_flag = after_flag.trim_start();
+            let (ws_ref, name) = after_flag.split_once(char::is_whitespace)?;
+            if ws_ref.is_empty() {
+                return None;
+            }
+            return parse_set_workspace_name(Some(parse_workspace_ref(ws_ref)), name);
+        }
+        return parse_set_workspace_name(None, raw);
+    }
+    None
+}
+
+fn parse_set_workspace_name(workspace: Option<WorkspaceRef>, raw: &str) -> Option<Action> {
+    // Reject control chars before trimming so trailing `\n`/`\r`/`\t` never slips past.
+    if !raw.chars().all(|c| !c.is_control()) {
+        tracing::warn!(len = raw.len(), "Invalid workspace name, skipping");
+        return None;
+    }
+    let name = raw.trim();
+    if !valid_workspace_name(name) {
+        tracing::warn!(len = name.len(), "Invalid workspace name, skipping");
+        return None;
+    }
+    Some(Action::SetWorkspaceName {
+        workspace,
+        name: name.to_string(),
+    })
+}
+
+/// `create-virtual-output:<mode>` or `create-virtual-output:<name>:<mode>`,
+/// where `<mode>` is `1920x1080` or `1920x1080@60`.
+pub(super) fn parse_create_virtual_output(rest: &str) -> Option<Action> {
+    let (name, mode) = match rest.split_once(':') {
+        Some((name, mode)) => {
+            let name = name.trim();
+            if !crate::config::valid_virtual_output_name(name) {
+                return None;
+            }
+            (Some(name.to_string()), mode)
+        }
+        None => (None, rest),
+    };
+    let (width, height, refresh) = crate::config::parse_mode_str(mode.trim())?;
+    let refresh_mhz = match refresh {
+        Some(hz) => {
+            let mhz = (hz * 1000.0).round();
+            if !(1.0..=f64::from(u32::MAX)).contains(&mhz) {
+                return None;
+            }
+            Some(mhz as u32)
+        }
+        None => None,
+    };
+    Some(Action::CreateVirtualOutput {
+        name,
+        width,
+        height,
+        refresh_mhz,
+    })
+}
+
+pub(super) fn apply_workspace_rule_output(
+    rule: &mut WorkspaceRule,
+    value: &str,
+    warnings_out: &mut Vec<String>,
+) {
+    let target = value.trim();
+    if target.is_empty() {
+        warnings::report(
+            warnings_out,
+            "workspace_rule: output cannot be empty; ignored".into(),
+        );
+    } else {
+        rule.output = Some(target.to_string());
+    }
+}
+
+pub(super) fn merge_workspace_rule(effective: &mut WorkspaceRule, rule: &WorkspaceRule) {
+    if rule.output.is_some() {
+        effective.output = rule.output.clone();
+    }
+    if rule.layout.is_some() {
+        effective.layout = rule.layout;
+    }
+    if rule.border.is_some() {
+        effective.border = rule.border.clone();
+    }
+    if rule.rounding.is_some() {
+        effective.rounding = rule.rounding.clone();
+    }
+    if rule.shadow.is_some() {
+        effective.shadow = rule.shadow.clone();
+    }
+    if rule.snap.is_some() {
+        effective.snap = rule.snap;
+    }
+    if rule.shader.is_some() {
+        effective.shader = rule.shader.clone();
+    }
+    if rule.on_created_empty.is_some() {
+        effective.on_created_empty = rule.on_created_empty.clone();
+    }
+}

@@ -448,10 +448,9 @@ impl Tide {
                 );
                 self.input.rescue_keybinds_active = false;
                 self.input.helper_keys_down.clear();
-                // A live `workspace_count` change should show up in the
-                // ext-workspace-v1/IPC workspace listing immediately, same
-                // as everything else hot-reloadable. Cheap no-op diff when
-                // nothing actually changed.
+                // Runtime workspace renames are session-only; config `workspace_name`
+                // wins again on reload, and `workspace_count` updates live too.
+                self.spatial.workspaces.workspace_name_overrides.clear();
                 self.refresh_ext_workspaces();
                 if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
                     if self.config.ocean.zoom_enabled {

@@ -800,30 +800,28 @@ impl Tide {
         });
         let workspace_label = primary
             .as_ref()
-            .map(|(_, workspace)| {
-                self.config
-                    .workspace_names
-                    .iter()
-                    .find_map(|(name, number)| (*number == *workspace).then(|| name.clone()))
+            .map(|(output_name, workspace)| {
+                self.workspace_name(output_name, *workspace)
+                    .map(str::to_string)
                     .unwrap_or_else(|| workspace.to_string())
             })
             .unwrap_or_default();
 
-        let workspace_name = |workspace: u32| {
-            self.config
-                .workspace_names
-                .iter()
-                .find_map(|(name, number)| (*number == workspace).then(|| name.clone()))
-                .unwrap_or_else(|| workspace.to_string())
-        };
         let overview_workspaces = self
             .overview
             .as_ref()
             .map(|overview| {
+                let output_name = primary.as_ref().map(|(o, _)| o.as_str()).unwrap_or("");
                 overview
                     .workspaces()
                     .iter()
-                    .map(|&workspace| (workspace, workspace_name(workspace)))
+                    .map(|&workspace| {
+                        let label = self
+                            .workspace_name(output_name, workspace)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| workspace.to_string());
+                        (workspace, label)
+                    })
                     .collect()
             })
             .unwrap_or_default();

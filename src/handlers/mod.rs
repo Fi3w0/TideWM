@@ -551,6 +551,10 @@ mod actions_small_test;
 mod ipc_action_errors_test;
 
 #[cfg(test)]
+#[path = "workspace_actions_test.rs"]
+mod workspace_actions_test;
+
+#[cfg(test)]
 #[path = "pointer_fixture.rs"]
 pub(crate) mod pointer_fixture;
 

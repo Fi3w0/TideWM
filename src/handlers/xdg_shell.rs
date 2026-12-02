@@ -1310,8 +1310,6 @@ impl Tide {
                     .and_then(|entry| self.output_by_name(&entry.output))
             })
             .or_else(|| {
-                // A persistent pin is always a connector, never a dynamic
-                // alias. An unavailable pin retains its existing fallback.
                 if let Some(name) = rule.pin_output.as_deref() {
                     self.output_by_name(name)
                 } else {
@@ -1319,6 +1317,11 @@ impl Tide {
                         .as_deref()
                         .and_then(|name| self.initial_rule_output(name))
                 }
+            })
+            .or_else(|| {
+                (self.spatial.engine.ownership() != crate::config::SpatialOwnership::Ocean)
+                    .then(|| rule.workspace.and_then(|ws| self.workspace_rule_output(ws)))
+                    .flatten()
             })
             .or_else(|| {
                 self.dialog_parent(surface)
@@ -1333,10 +1336,7 @@ impl Tide {
             }
             return;
         };
-        // A fullscreen request made before map takes the output over now,
-        // before this window joins the layout: evicting the old owner
-        // retiles, and that retile must not size this window as a tile
-        // while its pending state already says fullscreen.
+        // Preempt any old fullscreen owner before this window joins the layout.
         if pending_fullscreen_output.is_some() {
             self.preempt_fullscreen_owner(surface, &output);
         }

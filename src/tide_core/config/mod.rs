@@ -101,11 +101,19 @@ use shaders::{apply_shaders_block, lower_shader_block};
 pub use shaders::{ShaderAssignment, ShaderDefinition, ShaderStage};
 
 mod actions;
+mod workspace_actions;
 #[cfg(test)]
 use actions::is_depth_action;
 use actions::{depth_action_enabled, parse_keybind, parse_modifiers, parse_simple_chord};
 pub(crate) use actions::{is_ocean_action, parse_action, valid_scratchpad_name};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
+#[cfg(test)]
+use workspace_actions::MAX_WORKSPACE_NAME_BYTES;
+use workspace_actions::{
+    apply_workspace_rule_output, merge_workspace_rule, parse_create_virtual_output,
+    parse_workspace_action, parse_workspace_ref,
+};
+pub(crate) use workspace_actions::{output_selector_matches, valid_workspace_name};
 
 mod values;
 mod warnings;
@@ -1170,29 +1178,8 @@ impl Config {
     pub(crate) fn resolve_workspace_rule(&self, workspace: u32) -> WorkspaceRule {
         let mut effective = WorkspaceRule::default();
         for rule in &self.workspace_rules {
-            if rule.workspace != Some(workspace) {
-                continue;
-            }
-            if rule.layout.is_some() {
-                effective.layout = rule.layout;
-            }
-            if rule.border.is_some() {
-                effective.border = rule.border.clone();
-            }
-            if rule.rounding.is_some() {
-                effective.rounding = rule.rounding.clone();
-            }
-            if rule.shadow.is_some() {
-                effective.shadow = rule.shadow.clone();
-            }
-            if rule.snap.is_some() {
-                effective.snap = rule.snap;
-            }
-            if rule.shader.is_some() {
-                effective.shader = rule.shader.clone();
-            }
-            if rule.on_created_empty.is_some() {
-                effective.on_created_empty = rule.on_created_empty.clone();
+            if rule.workspace == Some(workspace) {
+                merge_workspace_rule(&mut effective, rule);
             }
         }
         effective
@@ -1852,5 +1839,7 @@ mod rule_lowering_tests;
 mod spatial_parse_tests;
 #[cfg(test)]
 mod value_helper_tests;
+#[cfg(test)]
+mod workspace_action_tests;
 #[cfg(test)]
 mod world_block_tests;

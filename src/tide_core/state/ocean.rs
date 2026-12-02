@@ -857,10 +857,8 @@ impl Tide {
                 let reef_x = ocean_reef_x(base_x, workspace, viewport.w, reef_gap);
                 let reef_rect = Rectangle::new(Point::from((reef_x, 0)), viewport);
                 let reef_name = self
-                    .config
-                    .workspace_names
-                    .iter()
-                    .find_map(|(name, number)| (*number == workspace).then(|| name.clone()))
+                    .workspace_name(output_name, workspace)
+                    .map(str::to_string)
                     .unwrap_or_else(|| format!("ws-{workspace}"));
                 self.spatial
                     .ocean
@@ -888,10 +886,8 @@ impl Tide {
                     let reef_x = ocean_reef_x(base_x, ws, viewport.w, reef_gap);
                     let reef_rect = Rectangle::new(Point::from((reef_x, 0)), viewport);
                     let reef_name = self
-                        .config
-                        .workspace_names
-                        .iter()
-                        .find_map(|(name, number)| (*number == workspace).then(|| name.clone()))
+                        .workspace_name(&output_name, workspace)
+                        .map(str::to_string)
                         .unwrap_or_else(|| format!("ws-{workspace}"));
                     tracing::warn!(
                         from = %output_name,

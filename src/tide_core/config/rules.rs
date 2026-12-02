@@ -69,6 +69,7 @@ pub(super) const RULE_KEYS: &[&str] = &[
 /// Every key `lower_workspace_rule_block_with` accepts.
 const WORKSPACE_RULE_KEYS: &[&str] = &[
     "workspace",
+    "output",
     "layout",
     "on_created_empty",
     "snap",
@@ -830,20 +831,14 @@ impl LayerRule {
     }
 }
 
-/// Per-workspace overrides, matched by raw workspace number (numeric-only
-/// for now -- `workspace_name` aliases are a possible follow-up, not
-/// wired here). Hyprland's `workspace_rule` block is the closest analog;
-/// TideWM's numbered-per-output model has no discrete create/destroy
-/// lifecycle to hang Hyprland's `default_name` on (`workspace_name`
-/// already covers naming a workspace, unconditionally, so it isn't
-/// duplicated here), which leaves the remaining pieces this covers:
-/// appearance overrides, a default layout algorithm, and
-/// `on_created_empty`. Applies to the workspace number on any output --
-/// same convention `workspace_gaps` already established, not a second
-/// addressing scheme.
+/// Per-workspace overrides matched by raw workspace number (appearance,
+/// default layout, `on_created_empty`, and optional `output` binding).
 #[derive(Debug, Clone, Default)]
 pub struct WorkspaceRule {
     pub workspace: Option<u32>,
+    /// Output connector name or `make model serial` description this workspace
+    /// opens on when connected; falls back to the focused output otherwise.
+    pub output: Option<String>,
     /// Default tiling algorithm for this workspace. Loses to an explicit
     /// runtime `layout:<algo>` action on the same (output, workspace) --
     /// see `Layouts::algorithm`'s fallback chain -- since that's the user
@@ -1371,6 +1366,7 @@ pub(super) fn lower_workspace_rule_block_with(
                         format!("workspace {value:?} is not a workspace number; ignored"),
                     ),
                 },
+                "output" => apply_workspace_rule_output(&mut rule, value, warnings),
                 "layout" => match parse_layout_algorithm(value) {
                     Some(algo) => rule.layout = Some(algo),
                     None => rule_warn(

@@ -3717,16 +3717,7 @@ impl Tide {
                     }
                     return;
                 }
-                let Some(workspace) = self.resolve_workspace_ref(&workspace) else {
-                    return;
-                };
-                // Always the currently-focused/pointer output -- same
-                // resolution order `primary_output` uses everywhere else --
-                // so the keybind acts on whichever monitor you're actually
-                // looking at, not some fixed one.
-                if let Some(output) = self.primary_output() {
-                    self.switch_workspace(&output, workspace);
-                }
+                self.switch_workspace_action(workspace);
             }
             Action::WorkspaceStep(step) => self.workspace_step(step),
             Action::FocusWorkspacePrevious => self.focus_previous_workspace(),
@@ -3738,13 +3729,7 @@ impl Tide {
                     );
                     return;
                 }
-                let Some(workspace) = self.resolve_workspace_ref(&workspace) else {
-                    return;
-                };
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.move_to_workspace(&surface, workspace);
-                }
+                self.move_to_workspace_action(workspace);
             }
             Action::MoveColumnToWorkspace(workspace) => {
                 let Some(workspace) = self.resolve_workspace_ref(&workspace) else {
@@ -3764,7 +3749,7 @@ impl Tide {
                     }
                     return;
                 }
-                let Some(workspace) = self.resolve_workspace_ref(&workspace) else {
+                let Some(workspace) = self.resolve_workspace_ref_on(Some(&name), &workspace) else {
                     return;
                 };
                 self.switch_workspace(&output, workspace);
@@ -3779,6 +3764,19 @@ impl Tide {
                 };
                 self.swap_workspaces(&this_output, &other_output);
             }
+            Action::SetWorkspaceName { workspace, name } => {
+                if let Err(err) = self.set_workspace_name(workspace.as_ref(), name) {
+                    tracing::warn!(%err, "set-workspace-name failed");
+                }
+            }
+            Action::UnsetWorkspaceName { workspace } => {
+                if let Err(err) = self.unset_workspace_name(workspace.as_ref()) {
+                    tracing::warn!(%err, "unset-workspace-name failed");
+                }
+            }
+            Action::MoveWorkspaceUp => self.move_workspace_step(-1),
+            Action::MoveWorkspaceDown => self.move_workspace_step(1),
+            Action::MoveWorkspaceToIndex(target) => self.move_workspace_to_index(target),
             Action::EnterMode(name) => {
                 if self.config.modes.contains_key(&name) {
                     self.input.active_mode = Some(name);

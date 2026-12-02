@@ -1377,30 +1377,26 @@ fn format_cursor_position(data: &Value) -> String {
 }
 
 fn print_outputs(data: &Value) {
-    let Some(outputs) = data.as_array() else {
-        return;
-    };
-    for o in outputs {
-        println!("{}", output_line(o));
+    if let Some(outputs) = data.as_array() {
+        for o in outputs {
+            println!("{}", output_line(o));
+        }
     }
 }
 
 /// One `outputs` entry as a text line. The monitor's make, model and serial
 /// (from its EDID, or placeholders) follow when the compositor reports them.
 fn output_line(o: &Value) -> String {
-    let name = o.get("name").and_then(Value::as_str).unwrap_or("?");
-    let size = o.get("size").and_then(Value::as_array);
+    let name = o["name"].as_str().unwrap_or("?");
+    let size = o["size"].as_array();
     let (w, h) = size
         .and_then(|s| Some((s.first()?.as_i64()?, s.get(1)?.as_i64()?)))
         .unwrap_or((0, 0));
-    let refresh_mhz = o.get("refresh_mhz").and_then(Value::as_i64).unwrap_or(0);
-    let scale = o.get("scale").and_then(Value::as_f64).unwrap_or(1.0);
-    let transform = o.get("transform").and_then(Value::as_str).unwrap_or("?");
-    let workspace = o
-        .get("active_workspace")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let pos = o.get("position").and_then(Value::as_array);
+    let refresh_mhz = o["refresh_mhz"].as_i64().unwrap_or(0);
+    let scale = o["scale"].as_f64().unwrap_or(1.0);
+    let transform = o["transform"].as_str().unwrap_or("?");
+    let workspace = o["active_workspace"].as_u64().unwrap_or(0);
+    let pos = o["position"].as_array();
     let (x, y) = pos
         .and_then(|p| Some((p.first()?.as_i64()?, p.get(1)?.as_i64()?)))
         .unwrap_or((0, 0));
@@ -1410,7 +1406,7 @@ fn output_line(o: &Value) -> String {
     );
     // `serial` is null when the monitor reports none.
     for key in ["make", "model", "serial"] {
-        if let Some(value) = o.get(key).and_then(Value::as_str) {
+        if let Some(value) = o[key].as_str() {
             line.push_str(&format!("  {key}={value:?}"));
         }
     }
@@ -1422,12 +1418,15 @@ fn print_workspaces(data: &Value) {
         return;
     };
     for w in workspaces {
-        let output = w.get("output").and_then(Value::as_str).unwrap_or("?");
-        let workspace = w.get("workspace").and_then(Value::as_u64).unwrap_or(0);
-        let active = w.get("active").and_then(Value::as_bool).unwrap_or(false);
-        let count = w.get("window_count").and_then(Value::as_u64).unwrap_or(0);
+        let output = w["output"].as_str().unwrap_or("?");
+        let ws = w["workspace"].as_u64().unwrap_or(0);
+        let active = w["active"].as_bool().unwrap_or(false);
+        let count = w["window_count"].as_u64().unwrap_or(0);
         let marker = if active { "*" } else { " " };
-        let place = scratchpad_label(w).unwrap_or_else(|| format!("workspace={workspace}"));
+        let place = scratchpad_label(w).unwrap_or_else(|| match w["name"].as_str() {
+            Some(name) => format!("workspace={ws} ({name})"),
+            None => format!("workspace={ws}"),
+        });
         println!("{marker} {output}  {place}  windows={count}");
     }
 }

@@ -34,6 +34,9 @@ mod visible_stack;
 mod wayland_socket;
 pub(crate) use visible_stack::VisibleSurface;
 mod workspace;
+mod workspace_names;
+mod workspace_output;
+mod workspace_reorder;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -1093,16 +1096,10 @@ impl MaximizedEntry {
     }
 }
 
-/// Reserved workspace number for the scratchpad -- never reachable via the
-/// default `Super+1..9,0`/`Super+Shift+1..9,0` keybinds (which only ever
-/// address 1-10), so it stays inert on every output until something
-/// explicitly moves a window there via `Tide::move_to_scratchpad`.
+/// Reserved workspace number for the unnamed scratchpad.
 const SCRATCHPAD_WORKSPACE: u32 = 0;
 
-/// Base of the reserved range named scratchpads allocate workspace numbers
-/// from (`NAMED_SCRATCHPAD_BASE..=u32::MAX`, so 4096 names). High enough
-/// that no numbered `workspace:N` bind plausibly collides, same "inert
-/// unless explicitly addressed" reasoning as `SCRATCHPAD_WORKSPACE`.
+/// Base of the reserved range named scratchpads allocate workspace numbers from.
 const NAMED_SCRATCHPAD_BASE: u32 = u32::MAX - 4095;
 
 /// Whether `workspace` is any scratchpad's reserved number, unnamed or named.

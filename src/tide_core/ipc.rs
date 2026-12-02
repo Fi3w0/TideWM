@@ -1348,30 +1348,33 @@ impl DroppedClientWarning {
     }
 }
 
-/// A named target the action would silently ignore: a workspace name with no
-/// `workspace_names` entry, an Ocean bookmark that does not exist, or a mode
-/// with no `mode { }` block. Keybinds keep logging and ignoring these; IPC
-/// callers get an error instead of a false `ok`. Checked when the action
-/// runs, so earlier actions in a batch have already taken effect.
+/// A named target the action would silently ignore, or an Ocean workspace refusal.
 fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<String> {
     use config::{Action, WorkspaceRef};
+    if let Some(err) = state.validate_workspace_ipc_action(action) {
+        return Some(err);
+    }
     let ocean = state.spatial.engine.ownership() == config::SpatialOwnership::Ocean;
-    let workspace_name = match action {
+    let workspace_lookup = match action {
         Action::SwitchWorkspace(WorkspaceRef::Name(name)) if ocean => {
             return (!state.spatial.ocean.has_bookmark(name))
                 .then(|| format!("unknown Ocean bookmark: {name}"));
         }
-        // Outside the switch, Ocean gives workspace targets no meaning and
-        // the engine reports that itself.
         _ if ocean => None,
+        Action::SwitchWorkspaceOn(output, WorkspaceRef::Name(name)) => {
+            Some((Some(output.clone()), name.as_str()))
+        }
         Action::SwitchWorkspace(WorkspaceRef::Name(name))
-        | Action::SwitchWorkspaceOn(_, WorkspaceRef::Name(name))
         | Action::MoveToWorkspace(WorkspaceRef::Name(name))
-        | Action::MoveColumnToWorkspace(WorkspaceRef::Name(name)) => Some(name),
+        | Action::MoveColumnToWorkspace(WorkspaceRef::Name(name)) => {
+            Some((state.primary_output().map(|o| o.name()), name.as_str()))
+        }
         _ => None,
     };
-    if let Some(name) = workspace_name {
-        return (!state.config.workspace_names.contains_key(name))
+    if let Some((output, name)) = workspace_lookup {
+        return state
+            .resolve_workspace_name_on(output.as_deref(), name)
+            .is_none()
             .then(|| format!("unknown workspace name: {name}"));
     }
     match action {
@@ -1560,10 +1563,7 @@ fn workspaces_json(state: &Tide) -> serde_json::Value {
     if state.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
         return json!([]);
     }
-    // `advertised_workspaces` is the shared populated-or-active(-or-`workspace_count`)
-    // definition the `ext-workspace-v1` protocol also uses -- see its doc
-    // comment on `Tide` for why a manual switch past a configured
-    // `workspace_count` is still reported truthfully.
+    // Shared populated/active/workspace_count set used by ext-workspace-v1.
     let workspaces: Vec<_> = state
         .space
         .outputs()
@@ -1594,9 +1594,9 @@ fn workspaces_json(state: &Tide) -> serde_json::Value {
                 "active": state.spatial.workspaces.layout.active_workspace(&output) == workspace,
                 "window_count": tiled + floating,
             });
-            // Scratchpad workspaces carry their name ("" for the unnamed
-            // one) so bars can label or hide them instead of showing the
-            // raw reserved number.
+            if let Some(name) = state.workspace_name(&output, workspace) {
+                entry["name"] = json!(name);
+            }
             if crate::state::is_scratchpad_workspace(workspace) {
                 entry["scratchpad"] = json!(state.scratchpad_name_of(workspace).unwrap_or(""));
             }
