@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added 8 tests for Classic depth deck operations in src/tide_core/classic_depth.rs and 3 tests for MediaActivity busy pids in src/tide_core/media_activity.rs.
 - Added 7 tests for Ocean camera, visibility, attachment, and reef distance helpers in src/tide_core/ocean.rs.
 - Added 8 tests for Scroll tile, page, and stack geometry in src/tide_core/scroll.rs.
 - Added 4 tests for Scroll preset widths and size changes in src/tide_core/scroll.rs.
