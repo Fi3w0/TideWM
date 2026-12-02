@@ -226,3 +226,63 @@ fn tidectl_subscribe_rejects_a_typo_before_it_looks_for_a_socket() {
     assert!(stderr.contains("unknown event 'windows'"), "{stderr}");
     assert!(!stderr.contains("absent.sock"), "{stderr}");
 }
+
+#[test]
+fn validate_reports_located_warnings_and_suggestions_from_includes() {
+    let scratch = Scratch::new("located-warnings");
+    let main = scratch.path().join("config.wave");
+    let included = scratch.path().join("input.wave");
+    std::fs::write(
+        &main,
+        "include \"input.wave\"\nlayuot = bsp\nlayout = unknown\n         vrr = unknown\nworkspace_gaps = \"missing 4\"\n         inpt {\n    repeat_rate = 25\n}\n         theme {\n    primary = #ffffff\n}\n         bind Super+F10 { not-an-action }\n         shader example {\n    stage {\n        svae = name\n    }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &included,
+        "# Leading comment\ninput {\n    repeat_delay = [1, 2]\n         touchpda { }\n    touchpad {\n        tap_to_clik = true\n         accel_speed = 2\n    }\n}\n",
+    )
+    .unwrap();
+
+    let args = ["--validate", "-c", main.to_str().unwrap()];
+    let normal = run(tidewm(scratch.path(), &args));
+    assert_eq!(normal.status.code(), Some(0), "{}", text(&normal.stderr));
+    let strict = run(tidewm(scratch.path(), &[&args[..], &["--strict"]].concat()));
+    assert_eq!(strict.status.code(), Some(1), "{}", text(&strict.stderr));
+    assert_eq!(normal.stderr, strict.stderr);
+
+    let stderr = text(&strict.stderr);
+    for (path, line, message) in [
+        (&included, 3, "Expected an integer"),
+        (&included, 4, "did you mean \"touchpad\""),
+        (&included, 6, "did you mean \"tap_to_click\""),
+        (&included, 7, "Expected accel_speed from -1.0 to 1.0"),
+        (&main, 2, "did you mean \"layout\""),
+        (&main, 3, "Unknown layout"),
+        (&main, 4, "Unknown adaptive_sync"),
+        (&main, 5, "Invalid workspace or pixel value"),
+        (&main, 6, "did you mean \"input\""),
+        (&main, 12, "Unknown action"),
+        (&main, 15, "did you mean \"save\""),
+    ] {
+        let prefix = format!("warning: {}:{line}: ", path.display());
+        let matches = stderr
+            .lines()
+            .filter(|warning| warning.starts_with(&prefix) && warning.contains(message))
+            .count();
+        assert_eq!(matches, 1, "{prefix}{message}\n{stderr}");
+    }
+    assert_eq!(stderr.lines().count(), 11, "{stderr}");
+}
+
+#[test]
+fn shipped_wave_example_validates_without_warnings() {
+    let scratch = Scratch::new("validate-shipped-wave");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("share/defaults/ebb.wave");
+    let out = run(tidewm(
+        scratch.path(),
+        &["--validate", "--strict", "-c", path.to_str().unwrap()],
+    ));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "ok\n");
+    assert!(out.stderr.is_empty(), "{}", text(&out.stderr));
+}

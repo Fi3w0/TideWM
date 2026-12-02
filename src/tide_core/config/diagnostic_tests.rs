@@ -9,14 +9,22 @@ use super::*;
 #[test]
 fn closest_match_suggests_a_near_key() {
     assert_eq!(closest_match("gap", &["gaps", "gamma"]), Some("gaps"));
+    assert_eq!(
+        closest_match("worksppczz_count", &["workspace_count"]),
+        Some("workspace_count")
+    );
 }
 
 #[test]
 fn closest_match_rejects_far_exact_and_empty_unknowns() {
     assert_eq!(closest_match("zzz", &["gaps"]), None);
-    // An exact match ignoring case is a valid spelling, not a typo.
-    assert_eq!(closest_match("GAPS", &["gaps"]), None);
+    assert_eq!(closest_match("gaps", &["gaps"]), None);
+    assert_eq!(closest_match("GAPS", &["gaps"]), Some("gaps"));
     assert_eq!(closest_match("", &["gaps", "layout"]), None);
+    assert_eq!(closest_match("go", &["gpu"]), None);
+    assert_eq!(closest_match("ab", &["cd"]), None);
+    assert_eq!(closest_match("x", &["y"]), None);
+    assert_eq!(closest_match("en", &["env"]), Some("env"));
 }
 
 #[test]
@@ -188,4 +196,84 @@ fn every_rule_key_const_name_is_a_real_rule_key() {
             "{name}: {warnings:?}"
         );
     }
+}
+
+#[test]
+fn virtual_output_unknown_key_formats_suggestion_inline() {
+    let (_, warnings) = warnings::capture(|| {
+        lower_entries(&[waves::Entry::Block(
+            "virtual_output".into(),
+            "V-1".into(),
+            vec![
+                waves::Entry::Assign("mod".into(), "1920x1080".into()),
+                waves::Entry::Assign("scale".into(), "2".into()),
+            ],
+        )])
+    });
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("(did you mean \"mode\"?)") && !w.contains("hint=")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("\"scale\"")
+            && !w.contains("did you mean")
+            && !w.contains("hint=")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn every_lowering_warning_category_reaches_the_collected_list() {
+    let ((_, mut direct), captured) = warnings::capture(|| {
+        let raw = lower_entries(&[
+            // Unknown top-level key with suggestion.
+            waves::Entry::Assign("gapz".into(), "4".into()),
+            // Out-of-range scalar.
+            waves::Entry::Assign("workspace_count".into(), "99".into()),
+            // Wrong type scalar.
+            waves::Entry::Assign("gaps".into(), "wide".into()),
+            // Misspelled block with non-top-level keys (must warn, not be taken as computation).
+            waves::Entry::Block(
+                "inpt".into(),
+                String::new(),
+                vec![waves::Entry::Assign("custom_var".into(), "1".into())],
+            ),
+            // Unrelated short computation block stays silent.
+            waves::Entry::Block(
+                "go".into(),
+                String::new(),
+                vec![waves::Entry::Assign("accent".into(), "#112233".into())],
+            ),
+            // Unknown sub-block and bad value inside a real block.
+            waves::Entry::Block(
+                "input".into(),
+                String::new(),
+                vec![
+                    waves::Entry::Block("mous".into(), String::new(), vec![]),
+                    waves::Entry::Assign("track_layout".into(), "per-monitor".into()),
+                ],
+            ),
+        ]);
+        Config::from_raw(raw)
+    });
+    direct.extend(captured);
+    for needle in [
+        "did you mean \"gaps\"",
+        "workspace_count must be 0 (off) or 1 to 64",
+        "Expected an integer",
+        "Unknown config block \"inpt\" (did you mean \"input\"?)",
+        "Unknown block \"mous\" in `input` (did you mean \"mouse\"?)",
+        "track_layout expects global or window",
+    ] {
+        assert!(
+            direct.iter().any(|w| w.contains(needle)),
+            "missing {needle:?} in {direct:?}"
+        );
+    }
+    assert!(
+        direct.iter().all(|w| !w.contains("\"go\"")),
+        "short computation block should stay silent: {direct:?}"
+    );
 }

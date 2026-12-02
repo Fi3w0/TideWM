@@ -18,24 +18,30 @@ fn levenshtein(a: &str, b: &str) -> usize {
 
 /// The candidate `unknown` most plausibly is a typo of, or `None` when
 /// nothing is close enough to guess. Comparison is case-insensitive; a
-/// candidate is close enough when its edit distance is at most 2 and
-/// strictly shorter than `unknown` (so a name sharing nothing with the
-/// input never wins, and the empty string never matches). An exact match
-/// ignoring case is a valid spelling, not a typo, and returns `None`.
-/// Ties keep the first candidate in slice order.
+/// candidate is close enough when its edit distance is at most 2 or a
+/// third of the input length and strictly shorter than `unknown` (so a
+/// short name sharing nothing with the input never wins). A case-only
+/// correction has distance zero. Ties keep the first candidate in slice
+/// order.
 pub(super) fn closest_match<'a>(unknown: &str, candidates: &[&'a str]) -> Option<&'a str> {
-    let unknown = unknown.to_lowercase();
-    if unknown.is_empty() {
+    let length = unknown.chars().count();
+    if length == 0 {
         return None;
     }
+    let limit = 2.max(length / 3);
     let mut best: Option<(usize, &'a str)> = None;
     for candidate in candidates {
-        let candidate_lower = candidate.to_lowercase();
-        if unknown == candidate_lower {
+        if unknown == *candidate {
             return None;
         }
-        let distance = levenshtein(&unknown, &candidate_lower);
-        if distance > 2 || distance >= unknown.chars().count() {
+        if length.abs_diff(candidate.chars().count()) > limit {
+            continue;
+        }
+        let distance = levenshtein(
+            &unknown.to_ascii_lowercase(),
+            &candidate.to_ascii_lowercase(),
+        );
+        if distance > limit || distance >= length {
             continue;
         }
         if best.is_none_or(|(best_distance, _)| distance < best_distance) {
