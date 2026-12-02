@@ -363,6 +363,16 @@ fn parse_report_output(args: &[String]) -> Result<PathBuf, String> {
     Ok(output)
 }
 
+/// `perf --window` sleep span in seconds. `Duration::from_secs_f64` panics
+/// far outside any plausible measurement window, so a huge value is a typo
+/// rather than a request.
+fn parse_perf_window(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(n) if n.is_finite() && n > 0.0 && n <= 86_400.0 => Ok(n),
+        _ => Err("--window needs a number of seconds from 0 up to 86400".into()),
+    }
+}
+
 /// `tidectl perf [--window <secs>] [--json]`: samples the compositor's
 /// resource use and render state over a window (default 3s) and prints a
 /// compact performance summary. Takes two IPC `perf` snapshots spaced by
@@ -377,10 +387,7 @@ fn cmd_perf(socket: &Path, args: &[String], mut json_output: bool) -> ! {
     while let Some(arg) = iter.next() {
         match arg {
             "--window" | "-w" => match iter.next() {
-                Some(v) => match v.parse::<f64>() {
-                    Ok(n) if n.is_finite() && n > 0.0 => window_secs = n,
-                    _ => fail("--window needs a positive number of seconds"),
-                },
+                Some(v) => window_secs = parse_perf_window(v).unwrap_or_else(|e| fail(&e)),
                 None => fail("--window requires a value"),
             },
             "-h" | "--help" => {
@@ -595,9 +602,10 @@ fn fail(msg: &str) -> ! {
 
 /// `tidectl subscribe [event...]`: opens the long-lived subscribe mode and
 /// prints one JSON line per matching event until the compositor closes the
-/// connection. Event names are the IPC `events` array entries (`window`,
-/// `workspace`, `focus`, `urgent`, `depth`, `config`); with no arguments
-/// every kind is subscribed. A stale socket file (TideWM gone without a
+/// connection. Channel names are the IPC `events` array entries (`window`,
+/// `workspace`, `focus`, `urgent`, `depth`, `config`, `layout`, `output`,
+/// `mode`, `engine`, `scroll`, `ebb`); with no arguments every kind is
+/// subscribed. A stale socket file (TideWM gone without a
 /// clean drop) is removed and auto-discovery runs again, same as the
 /// one-shot path. An explicit `--socket` is never removed or replaced.
 fn cmd_subscribe(socket_path: &Path, auto_discovered: bool, events: &[String]) -> ! {
@@ -1394,8 +1402,11 @@ fn scratchpad_label(w: &Value) -> Option<String> {
 }
 
 fn print_help() {
-    println!(
-        r#"tidectl - control interface for a running TideWM
+    print!("{}", help_text());
+}
+
+fn help_text() -> String {
+    r#"tidectl - control interface for a running TideWM
 
 USAGE:
     tidectl <query>
@@ -1410,14 +1421,15 @@ QUERIES:
     focused-output      the output keybinds land on (same fields as outputs)
     pointer-output      the output under the mouse, ignoring focus (same fields)
     layers              mapped layer-shell surfaces (namespace, layer, output)
-    active-mode         the currently active `mode <name> {{ }}` block, if any
+    active-mode         the currently active `mode <name> { }` block, if any
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
-    keyboard-layouts     current XKB layout (`--json`: current_idx, names, codes)
+    keyboard-layouts     current XKB layout (alias: layout; `--json`: current_idx, names, codes)
+    eval <expression>   evaluate a Wave expression on the running session (tidectl eval "theme.primary")
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
 
-DEPTH (live overrides; edit depth {{}} in config.wave to persist):
+DEPTH (live overrides; edit depth {} in config.wave to persist):
     tidectl depth set --enabled on --after-ms 300000 --wake click|hover
     tidectl depth set --look dim|desaturate|last-frame|color|image
     tidectl depth set --color 1A2B3C|none --image "/path/to/art.png" --fit cover|contain
@@ -1425,10 +1437,10 @@ DEPTH (live overrides; edit depth {{}} in config.wave to persist):
 
 STREAMING:
     subscribe [event...]   long-lived: print one JSON line per event
-                        ({{"event": "...", "data": ...}}) until TideWM exits.
-                        Event names: window, workspace, focus, urgent,
+                        ({"event": "...", "data": ...}) until TideWM exits.
+                        Channel names: window, workspace, focus, urgent,
                         depth, config, layout, output, mode, engine,
-                        scroll. No names subscribes to all. Use
+                        scroll, ebb. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
 DIAGNOSTICS:
@@ -1440,10 +1452,10 @@ DIAGNOSTICS:
     ebb stats [--json]     show Ebb resource history and warnings
     ebb run [--deep]       queue a safe cache pass
     ebb init [--config <path>] create ebb.wave and add its include
-    perf [--window <s>] sample the compositor's RAM/CPU and render state
+    perf [--window|-w <s>] sample the compositor's RAM/CPU and render state
                         over a window (default 3s); --json for raw output.
                         No GPU-busy% (not portable); use a vendor tool.
-    report [--output <path>]   write a full diagnostic report file (default
+    report [--output|-o <path>]   write a full diagnostic report file (default
                         tidewm-report.txt) for attaching to a GitHub issue;
                         embeds the doctor quick check, stays compact unless
                         problems were detected
@@ -1479,17 +1491,21 @@ ACTIONS:
         tidectl spawn <cmd...>             same as "spawn:<cmd...>"
         tidectl mode <name>                same as "mode:<name>"
         tidectl action <string>            explicit passthrough
+        tidectl reload                     same as "reload-config"
         tidectl batch <action>...          validate then execute up to 128 actions
 
 FLAGS:
     --json, -j        print the raw JSON response instead of a formatted view;
                       before any command, or after a query (tidectl outputs --json)
-    --socket <path>   connect to this socket instead of auto-discovering one
-    -h, --help        show this help
+    --socket <path>   connect to this socket instead of auto-discovering one;
+                      give it before the command: tidectl --socket <path> outputs
+    -h, --help        global help, before the command; after a command the
+                      flag belongs to that command
 
 By default tidectl uses $TIDEWM_SOCKET if set, otherwise the newest
-tidewm-*.sock under $XDG_RUNTIME_DIR."#
-    );
+tidewm-*.sock under $XDG_RUNTIME_DIR.
+"#
+    .to_string()
 }
 
 #[cfg(test)]
@@ -1703,6 +1719,16 @@ mod tests {
     }
 
     #[test]
+    fn perf_window_accepts_only_a_bounded_positive_span() {
+        assert_eq!(parse_perf_window("3"), Ok(3.0));
+        assert_eq!(parse_perf_window("0.5"), Ok(0.5));
+        assert_eq!(parse_perf_window("86400"), Ok(86_400.0));
+        for value in ["1e300", "1e20", "86401", "0", "-1", "nan", "inf", "abc"] {
+            assert!(parse_perf_window(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
     fn cpu_percent_is_delta_over_wall_as_one_core_fraction() {
         // 200_000 us of CPU over 1_000_000 us of wall == 20% of one core.
         let first = json!({ "cpu_user_us": 1_000_000u64, "cpu_system_us": 500_000u64 });
@@ -1776,5 +1802,56 @@ mod tests {
         );
         let err = read_bounded_to_end(std::io::Cursor::new(b"12345"), 4).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn help_says_global_flags_go_before_the_command() {
+        let help = help_text();
+        assert!(help.contains("tidectl --socket <path> outputs"));
+        assert!(!help.contains("(after it, it is ignored)"));
+        assert!(help.contains("global help, before the command"));
+        // The text is no longer a format string, so escaped braces must not leak.
+        assert!(help.contains("mode <name> { }"));
+        assert!(help.contains(r#"({"event": "...", "data": ...})"#));
+    }
+
+    #[test]
+    fn help_lists_every_subscribe_channel() {
+        let help = help_text();
+        assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
+        assert!(help.contains("scroll, ebb. No names subscribes to all."));
+        assert!(!help.contains("Event names:"));
+        let listed = help
+            .split("Channel names:")
+            .nth(1)
+            .and_then(|rest| rest.split("No names").next())
+            .expect("channel list");
+        for name in [
+            "window",
+            "workspace",
+            "focus",
+            "urgent",
+            "depth",
+            "config",
+            "layout",
+            "output",
+            "mode",
+            "engine",
+            "scroll",
+            "ebb",
+        ] {
+            assert!(listed.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn help_lists_every_query_and_shorthand() {
+        let help = help_text();
+        assert!(help.contains("current XKB layout (alias: layout;"));
+        assert!(help.contains("eval <expression>"));
+        assert!(help.contains("tidectl eval \"theme.primary\""));
+        assert!(help.contains("tidectl reload"));
+        assert!(help.contains("perf [--window|-w <s>]"));
+        assert!(help.contains("report [--output|-o <path>]"));
     }
 }

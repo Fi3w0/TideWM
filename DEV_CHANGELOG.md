@@ -151,6 +151,24 @@ Every TideWM release in full technical detail, newest first. For a short summary
   assert the timeout kills and reaps the child, that an early exit is not a
   timeout, and that the loop attempts displays `[0, 1]` when display 0 exits
   early and display 1 hangs.
+- `tidectl` help now lists the `keyboard-layouts` alias `layout`, the
+  existing `eval <expression>` query, the `reload` shorthand
+  (`build_request` already maps it to `reload-config`) and the `-w` / `-o`
+  short flags. Test: `help_lists_every_query_and_shorthand`.
+- `tidectl subscribe` help lists all 12 channels, including `ebb`, and says
+  "Channel names"; the `cmd_subscribe` doc comment matches
+  `EventKind::ALL`. Test: `help_lists_every_subscribe_channel`.
+- `tidectl` help moved into `help_text()` (printed with `print!`, trailing
+  newline included) so tests can assert on it. The FLAGS block now tells
+  users to give `--socket` before the command (`tidectl --socket <path>
+  outputs`) and calls `-h`/`--help` global help before the command, matching
+  `main`'s global-flag loop; after a command each command decides what an
+  extra argument means. Test:
+  `help_says_global_flags_go_before_the_command`.
+- `tidectl perf` parses `--window` through `parse_perf_window`, which accepts
+  only `0 < seconds <= 86400`, so the `Duration::from_secs_f64` at the
+  sampling sleep cannot panic on values such as `1e300`. Test:
+  `perf_window_accepts_only_a_bounded_positive_span`.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
