@@ -97,10 +97,11 @@ impl SwimCamera {
     }
 
     /// Release the drag: spring the residual offset back to zero over
-    /// `duration`. A spring is only armed when there is something to settle;
-    /// releasing at (near) zero is a no-op that asks for no extra frames.
+    /// `duration`. A zero duration snaps to rest instead of arming a
+    /// zero-length spring, and releasing at (near) zero is a no-op that asks
+    /// for no extra frames.
     pub fn release(&mut self, duration: Duration) {
-        if self.offset.abs() < 0.001 {
+        if self.offset.abs() < 0.001 || duration.is_zero() {
             self.offset = 0.0;
             self.spring = None;
             return;
@@ -262,6 +263,18 @@ mod tests {
         cam.release(Duration::from_millis(200));
         assert!(!cam.settling());
         assert_eq!(cam.current_offset(), 0.0);
+    }
+
+    #[test]
+    fn release_with_zero_duration_snaps_to_rest_at_once() {
+        let mut cam = SwimCamera::default();
+        cam.drag(0.4);
+        cam.release(Duration::ZERO);
+        assert!(cam.spring.is_none());
+        assert!(!cam.settling());
+        assert_eq!(cam.current_offset(), 0.0);
+        assert!(cam.current_offset().is_finite());
+        assert!(cam.at_rest());
     }
 
     #[test]

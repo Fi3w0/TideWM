@@ -121,6 +121,11 @@ enum Request {
     FocusWindow {
         window_id: u64,
     },
+    /// Zero-based indexes of the `rule { }` blocks that apply to a live
+    /// window right now, in config order.
+    WindowRules {
+        window_id: u64,
+    },
     FocusApp {
         app_id: String,
     },
@@ -1121,6 +1126,17 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
         Request::FocusWindow { window_id } => {
             activate_window_response(state, state.window_surface_by_id(window_id))
         }
+        Request::WindowRules { window_id } => match state.window_surface_by_id(window_id) {
+            Some(surface) => {
+                let matched = state.matching_rule_indexes(&surface);
+                let total = state.config.window_rules.len();
+                json!({
+                    "ok": true,
+                    "data": {"window_id": window_id, "matched": matched, "total": total},
+                })
+            }
+            None => json!({ "ok": false, "error": "no matching live window" }),
+        },
         Request::FocusApp { app_id } => {
             activate_window_response(state, state.app_activation_target(&app_id))
         }
@@ -1979,6 +1995,7 @@ fn window_json(
         "window_id": state.foreign_toplevel_numeric_ids.get(surface).copied(),
         "title": title,
         "app_id": app_id,
+        "toplevel_tag": crate::handlers::toplevel_tag(surface),
         "output": output,
         "workspace": workspace,
         "floating": is_floating,
@@ -2425,6 +2442,15 @@ mod tests {
         assert!(serde_json::from_str::<EventKind>("\"windows\"").is_err());
         assert!(serde_json::from_str::<EventKind>("\"WINDOW\"").is_err());
         assert!(serde_json::from_str::<EventKind>("\"scratchpad\"").is_err());
+    }
+
+    #[test]
+    fn window_rules_request_parses_a_window_id() {
+        match serde_json::from_str(r#"{"request":"window-rules","window_id":7}"#).unwrap() {
+            Request::WindowRules { window_id: 7 } => {}
+            other => panic!("expected WindowRules, got {other:?}"),
+        }
+        assert!(serde_json::from_str::<Request>(r#"{"request":"window-rules"}"#).is_err());
     }
 
     #[test]

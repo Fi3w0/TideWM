@@ -487,6 +487,51 @@ Every TideWM release in full technical detail, newest first. For a short summary
 - `ipc.rs` gained `Request::Version` and `IPC_VERSION`, a constant that
   means an incompatible wire change, not an added field. `tidectl version`
   formats the four fields into one line.
+- `buoyancy.settle`, `swim.snap_duration_ms`,
+  `animations.interactive.half_life` and `depth_deck.animation_duration_ms`
+  now lower through `parse_duration_ms_including_zero`, matching what their
+  docs already promised. Each key keeps its existing upper bound (5000,
+  `min(2000)`, 10000 and 3000). Consumer audit: `BuoyancyState::tick` already
+  snapped on a zero settle; `SwimCamera::release` now snaps to rest on
+  `Duration::ZERO` instead of arming a zero-length spring; zero half-life and
+  zero depth-deck duration were already handled at their call sites. Tests in
+  `config/zero_duration_tests.rs` and `visual/swim.rs`.
+- Wired `xdg-toplevel-tag-v1`: `XdgToplevelTagManager` is created in
+  `state/init.rs`, `Tide` implements the no-op `XdgToplevelTagHandler`, and
+  Smithay keeps the tag in `XdgToplevelTagSurfaceData`. A surface-data helper
+  (`handlers::toplevel_tag`, truncated to 256 characters with
+  `chars().take`) feeds `WindowMatchFacts::toplevel_tag` and the `windows`
+  query. `rule { toplevel_tag = ... }` compares exactly and case-sensitively,
+  and a window with no tag never matches. It is gated like `tag` through
+  `has_toplevel_tag_criteria`/`matches_toplevel_tag` so `matches` keeps its
+  live-identity argument shape.
+- Added the `window-rules` IPC query and `tidectl window-rules <ID>`. The
+  per-rule test that `resolve_window_rules` used to inline moved into
+  `WindowRule::applies`, shared with `Config::matching_window_rules`; the
+  compositor gathers the same facts through `Tide::with_rule_facts` (a
+  closure, so the borrowed app id/title and spawn-time snapshot are never
+  cloned per rule) and `Tide::matching_rule_indexes`. The reply is
+  `{"window_id", "matched", "total"}`, read-only and available for hidden
+  windows. `resolve_window_rules` still returns the identical folded rule.
+- Added `app_id_regex_not` and `title_regex_not` to `rule { }`. They accept a
+  single regex or a list, compile once at lowering, and an invalid pattern is
+  dropped on its own while the remaining entries stay active. A window whose
+  app id or title matches any listed pattern fails the rule; a window with no
+  app id or title still passes.
+- Added `app_id_not` and `title_not` list matchers to `rule { }`. Both take a
+  single string or a Wave list, repeated keys accumulate, and they compare
+  case-insensitively (exact for app ids, substring for titles). They are part
+  of `matches`'s blank guard and `has_live_criteria`, so a negative-only rule
+  applies to every window except the excluded ones while a blank rule still
+  matches nothing.
+- The four exclusion keys share `rules.rs::matcher_items`. Wave serializes a
+  list with every item quoted and a lone string bare, so only a value that
+  opens with `["` and closes with `"]` is a list and `[]` is the empty list;
+  anything else is one item. A lone `[Pp]rivate`, `[0-9]` or `[1] Inbox` is
+  kept literally instead of being dropped or stripped to `0-9`. A scalar
+  keeps its text unless it is an app id. `matches_toplevel_tag` now also
+  requires a configured tag, like `matches_on_workspace`.
+
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

@@ -166,6 +166,20 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   where the user is looking.
 - `tidectl version` reports the running TideWM's version, git commit and
   IPC revision without pulling the full diagnostics.
+- Setting a duration to zero now means immediate for `buoyancy.settle`,
+  `swim.snap_duration_ms`, `animations.interactive.half_life` and
+  `depth_deck.animation_duration_ms`, as the docs already said, instead of
+  the value being ignored.
+- Window rules can match `xdg-toplevel-tag-v1` tags with `toplevel_tag`, which
+  apps keep stable across title and app-id changes, and `windows` now reports
+  that tag.
+- `tidectl window-rules <ID>` now shows which `rule { }` blocks apply to a
+  window, so a rule that never fires is easy to find.
+- Window rules can now exclude apps by pattern too: `app_id_regex_not` and
+  `title_regex_not`.
+- Window rules can now exclude apps: `app_id_not` and `title_not` match every
+  window except the listed ones.
+
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

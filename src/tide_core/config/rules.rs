@@ -126,6 +126,10 @@ pub(super) fn parse_tearing_policy(value: &str) -> Option<TearingPolicy> {
 pub(crate) struct WindowMatchFacts<'a> {
     pub app_id: Option<&'a str>,
     pub title: Option<&'a str>,
+    /// The window's stable `xdg-toplevel-tag-v1` tag, bounded at the client
+    /// boundary. `None` when the client never set one. See
+    /// `WindowRule::matches_toplevel_tag`.
+    pub toplevel_tag: Option<&'a str>,
     pub pid: Option<i32>,
     pub is_xwayland: bool,
     pub urgent: bool,
@@ -159,11 +163,28 @@ pub(crate) struct WindowMatchFacts<'a> {
 pub struct WindowRule {
     pub app_id: Option<String>,
     pub title: Option<String>,
+    /// Exact app IDs this rule must NOT match (case-insensitive, like
+    /// `app_id`). Every entry has to miss for the rule to apply, so a rule
+    /// made only of these matches every window except the listed apps.
+    pub app_id_not: Vec<String>,
+    /// Title substrings this rule must NOT match (case-insensitive, like
+    /// `title`). A window without a title passes -- it is not any of them.
+    pub title_not: Vec<String>,
     /// Compiled once while loading the config. Keeping the compiled form is
     /// important because capture rules may be checked for every recorded
     /// frame, not only when the window first maps.
     pub app_id_regex: Option<regex::Regex>,
     pub title_regex: Option<regex::Regex>,
+    /// Compile-once exclusion regexes: the rule applies only when the app ID
+    /// matches none of them. Unanchored like `app_id_regex`.
+    pub app_id_regex_not: Vec<regex::Regex>,
+    /// Compile-once exclusion regexes for the title, unanchored like
+    /// `title_regex`.
+    pub title_regex_not: Vec<regex::Regex>,
+    /// Stable `xdg-toplevel-tag-v1` tag (applications that set one use it
+    /// so rules survive title and app-id changes). Compared exactly and
+    /// case-sensitively; a window that never set a tag never matches.
+    pub toplevel_tag: Option<String>,
     /// Exact PID match (sway's `[pid=...]` criterion). Never `Some` unless
     /// a window's real client PID is known at match time; a dead/unknown
     /// client never satisfies this even if the rule would otherwise match.
@@ -455,6 +476,52 @@ impl WindowOpacity {
 }
 
 impl WindowRule {
+    /// Whether this rule applies to a window with `facts`: the blank-rule
+    /// gate plus every criterion this rule sets. `matches`/`matches_initial`
+    /// each vacuously pass when a rule sets none of the fields they check, so
+    /// a rule using only spawn-time criteria (say, just `initial_class`) must
+    /// skip the live-fact check entirely rather than calling `matches` with
+    /// no live criteria to test -- `matches`'s own blank-rule guard would
+    /// then reject it outright regardless of `app_id`/`title`. Shared by
+    /// `Config::resolve_window_rules` and `Config::matching_window_rules` so
+    /// "which rules matched" can never drift from the folded result.
+    pub(crate) fn applies(&self, facts: &WindowMatchFacts<'_>) -> bool {
+        let has_live = self.has_live_criteria();
+        let has_initial = self.has_initial_criteria();
+        let has_tag = self.has_tag_criteria();
+        let has_on_workspace = self.has_on_workspace_criteria();
+        let has_toplevel_tag = self.has_toplevel_tag_criteria();
+        if !has_live && !has_initial && !has_tag && !has_on_workspace && !has_toplevel_tag {
+            return false;
+        }
+        if has_live
+            && !self.matches(
+                facts.app_id,
+                facts.title,
+                facts.pid,
+                facts.is_xwayland,
+                facts.urgent,
+            )
+        {
+            return false;
+        }
+        if has_initial
+            && !self.matches_initial(facts.initial_app_id, facts.initial_title, facts.at_startup)
+        {
+            return false;
+        }
+        if has_tag && !self.matches_tags(facts.tags) {
+            return false;
+        }
+        if has_on_workspace && !self.matches_on_workspace(facts.on_workspace) {
+            return false;
+        }
+        if has_toplevel_tag && !self.matches_toplevel_tag(facts.toplevel_tag) {
+            return false;
+        }
+        true
+    }
+
     /// A rule with no identifying criterion at all never matches anything,
     /// rather than silently matching every window -- a blank rule is far
     /// more likely to be a config mistake than an intentional "match all".
@@ -468,8 +535,12 @@ impl WindowRule {
     ) -> bool {
         if self.app_id.is_none()
             && self.title.is_none()
+            && self.app_id_not.is_empty()
+            && self.title_not.is_empty()
             && self.app_id_regex.is_none()
             && self.title_regex.is_none()
+            && self.app_id_regex_not.is_empty()
+            && self.title_regex_not.is_empty()
             && self.pid.is_none()
             && self.is_xwayland.is_none()
             && self.urgent.is_none()
@@ -489,6 +560,46 @@ impl WindowRule {
         if let Some(want) = &self.title {
             let Some(title) = title else { return false };
             if !title.to_lowercase().contains(&want.to_lowercase()) {
+                return false;
+            }
+        }
+        // Negative matchers. A window with no app id or title passes: it is
+        // "not any of them", which is the whole point of a rule written as
+        // "everything except ...".
+        if let Some(app_id) = app_id {
+            if self
+                .app_id_not
+                .iter()
+                .any(|excluded| app_id.eq_ignore_ascii_case(excluded))
+            {
+                return false;
+            }
+        }
+        if let Some(title) = title {
+            let title = title.to_lowercase();
+            if self
+                .title_not
+                .iter()
+                .any(|excluded| title.contains(&excluded.to_lowercase()))
+            {
+                return false;
+            }
+        }
+        if let Some(app_id) = app_id {
+            if self
+                .app_id_regex_not
+                .iter()
+                .any(|pattern| pattern.is_match(app_id))
+            {
+                return false;
+            }
+        }
+        if let Some(title) = title {
+            if self
+                .title_regex_not
+                .iter()
+                .any(|pattern| pattern.is_match(title))
+            {
                 return false;
             }
         }
@@ -585,8 +696,12 @@ impl WindowRule {
     pub(super) fn has_live_criteria(&self) -> bool {
         self.app_id.is_some()
             || self.title.is_some()
+            || !self.app_id_not.is_empty()
+            || !self.title_not.is_empty()
             || self.app_id_regex.is_some()
             || self.title_regex.is_some()
+            || !self.app_id_regex_not.is_empty()
+            || !self.title_regex_not.is_empty()
             || self.pid.is_some()
             || self.is_xwayland.is_some()
             || self.urgent.is_some()
@@ -633,6 +748,23 @@ impl WindowRule {
     /// the same reason `matches_tags` is its own method.
     pub(crate) fn matches_on_workspace(&self, workspace: Option<u32>) -> bool {
         self.on_workspace.is_some() && self.on_workspace == workspace
+    }
+
+    /// Same idea as `has_on_workspace_criteria`, gating
+    /// `matches_toplevel_tag`. Kept out of `matches` for the same reason
+    /// `matches_tags` and `matches_on_workspace` are: that function's
+    /// argument list is the live identity facts, and `applies` is what
+    /// combines the criteria.
+    pub(super) fn has_toplevel_tag_criteria(&self) -> bool {
+        self.toplevel_tag.is_some()
+    }
+
+    /// Stable-protocol tag match (`xdg-toplevel-tag-v1`), exact and
+    /// case-sensitive. The protocol exists so rules survive title and
+    /// app-id changes, so its value must not be normalised. A window that
+    /// never set a tag is `None` and never matches a rule that names one.
+    pub(crate) fn matches_toplevel_tag(&self, tag: Option<&str>) -> bool {
+        self.toplevel_tag.is_some() && self.toplevel_tag.as_deref() == tag
     }
 }
 
@@ -742,6 +874,37 @@ pub struct WorkspaceRule {
     pub on_created_empty: Option<String>,
 }
 
+/// The items a list-or-scalar matcher key names (`app_id_not`,
+/// `title_not`, `app_id_regex_not`, `title_regex_not`).
+///
+/// Wave serializes a list as `["a", "b"]` with every item quoted, and a
+/// single string as its bare text. So only a value that opens with `["`
+/// and closes with `"]` is a list; a lone `[Pp]rivate`, `[0-9]` or
+/// `[1] Inbox` is one item that happens to start with a bracket, and
+/// `[]` is the empty list. A blank value or an empty list produces no
+/// items and a warning. A scalar keeps its text as written (a title
+/// substring may carry spaces), unless `trim` is set.
+fn matcher_items(key: &str, value: &str, trim: bool) -> Vec<String> {
+    let text = value.trim();
+    let items = if text.starts_with("[\"") && text.ends_with("\"]") {
+        parse_list_value(text).unwrap_or_default()
+    } else if text == "[]" {
+        Vec::new()
+    } else if trim {
+        vec![text.to_string()]
+    } else {
+        vec![value.to_string()]
+    };
+    let items: Vec<String> = items
+        .into_iter()
+        .filter(|item| !item.trim().is_empty())
+        .collect();
+    if items.is_empty() {
+        tracing::warn!(key, "Expected a non-empty rule matcher value, ignoring");
+    }
+    items
+}
+
 pub(super) fn lower_window_rule_block_with(
     body: &[waves::Entry],
     warnings: &mut Vec<String>,
@@ -752,6 +915,14 @@ pub(super) fn lower_window_rule_block_with(
             waves::Entry::Assign(key, value) => match key.as_str() {
                 "app_id" => rule.app_id = Some(value.clone()),
                 "title" => rule.title = Some(value.clone()),
+                // List-shaped like `tag`: one line with a Wave list, or
+                // repeated lines, both accumulate.
+                "app_id_not" => rule
+                    .app_id_not
+                    .extend(matcher_items("app_id_not", value, true)),
+                "title_not" => rule
+                    .title_not
+                    .extend(matcher_items("title_not", value, false)),
                 "app_id_regex" => match regex::Regex::new(value) {
                     Ok(pattern) => rule.app_id_regex = Some(pattern),
                     Err(err) => rule_warn(
@@ -768,6 +939,29 @@ pub(super) fn lower_window_rule_block_with(
                         format!("title_regex {value:?} is not a valid regex: {err}; ignored"),
                     ),
                 },
+                // List or single string, like `app_id_not`. Every valid
+                // pattern is kept; an invalid one is dropped on its own.
+                "app_id_regex_not" => {
+                    for item in matcher_items("app_id_regex_not", value, false) {
+                        match regex::Regex::new(&item) {
+                            Ok(pattern) => rule.app_id_regex_not.push(pattern),
+                            Err(err) => {
+                                tracing::warn!(value = item, %err, "Invalid app_id_regex_not, ignoring")
+                            }
+                        }
+                    }
+                }
+                "title_regex_not" => {
+                    for item in matcher_items("title_regex_not", value, false) {
+                        match regex::Regex::new(&item) {
+                            Ok(pattern) => rule.title_regex_not.push(pattern),
+                            Err(err) => {
+                                tracing::warn!(value = item, %err, "Invalid title_regex_not, ignoring")
+                            }
+                        }
+                    }
+                }
+                "toplevel_tag" => rule.toplevel_tag = Some(value.clone()),
                 "pid" => match value.parse() {
                     Ok(n) => rule.pid = Some(n),
                     Err(_) => rule_warn(

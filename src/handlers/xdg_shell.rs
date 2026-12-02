@@ -2579,6 +2579,34 @@ impl smithay::wayland::xdg_foreign::XdgForeignHandler for Tide {
 /// The modal hint is read at first map; a placed window keeps its place.
 impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for Tide {}
 
+/// Maximum characters kept from a client-provided `xdg-toplevel-tag-v1` tag,
+/// so one client cannot park an unbounded string in the compositor or in
+/// every rule comparison.
+const MAX_TOPLEVEL_TAG_CHARS: usize = 256;
+
+fn bound_tag(tag: &str) -> String {
+    tag.chars().take(MAX_TOPLEVEL_TAG_CHARS).collect()
+}
+
+/// The tag a client set through `xdg-toplevel-tag-v1`, if it ever set one.
+/// Bounded at the client boundary; rules compare the returned string exactly
+/// and case-sensitively.
+pub(crate) fn toplevel_tag(surface: &WlSurface) -> Option<String> {
+    smithay::wayland::compositor::with_states(surface, |states| {
+        states
+            .data_map
+            .get::<smithay::wayland::xdg_toplevel_tag::XdgToplevelTagSurfaceData>()
+            .and_then(|data| data.tag())
+    })
+    .map(|tag| bound_tag(&tag))
+}
+
+/// `xdg-toplevel-tag-v1`: Smithay keeps the tag and description in
+/// `XdgToplevelTagSurfaceData`, which `toplevel_tag` reads from the surface
+/// data map. No compositor-side state to update, and the tag text is
+/// client-controlled, so it is never logged at info level.
+impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for Tide {}
+
 /// Maximum distinct `app_id`s kept in `remembered_floating_sizes`.
 const MAX_REMEMBERED_FLOATING_SIZES: usize = 256;
 /// Maximum byte length stored for one `app_id` key in `remembered_floating_sizes`.
@@ -2612,7 +2640,7 @@ fn remember_floating_size(
 #[cfg(test)]
 mod tests {
     use super::{
-        client_minimum_constrains_axis, is_dimension_pinned, is_picture_in_picture,
+        bound_tag, client_minimum_constrains_axis, is_dimension_pinned, is_picture_in_picture,
         lifecycle_transition, remember_floating_size, remembered_floating_size_key,
         remove_flutter_tracking, retain_flutter_record, skips_first_tile_configure,
         swallowed_restore_destination, ToplevelIdentityChange, ToplevelTracking,
@@ -2899,6 +2927,18 @@ mod tests {
         let mb_key = remembered_floating_size_key(&multibyte);
         assert!(mb_key.len() <= MAX_REMEMBERED_APP_ID_BYTES);
         assert_eq!(map.get(mb_key), Some(&(500, 400)));
+    }
+
+    #[test]
+    fn toplevel_tags_are_bounded_to_256_characters() {
+        assert_eq!(bound_tag("main-window"), "main-window");
+        assert_eq!(bound_tag(&"x".repeat(300)).chars().count(), 256);
+
+        // Multibyte input is cut on a character boundary, not a byte one.
+        let multibyte = "\u{1F600}".repeat(300);
+        let bounded = bound_tag(&multibyte);
+        assert_eq!(bounded.chars().count(), 256);
+        assert!(bounded.chars().all(|c| c == '\u{1F600}'));
     }
 }
 

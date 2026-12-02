@@ -879,6 +879,7 @@ const QUERIES: &[&str] = &[
     "focused-window",
     "focused",
     "focused-output",
+    "window-rules",
     "pointer-output",
     "cursor-position",
     "layers",
@@ -931,6 +932,15 @@ fn build_request(args: &[String]) -> Result<Value, String> {
                 .filter(|id| *id > 0)
                 .ok_or("focus-window requires a positive window ID")?;
             Ok(json!({ "request": "focus-window", "window_id": id }))
+        }
+        "window-rules" => {
+            let id = if rest.len() == 1 {
+                rest[0].parse::<u64>().ok().filter(|id| *id > 0)
+            } else {
+                None
+            }
+            .ok_or("window-rules requires a positive window ID")?;
+            Ok(json!({ "request": "window-rules", "window_id": id }))
         }
         "focus-app" if rest.len() == 1 && !rest[0].is_empty() => {
             Ok(json!({ "request": "focus-app", "app_id": rest[0] }))
@@ -1274,6 +1284,19 @@ fn print_response(command: &str, data: &Value) {
         "workspaces" => print_workspaces(data),
         "windows" => print_windows(data),
         "focused-window" | "focused" => print_window(data),
+        "window-rules" => {
+            let total = data.get("total").and_then(Value::as_u64).unwrap_or(0);
+            let matched: Vec<String> = data
+                .get("matched")
+                .and_then(Value::as_array)
+                .map(|list| list.iter().map(|index| index.to_string()).collect())
+                .unwrap_or_default();
+            if matched.is_empty() {
+                println!("matched rules: none (of {total})");
+            } else {
+                println!("matched rules: {} (of {total})", matched.join(", "));
+            }
+        }
         "pick-window" if data.is_null() => println!("(no window there)"),
         "pick-window" => print_window(data),
         "pick-color" => println!("{}", picked_color_line(data)),
@@ -1524,6 +1547,7 @@ QUERIES:
     outputs             list outputs (name, mode, scale, position, transform, active workspace)
     workspaces          list known workspaces (output, number, active, window count)
     windows             list currently mapped windows
+    window-rules <ID>   indexes of the `rule {{ }}` blocks that apply to a window
     focused-window       (alias: focused) the currently focused window, if any
     focused-output      the output keybinds land on (same fields as outputs)
     pointer-output      the output under the mouse, ignoring focus (same fields)
@@ -1893,6 +1917,23 @@ mod tests {
             &["resolve-window", "--pid", "1", "--pid", "2"],
         ] {
             assert!(request(args).is_err());
+        }
+    }
+
+    #[test]
+    fn window_rules_requires_exactly_one_positive_window_id() {
+        let request =
+            |args: &[&str]| build_request(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            request(&["window-rules", "7"]).unwrap(),
+            json!({"request":"window-rules", "window_id":7})
+        );
+        for args in [
+            &["window-rules"][..],
+            &["window-rules", "0"],
+            &["window-rules", "7", "8"],
+        ] {
+            assert!(request(args).is_err(), "{args:?}");
         }
     }
 

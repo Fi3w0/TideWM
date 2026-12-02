@@ -105,6 +105,7 @@ use smithay::{
         xdg_foreign::XdgForeignState,
         xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
+        xdg_toplevel_tag::XdgToplevelTagManager,
     },
 };
 
@@ -394,6 +395,11 @@ pub struct Tide {
     pub xdg_foreign_state: XdgForeignState,
     pub xdg_dialog_state: XdgDialogState,
     pub xdg_toplevel_icon_manager: XdgToplevelIconManager,
+    /// `xdg-toplevel-tag-v1`: a stable, app-chosen toplevel tag that survives
+    /// title and app-id changes. Rules match it through `rule {
+    /// toplevel_tag = ... }`; the value itself lives in Smithay's surface
+    /// data, this keeps the global alive.
+    pub xdg_toplevel_tag_manager: XdgToplevelTagManager,
     /// `wp_single_pixel_buffer_manager_v1`: clients create 1x1 solid-color
     /// buffers without a SHM round-trip. No handler logic; Smithay's
     /// surface render element already knows how to draw these buffers, so
