@@ -120,6 +120,7 @@ const TOP_LEVEL_BLOCKS: &[&str] = &[
     "workspace_rule",
     "mode",
     "env",
+    "cursor",
     "switch_events",
 ];
 
@@ -297,6 +298,7 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
                 }
             }
         }
+        "cursor" => apply_cursor_block(&mut raw.cursor, body),
         "switch_events" => apply_switch_events_block(&mut raw.switch_events, body),
         other => {
             // A computation block (the Wave palette's `theme { }`) has no

@@ -99,6 +99,8 @@ pub use devices::{
     SwitchEventsConfig, TouchpadConfig, TrackLayout, VirtualOutputConfig, XwaylandConfig,
 };
 
+mod cursor;
+use cursor::{apply_cursor_block, CursorConfig};
 mod gpu;
 use gpu::{apply_gpu_block, GpuConfigRaw};
 pub use gpu::{GpuConfig, GpuSelector, GpuVendor};
@@ -779,7 +781,7 @@ impl Config {
         warnings.append(&mut raw.shader_warnings);
         warnings.append(&mut raw.ebb_warnings);
         warnings.append(&mut raw.lowering_warnings);
-        let env = raw
+        let mut env: HashMap<String, String> = raw
             .env
             .into_iter()
             .filter_map(|(key, value)| match validate_env_entry(&key, &value) {
@@ -794,6 +796,14 @@ impl Config {
                 }
             })
             .collect();
+        // `cursor { }` is shorthand for the matching `env { }` entries and
+        // wins over them.
+        env.extend(
+            raw.cursor
+                .env_entries()
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value)),
+        );
 
         let config = Self {
             loaded_entries: Vec::new(),
@@ -1358,6 +1368,7 @@ struct RawConfig {
     workspace_rules: Vec<WorkspaceRule>,
     modes: HashMap<String, HashMap<String, String>>,
     env: HashMap<String, String>,
+    cursor: CursorConfig,
 }
 
 impl Default for RawConfig {
@@ -1518,6 +1529,7 @@ impl Default for RawConfig {
             workspace_rules: Vec::new(),
             modes,
             env: HashMap::new(),
+            cursor: CursorConfig::default(),
         }
     }
 }
@@ -1530,6 +1542,8 @@ mod diagnostic_tests;
 mod input_tests;
 #[cfg(test)]
 mod output_match_tests;
+#[cfg(test)]
+mod pointer_class_tests;
 #[cfg(test)]
 mod rule_match_tests;
 

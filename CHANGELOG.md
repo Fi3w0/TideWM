@@ -4,6 +4,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Trackpoints and trackballs can have their own libinput settings in `input { trackpoint { } }` and `input { trackball { } }` (same keys as `mouse { }`, applied on top of it). `input { device "<name>" { } }` also takes `scroll_method`. Nothing changes unless you set these keys.
+- `cursor { theme = "...", size = N }` sets the cursor theme and size for TideWM and every program it starts, without writing `XCURSOR_*` into `env { }`.
 - Classic and Scroll workspaces can now be renamed at runtime (`set-workspace-name`, `unset-workspace-name`, optionally targeting `--workspace <ref>`) for the current session; configured `workspace_name` entries stay the defaults and return on config reload.
 - Classic and Scroll workspaces can now be reordered on the same monitor with `move-workspace-up`, `move-workspace-down` and `move-workspace-to-index <n>`, moving windows, names, layouts, Depth Deck entries and Scroll offsets together while updating IPC and `ext-workspace-v1`. In Ocean, all workspace rename and reorder actions return an IPC error (`Ocean has no workspaces`).
 - `workspace_rule { }` now accepts `output = "<name or description>"` (matching connector names or `make model serial` monitor descriptions like `output { }` blocks): the workspace opens on that output when connected and falls back to the focused output otherwise.

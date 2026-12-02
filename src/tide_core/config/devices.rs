@@ -50,6 +50,10 @@ pub struct InputConfig {
     pub xkb_options: Option<String>,
     pub touchpad: TouchpadConfig,
     pub mouse: MouseConfig,
+    /// Applied after `mouse` to pointing sticks; same keys.
+    pub trackpoint: MouseConfig,
+    /// Applied after `mouse` to trackballs; same keys.
+    pub trackball: MouseConfig,
     /// Per-libinput-device overrides selected by the exact descriptive
     /// device name. Matching blocks fold in config order, so a later block
     /// can replace one field without repeating the other.
@@ -72,6 +76,8 @@ impl Default for InputConfig {
             xkb_options: None,
             touchpad: TouchpadConfig::default(),
             mouse: MouseConfig::default(),
+            trackpoint: MouseConfig::default(),
+            trackball: MouseConfig::default(),
             devices: Vec::new(),
         }
     }
@@ -116,6 +122,9 @@ impl InputDeviceConfig {
             if let Some(profile) = &device.accel_profile {
                 resolved.accel_profile = Some(profile.clone());
             }
+            if let Some(method) = &device.scroll_method {
+                resolved.scroll_method = Some(method.clone());
+            }
             if let Some(enabled) = device.natural_scroll {
                 resolved.natural_scroll = Some(enabled);
             }
@@ -148,6 +157,9 @@ pub struct InputDeviceConfig {
     /// (`mouse`, `touchpad`) apply first, then these fields win.
     pub accel_speed: Option<f64>,
     pub accel_profile: Option<String>,
+    /// `none`, `two-finger`, `edge` or `on-button-down`; libinput rejects
+    /// the ones the device cannot do and TideWM warns.
+    pub scroll_method: Option<String>,
     pub natural_scroll: Option<bool>,
     pub left_handed: Option<bool>,
     pub middle_emulation: Option<bool>,
@@ -508,12 +520,22 @@ pub(super) fn apply_input_block(input: &mut InputConfig, body: &[waves::Entry]) 
             waves::Entry::Block(keyword, _, mouse_body) if keyword == "mouse" => {
                 apply_mouse_block(&mut input.mouse, mouse_body);
             }
+            waves::Entry::Block(keyword, _, stick_body) if keyword == "trackpoint" => {
+                apply_mouse_block(&mut input.trackpoint, stick_body);
+            }
+            waves::Entry::Block(keyword, _, ball_body) if keyword == "trackball" => {
+                apply_mouse_block(&mut input.trackball, ball_body);
+            }
             waves::Entry::Block(keyword, header, device_body) if keyword == "device" => {
                 if let Some(device) = lower_input_device_block(header, device_body) {
                     input.devices.push(device);
                 }
             }
-            _ => warnings::unexpected_entry(entry, "input", &["touchpad", "mouse", "device"]),
+            _ => warnings::unexpected_entry(
+                entry,
+                "input",
+                &["touchpad", "mouse", "trackpoint", "trackball", "device"],
+            ),
         }
     }
 }
@@ -563,6 +585,7 @@ fn lower_input_device_block(header: &str, body: &[waves::Entry]) -> Option<Input
                 ),
             },
             "accel_profile" => device.accel_profile = Some(value.clone()),
+            "scroll_method" => device.scroll_method = Some(value.clone()),
             "natural_scroll" => set_opt_bool(&mut device.natural_scroll, key, value),
             "left_handed" => set_opt_bool(&mut device.left_handed, key, value),
             "middle_emulation" => set_opt_bool(&mut device.middle_emulation, key, value),

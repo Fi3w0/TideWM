@@ -50,9 +50,10 @@ use std::{
 };
 
 use super::input_device_config::{
-    apply_device_calibration, apply_device_overrides, apply_mouse_config, apply_touchpad_config,
-    apply_touchpad_power, toggle_touchpad_applies,
+    apply_device_calibration, apply_device_overrides, apply_touchpad_config, apply_touchpad_power,
+    toggle_touchpad_applies,
 };
+use super::input_pointer_class::apply_pointer_class_config;
 use crate::{
     config::{Action, Direction, InputDeviceConfig, Keybind, LayoutSwitch, Mods},
     grabs::{
@@ -327,7 +328,7 @@ fn completed_swipe_direction(delta_x: f64, delta_y: f64, threshold: f64) -> Opti
 impl Tide {
     pub(crate) fn register_input_device(&mut self, device: &mut InputDevice) {
         apply_touchpad_config(&self.config.input.touchpad, device);
-        apply_mouse_config(&self.config.input.mouse, device);
+        apply_pointer_class_config(&self.config.input, device);
         if self.input.touchpads_disabled {
             apply_touchpad_power(device, true);
         }
@@ -360,7 +361,7 @@ impl Tide {
         let touchpad = &self.config.input.touchpad;
         for device in &mut self.input.known_input_devices {
             apply_touchpad_config(touchpad, device);
-            apply_mouse_config(&self.config.input.mouse, device);
+            apply_pointer_class_config(&self.config.input, device);
             if self.input.touchpads_disabled {
                 apply_touchpad_power(device, true);
             }
