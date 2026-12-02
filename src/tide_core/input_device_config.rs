@@ -175,6 +175,19 @@ pub fn apply_mouse_config(cfg: &MouseConfig, device: &mut InputDevice) {
     }
 }
 
+/// Every scroll method a per-device override may ask for. A device that
+/// cannot do one (a mouse has no two-finger scroll) makes libinput refuse
+/// it, and `warn_on_config_err` reports that.
+fn device_scroll_method(value: &str) -> Option<ScrollMethod> {
+    match value {
+        "none" => Some(ScrollMethod::NoScroll),
+        "two-finger" => Some(ScrollMethod::TwoFinger),
+        "edge" => Some(ScrollMethod::Edge),
+        "on-button-down" => Some(ScrollMethod::OnButtonDown),
+        _ => None,
+    }
+}
+
 fn apply_accel_profile(device: &mut InputDevice, profile: &str) {
     match profile {
         "flat" => warn_on_config_err(
@@ -257,6 +270,14 @@ pub(crate) fn apply_device_overrides(config: &InputDeviceConfig, device: &mut In
     if let Some(profile) = &config.accel_profile {
         apply_accel_profile(device, profile);
     }
+    if let Some(method) = &config.scroll_method {
+        match device_scroll_method(method) {
+            Some(method) => {
+                warn_on_config_err(device.config_scroll_set_method(method), "scroll_method")
+            }
+            None => tracing::warn!(value = %method, "Unknown scroll_method, ignoring"),
+        }
+    }
     if let Some(enabled) = config.natural_scroll {
         warn_on_config_err(
             device.config_scroll_set_natural_scroll_enabled(enabled),
@@ -291,6 +312,21 @@ mod tests {
         assert!(toggle_touchpad_applies(None));
         assert!(!toggle_touchpad_applies(Some(true)));
         assert!(!toggle_touchpad_applies(Some(false)));
+    }
+
+    #[test]
+    fn device_scroll_method_accepts_all_four_and_nothing_else() {
+        assert_eq!(device_scroll_method("none"), Some(ScrollMethod::NoScroll));
+        assert_eq!(
+            device_scroll_method("two-finger"),
+            Some(ScrollMethod::TwoFinger)
+        );
+        assert_eq!(device_scroll_method("edge"), Some(ScrollMethod::Edge));
+        assert_eq!(
+            device_scroll_method("on-button-down"),
+            Some(ScrollMethod::OnButtonDown)
+        );
+        assert_eq!(device_scroll_method("middle"), None);
     }
 
     #[test]

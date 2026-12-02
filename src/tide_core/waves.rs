@@ -47,7 +47,17 @@ pub(crate) enum Entry {
 fn block_is_keyed(keyword: &str) -> bool {
     matches!(
         keyword,
-        "input" | "touchpad" | "mouse" | "env" | "gpu" | "switch_events" | "mode" | "ripple_preset"
+        "input"
+            | "touchpad"
+            | "mouse"
+            | "trackpoint"
+            | "trackball"
+            | "cursor"
+            | "env"
+            | "gpu"
+            | "switch_events"
+            | "mode"
+            | "ripple_preset"
     )
 }
 

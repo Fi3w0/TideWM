@@ -9,6 +9,7 @@ pub(crate) mod config;
 pub(crate) mod ebb;
 pub(crate) mod input;
 pub(crate) mod input_device_config;
+pub(crate) mod input_pointer_class;
 pub(crate) mod ipc;
 pub(crate) mod ipc_devices;
 #[cfg(test)]

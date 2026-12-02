@@ -76,7 +76,7 @@ on "workspace-changed" {
 
 **Multi-file:** `include "path.wave"` as its own statement, repeatable (one per line), in any file (the main one, or one it includes). Each path resolves relative to the file that lists it; `~/` expands to your home directory. Rules:
 
-- `input { }`, `input { touchpad { } }`, `input { mouse { } }`, `env { }`, `gpu { }`, `switch_events { }`, and a given `mode <name> { }` merge field-by-field across files — the same key set from two files combines rather than one replacing the other.
+- `input { }`, `input { touchpad { } }`, `input { mouse { } }`, `input { trackpoint { } }`, `input { trackball { } }`, `cursor { }`, `env { }`, `gpu { }`, `switch_events { }`, and a given `mode <name> { }` merge field-by-field across files — the same key set from two files combines rather than one replacing the other.
 - `input { device <name> { } }`, `output <name> { }`, `rule { }`, and `layer_rule { }` blocks accumulate — entries from every file all end up present. Later device blocks with the same exact name replace only the fields they set.
 - A later `include` overlays an earlier one.
 - **The including file's own keys always win over anything it includes.** If `config.wave` includes `overrides.wave`, and both set `gaps`, `config.wave`'s own value wins — put an override directly in the file doing the including, not in a file you list last.
@@ -1599,7 +1599,7 @@ env {
 }
 ```
 
-**Cursor theme and size.** When neither the login environment nor `env { }` sets `XCURSOR_THEME` or `XCURSOR_SIZE`, TideWM reads them at startup from `$XDG_CONFIG_HOME/gtk-3.0/settings.ini` (`gtk-cursor-theme-name`, `gtk-cursor-theme-size`), then KDE's `kcminputrc` (`[Mouse]`: `cursorTheme`, `cursorSize`), field by field, and otherwise uses the `default` theme at size 24. That is the cursor TideWM draws, and programs it starts (X11 apps through xwayland-satellite included) get `XCURSOR_SIZE` and, when a settings file names a theme, `XCURSOR_THEME`. Standalone sessions also publish them to systemd/D-Bus. Setting either key in `env { }` overrides the discovered value.
+**Cursor theme and size.** When neither the login environment nor `env { }` sets `XCURSOR_THEME` or `XCURSOR_SIZE`, TideWM reads them at startup from `$XDG_CONFIG_HOME/gtk-3.0/settings.ini` (`gtk-cursor-theme-name`, `gtk-cursor-theme-size`), then KDE's `kcminputrc` (`[Mouse]`: `cursorTheme`, `cursorSize`), field by field, and otherwise uses the `default` theme at size 24. That is the cursor TideWM draws, and programs it starts (X11 apps through xwayland-satellite included) get `XCURSOR_SIZE` and, when a settings file names a theme, `XCURSOR_THEME`. Standalone sessions also publish them to systemd/D-Bus. Setting either key in `env { }` overrides the discovered value; `cursor { }` is a shorter way to set the same two keys.
 
 **Toolkit fallbacks.** Programs TideWM starts also get `_JAVA_AWT_WM_NONREPARENTING=1` (Java apps otherwise open blank windows) and `QT_QPA_PLATFORM=wayland;xcb` (Qt apps use Wayland, or X11 when the Qt Wayland plugin is missing), but only when your login environment and `env { }` leave them unset. TideWM does not set `GDK_BACKEND`, `MOZ_ENABLE_WAYLAND` or `ELECTRON_OZONE_PLATFORM_HINT`. To keep one of the two unset, give it an empty value: `env { QT_QPA_PLATFORM = "" }`.
 
@@ -1618,7 +1618,9 @@ env {
 | `xkb_model` | string | unset | xkbcommon keyboard model. |
 | `xkb_rules` | string | unset | xkbcommon rules file. |
 | `track_layout` | `global` \| `window` | `global` | `global` keeps one layout for the whole session (today's behaviour). `window` gives each window its own XKB layout group: focus changes store the layout of the window being left and restore the new window's layout, so typing Russian in one window and English in another needs no manual switch. A window's first focus starts at the first layout. `switch-layout` and `layout-changed` work the same either way; with `window`, `layout-changed` also fires on focus-driven switches. |
-| `mouse { }` | block | unset | Libinput settings for mice and trackpoints; see below. |
+| `mouse { }` | block | unset | Libinput settings for mice, trackpoints and trackballs; see below. |
+| `trackpoint { }` | block | unset | Same keys as `mouse { }`, applied only to pointing sticks after `mouse { }`; see below. |
+| `trackball { }` | block | unset | Same keys as `mouse { }`, applied only to trackballs after `mouse { }`; see below. |
 
 ### `input { device <name> { } }`
 
@@ -1630,12 +1632,13 @@ Per-device output mapping, calibration and libinput pointer settings are availab
 | `calibration_matrix` | list of 6 finite floats | unset | Sends `[a, b, c, d, e, f]` to libinput as the first two rows of its affine calibration matrix: `x' = ax + by + c`, `y' = dx + ey + f`. Removing the key on reload restores the device's libinput/udev default matrix. |
 | `accel_speed` | float | unset | `-1.0` (slowest) to `1.0` (fastest). Out-of-range and non-finite values are ignored. |
 | `accel_profile` | string | unset | `adaptive` or `flat`. |
+| `scroll_method` | string | unset | `none`, `two-finger`, `edge` or `on-button-down`. libinput refuses a method the device cannot do (a mouse has no two-finger scroll) and TideWM logs a warning. |
 | `natural_scroll` | bool | unset | Reverse scroll direction for this device. |
 | `left_handed` | bool | unset | Swap left and right buttons for this device. |
 | `middle_emulation` | bool | unset | Emulate a middle click from a simultaneous left+right press. |
 | `enabled` | bool | unset | `false` disables the device completely; `true` re-enables it. Unset leaves the current send-events mode alone, so a touchpad toggled off with `toggle-touchpad` stays off. When set, it wins over `toggle-touchpad`: the toggle skips this device. |
 
-These pointer settings override the `mouse { }` and `touchpad { }` blocks for this device. Removing one of them on reload does not restore libinput's default; restart TideWM or set the value explicitly. `calibration_matrix` keeps its existing reset behaviour.
+These pointer settings override the `mouse { }`, `trackpoint { }`, `trackball { }` and `touchpad { }` blocks for this device. They apply at hotplug and again on every config reload. Removing one of them on reload does not restore libinput's default; restart TideWM or set the value explicitly. `calibration_matrix` keeps its existing reset behaviour.
 
 ```
 input {
@@ -1694,7 +1697,7 @@ input {
 
 ### `input { mouse { } }`
 
-udev backend only, like the touchpad block. Applies to every libinput device that has the pointer capability and no tap fingers, so mice, trackpoints and trackballs get these settings while touchpads keep using `touchpad { }`. Every key is opt-in: omit it and libinput's current value stays.
+udev backend only, like the touchpad block. Applies to every libinput device that has the pointer capability and no tap fingers, so mice, trackpoints and trackballs get these settings while touchpads keep using `touchpad { }`. Use `trackpoint { }` or `trackball { }` below to give those two their own values. Every key is opt-in: omit it and libinput's current value stays.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -1716,6 +1719,38 @@ input {
 ```
 
 Applied at startup/hotplug and re-applied to already-connected devices on config reload.
+
+### `input { trackpoint { } }` and `input { trackball { } }`
+
+Same keys as `mouse { }`. TideWM tells a pointing stick or a trackball from a mouse by the udev properties `ID_INPUT_POINTINGSTICK` and `ID_INPUT_TRACKBALL` (the same source libinput's tools use). `mouse { }` still applies to every non-touchpad pointer, then the matching `trackpoint { }` or `trackball { }` block applies on top, so a key set in both takes the more specific value. A device with no udev data counts as a mouse. Unset keys leave libinput's defaults alone, so a config without these blocks changes nothing.
+
+```
+input {
+    mouse { accel_profile = flat }
+    trackpoint {
+        accel_speed = 0.4
+        middle_emulation = true
+        scroll_method = on-button-down
+    }
+    trackball { natural_scroll = true }
+}
+```
+
+### `cursor { }`
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `theme` | string | unset | Cursor theme name, as in `~/.icons` or `/usr/share/icons`. No slashes. |
+| `size` | integer | unset | Cursor size in pixels, `1` to `512`. |
+
+Shorthand for `XCURSOR_THEME` and `XCURSOR_SIZE` in `env { }`: the values reach TideWM's own cursor, every program it starts and, on standalone sessions, the systemd/D-Bus activation environment, and a reload applies them live like any `env { }` change. A key set here wins over the same variable in `env { }`. An unset key falls back to `env { }`, then the login environment, then the first-run default described under `env { }` (GTK or KDE settings, else the `default` theme at size 24). Invalid values are ignored with a warning.
+
+```
+cursor {
+    theme = "Bibata-Modern-Ice"
+    size = 28
+}
+```
 
 ### `xwayland { }`
 
