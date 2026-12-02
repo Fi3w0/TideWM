@@ -33,6 +33,14 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   from Ctrl+Alt+F<N> VT switching.
 - List input devices with `tidectl devices` and watch for additions and
   removals with `tidectl subscribe device`.
+- Shells and scripts can now inspect and stop live screencasts over IPC:
+  `tidectl screencasts` (`--json`) lists active output and window casts with
+  target, client, start time, size, frame rate and cursor mode;
+  `tidectl screencast stop <id>` (action `screencast-stop:<id>`) stops a cast
+  cleanly through the same portal/Mutter teardown path; and
+  `tidectl subscribe screencast` streams `screencast-started` and
+  `screencast-stopped` events. Builds without `--features screencast` answer
+  `screencast support not built`.
 
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 

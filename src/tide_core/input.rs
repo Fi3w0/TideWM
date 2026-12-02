@@ -3434,6 +3434,11 @@ impl Tide {
                     self.activate_toplevel(&surface);
                 }
             }
+            Action::ScreencastStop(id) => {
+                if let Err(err) = self.stop_screencast(id) {
+                    tracing::warn!(id, %err, "Failed to stop screencast");
+                }
+            }
             Action::CloseApp(app_id) => {
                 if app_id.is_empty() {
                     return;

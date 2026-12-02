@@ -24,6 +24,8 @@ pub const COMMANDS: &[&str] = &[
     "version",
     "binds",
     "depth",
+    "screencasts",
+    "screencast",
     "eval",
     "pick-window",
     "pick-color",
@@ -67,6 +69,7 @@ pub const EVENTS: &[&str] = &[
     "scroll",
     "ebb",
     "bell",
+    "screencast",
 ];
 
 /// Completion script for `shell`, or `None` when the shell is unknown.
