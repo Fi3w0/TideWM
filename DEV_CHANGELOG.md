@@ -235,6 +235,24 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `--help` and `--version` are refused with `--validate` and `--strict`
   without `--validate`. `tests/cli_flags.rs` drives both binaries as
   processes (FIFO, missing file, no config location, flag order).
+- Docs: the Wave summary names `drag_modifier` (the removed
+  `pointer_modifier` key no longer parses), the `welcome_hint` row gives the
+  real `RawConfig` default of `false` and explains the shipped config, and
+  the ripple/caustics default colors match the code floats (`8CD9FF` and
+  `E8FAFF`).
+
+- Docs: the animation examples quote `cubic-bezier(...)` values (a value
+  containing parentheses is an expression), the one-line
+  `animations { preset = silk }` example is now a multi-line block,
+  `ripple.triggers` uses the list form `parse_triggers` accepts, and the
+  depth example's one-line `rule` is a multi-line block with `app_id_regex`.
+  The `app_id` row now says matching ignores ASCII case (`rules.rs`).
+
+- Docs: the Depth Deck section uses `depth_deck { }` (the only block name
+  the parser accepts since 13a8b15), the rounding section limits
+  `corners { }` to `rule`/`workspace_rule` aliases, and `snap.preview_color`
+  documents hex colors only, since the `rgb(...)` value function is gone.
+
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

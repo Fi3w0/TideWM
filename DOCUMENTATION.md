@@ -43,7 +43,7 @@ A line is one of three things:
 - **`name { ... }`**, a block, always real multi-line (an empty one-liner, `vessels { }`, is allowed and means "all defaults"). `output eDP-1 { ... }` and `rule { ... }` are blocks; a block's keyword becomes a Lua table you can reference (`theme.primary`), and inside a block, sibling fields resolve: `deep = primary.darken(0.35)` reads the `primary` leaf above it.
 - **A statement**: `@name = value` defines a variable, `include "path.wave"` includes, `bind`, `if`, `for`, `fn`, `script`, `on`.
 
-**`@` defines, `$` references.** `@mod = SUPER` defines a variable (the only place `@` appears); `$mod` in a bare string references it (the only place `$` appears); expressions use the plain name (`pointer_modifier = mod`). Quoted strings are literal: `"$HOME"` in a spawn command is verbatim text. An undefined `$name` is a compile error with the fix in the message. `$wave(a, b, c, ...)` in a bare string is the portable-candidate builtin: it resolves to the first candidate that is a real executable (directly or via `$PATH`), falling back to the last candidate untried — `terminal = wave(kitty, alacritty, foot)` is the expression form of the same thing. A candidate can be a whole command (`wave("wofi --show drun", "rofi -show drun")`): its first word is the program that has to be installed. When no candidate is installed and a bind spawns the fallback anyway, the press does nothing and logs once at debug level instead of showing an error card. A bare `--` starts a comment, so quote candidates that contain one.
+**`@` defines, `$` references.** `@mod = SUPER` defines a variable (the only place `@` appears); `$mod` in a bare string references it (the only place `$` appears); expressions use the plain name (`drag_modifier = mod`). Quoted strings are literal: `"$HOME"` in a spawn command is verbatim text. An undefined `$name` is a compile error with the fix in the message. `$wave(a, b, c, ...)` in a bare string is the portable-candidate builtin: it resolves to the first candidate that is a real executable (directly or via `$PATH`), falling back to the last candidate untried — `terminal = wave(kitty, alacritty, foot)` is the expression form of the same thing. A candidate can be a whole command (`wave("wofi --show drun", "rofi -show drun")`): its first word is the program that has to be installed. When no candidate is installed and a bind spawns the fallback anyway, the press does nothing and logs once at debug level instead of showing an error card. A bare `--` starts a comment, so quote candidates that contain one.
 
 ```wave
 @mod = SUPER
@@ -110,7 +110,7 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 | `terminal` | string | unset | What `spawn-terminal` (the shipped `$mod+Return` bind) opens. Unset, TideWM uses the first installed of `kitty`, `alacritty`, `foot`, `wezterm`, `ghostty`, `konsole`, `gnome-terminal`, `xterm`, checked when the config loads. Set it to a program or command to override that, for example `terminal = foot` or `terminal = wave(foot, kitty)`. Also shown on the welcome card. |
 | `engine` | `classic` \| `ocean` \| `scroll` | `classic` | Selects one of TideWM's three spatial engines (see [SPATIAL_MODEL.md](SPATIAL_MODEL.md)). Classic keeps numbered workspaces. Ocean has no workspaces: outputs are cameras into one continuous 2D world. Scroll gives each output a scrolling strip. Hot-reloadable: a change migrates every live window in place. Classic→Ocean turns each output's populated workspace trees into reefs on the lateral line at `X = (N-1) * (output width + 128)` with the camera at the previously-active workspace; depth-deck windows are recalled to their tiles, floating windows translate to world coordinates around their workspace's reef, and pinned windows become Ocean screen pins. Ocean→Classic turns reefs sorted left-to-right into workspaces `1..N` on the output whose camera is nearest, selects the active workspace from each camera, clamps floating windows into the visible area, and restores pins. Tab groups and fullscreen/maximized entries carry across both directions; Ocean bookmarks and camera history are dropped (no Classic counterpart). |
 | `drag_modifier` | modifier or `+`-joined modifiers | `super` | Modifier physically held for compositor mouse actions: left-drag moves floating windows or drags tiles (cross-monitor drops insert into the destination active layout in Classic/Ocean; cancellation restores the source); right-drag resizes floating or tiled windows; also anchors Ocean's pointer zoom and pan. Accepts `super`/`logo`/`mod4`, `alt`/`mod1`, `ctrl`/`control`, and `shift`, joined with `+`. Independent of `@mod`: the shipped config sets `drag_modifier = mod` so it follows `@mod`, but a config without the key keeps Super. |
-| `welcome_hint` | bool | `true` | Shows a persistent empty-desktop card: your live keys for a terminal and the app launcher (with the tool TideWM found, or what to install when none is), the main window and workspace keys, screenshot/volume/brightness keys whose tools are installed, the docs link and a four-step first config edit. Every key is read from your binds. The card shrinks or drops its key lists to fit small outputs. Disappears when a real window maps; delete this key (or set it `false`) to stop it returning. |
+| `welcome_hint` | bool | `false` | Shows a persistent empty-desktop card: your live keys for a terminal and the app launcher (with the tool TideWM found, or what to install when none is), the main window and workspace keys, screenshot/volume/brightness keys whose tools are installed, the docs link and a four-step first config edit. Every key is read from your binds. The card shrinks or drops its key lists to fit small outputs. Disappears when a real window maps; delete this key (or set it `false`) to stop it returning. The shipped `config.wave` writes `welcome_hint = true`, so a fresh install shows the card; a config that does not contain the key keeps it off. |
 | `reload_toast` | bool | `true` | Shows the short compositor card after a successful hot reload. `false` hides that confirmation only; parse errors and configuration warnings remain visible so a bad config cannot silently lock itself in. |
 | `water_effects` | bool | `true` | Master toggle for TideWM's water/aqua render identity. Disables water-glass, frost, glass backdrop capture (custom shaders keep theirs under `shaders { enabled }`), impulse ripples, wave workspace transitions, Cascade pour/drain, automatic depth/buoyancy, interactive viscosity, connected-vessel resize, and floating sway when `false`. |
 | `builtin_wallpaper` | bool | `true` | Whether the embedded 4K aqua fallback wallpaper is decoded and drawn. A layer-shell wallpaper (swaybg/swww/hyprpaper) renders above it regardless, so set this `false` to skip the decode and its GPU texture entirely and reclaim the CPU and VRAM it would otherwise cost — useful on low-RAM machines or when an external wallpaper daemon is always present. Live-reloadable: a running session stops drawing it the moment this becomes `false`. |
@@ -171,7 +171,7 @@ zone.
 | `distance` | integer, `0`–`512` | `24` | Pointer activation distance from the full logical output edge. |
 | `gap` | integer, `0`–`256`, or `workspace` | `workspace` | Insets the chosen target, `fullscreen` included. `workspace` inherits the resolved destination workspace/output gap. |
 | `preview` | bool | `true` | Shows or hides the drop rectangle without changing drop behavior. |
-| `preview_color` | color | `#2EC7FF` | Solid preview color (`#RRGGBB` or `rgb(...)`). |
+| `preview_color` | color | `#2EC7FF` | Solid preview color: `#RRGGBB` or `#RRGGBBAA` (the alpha byte is ignored; use `preview_opacity`). Write `#`-less hex in quotes (`"2EC7FF"`), because an unquoted all-digit value such as `000000` is read as a number and loses its leading zeros. |
 | `preview_opacity` | float, `0`–`1` | `0.22` | Preview alpha. `0` makes it invisible without disabling snapping. |
 | `fullscreen` | bool | `true` | Whether the top-center drop zone is active. Independent of `preset`; an explicit `zones` list still overrides it either way. |
 
@@ -331,7 +331,7 @@ resolution. Setting either to `0` disables detached close snapshots. Each
 | `enabled` | bool | `true` | Disables only this transition. |
 | `animate_size` | bool | movement `true`, lifecycle `false` | Interpolates the outer window size together with movement. It currently affects the `movement` block; `resize`, `size`, and `animate-size` are aliases. |
 | `duration` | duration | open `190ms`, close `160ms`, movement `190ms` | Geometry lifetime before the visual state reaches its logical target. |
-| `curve` | easing | see example | `linear`, `quad-out`, `cubic-out`, `cubic-in-out`, `exp-out`, or CSS-compatible `cubic-bezier(x1,y1,x2,y2)`. `ease-out-quad`, `ease-out-cubic`, and `ease-out-expo` aliases are accepted. |
+| `curve` | easing | see example | `linear`, `quad-out`, `cubic-out`, `cubic-in-out`, `exp-out`, or CSS-compatible `cubic-bezier(x1,y1,x2,y2)`. `ease-out-quad`, `ease-out-cubic`, and `ease-out-expo` aliases are accepted. A cubic-bezier or spring value contains parentheses, so write it in quotes: `curve = "cubic-bezier(0.16,1,0.3,1)"`. Named easings need no quotes. |
 | `opacity_duration` | duration | follows `duration` | Independent opacity lifetime. |
 | `opacity_curve` | easing | follows `curve` | Independent opacity easing. Accepts the same values as `curve`; `fade_curve` and `opacity_ease` are aliases. |
 | `origin` | direction | `offset` | `offset` uses the configured travel. `nearest-edge` mirrors an unforced Hyprland `slide`; `top`, `right`, `bottom`, and `left` force an output edge. `slide_from`, `slide-from`, and `direction` are aliases. |
@@ -353,7 +353,7 @@ animations {
 
     open {
         duration = 190ms
-        curve = cubic-bezier(0.16,1,0.3,1)
+        curve = "cubic-bezier(0.16,1,0.3,1)"
         origin = offset
         offset = 0x24
         from_opacity = 0.28
@@ -378,7 +378,7 @@ animations {
     movement {
         animate_size = true
         duration = 190ms
-        curve = cubic-bezier(0.16,1,0.3,1)
+        curve = "cubic-bezier(0.16,1,0.3,1)"
         effect = tide
         wave_amplitude = 1.25
         wave_decay = 2.4
@@ -388,7 +388,7 @@ animations {
         enabled = false
         style = slide-fade
         duration = 220ms
-        curve = cubic-bezier(0.16,1,0.3,1)
+        curve = "cubic-bezier(0.16,1,0.3,1)"
         travel = 0.2
     }
 
@@ -403,8 +403,12 @@ For a completely non-water setup with smooth motion, the short form is:
 
 ```wave
 water_effects = false
-animations { preset = silk }
+animations {
+    preset = silk
+}
 ```
+
+Only an empty block can be written on one line (`vessels { }`); a block with keys must span lines.
 
 `workspace { }` is a non-water transition drawn from one temporary outgoing
 workspace snapshot over the live incoming workspace. `style` accepts `slide`,
@@ -849,10 +853,11 @@ minimap {
 }
 ```
 
-### `classic_depth { }`
+### `depth_deck { }`
 
-Enables the Classic spatial engine's per-workspace Depth Deck. This is
-structural parking, separate from the automatic visual cooling in `depth { }`,
+Enables the per-workspace Depth Deck, which the Classic and Scroll engines
+share. The block is named `depth_deck`; it is separate from `depth { }`. This
+is structural parking, apart from the automatic visual cooling in `depth { }`,
 and defaults off. `depth-down`/`depth-up` are the main workspace-like path:
 they rotate the focused tile forward/backward through that workspace's deck
 without opening a modal UI. The first Down on an empty deck parks the focused
@@ -885,7 +890,7 @@ Set `animation = false` (or duration `0`) for an immediate switch.
 | `wave_alpha` | float, `0`–`1` | `0.72` | Transition strength. `alpha` is an alias. |
 
 ```wave
-classic_depth {
+depth_deck {
     enabled = true
     animation = true
     animation_duration_ms = 420
@@ -894,10 +899,14 @@ classic_depth {
 }
 
 # No keys are added for you; bind the actions yourself, for example:
-bind $mod+D       { depth-down }
-bind $mod+Shift+D { depth-up }
-bind $mod+Ctrl+D  { dive }
+bind Super+D       { depth-down }
+bind Super+Shift+D { depth-up }
+bind Super+Ctrl+D  { dive }
 ```
+
+Under Ocean the same `depth-down`, `depth-up` and `sink-window` actions do
+something else (see Ocean camera actions) and follow `ocean.depth_enabled`,
+not this block.
 
 ### `depth { }`
 
@@ -955,7 +964,10 @@ depth {
     look = image
     image = "~/Pictures/depth.png"
 }
-rule { app_id = "steam_app_.*"; depth = false }
+rule {
+    app_id_regex = "steam_app_.*"
+    depth = false
+}
 ```
 
 Live controls (no file rewrite; a config reload restores the file's values):
@@ -1116,14 +1128,14 @@ Controls compositor-owned window geometry. TideWM clips the main toplevel surfac
 ```wave
 rounding {
     enabled = true
-    radius = 18 18 12 12
+    radius = [18, 18, 12, 12]
     power = 2.35
     antialias = 1
     clip = true
 }
 ```
 
-`corners { }` is accepted as a block alias. Inside a rule, `rounding = 20`, `rounding = off`, and `clip_to_geometry = true` are convenient shorthands.
+Inside `rule { }` and `workspace_rule { }`, `corners { }` is accepted as an alias for `rounding { }`. The global block is only `rounding { }`. Inside a rule, `rounding = 20`, `rounding = off`, and `clip_to_geometry = true` are convenient shorthands.
 
 ### `border { }`
 
@@ -1259,8 +1271,8 @@ Configures the Phase R1 impulse ripple shared by window-map, focus-change, and u
 | `urgent_repeat` | bool | `true` | When `true`, the urgent ripple re-fires every `urgent_repeat_interval_ms` until the window is focused or its hint clears, instead of firing once. `urgent_pulse` is an alias. |
 | `urgent_repeat_interval_ms` | integer | `1500` | Milliseconds between urgent-repeat pulses, clamped to `100`–`60000`. `urgent_interval_ms` and `urgent_interval` are aliases. |
 | `shapes` | list, e.g. `[ring, droplet]` | `ring` | Compatibility mode: any combination of `ring`, `square`, `droplet`, and `cross`. Assigning this key automatically selects `preset = legacy`. `shape` and `form` are aliases. |
-| `color` | color | `8EDDFF` | RGB tint. Use bare `RRGGBB` or bare `#RRGGBB`/`#RRGGBBAA` — the parser looks ahead for six or eight hex digits after `#` and only treats it as a comment when that lookahead fails, so quoting is never required for a well-formed hex color. A malformed one (wrong digit count, or extra characters right after the digits with no separating space/`,`/`]`/`)`/`}`) *is* read as `#` starting a comment, silently dropping everything after it on that line — the field then keeps its previous or default value with no warning, so a truncated hex color is a silent no-op, not a parse error. Alpha in the color form is currently ignored; use `peak_alpha`. |
-| `secondary_color` | color | `E8FCFF` | Gradient, membrane, and highlight tint. `accent_color` and `highlight_color` are aliases. |
+| `color` | color | `8CD9FF` | RGB tint. Use bare `RRGGBB` or bare `#RRGGBB`/`#RRGGBBAA` — the parser looks ahead for six or eight hex digits after `#` and only treats it as a comment when that lookahead fails, so quoting is never required for a well-formed hex color. A malformed one (wrong digit count, or extra characters right after the digits with no separating space/`,`/`]`/`)`/`}`) *is* read as `#` starting a comment, silently dropping everything after it on that line — the field then keeps its previous or default value with no warning, so a truncated hex color is a silent no-op, not a parse error. Alpha in the color form is currently ignored; use `peak_alpha`. |
+| `secondary_color` | color | `E8FAFF` | Gradient, membrane, and highlight tint. `accent_color` and `highlight_color` are aliases. |
 | `peak_radius` | positive float | `220` | Maximum radius in logical pixels. `radius` is an alias. |
 | `size_mode` | enum | `fixed` | `fixed` uses `peak_radius`; `window` uses half the diagonal; `width`, `height`, `min`, and `max` use half that window dimension. `radius_mode` and `scale_mode` are aliases. |
 | `size_scale` | float | `1.0` | Multiplies window-derived sizes, clamped to `0.01`–`8.0`. `radius_scale` and `window_scale` are aliases. |
@@ -1307,7 +1319,7 @@ ripple {
     duration = 650ms
     glow = 0.65
     wobble = 0.9
-    triggers = map focus urgent
+    triggers = [map, focus, urgent]
 }
 ```
 
@@ -1357,7 +1369,7 @@ constant drift at roughly that rate.
 | --- | --- | --- | --- |
 | `enabled` | bool | `false` | Enables the overlay. |
 | `intensity` | float | `0.35` | Peak light alpha, clamped to `0`–`1`. `strength` and `alpha` are aliases. |
-| `color` | color | `8CDDFF` | RGB tint of the light ridges. Uses the same color formats as `ripple.color`. |
+| `color` | color | `8CD9FF` | RGB tint of the light ridges. Uses the same color formats as `ripple.color`. |
 | `scale` | float | `1.0` | Pattern size multiplier; higher packs more cells per output, clamped to `0.1`–`8`. |
 | `speed` | float | `1.0` | Phase drift speed multiplier, clamped to `0`–`8`. |
 | `fps` | integer | `0` | `0` piggybacks on damage-driven frames. `1`–`60` opts into constant motion at roughly that rate. |
@@ -1366,7 +1378,7 @@ constant drift at roughly that rate.
 caustics {
     enabled = true
     intensity = 0.35
-    color = 8CDDFF
+    color = 8CD9FF
     scale = 1.0
     speed = 1.0
     fps = 0
@@ -1730,7 +1742,7 @@ Dialogs float by themselves, with no rule. A window is a dialog when it names a 
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `app_id` | string, optional | Matches exactly. At least one of `app_id`/`title`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
+| `app_id` | string, optional | Matches the whole app ID, ignoring ASCII case. At least one of `app_id`/`title`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
 | `title` | string, optional | Matches case-insensitively, anywhere in the string. |
 | `app_id_regex` | regular expression, optional | Rust regex matched against the full app ID string. Combines with other criteria in the same rule. |
 | `title_regex` | regular expression, optional | Rust regex matched against the title. Use `(?i)` for case-insensitive matching. |
@@ -2079,7 +2091,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `swap-workspaces:<output-name>` — swap this output's and the named output's active-workspace content
 - `workspace:<name>` / `move-to-workspace:<name>` — same two actions, addressed by a `workspace_name` alias instead of a number (see below) — a workspace's real identity is always its number, this is just another way to spell it
 
-**Ocean camera** (removed from keyboard matching while Classic is selected). `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
+**Ocean camera** (removed from keyboard matching while Classic is selected). `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean (when `ocean.depth_enabled` is true) and the Depth Deck section's behavior under Classic and Scroll (when `depth_deck.enabled` is true) — see that section below, not two separately named actions.
 - `ocean-pan-left` / `ocean-pan-right` / `ocean-pan-up` / `ocean-pan-down` — glide only the current output camera by `ocean.camera_step` screen pixels
 - `ocean-zoom-in` / `ocean-zoom-out` / `ocean-zoom-reset` — scale the continuous world around the output center
 - `ocean-center-focused` — center the camera on the focused window without moving that window in world space
@@ -2102,7 +2114,7 @@ rewriting a line removes or changes it completely.
 - `exit-mode` — leave the active mode
 - `toggle-overview` — schematic grid of every workspace on the current output (see README's Features list; not live thumbnails)
 
-**Classic Depth Deck** (all no-op while `classic_depth.enabled = false`)
+**Depth Deck** (Classic and Scroll; all no-op while `depth_deck.enabled = false`)
 - `depth-down` / `depth-up` — rotate the focused tile through its workspace's deck directly; Down on an empty deck parks the focused window first
 - `sink-window` — park the focused ordinary tiled window in this workspace's deck
 - `dive` — toggle the current workspace's deck overlay

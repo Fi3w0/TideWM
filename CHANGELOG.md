@@ -74,6 +74,18 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - `TideWM --validate` checks a config file from a shell, a packaging
   script or CI without starting a session; `--strict` makes warnings fail
   the check too.
+- The docs now list `drag_modifier` instead of the removed
+  `pointer_modifier`, state that `welcome_hint` is off unless the config
+  sets it, and give the real default ripple and caustics colors.
+
+- The animation docs now quote `cubic-bezier(...)` curves and show multi-line
+  blocks, the ripple example uses a real list, and the depth example uses
+  `app_id_regex` in a multi-line rule, so all of them parse as written.
+
+- The docs now name the Depth Deck block `depth_deck`, say that Classic and
+  Scroll share it, say that `corners { }` is only a rule alias, and no longer
+  offer the removed `rgb(...)` color form for `snap.preview_color`.
+
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.
