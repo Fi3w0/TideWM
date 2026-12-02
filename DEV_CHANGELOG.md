@@ -8,18 +8,26 @@ Every TideWM release in full technical detail, newest first. For a short summary
   committed multiplier to each surface render element. Route cursors with
   changed opacity through composition so the DRM cursor-plane cache cannot
   reuse pixels from before a multiplier-only commit.
-- Register `wp_pointer_warp_v1` for every client (it only acts on the client's own focused surface). Check the pointer
-  resource, current focus, enter serial, surface bounds and destination hit
-  before dispatching motion. Active pointer constraints take precedence.
-- Register `wp_commit_timing_manager_v1` for every client. Reject
-  malformed timestamps in the pre-commit hook (the pinned Smithay stores the
-  raw fields), ignore targets more than one second ahead so a commit can
-  never be parked, and hold the rest with bounded monotonic calloop timers. Timer expiry wakes the Smithay client transaction
-  queue even when no output is painting, on both backends.
-- Register `wp_fifo_manager_v1` for every client, as Flatpak games need it. Match applied barriers
-  to visible native frames and signal on DRM VBlank or estimated VBlank for
-  an unchanged frame. Winit signals after the nested frame tick. Hidden and
-  unpowered surfaces progress through the backend callback fallback.
+- Register `wp_pointer_warp_v1` for every client, since it only acts on the
+  client's own focused surface. Check the pointer resource, current focus,
+  enter serial, surface bounds and destination hit before dispatching
+  motion. Active pointer constraints take precedence.
+- Register `wp_commit_timing_manager_v1` for every client. The pinned
+  Smithay stores the raw timestamp fields, so the pre-commit hook ignores
+  malformed ones and over-budget ones (256 per client, 2048 total). It also
+  ignores targets more than one second ahead, so a commit is never parked.
+  The rest wait on monotonic calloop timers, whose expiry wakes the Smithay
+  client transaction queue even when no output is painting, on both
+  backends. Dropping the client from inside a commit hook is avoided.
+- Register `wp_fifo_manager_v1` for every client, since Flatpak games need
+  it. Match applied barriers to visible native frames and signal on DRM
+  VBlank or estimated VBlank for an unchanged frame. Winit signals after
+  the nested frame tick. Hidden, unpowered and disconnected surfaces
+  progress through the backend tick fallback.
+- Move `ClientState` and `trusted_client` to `state/client.rs`, the Wayland
+  socket setup to `state/wayland_socket.rs`, the security-context handler
+  to `handlers/security_context.rs` and the fullscreen scanout label to
+  `backend/udev_scanout_label.rs`, to keep the ratcheted files from growing.
 - `state/depth_sleep.rs`: `depth_busy_windows` now also returns
   `depth_focus_chain`, the focused window and every `dialog_parent` above
   it (`xdg_toplevel.set_parent` or an xdg-foreign import; xwayland-satellite

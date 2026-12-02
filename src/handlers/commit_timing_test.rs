@@ -83,19 +83,18 @@ fn commit_timing_holds_a_wire_commit_until_its_deadline() {
     fixture.dispatch();
     assert_eq!(frame_requests(&surface), 2, "a far target held the commit");
 
-    // A malformed timestamp is a protocol error naming the surface.
+    // A malformed timestamp is ignored: the commit applies and the client
+    // stays connected.
     fixture.request(timer, 0, &[0, 0, 1_000_000_000], &[]);
+    fixture.request(SURFACE, 3, &[NEXT_ID + 5], &[]);
     fixture.request(SURFACE, 6, &[], &[]);
-    let errors = fixture.dispatch();
-    assert!(
-        errors.iter().any(|(object, opcode, body)| {
-            *object == 1 && *opcode == 0 && body.starts_with(&SURFACE.to_ne_bytes())
-        }),
-        "missing protocol error: {errors:?}"
-    );
+    fixture.dispatch();
+    assert_eq!(frame_requests(&surface), 3);
 }
 
-fn frame_requests(surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) -> usize {
+fn frame_requests(
+    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+) -> usize {
     with_states(surface, |state| {
         state
             .cached_state

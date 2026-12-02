@@ -32,7 +32,7 @@ fn dmabuf_blocker_admitted(per_client: usize, total: usize) -> bool {
     per_client < MAX_PENDING_DMABUF_BLOCKERS_PER_CLIENT && total < MAX_PENDING_DMABUF_BLOCKERS_TOTAL
 }
 
-pub(super) fn reject_commit(state: &Tide, surface: &WlSurface, message: &str) {
+fn reject_buffer_commit(state: &Tide, surface: &WlSurface, message: &str) {
     if let Some(client) = surface.client() {
         client.kill(
             &state.display_handle,
@@ -60,7 +60,7 @@ where
         .get(&client_id)
         .map_or(0, Vec::len);
     if !dmabuf_blocker_admitted(per_client, state.dmabuf_blocker_source_count) {
-        reject_commit(state, surface, "too many pending buffer readiness fences");
+        reject_buffer_commit(state, surface, "too many pending buffer readiness fences");
         return;
     }
     let token_slot = Rc::new(Cell::new(None));
@@ -83,7 +83,7 @@ where
             state.track_dmabuf_blocker_source(client_id, surface.clone(), token);
             add_blocker(surface, blocker);
         }
-        Err(_) => reject_commit(state, surface, "failed to register buffer readiness fence"),
+        Err(_) => reject_buffer_commit(state, surface, "failed to register buffer readiness fence"),
     }
 }
 
@@ -130,7 +130,11 @@ impl CompositorHandler for Tide {
                     surface,
                     MAX_PENDING_DMABUF_BLOCKERS_PER_CLIENT,
                 ) {
-                    reject_commit(state, surface, "too many pending explicit buffer releases");
+                    reject_buffer_commit(
+                        state,
+                        surface,
+                        "too many pending explicit buffer releases",
+                    );
                     return;
                 }
                 // Explicit timelines replace implicit DMA-BUF readiness.
@@ -141,7 +145,7 @@ impl CompositorHandler for Tide {
                     }
                     Err(error) => {
                         tracing::warn!(%error, "Failed to create explicit acquire fence blocker");
-                        reject_commit(
+                        reject_buffer_commit(
                             state,
                             surface,
                             "failed to create explicit acquire fence blocker",

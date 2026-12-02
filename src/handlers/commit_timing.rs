@@ -61,11 +61,12 @@ impl Tide {
                 .take()
         });
         let Some(timestamp) = timestamp else { return };
-        // Smithay keeps the raw wire fields. Reject values the protocol calls
-        // invalid before they reach `Duration` arithmetic.
+        // Smithay keeps the raw wire fields. Ignore a malformed timestamp (the
+        // commit applies at once) before it reaches `Duration` arithmetic.
+        // Dropping a client from inside a commit hook is avoided on purpose.
         let spec = Timespec::from(Time::<Monotonic>::from(timestamp));
         if spec.tv_sec < 0 || !(0..1_000_000_000).contains(&spec.tv_nsec) {
-            super::compositor::reject_commit(self, surface, "invalid commit timestamp");
+            tracing::debug!("ignoring malformed commit timestamp");
             return;
         }
         let target = Duration::new(spec.tv_sec as u64, spec.tv_nsec as u32);
@@ -82,15 +83,10 @@ impl Tide {
         if pending.len() >= MAX_PENDING_TOTAL
             || pending.iter().filter(|entry| entry.client == id).count() >= MAX_PENDING_PER_CLIENT
         {
-            super::compositor::reject_commit(self, surface, "too many pending commit timestamps");
+            // Over budget: apply the commit at once rather than hold it.
             return;
         }
         let Some(deadline) = Instant::now().checked_add(delay) else {
-            super::compositor::reject_commit(
-                self,
-                surface,
-                "commit timestamp exceeds the timer range",
-            );
             return;
         };
 
@@ -113,7 +109,6 @@ impl Tide {
             }
             TimeoutAction::Drop
         }) else {
-            super::compositor::reject_commit(self, surface, "failed to schedule commit timestamp");
             return;
         };
 

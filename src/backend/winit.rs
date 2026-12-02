@@ -636,9 +636,7 @@ pub fn init_winit(
                 state.render_virtual_outputs(entry.backend.renderer(), false);
             }
 
-            state.popups.cleanup();
-            state.refresh_popup_grab();
-            state.cleanup_capture();
+            state.upkeep_popups_and_capture();
 
             // Use a rational frame grid shared with the screencast producer.
             // Include all work above when skipping past missed deadlines.
