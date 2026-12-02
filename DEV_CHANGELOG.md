@@ -2,6 +2,17 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- Wave maps Lua registrations back to their original file and line, including
+  nested and included entries. Include merging preserves the position of the
+  surviving value, and reload diffs compare config values independently of
+  their positions.
+- Config lowering attaches those positions to collected and directly
+  reported warnings. Keys and block names get section-specific edit-distance
+  suggestions. The warning collector retains distinct diagnostics beyond
+  the former 64-entry limit.
+
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 
 - `state/focus.rs`: `refocus_after_hide` now skips windows whose owning

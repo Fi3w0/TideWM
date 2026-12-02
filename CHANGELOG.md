@@ -2,6 +2,12 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- Config warnings show the source file and line when available. Misspelled
+  settings and blocks suggest the closest valid name in the warning panel,
+  `tidectl diagnostics`, and `TideWM --validate`.
+
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 
 - Showing a scratchpad now moves keyboard focus to its window, and hiding
