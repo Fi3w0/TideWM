@@ -228,6 +228,9 @@ pub(crate) trait OutputBackend {
     /// Takes `output` down through the same path as an unplugged connector,
     /// keeping it listed as a disabled head.
     fn disable(&mut self, state: &mut Tide, output: &Output) -> Result<(), String>;
+    fn reconcile_lid_outputs(&mut self, _state: &mut Tide) -> bool {
+        false
+    }
 }
 
 /// Head bookkeeping owned by `Tide`.
@@ -250,8 +253,7 @@ impl Tide {
         self.output_heads.backend.is_some()
     }
 
-    /// Runs `f` with the backend taken out of `self`, so the backend can
-    /// call back into the compositor's output lifecycle.
+    /// Takes the backend out of `self` while it updates output state.
     pub(crate) fn with_output_backend<R>(
         &mut self,
         f: impl FnOnce(&mut dyn OutputBackend, &mut Tide) -> R,
@@ -288,8 +290,7 @@ impl Tide {
         }
     }
 
-    /// Sends head changes to wlr-output-management clients. Call after any
-    /// hotplug, mode, enable or layout change.
+    /// Publishes head changes to wlr-output-management clients.
     pub(crate) fn refresh_output_heads(&mut self) {
         if self.output_heads.batch > 0 {
             self.output_heads.dirty = true;
@@ -347,7 +348,6 @@ impl Tide {
             }
             heads.push(HeadState {
                 name: head.name.clone(),
-                // Same format Smithay's `Output::new` gives mapped outputs.
                 description: format!("{} - {} - {}", head.make, head.model, head.name),
                 make: head.make.clone(),
                 model: head.model.clone(),

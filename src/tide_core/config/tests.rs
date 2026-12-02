@@ -738,6 +738,20 @@ fn async_cursor_move_defaults_on_and_can_be_switched_off() {
 }
 
 #[test]
+fn display_power_options_default_on_and_accept_false() {
+    let defaults = parse_default_config();
+    assert!(defaults.lid_close_disables_panel);
+    assert!(defaults.dpms_wake_on_input);
+
+    let off = Config::from_raw(lower_entries(&wave_entries(
+        "lid_close_disables_panel = false\ndpms_wake_on_input = false\n",
+    )))
+    .0;
+    assert!(!off.lid_close_disables_panel);
+    assert!(!off.dpms_wake_on_input);
+}
+
+#[test]
 fn allow_tearing_parses_global_output_and_rule_policies() {
     let default = parse_default_config();
     assert!(!default.allow_tearing);
@@ -1246,6 +1260,8 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         adaptive_sync: AdaptiveSync::Off,
         allow_tearing: false,
         async_cursor_move: true,
+        lid_close_disables_panel: true,
+        dpms_wake_on_input: true,
         master_orientation: MasterOrientation::Left,
         bsp_split_bias: SplitBias::Auto,
         pseudo_tile_scale: 0.7,
