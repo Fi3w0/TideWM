@@ -39,6 +39,302 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `rounding`): `TOP_LEVEL_KEYS` (one list behind
   `is_known_top_level_key`) and `TOP_LEVEL_BLOCKS` also drive the "did
   you mean" hints. Computation blocks (`theme { }`) stay silent.
+- All-digit color tokens keep their text (#27). The Wave rewriter checked
+  `is_number` before anything else, so a bare `00000000` lowered to the Lua
+  number `0` and serialized back as `"0"`; `00112233` came back as
+  `112233` and parsed as an opaque color. A bare token of two or more
+  ASCII digits that starts with `0` (`is_zero_padded`) now lowers as a
+  quoted string in all three classifiers (`rewrite_value` single tokens,
+  `Rewriter::classify_word` in expressions and lists, `classify_literal`
+  for variables). Number keys parse the text the same way, so `gaps = 08`
+  is still 8; `10203040` and `0` stay numbers.
+- Config warnings logged during lowering reach `config_warnings` (#28).
+  Only `shader_warnings`, `ebb_warnings` and the keybind/env pushes fed
+  the list; the few hundred `tracing::warn!` sites in `config/` only hit
+  the log, so IPC diagnostics, `tidectl doctor` and the warning panel said
+  the config was clean. New `config/warnings.rs`: `capture` runs
+  `load_raw_config_in` and `Config::from_raw` under a scoped `Tee`
+  dispatcher that forwards every span and event to the active subscriber
+  unchanged and keeps WARN/ERROR events whose target is in `config`, as
+  `message (field=value, ...)`, deduplicated and capped at 64.
+  `config::actions` is skipped because keybind parsing already pushes its
+  own worded warnings. Used by the startup load, `reload_in` and
+  `reload_staged_from`; `--validate` prints them through the same list.
+- Ripples follow their window's drawn position. `spawn_ripple` stored the
+  center in output-local screen space once, but placements move under it:
+  the Scroll vertical workspace camera and swim previews add a
+  `view_offset`, Ocean bakes its camera into the placement rect, and the
+  Scroll strip reveal moves the column after map. The ripple stayed at the
+  spawn spot while its window slid or panned away. `Ripple::follow`
+  (`RippleFollow`: surface plus center offset from the window's drawn
+  top-left) is bound at spawn from `rendered_rect_on_output`, or on the
+  first frame that draws the window. `sync_ripple_anchors` re-centers it
+  from the frame's own placements (`ripple_frame_elements` now takes them
+  in winit, udev and capture), and sets `Ripple::hidden` while the window
+  is alive but not drawn on that output; water glass ignores hidden
+  ripples. `RippleAnchor::Cursor` ripples stay screen-fixed. Workspace
+  engines also skip `spawn_ripple` for a window not in `Space` (hidden
+  workspace, parked tab), which drew urgent pulses at the hidden window's
+  layout slot over the visible workspace. Radius, timing and colours are
+  unchanged; an Ocean zoom mid-ripple moves only the center. Tests:
+  `ripple_position_test` (Scroll slide, cursor anchor, hidden workspace,
+  Ocean pan, map ripple in each engine).
+- `visible_stack_at` checks opacity across the whole drawn surface tree of
+  each window and layer (`surface_tree_opaque_at`): the root, its
+  subsurfaces at their `SurfaceView` offsets, and its popups (with their
+  subsurfaces) placed as Smithay's render elements place them. It admitted
+  a layer by its popup-inclusive bounds but tested only the root's opaque
+  region, so an opaque panel menu over a `block_capture` window still
+  reached the window and read black. Test:
+  `pick_color_over_a_blocked_window_follows_an_opaque_panel_menu` maps a
+  translucent panel with an opaque `zwlr_layer_surface_v1.get_popup` menu
+  under the pointer. Like the existing panel tests it hands the queued
+  sample its pixel, so it checks which capture is queued, not composited
+  output, which needs a GPU.
+- Deferred fullscreen (S-I2) at map: `map_toplevel` now preempts the
+  output's fullscreen owner before the new window joins the layout, and
+  skips the window's first tile configure while its pre-map intent is
+  pending. Evicting the old owner retiled through `do_unfullscreen`, and
+  that retile, like the map retile itself, sent the new window a
+  tile-sized configure whose pending state already carried `Fullscreen`.
+  `do_unfullscreen` also clears the pending size when it cancels a pre-map
+  intent, so the windowed configure no longer carries the output size the
+  intent set. Test: `unmapped_fullscreen_request_defers_eviction_until_map`
+  now checks every map-time configure of the new window and a pre-map
+  set/unset pair.
+- `SurfaceData::vrr_commit` (`backend/vrr_commit.rs`) tracks a VRR change
+  from `use_vrr` until a `DrmCompositor` frame is queued. On pinned Smithay
+  `840be4e` the non-modeset `use_vrr` path stops at a `TEST_ONLY` commit
+  and marks the value current at once; only the next real atomic commit
+  sends `VRR_ENABLED`. With no damage (an unchanged fullscreen buffer, for
+  instance after leaving async flips), `queue_frame` returned
+  `EmptyFrame`, the retry saw a clean output and KMS kept the old setting
+  until the next damage. While the change is unsent, `EmptyFrame` now takes
+  the same `reset_state` path as an async divergence, so the retry commits.
+  That reset leaks one mode blob per VRR change on this Smithay revision,
+  and enabling VRR goes out as one `ALLOW_MODESET` commit because the reset
+  reads `VRR_ENABLED` back as off. Unit test only; native behavior on a VRR
+  panel is unverified.
+- Window screencast sizes come from `Tide::screencast_window_snapshot`,
+  built on `window_capture_target`: the popup-inclusive bounding box at the
+  output scale with the 16384 px cap, the same numbers `render_one_capture`
+  and the per-window capture protocols use. The `RecordWindow` snapshots
+  and the picker's window rows used uncapped `window.geometry()`, so a
+  window with CSD margins, a subsurface past its geometry or an open popup
+  negotiated a fixed PipeWire size its first frame did not match, and
+  `pipewire_thread.rs` closed the stream; an oversized window was listed
+  but could never produce a frame. Oversized windows are now left out
+  (`ScreencastState::forget_window`), and an xdg popup commit refreshes its
+  root window's snapshot. This also covers the GLM1-1 audit finding, same
+  root cause. Test: the screencast snapshot fixture now sets a window
+  geometry inside the buffer and opens a popup past the window's corner.
+- `update_buoyancy` no longer requests a redraw for every moving floater on
+  each resync. Ocean camera motion marks buoyancy dirty on every tick, and
+  the `resynced && moving` branch pinged the redraw wakeup, whose callback
+  runs `advance_frame_clocks` again before the CRTC's VBlank, so a glide
+  over a settling floater kept the event loop busy until it ended.
+  `PhysicsState::buoyancy_visible_on` records which outputs showed each
+  eligible floater at the last resync; a resync now wakes only for a
+  moving floater that appeared on a new output. An output already showing
+  it re-arms through `output_has_active_animation`. Test:
+  `camera_glide_does_not_rewake_a_settling_floater`.
+- `migrate_spatial_engine` runs `reconcile_fullscreen_owners` after the
+  engine migration and before the rebuild retile. Migrations move whole
+  trees, so a dormant Classic tree re-homed onto the first live output kept
+  its `FullscreenEntry` on the disconnected connector, and an Ocean reef
+  holding fullscreen tiles from two outputs went to the first override's
+  output while the other entry still named its old one (debug builds hit
+  the `assert_state_invariants` ownership check). Each entry is compared
+  with `owned_output_for_toplevel`, the ownership-only tail of
+  `preferred_output_for_toplevel` split out for this: matching entries on
+  live outputs stay, a mismatched one moves to its owner when that output
+  is live and unclaimed, and otherwise `do_unfullscreen` runs and a
+  `window-changed` event goes out. Tests: two engine-transition fixtures
+  for the dormant tree and the shared reef.
+- `Tide::end_input_sequences` (`input.rs`) ends every live touch and
+  tablet-tool sequence. Smithay keeps each touch slot bound to the surface
+  it went down on and sends later motion and up there whatever the hit test
+  says, and `TouchHandle::cancel` only reaches slots with events since the
+  last frame. `InputState::touch_slots` now tracks the live slots and their
+  last location, so the helper sends each one a motion before `cancel`.
+  Tablet tools get `unset_grab` and a motion onto no surface, which sends
+  the tip and button releases and `proximity_out`. `lock_session`,
+  `open_screencast_picker` and `open_minimap_peek` call it, and libinput
+  `TouchCancel` goes through the same path. A tablet tip lift is no longer
+  swallowed by the picker or the peek; Smithay only sends it where the tip
+  went down. Test: `input_sequence_test.rs` drives a real client through
+  lock (touch, pen, then a fresh touch on the lock surface) and the picker.
+- `grow_reef_to_fit` adds its deficit through `grown_reef_edge`, which uses
+  `saturating_add`, the neighbor ceiling and `MAX_REEF_GROWTH_EDGE`, so a
+  client's huge `min_size` cannot overflow the addition. The cap also keeps
+  a grown reef away from `i32::MAX`, where `growth_ceiling`'s
+  `rect.loc + rect.size` would overflow on the next call.
+  `growth_ceiling` itself now computes reef edges and neighbor distances in
+  `i64` (two reefs at opposite accepted coordinate limits are more than
+  `i32::MAX` apart) and limits each axis to `i32::MAX - origin`, so growing an
+  implicit reef near the coordinate edge cannot push its far edge past
+  `i32`. `grown_reef_edge` never shrinks an edge that is already past the
+  cap. Tests: `growth_ceiling_survives_reefs_at_opposite_coordinate_limits`,
+  `growth_ceiling_stops_where_the_far_edge_would_pass_i32_max`,
+  `reattaching_a_huge_floating_window_near_the_coordinate_edge_does_not_overflow`.
+- `lower_ocean_reef` bounds reef `x`/`y` to +/-1073741824 and
+  `width`/`height` to 1..=1048576 before they reach the BSP split and
+  float-placement arithmetic, so out-of-range config values are dropped
+  with a warning instead of overflowing an `i32` sum in a debug build.
+- `in_rounded_rect` (`src/visual/source_picker.rs`) clamps the corner radius
+  with `(w - 1) / 2` and `(h - 1) / 2`, so the two `Ord::clamp` bounds stay
+  ordered when a rectangle is narrower than twice the radius. A 20x20 picker
+  panel used to panic there; odd sizes and every normal panel look the same.
+- After `xwayland::setup` returns no satellite (disabled in the config,
+  probe failure, spawn failure, no free display, or the new timeout
+  bail-out), `main` calls `session_env::clear_runtime("DISPLAY")` so
+  spawned children get no `DISPLAY` at all instead of the host's value,
+  matching niri's "avoid spawning children in the host X11". TideWM's own
+  process environment is untouched, so the winit backend still finds the
+  host X server when nested on X11; helpers that set `DISPLAY` explicitly
+  (`x11_overlay.rs`, `xwayland_settings.rs`) override the runtime map and
+  are unaffected, and an explicit `env { DISPLAY = ... }` still wins. The
+  precedence rule is the already-covered `ChildEnv::lookup` order tested
+  by `runtime_values_sit_between_the_config_and_the_process`.
+- `export_env_change` (`src/main.rs`) queues each reload's `env { }` change
+  to one long-lived `tidewm-session-environment` worker
+  (`start_env_export_worker`), so changes are published in reload order: an
+  older removal can no longer run after a newer re-add. The worker builds
+  its commands with `env_change_tasks(&change)`: new values go to
+  `dbus-update-activation-environment --systemd`, removed keys go to
+  `dbus-update-activation-environment KEY=` (empty value, no `--systemd`,
+  same as the startup cleanup of foreign compositor variables, because D-Bus
+  has no remove operation), then `systemctl --user unset-environment` removes
+  them from the systemd manager. Trade-off: a D-Bus-activated service that
+  distinguishes an empty variable from an unset one reads an empty value
+  instead of absence. Startup export still has its own worker. Tests:
+  `env_change_tasks_clear_removed_keys_in_dbus_and_systemd`,
+  `env_exports_run_in_reload_order_so_a_readded_key_wins`.
+  `DOCUMENTATION.md` describes the split (systemd unset, D-Bus cleared to
+  empty) instead of claiming removed keys are unset in both.
+- `xwayland::setup` now stops after the first timed-out satellite instead of
+  retrying all 50 display numbers, so a wedged binary costs one
+  `READY_TIMEOUT` (5 s) instead of up to 250 s of startup. The display loop
+  is `try_displays`, driven by an `Attempt` result (`Skip`, `Ready`,
+  `Failed`, `Stop`); `attempt_after_failure` maps the `TIMED_OUT` reason to
+  `Stop` and an early child exit to `Failed`, which still moves on to the
+  next display number (the raced-display case the loop exists for).
+  `wait_until_ready_for(child, socket, timeout)` takes the socket path and
+  deadline as parameters so tests use a private path and a short timeout;
+  `wait_until_ready` remains a wrapper on `/tmp/.X11-unix/X<n>` and
+  `READY_TIMEOUT`. Tests in `src/xwayland.rs` spawn `sleep` and `true` and
+  assert the timeout kills and reaps the child, that an early exit is not a
+  timeout, and that the loop attempts displays `[0, 1]` when display 0 exits
+  early and display 1 hangs.
+- `tidectl` help now lists the `keyboard-layouts` alias `layout`, the
+  existing `eval <expression>` query, the `reload` shorthand
+  (`build_request` already maps it to `reload-config`) and the `-w` / `-o`
+  short flags. Test: `help_lists_every_query_and_shorthand`.
+- `tidectl subscribe` help lists all 12 channels, including `ebb`, and says
+  "Channel names"; the `cmd_subscribe` doc comment matches
+  `EventKind::ALL`. Test: `help_lists_every_subscribe_channel`.
+- `tidectl` help moved into `help_text()` (printed with `print!`, trailing
+  newline included) so tests can assert on it. The FLAGS block now tells
+  users to give `--socket` before the command (`tidectl --socket <path>
+  outputs`) and calls `-h`/`--help` global help before the command, matching
+  `main`'s global-flag loop; after a command each command decides what an
+  extra argument means. Test:
+  `help_says_global_flags_go_before_the_command`.
+- `tidectl perf` parses `--window` through `parse_perf_window`, which accepts
+  only `0 < seconds <= 86400`, so the `Duration::from_secs_f64` at the
+  sampling sleep cannot panic on values such as `1e300`. Test:
+  `perf_window_accepts_only_a_bounded_positive_span`.
+- `focus-window-previous` added (`Action::FocusWindowPrevious`,
+  `Tide::focus_previous_window`): walks `input.focus_recent`, the real order
+  windows took keyboard focus (recorded in `reconcile_keyboard_focus`
+  including `cycle-focus` and `toggle-tag` handoffs, which leave
+  `focus_history` frozen), past the focused entry, keeps the first surface
+  that is alive and `mapped_toplevel_window` still knows, and calls
+  `activate_toplevel`, which reveals its workspace. Both lists are pruned in
+  `detach_mapped_toplevel`. The pure selection is `previous_in_history`,
+  re-exported under `cfg(test)` for its table test.
+- `focus-workspace-previous` added (alias `workspace-previous`,
+  `Action::FocusWorkspacePrevious`): reads `WorkspaceState::workspace_previous`
+  for the action output and calls `switch_workspace`, which records the
+  current workspace as the next previous. No-op in Ocean, from a scratchpad,
+  with no history, under an exclusive layer, or when the entry equals the
+  active workspace; only a press that switches records
+  `workspace_step_output`. When the target is already pending in
+  `pending_workspace_transitions` it selects the visible workspace instead,
+  which cancels the pending switch.
+- `power-off-monitors` / `power-on-monitors` added
+  (`Action::PowerOffMonitors` / `PowerOnMonitors`). Both call the new
+  `Tide::set_all_outputs_power`, which loops `set_output_power_state` over
+  every output that is not already at the target (so a repeat never reaches
+  the backend hook or the protocol broadcast); `toggle_dpms` now computes its
+  target and delegates to it.
+- `center-window` added (`Action::CenterWindow`,
+  `Tide::center_floating_window`): centers the focused floating window's live
+  `Space` rect in `output_tiling_area` of the output that owns it (the
+  `FloatingTag` output under Scroll, the geometry lookup otherwise), updates
+  its `FloatingTag` rect and retiles. Returns before mapping when the window
+  is already centered, since `map_element` raises it. No-op on a tiled,
+  fullscreen or maximized window, and under Ocean.
+- `tidectl subscribe` validates every requested channel against
+  `tidectl_completions::EVENTS` before socket discovery, so a typo fails
+  with `unknown event '...' (known: ...)` and no connection; an empty list
+  still subscribes to all. The help event list now includes `ebb`, and its
+  body moved into `help_text()` so a test can compare the listed names with
+  `EVENTS` exactly.
+- `tidectl completions bash|zsh|fish` prints a completion script built from
+  `tidectl_completions::COMMANDS` and `EVENTS` with no extra crate. Each
+  script finds the command as the first word after the leading global flags
+  (consuming the `--socket` value) and offers channels only after
+  `subscribe`. Tests guard the script against the `QUERIES` list and run the
+  bash and fish scripts to check the candidates offered (skipped when the
+  shell is not installed); unknown shell names exit 1 with a usage line.
+- `tidectl` global argument scanning moved into `scan_global_flags`, which
+  now also accepts `-V`/`--version` and prints the client version without
+  discovering a socket. Scanning stops at the first global help or version
+  flag, so `tidectl --help --socket` still prints help. Flags after the
+  first command word still pass through unchanged
+  (`tidectl spawn mpv --version`).
+- `TideWM --validate [-c <path>] [--strict]` runs `Config::reload` before
+  tracing setup, backend, display and socket creation and exits through
+  `validate_outcome`: 0 on a clean load, 1 on a reload error or (with
+  `--strict`) a collected warning, with `ok`, `warning:` and `error:` lines
+  split between stdout and stderr; log-only diagnostics print through the
+  logger and never change the code. A missing file is reported as
+  `tidewm: cannot read config` after a `stat` (never an `open`, which could
+  block on a FIFO; `Config::reload`'s own nonblocking reader rejects
+  non-regular files) instead of being created by `Config::load`. With
+  neither `XDG_CONFIG_HOME` nor `HOME` and no `-c`, it exits 1 asking for
+  `-c` rather than letting `config_path` create a temporary directory.
+  Argument handling moved into testable `parse_arg_list`, which records
+  `--config` without touching the process-global override; `--spawn`,
+  `--help` and `--version` are refused with `--validate` and `--strict`
+  without `--validate`. `tests/cli_flags.rs` drives both binaries as
+  processes (FIFO, missing file, no config location, flag order).
+- Docs: the Wave summary names `drag_modifier` (the removed
+  `pointer_modifier` key no longer parses), the `welcome_hint` row gives the
+  real `RawConfig` default of `false` and explains the shipped config, and
+  the ripple/caustics default colors match the code floats (`8CD9FF` and
+  `E8FAFF`).
+
+- Docs: the animation examples quote `cubic-bezier(...)` values (a value
+  containing parentheses is an expression), the one-line
+  `animations { preset = silk }` example is now a multi-line block,
+  `ripple.triggers` uses the list form `parse_triggers` accepts, and the
+  depth example's one-line `rule` is a multi-line block with `app_id_regex`.
+  The `app_id` row now says matching ignores ASCII case (`rules.rs`).
+
+- Docs: the Depth Deck section uses `depth_deck { }` (the only block name
+  the parser accepts since 13a8b15), the rounding section limits
+  `corners { }` to `rule`/`workspace_rule` aliases, and `snap.preview_color`
+  documents hex colors only, since the `rgb(...)` value function is gone.
+- Docs: `DOCUMENTATION.md` gains a `physics { }` section (tiers, keys,
+  `toggle-float-ambient`, `max_offset`/`radius`/`falloff` limits) and the
+  `float_physics` rule row. The caustics section documents the `idle_fps` and
+  `idle_after` decay tiers. `WAVE.md` examples use real border keys with a
+  preceding `theme` block, a hardware conditional that overrides
+  `allow_tearing`, `@mod` where `$mod` is used, `$mod+$i` workspace binds, and a
+  literal combo in raw `script { }` binds.
+
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
@@ -1163,6 +1459,25 @@ Every TideWM release in full technical detail, newest first. For a short summary
   need that to avoid warning every frame). `clear_font_cache()` now runs
   once per `reload_config`, so a later-installed file loads. Test:
   `clear_font_cache_evicts_failed_load_fallback`.
+- `parse_duration_ms_including_zero` is used for `buoyancy.settle`,
+  `swim.snap_duration_ms`/`snap_ms`, `animations.interactive.half_life`/
+  `half-life` and `depth_deck.animation_duration_ms`. `parse_duration_ms`
+  filtered `0`, so the documented zero silently kept the default; all four
+  consumers already handle it (`buoyancy.rs`, `animation.rs`, `viscosity.rs`,
+  `groups_depth.rs`). Test:
+  `zero_is_accepted_for_durations_where_it_is_documented`.
+  A reload with `depth_deck.animation_duration_ms = 0` also drops a depth
+  sweep that was already running.
+- Color-parse warnings for `snap.preview_color`/`snap.color`,
+  `compass.urgent_color`, `compass.deep_color`, the three `minimap.*_color`
+  keys and `workspace_transition.color`/`foam_color` claimed `rgb(...)`
+  support. `parse_ripple_color` is hex-only (`decode_hex_rgb`), so the
+  messages now name only `#RRGGBB` or `RRGGBB`.
+- `apply_caustics_block` warned about space-separated integers for
+  `idle_fps`/`idle_after` and called the second key `idle_after_ms`. Lists
+  have been bracketed since the space-separated form was removed and the
+  key is `idle_after`; the messages now show `[30, 15, 10]` and
+  `[5m, 10m, 30m]`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

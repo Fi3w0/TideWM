@@ -23,6 +23,7 @@ use smithay::{
         },
         utils::CommitCounter,
     },
+    reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
     utils::{
         user_data::UserDataMap, Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
     },
@@ -332,6 +333,23 @@ pub struct Ripple {
     /// tracker sees a fresh commit and redraws rather than assuming
     /// unchanged content and skipping the draw.
     pub commit: CommitCounter,
+    /// The window this ripple rides with, `None` for a ripple that belongs
+    /// to the screen (the cursor anchor). See [`RippleFollow`].
+    pub follow: Option<RippleFollow>,
+    /// Set for a frame in which the followed window is not drawn on
+    /// `output` (a hidden workspace, slid or panned off screen).
+    pub hidden: bool,
+}
+
+/// Keeps a window-anchored ripple on its window while the view moves under
+/// it: a workspace slide, a Scroll or swim camera, an Ocean pan or glide.
+/// Only the translation follows; size, timing and colours stay as spawned.
+pub struct RippleFollow {
+    pub surface: WlSurface,
+    /// `center` minus the window's drawn top-left. `None` until the first
+    /// frame that draws the window binds it; until then the ripple stays
+    /// at its spawn center.
+    pub offset: Option<Point<f64, Logical>>,
 }
 
 impl Ripple {
@@ -347,6 +365,39 @@ impl Ripple {
             cfg,
             id: Id::new(),
             commit: CommitCounter::default(),
+            follow: None,
+            hidden: false,
+        }
+    }
+
+    /// Makes this ripple ride with `surface`, whose drawn top-left in the
+    /// same output-local space as `center` is `window_loc` when known.
+    pub fn following(
+        mut self,
+        surface: WlSurface,
+        window_loc: Option<Point<i32, Logical>>,
+    ) -> Self {
+        let offset = window_loc.map(|loc| self.center - loc.to_f64());
+        self.follow = Some(RippleFollow { surface, offset });
+        self
+    }
+
+    /// Moves a following ripple to its window's drawn top-left this frame,
+    /// or hides it when the window is alive but not drawn on this output.
+    /// A destroyed window leaves its ripple where it last was.
+    pub fn follow_window(&mut self, window_loc: Option<Point<i32, Logical>>) {
+        let Some(follow) = self.follow.as_mut() else {
+            return;
+        };
+        match window_loc {
+            Some(loc) => {
+                let offset = *follow
+                    .offset
+                    .get_or_insert_with(|| self.center - loc.to_f64());
+                self.center = loc.to_f64() + offset;
+                self.hidden = false;
+            }
+            None => self.hidden = follow.offset.is_some() && follow.surface.is_alive(),
         }
     }
 

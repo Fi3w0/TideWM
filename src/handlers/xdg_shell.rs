@@ -824,6 +824,12 @@ pub fn handle_commit(state: &mut Tide, surface: &WlSurface) {
             }
             PopupKind::InputMethod(ref _input_method) => {}
         }
+        // A popup changes its window's capture size; keep the size a
+        // portal would negotiate for that window in step.
+        #[cfg(feature = "screencast")]
+        if let Ok(root) = find_popup_root_surface(&popup) {
+            state.refresh_screencast_window(&root);
+        }
     }
 }
 
@@ -1311,6 +1317,13 @@ impl Tide {
             }
             return;
         };
+        // A fullscreen request made before map takes the output over now,
+        // before this window joins the layout: evicting the old owner
+        // retiles, and that retile must not size this window as a tile
+        // while its pending state already says fullscreen.
+        if pending_fullscreen_output.is_some() {
+            self.preempt_fullscreen_owner(surface, &output);
+        }
         // Recorded independent of whether `pin_output`'s named output was
         // actually live above -- if it wasn't, this window just spawned on
         // the fallback, but the pin remembers where it belongs so
@@ -1426,7 +1439,13 @@ impl Tide {
         // Retile maps the window into Space before rule conversions look it
         // up. Skip its tiled configure when an immediate conversion guarantees
         // a replacement configure, avoiding two client reflows before present.
-        if skips_first_tile_configure(&rule, implicit_float) || flutter_float {
+        // A fullscreen request made before map is one: its pending state
+        // already says fullscreen, so a tile-sized configure would pair that
+        // state with the wrong size.
+        if skips_first_tile_configure(&rule, implicit_float)
+            || flutter_float
+            || pending_fullscreen_output.is_some()
+        {
             self.retile_skip_first_configure(surface);
         } else {
             self.retile();
@@ -1829,6 +1848,7 @@ impl Tide {
         self.expected_tiled_size.remove(surface);
         self.tiled_size_refusals.remove(surface);
         self.input.focus_history.retain(|s| s != surface);
+        self.input.focus_recent.retain(|s| s != surface);
         // Closing the foreign-toplevel handle here (rather than only on
         // role destruction) means an xdg unmap also retires it; a later
         // remap announces a fresh handle from `map_toplevel`, which is what
@@ -1985,7 +2005,7 @@ impl Tide {
     }
 
     /// (fullscreen, maximized) as IPC reports them.
-    fn sizing_state(&self, surface: &WlSurface) -> (bool, bool) {
+    pub(crate) fn sizing_state(&self, surface: &WlSurface) -> (bool, bool) {
         (
             self.fullscreen.contains_key(surface),
             self.maximized.contains_key(surface),
@@ -1994,7 +2014,7 @@ impl Tide {
 
     /// A client asking for fullscreen or maximize itself (every game does)
     /// is a window change shells must hear about, exactly like the keybind.
-    fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool)) {
+    pub(crate) fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool)) {
         if surface.is_alive() && self.sizing_state(surface) != before {
             self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged {
                 surface: surface.clone(),
@@ -2027,13 +2047,17 @@ impl Tide {
         self.pointer_output_for_surface(surface)
             .or_else(|| self.rendered_output_for_surface(surface))
             .map(|output| output.name())
-            .or_else(|| {
-                self.spatial
-                    .workspaces
-                    .layout
-                    .output_of(surface)
-                    .map(str::to_string)
-            })
+            .or_else(|| self.owned_output_for_toplevel(surface))
+    }
+
+    /// The output the ownership model gives `surface`, without asking where
+    /// it is drawn or where the pointer is.
+    pub(crate) fn owned_output_for_toplevel(&self, surface: &WlSurface) -> Option<String> {
+        self.spatial
+            .workspaces
+            .layout
+            .output_of(surface)
+            .map(str::to_string)
             .or_else(|| {
                 self.spatial
                     .workspaces
@@ -2138,7 +2162,7 @@ impl Tide {
     /// `unfullscreen_request` and `fullscreen_request`'s own pre-emption.
     pub(crate) fn do_unfullscreen(&mut self, surface: &ToplevelSurface) {
         let wl_surface = surface.wl_surface();
-        self.pending_fullscreen.remove(wl_surface);
+        let cancelled_intent = self.pending_fullscreen.remove(wl_surface).is_some();
         let entry = self.fullscreen.remove(wl_surface);
         self.spatial
             .workspaces
@@ -2151,6 +2175,11 @@ impl Tide {
             state.states.unset(xdg_toplevel::State::Fullscreen);
         });
         let Some(entry) = entry else {
+            if cancelled_intent {
+                // The pre-map request set the output size; the windowed
+                // configure must not keep it. Map sizes the window anyway.
+                surface.with_pending_state(|state| state.size = None);
+            }
             Self::send_forced_configure(surface);
             return;
         };
@@ -2780,3 +2809,7 @@ mod engine_transition_test;
 #[cfg(test)]
 #[path = "dialog_float_test.rs"]
 mod dialog_float_test;
+
+#[cfg(test)]
+#[path = "ripple_position_test.rs"]
+mod ripple_position_test;

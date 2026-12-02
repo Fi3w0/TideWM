@@ -2124,3 +2124,160 @@ animations {
     );
     println!("unknown scratchpad toggle checked");
 }
+
+/// Every fullscreen entry names a live output that also owns its window,
+/// and no output has two.
+fn assert_fullscreen_matches_owners(state: &Tide, step: &str) {
+    let live: Vec<String> = state.space.outputs().map(|output| output.name()).collect();
+    let mut claimed = std::collections::HashSet::new();
+    for (surface, entry) in &state.fullscreen {
+        assert!(
+            live.contains(&entry.output),
+            "{step}: fullscreen kept on disconnected output {}",
+            entry.output
+        );
+        assert!(
+            claimed.insert(entry.output.clone()),
+            "{step}: two fullscreen windows on {}",
+            entry.output
+        );
+        assert_eq!(
+            state.preferred_output_for_toplevel(surface).as_deref(),
+            Some(entry.output.as_str()),
+            "{step}: fullscreen output differs from the window's owner"
+        );
+    }
+}
+
+#[test]
+fn dormant_fullscreen_tile_follows_its_new_owner_through_engine_changes() {
+    let config = r#"engine = classic
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+rule {
+ app_id = a
+ output = A
+}
+"#;
+    if run_isolated(
+        "dormant_fullscreen_tile_follows_its_new_owner_through_engine_changes",
+        config,
+        "dormant fullscreen owner checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let w = map(&mut f, "a");
+    let _other = map(&mut f, "a");
+    f.state
+        .focus_window(Some(w.clone()), SERIAL_COUNTER.next_serial());
+    f.state.run_action(crate::config::Action::ToggleFullscreen);
+    f.dispatch();
+    assert_eq!(
+        f.state
+            .fullscreen
+            .get(&w)
+            .map(|entry| entry.output.as_str()),
+        Some("A")
+    );
+
+    // The tree goes dormant under the dead output name.
+    let outputs: Vec<_> = f.state.space.outputs().cloned().collect();
+    for output in outputs {
+        f.state.disconnect_output(&output);
+    }
+    f.state
+        .create_virtual_output(
+            None,
+            (1200, 900),
+            None,
+            crate::state::VirtualOutputOrigin::Runtime,
+        )
+        .expect("virtual output should be created");
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Ocean));
+    f.dispatch();
+    assert_fullscreen_matches_owners(&f.state, "classic to ocean");
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+    assert_fullscreen_matches_owners(&f.state, "ocean to classic");
+    assert_eq!(owners(&f.state, &w).len(), 1);
+    println!("dormant fullscreen owner checked");
+}
+
+#[test]
+fn shared_reef_with_two_fullscreen_tiles_keeps_one_owner_per_output() {
+    let config = r#"engine = ocean
+welcome_hint = false
+water_effects = false
+animations {
+ enabled = false
+}
+ocean {
+ shared_canvas = true
+ camera_animation_ms = 0
+}
+"#;
+    if run_isolated(
+        "shared_reef_with_two_fullscreen_tiles_keeps_one_owner_per_output",
+        config,
+        "shared reef fullscreen checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let a = map(&mut f, "a");
+    let b = map(&mut f, "b");
+    let rect = |f: &Fixture, surface: &WlSurface| {
+        f.state
+            .spatial
+            .ocean
+            .world_rect(surface, f.state.config.gaps, f.state.config.bsp_split_bias)
+            .unwrap()
+    };
+    let (a_rect, b_rect) = (rect(&f, &a), rect(&f, &b));
+    assert_ne!(a_rect.loc.x, b_rect.loc.x, "a and b share one reef");
+
+    // Camera A sees only a, camera B only b; each goes fullscreen there.
+    let left = a_rect.loc.x.min(b_rect.loc.x);
+    let right = a_rect.loc.x.max(b_rect.loc.x);
+    let (a_x, b_x) = if a_rect.loc.x < b_rect.loc.x {
+        (left as f64 - 1150.0, right as f64)
+    } else {
+        (right as f64, left as f64 - 1150.0)
+    };
+    for (name, x) in [("A", a_x), ("B", b_x)] {
+        f.state.spatial.ocean.set_camera_origin(
+            name,
+            crate::ocean::OceanPoint {
+                x,
+                y: a_rect.loc.y as f64,
+            },
+        );
+    }
+    f.state.retile();
+    f.dispatch();
+    for surface in [&a, &b] {
+        f.state
+            .focus_window(Some(surface.clone()), SERIAL_COUNTER.next_serial());
+        f.dispatch();
+        f.state.run_action(crate::config::Action::ToggleFullscreen);
+        f.dispatch();
+    }
+    let mut outputs: Vec<_> = f
+        .state
+        .fullscreen
+        .values()
+        .map(|entry| entry.output.clone())
+        .collect();
+    outputs.sort();
+    assert_eq!(outputs, ["A", "B"], "setup: one fullscreen tile per output");
+
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    f.dispatch();
+    assert_fullscreen_matches_owners(&f.state, "ocean to classic");
+    println!("shared reef fullscreen checked");
+}

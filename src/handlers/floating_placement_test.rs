@@ -200,7 +200,9 @@ fn first_map_floats_follow_focus_or_parent_and_keep_visible_geometry() {
 welcome_hint = false
 water_effects = false
 gaps = 12
-focus_follows_mouse = true
+input {
+ focus_follows_mouse = true
+}
 animations {
  enabled = false
 }
@@ -894,12 +896,50 @@ fn unmapped_fullscreen_request_defers_eviction_until_map() {
     f.request(w2 + 1, 4, &[w2_serial], &[]);
     f.request(w2, 1, &[w2 + 4, 0, 0], &[]);
     f.request(w2, 6, &[], &[]);
-    f.dispatch();
+    let events = f.dispatch();
 
     let s2 = f.surface(w2);
     assert!(f.state.fullscreen.contains_key(&s2));
     assert!(!f.state.fullscreen.contains_key(&s1));
     assert_eq!(f.state.fullscreen.len(), 1);
+    // Every configure W2 got at map time is the full output: no tile-sized
+    // configure while its state already says fullscreen.
+    let w2_configures = toplevel_configures(&events, w2 + 2);
+    assert!(!w2_configures.is_empty());
+    for (size, fullscreen) in &w2_configures {
+        assert!(*fullscreen, "W2 left fullscreen at map: {w2_configures:?}");
+        assert_eq!(*size, (1200, 900), "W2 map configures: {w2_configures:?}");
+    }
+
+    // Test 4: fullscreen requested and cancelled before map leaves no
+    // fullscreen size behind in the windowed configure.
+    let w4 = f.next_id;
+    f.next_id += 3;
+    f.request(3, 0, &[w4], &[]);
+    f.request(4, 2, &[w4 + 1, w4], &[]);
+    f.request(w4 + 1, 1, &[w4 + 2], &[]);
+    f.request(w4 + 2, 11, &[0], &[]); // set_fullscreen
+    f.request(w4 + 2, 12, &[], &[]); // unset_fullscreen
+    f.request(w4, 6, &[], &[]); // initial empty commit
+    let events = f.dispatch();
+    let w4_configures = toplevel_configures(&events, w4 + 2);
+    let last = *w4_configures.last().expect("W4 is configured");
+    assert!(!last.1, "W4 is not fullscreen: {w4_configures:?}");
+    assert_ne!(last.0, (1200, 900), "W4 kept the fullscreen size");
+}
+
+/// `(size, fullscreen)` of every `xdg_toplevel.configure` sent to `toplevel`.
+fn toplevel_configures(events: &[(u32, u16, Vec<u8>)], toplevel: u32) -> Vec<((i32, i32), bool)> {
+    events
+        .iter()
+        .filter(|(object, op, _)| (*object, *op) == (toplevel, 0))
+        .map(|(_, _, body)| {
+            let word = |i: usize| u32::from_ne_bytes(body[i * 4..i * 4 + 4].try_into().unwrap());
+            let states = (word(2) / 4) as usize;
+            let fullscreen = (0..states).any(|i| word(3 + i) == 2);
+            ((word(0) as i32, word(1) as i32), fullscreen)
+        })
+        .collect()
 }
 
 #[cfg(feature = "screencast")]
@@ -1032,6 +1072,62 @@ fn destroy_mapped_toplevel_refreshes_screencast_windows() {
         f.state.screencast.as_ref().unwrap().has_window(numeric_id),
         "mapped window must be present in screencast snapshot"
     );
+
+    // The snapshot a portal negotiates must be the buffer a capture fills:
+    // the window with its shadow margins and popups, not its geometry.
+    let capture_size = |f: &Fixture| {
+        let (_, size) = f.state.window_capture_target(&surface).unwrap();
+        Some((size.w as u32, size.h as u32))
+    };
+    let snapshot = |f: &Fixture| f.state.screencast.as_ref().unwrap().window_size(numeric_id);
+    f.request(w + 1, 3, &[10, 10, 300, 200], &[]); // set_window_geometry inside the buffer
+    f.request(w, 6, &[], &[]);
+    f.dispatch();
+    let geometry = f.state.mapped_toplevel_window(&surface).unwrap().geometry();
+    assert_eq!(geometry.size, (300, 200).into());
+    assert_ne!(capture_size(&f), Some((300, 200)));
+    assert_eq!(snapshot(&f), capture_size(&f), "CSD margins");
+
+    // A popup hanging past the window's bottom-right corner grows the
+    // capture; its own commit must refresh the snapshot.
+    let before = capture_size(&f);
+    let positioner = f.next_id;
+    let (popup, popup_xdg, popup_role, viewport, buffer) = (
+        positioner + 1,
+        positioner + 2,
+        positioner + 3,
+        positioner + 4,
+        positioner + 5,
+    );
+    f.next_id += 6;
+    f.request(4, 1, &[positioner], &[]); // xdg_wm_base.create_positioner
+    f.request(positioner, 1, &[100, 100], &[]); // set_size
+                                                // Near the buffer's corner, past the 300x200 geometry, which TideWM
+                                                // accepts like most compositors.
+    f.request(positioner, 2, &[1170, 870, 1, 1], &[]); // set_anchor_rect
+    f.request(positioner, 3, &[8], &[]); // anchor bottom_right
+    f.request(positioner, 4, &[8], &[]); // gravity bottom_right
+    f.request(3, 0, &[popup], &[]);
+    f.request(4, 2, &[popup_xdg, popup], &[]);
+    f.request(popup_xdg, 2, &[popup_role, w + 1, positioner], &[]); // get_popup
+    f.request(popup, 6, &[], &[]);
+    let serial = f
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, op, body)| {
+            (object == popup_xdg && op == 0)
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .expect("the popup is configured");
+    f.request(popup_xdg, 4, &[serial], &[]);
+    f.request(6, 1, &[viewport, popup], &[]);
+    f.request(viewport, 2, &[100, 100], &[]);
+    f.request(5, 1, &[buffer, 0, 0, 0, u32::MAX], &[]);
+    f.request(popup, 1, &[buffer, 0, 0], &[]);
+    f.request(popup, 6, &[], &[]);
+    f.dispatch();
+    assert_ne!(capture_size(&f), before, "the popup grows the capture");
+    assert_eq!(snapshot(&f), capture_size(&f), "popup commit");
 
     // Destroy directly without a null-buffer commit.
     f.request(w + 2, 0, &[], &[]);

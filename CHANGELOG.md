@@ -15,6 +15,104 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Unknown top-level config keys and blocks now show up in the error panel
   and `tidectl diagnostics` with a "did you mean" suggestion, and blocks
   that moved to a new name (like `corners`) are told the replacement.
+- Colors written only with digits, like `00000000` (fully transparent) or
+  `00112233`, now work in the config. Before, the leading zeros were lost:
+  `00000000` was rejected and `00112233` quietly became a different,
+  opaque color. Abyssal's transparent shadow theme hit this. (#27)
+- Every config warning now shows up in `tidectl diagnostics`,
+  `tidectl doctor`, `TideWM --validate` and the on-screen warning panel,
+  not just in the session log. Before, only shader and Ebb warnings did.
+  (#28)
+- A window's water ripple now stays on its window when the view moves: a
+  workspace slide or switch, a Scroll camera move or an Ocean canvas pan no
+  longer leaves the ripple behind above or below the window. A window on a
+  hidden workspace no longer ripples over the workspace you are looking
+  at. Ripples with `anchor = cursor` stay where the pointer was.
+- `tidectl pick-color` over an opaque menu that a bar opens on top of a
+  `block_capture` window now returns the menu's color instead of black.
+- A window that asks for fullscreen before it first appears now gets the
+  full screen size from its first configure instead of a tile size first,
+  and one that cancels the request before appearing no longer opens with
+  the fullscreen size.
+- Turning `adaptive_sync` on or off on a still screen, for example in a
+  paused fullscreen game, now reaches the monitor right away instead of
+  waiting for something on screen to change.
+- Screencasting a single window no longer stops on its first frame when
+  the window has shadow margins or an open menu. Windows too large to
+  capture are left out of the screencast window list instead of offering a
+  stream that never shows a frame.
+- An Ocean camera glide over a settling floating window no longer makes
+  TideWM spin the CPU between frames until the glide ends.
+- Switching engines no longer leaves a fullscreen window claiming a monitor
+  it is not on. A fullscreen window moved from an unplugged monitor stays
+  fullscreen where it lands, and when two fullscreen windows from one
+  shared Ocean reef end up on the same monitor, the second leaves
+  fullscreen.
+- Locking the screen with a finger or pen on a window no longer lets that
+  finger's release or the pen's next tap reach the window behind the lock;
+  the next touch goes to the lock screen. Opening the screencast picker or
+  the minimap mid-touch no longer leaves the window waiting for a release.
+- Reattaching a floating window with an enormous remembered size now stops
+  reef growth at a sane limit instead of overflowing its coordinates.
+- An Ocean reef declared with an out-of-range coordinate or size now ignores
+  just that value with a warning and keeps the rest of the reef, instead of
+  breaking the tiling and split maths.
+- Opening the screen-share source picker on a very small output no longer
+  crashes TideWM.
+- Apps spawned by TideWM no longer inherit the host's `DISPLAY` when
+  xwayland-satellite is disabled or failed to start, so a nested session
+  no longer hands X11 apps the host's X server. An explicit
+  `env { DISPLAY = ... }` still wins.
+- Removing a key from `env { }` now also clears it from the D-Bus activation
+  environment, not only from the systemd user manager, so apps launched by
+  D-Bus stop seeing the removed value after a reload. Environment updates
+  from quick successive reloads are now applied in order.
+- A hung xwayland-satellite no longer holds up startup for minutes: X11 is
+  disabled after one timed-out attempt instead of retrying every display
+  number.
+- `tidectl --help` now lists the `layout` alias, `eval`, the `reload`
+  shorthand and the short `-w` / `-o` flags.
+- `tidectl --help` now lists the `ebb` event channel and calls the list
+  channel names, matching what `tidectl subscribe` accepts.
+- `tidectl --help` now says to give `--socket` before the command, for
+  example `tidectl --socket <path> outputs`, and that `-h` is global help
+  only before the command.
+- `tidectl perf --window` now rejects values over 86,400 seconds with an
+  error before sampling, instead of crashing.
+- A new `focus-window-previous` action focuses the window you were on
+  before this one, even on another workspace, and pressing it again
+  alternates between the two.
+- A new `focus-workspace-previous` action jumps back to the workspace you
+  were on before, and pressing it again alternates between the two.
+- New `power-off-monitors` and `power-on-monitors` actions set every monitor
+  on or off directly instead of toggling, so a script or idle daemon can ask
+  for the state it wants.
+- A new `center-window` action puts the focused floating window in the middle
+  of its monitor.
+- `tidectl subscribe` rejects an unknown channel name before connecting,
+  and its help lists every channel including `ebb`.
+- `tidectl completions bash|zsh|fish` prints a shell completion script for
+  every command and subscribe channel.
+- `tidectl --version` (or `-V`) prints the client's own version and exits
+  without contacting the compositor.
+- `TideWM --validate` checks a config file from a shell, a packaging
+  script or CI without starting a session; `--strict` makes warnings fail
+  the check too.
+- The docs now list `drag_modifier` instead of the removed
+  `pointer_modifier`, state that `welcome_hint` is off unless the config
+  sets it, and give the real default ripple and caustics colors.
+
+- The animation docs now quote `cubic-bezier(...)` curves and show multi-line
+  blocks, the ripple example uses a real list, and the depth example uses
+  `app_id_regex` in a multi-line rule, so all of them parse as written.
+
+- The docs now name the Depth Deck block `depth_deck`, say that Classic and
+  Scroll share it, say that `corners { }` is only a rule alias, and no longer
+  offer the removed `rgb(...)` color form for `snap.preview_color`.
+- The docs now cover the `physics { }` block and the per-app `float_physics`
+  rule key, the caustics idle frame-rate decay (`idle_fps`, `idle_after`),
+  and the Wave examples that did not load now do.
+
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.
@@ -212,6 +310,16 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   monitor.
 - A font file that was missing when the config loaded is now picked up on
   the next config reload.
+- `buoyancy.settle`, `swim.snap_duration_ms`,
+  `animations.interactive.half_life` and `depth_deck.animation_duration_ms`
+  now accept `0` and act immediately, instead of quietly keeping the
+  default.
+- A color that fails to parse no longer gets a warning suggesting an
+  `rgb(...)` form that Wave does not support. The warning now names the
+  accepted `#RRGGBB` or `RRGGBB` spellings.
+- A bad `caustics.idle_fps` or `caustics.idle_after` value now gets a
+  warning that shows the list form the key expects, with the correct key
+  name.
 
 ## 0.91.42 · 2026-11-30: Direct scanout, group-tab effects, and Scroll fixes
 

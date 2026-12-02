@@ -1382,6 +1382,50 @@ fn ocean_selector_reefs_bookmarks_and_actions_parse_without_resolution_defaults(
 }
 
 #[test]
+fn ocean_reef_out_of_range_coordinates_are_ignored_and_the_rest_is_kept() {
+    let entries = wave_entries(
+        "engine = ocean\n\
+             ocean {\n\
+                 reef far {\n\
+                     x = 2147483000\n\
+                     y = 0\n\
+                     width = 1920\n\
+                     height = 1080\n\
+                 }\n\
+                 reef near {\n\
+                     x = 5\n\
+                     y = 6\n\
+                     width = 100\n\
+                     height = 200\n\
+                 }\n\
+             }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+
+    let far = config
+        .ocean
+        .reefs
+        .iter()
+        .find(|reef| reef.name == "far")
+        .expect("far reef should parse");
+    assert_eq!(far.x, 0);
+    assert_eq!(far.y, 0);
+    assert_eq!(far.width, Some(1920));
+    assert_eq!(far.height, Some(1080));
+
+    let near = config
+        .ocean
+        .reefs
+        .iter()
+        .find(|reef| reef.name == "near")
+        .expect("near reef should parse");
+    assert_eq!(near.x, 5);
+    assert_eq!(near.y, 6);
+    assert_eq!(near.width, Some(100));
+    assert_eq!(near.height, Some(200));
+}
+
+#[test]
 fn parsed_keybinds_are_authoritative_and_never_merge_hidden_defaults() {
     let dir = TestDir::new("mod-frees-super");
     let main = dir.write(
@@ -2449,6 +2493,32 @@ fn buoyancy_block_parses_clamps_rules_and_matches_generated_defaults() {
     );
     assert_eq!(config.resolve_window_rules(facts_for("foot")).weight, None);
     assert_eq!(parse_default_config().buoyancy, BuoyancyConfig::default());
+}
+
+#[test]
+fn zero_is_accepted_for_durations_where_it_is_documented() {
+    let entries = wave_entries(
+        "buoyancy {\n\
+             settle = 0ms\n\
+             }\n\
+             swim {\n\
+             snap_duration_ms = 0\n\
+             }\n\
+             animations {\n\
+             interactive {\n\
+             half_life = 0ms\n\
+             }\n\
+             }\n\
+             depth_deck {\n\
+             enabled = true\n\
+             animation_duration_ms = 0\n\
+             }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert_eq!(config.buoyancy.settle_ms, 0);
+    assert_eq!(config.swim.snap_duration_ms, 0);
+    assert_eq!(config.animations.interactive.half_life_ms, 0);
+    assert_eq!(config.classic_depth.animation_duration_ms, 0);
 }
 
 #[test]
@@ -3835,7 +3905,10 @@ fn workspace_transition_defaults_match_generated_config() {
 #[test]
 fn depth_artwork_paths_are_watched_and_relative_to_main_config() {
     let dir = TestDir::new("depth-artwork");
-    let main = dir.write("config.wave", "depth {\n background = \"art with spaces.gif\"\n background_fit = contain\n show_title = false\n}\n");
+    let main = dir.write(
+        "config.wave",
+        "depth {\n background = \"art with spaces.gif\"\n background_fit = contain\n}\n",
+    );
     let (_, config, warnings) =
         Config::reload_staged_from(&main, &wave::TideInfo::default()).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -4845,4 +4918,47 @@ fn xwayland_pins_the_x11_scale_unless_turned_off() {
         &[waves::Entry::Assign("pin_x11_scale".into(), "maybe".into())],
     );
     assert!(!xwayland.pin_x11_scale);
+}
+
+#[test]
+fn all_digit_colors_keep_their_leading_zeros() {
+    let dir = TestDir::new("all-digit-colors");
+    let main = dir.write(
+        "config.wave",
+        "gaps = 08\nshadow {\n    color = 00000000\n    inactive_color = 00112233\n    urgent_color = 10203040\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert_eq!(config.gaps, 8);
+    assert_eq!(Some(config.shadow.color), parse_rgba_color("00000000"));
+    assert_eq!(
+        Some(config.shadow.inactive_color),
+        parse_rgba_color("00112233")
+    );
+    assert_eq!(
+        Some(config.shadow.urgent_color),
+        parse_rgba_color("10203040")
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn logged_config_warnings_reach_the_warning_list() {
+    let dir = TestDir::new("logged-config-warnings");
+    let main = dir.write(
+        "config.wave",
+        "shadow {\n    color = not-a-color\n}\ndepth {\n    max_tier = 3\n}\n",
+    );
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("Expected a shadow RGBA color") && w.contains("not-a-color")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("max_tier")),
+        "{warnings:?}"
+    );
 }

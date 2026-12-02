@@ -811,7 +811,7 @@ impl Tide {
             // The canvas grid, caustics, and BelowWindows ripples all sit
             // between windows and the wallpaper, passed INTO the walk so a
             // layer-shell wallpaper engine can't cover them.
-            let ripple_layers = self.ripple_frame_elements(renderer, &output);
+            let ripple_layers = self.ripple_frame_elements(renderer, &output, &placements);
             let ocean_canvas = self.ocean_canvas_frame_element(renderer, &output);
             let caustics = self.caustics_frame_element(renderer, &output);
             let backdrop: Vec<OutputRenderElements> = ocean_canvas

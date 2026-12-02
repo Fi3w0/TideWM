@@ -69,6 +69,9 @@ pub(crate) struct FloatPhysicsState {
     pub(crate) buoyancy_dirty: bool,
     pub(crate) buoyancy_camera_revision: u64,
     pub(crate) buoyancy_camera_was_moving: bool,
+    /// Which output names showed each eligible floater at the last resync,
+    /// so a resync wakes only an output a moving floater just appeared on.
+    pub(crate) buoyancy_visible_on: HashMap<WlSurface, HashSet<String>>,
 }
 
 impl Tide {
@@ -534,6 +537,7 @@ impl Tide {
         }
         if !self.buoyancy_enabled() {
             self.physics.window_buoyancy.clear();
+            self.physics.buoyancy_visible_on.clear();
             self.physics.buoyancy_dirty = false;
             return;
         }
@@ -547,10 +551,13 @@ impl Tide {
             return;
         }
 
-        let resynced = self.physics.buoyancy_dirty;
+        // Floaters that just appeared on an output they were not on at the
+        // last resync. Camera motion resyncs every tick; a floater already
+        // on screen keeps its own output animating, so only these wake one.
+        let mut appeared = HashSet::new();
         if self.physics.buoyancy_dirty {
             let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-            let mut candidates = HashSet::new();
+            let mut candidates: HashMap<WlSurface, HashSet<String>> = HashMap::new();
             for output in outputs {
                 let Some(placements) = self.render_placements(&output) else {
                     continue;
@@ -565,13 +572,16 @@ impl Tide {
                     if self.fullscreen.contains_key(surface) || self.window_is_pinned(surface) {
                         continue;
                     }
-                    candidates.insert(surface.clone());
+                    candidates
+                        .entry(surface.clone())
+                        .or_default()
+                        .insert(output.name());
                 }
             }
 
             let mut eligible = HashSet::new();
             let now = Instant::now();
-            for surface in candidates {
+            for (surface, shown_on) in candidates {
                 let weight = self
                     .resolve_window_rules_for(&surface)
                     .weight
@@ -580,6 +590,16 @@ impl Tide {
                 if weight <= f64::EPSILON {
                     continue;
                 }
+                let before = self.physics.buoyancy_visible_on.get(&surface);
+                if shown_on
+                    .iter()
+                    .any(|output| before.is_none_or(|before| !before.contains(output)))
+                {
+                    appeared.insert(surface.clone());
+                }
+                self.physics
+                    .buoyancy_visible_on
+                    .insert(surface.clone(), shown_on);
                 eligible.insert(surface.clone());
                 self.physics
                     .window_buoyancy
@@ -589,6 +609,9 @@ impl Tide {
             }
             self.physics
                 .window_buoyancy
+                .retain(|surface, _| eligible.contains(surface));
+            self.physics
+                .buoyancy_visible_on
                 .retain(|surface, _| eligible.contains(surface));
             self.physics.buoyancy_dirty = false;
         }
@@ -607,9 +630,8 @@ impl Tide {
             };
             let was_moving = state.needs_frame();
             state.tick(now, target, settle);
-            // A resync may have brought a moving window into view.
             let moving = state.needs_frame();
-            if starts_moving(was_moving, moving) || (resynced && moving) {
+            if starts_moving(was_moving, moving) || (moving && appeared.contains(surface)) {
                 changed.insert(surface.clone());
             }
         }
@@ -1400,10 +1422,16 @@ impl Tide {
         let Some(window) = self.mapped_toplevel_window(surface) else {
             return;
         };
+        let workspaces =
+            self.spatial.engine.ownership() == crate::config::SpatialOwnership::Workspaces;
+        // A window on a hidden workspace (or a parked tab) is not in Space.
+        // Its layout slot would put the ripple over the visible workspace.
+        if workspaces && !self.window_is_visible(surface) {
+            return;
+        }
         // A Classic tiled window belongs to its layout's output even while
         // its committed size still overlaps a neighbor.
-        let layout_owner = (self.spatial.engine.ownership()
-            == crate::config::SpatialOwnership::Workspaces)
+        let layout_owner = workspaces
             .then(|| self.spatial.workspaces.layout.output_of(surface))
             .flatten()
             .and_then(|name| self.output_by_name(name));
@@ -1505,20 +1533,29 @@ impl Tide {
             cfg.edge_offset.unwrap_or(0.0),
         );
         let center = Point::from((base.x + dx as f64, base.y + dy as f64));
+        // The center is screen space, but the view can move before the
+        // ripple fades (a workspace slide, a camera pan). A window ripple
+        // rides with its window; a cursor ripple stays where the pointer was.
+        let ripple = crate::ripple::Ripple::new(output.name(), center, cfg);
+        let ripple = if anchor == RippleAnchor::Cursor {
+            ripple
+        } else {
+            let drawn = self
+                .rendered_rect_on_output(surface, &output)
+                .map(|rect| rect.loc - output_geo.loc);
+            ripple.following(surface.clone(), drawn)
+        };
         tracing::debug!(
             trigger = ?trigger,
             output = output.name(),
             center = ?center,
-            preset = ?cfg.preset,
-            shapes = ?cfg.shapes,
-            color = ?cfg.color,
-            layer = ?cfg.layer,
+            preset = ?ripple.cfg.preset,
+            shapes = ?ripple.cfg.shapes,
+            color = ?ripple.cfg.color,
+            layer = ?ripple.cfg.layer,
             "spawning ripple"
         );
-        self.render
-            .motion
-            .ripples
-            .push(crate::ripple::Ripple::new(output.name(), center, cfg));
+        self.render.motion.ripples.push(ripple);
         // A ripple is drawn only on its own output.
         self.request_output_redraw(&output);
     }
@@ -1548,6 +1585,7 @@ impl Tide {
         &mut self,
         renderer: &mut GlesRenderer,
         output: &Output,
+        placements: &[crate::placement::PlacedWindow],
     ) -> RippleLayers {
         let mut layers = RippleLayers::default();
         if !self.config.water_effects || self.render.motion.ripples.is_empty() {
@@ -1562,9 +1600,10 @@ impl Tide {
         else {
             return layers;
         };
+        self.sync_ripple_anchors(output, placements);
         let output_name = output.name();
         for ripple in self.render.motion.ripples.iter_mut() {
-            if ripple.output != output_name {
+            if ripple.output != output_name || ripple.hidden {
                 continue;
             }
             for element in crate::ripple::RippleElement::from_ripple(ripple, program.clone()) {
@@ -1572,6 +1611,36 @@ impl Tide {
             }
         }
         layers
+    }
+
+    /// Moves each window ripple on `output` to where this frame draws its
+    /// window, using the frame's own placements so the ripple and the
+    /// window share one view offset.
+    pub(crate) fn sync_ripple_anchors(
+        &mut self,
+        output: &Output,
+        placements: &[crate::placement::PlacedWindow],
+    ) {
+        let Some(origin) = self.space.output_geometry(output).map(|geo| geo.loc) else {
+            return;
+        };
+        let output_name = output.name();
+        for ripple in self.render.motion.ripples.iter_mut() {
+            if ripple.output != output_name {
+                continue;
+            }
+            let Some(follow) = ripple.follow.as_ref() else {
+                continue;
+            };
+            let drawn = placements
+                .iter()
+                .find(|placement| placement.surface() == Some(&follow.surface))
+                .map(|placement| {
+                    crate::placement::translated_rect(placement.rect, placement.view_offset).loc
+                        - origin
+                });
+            ripple.follow_window(drawn);
+        }
     }
 
     pub(super) fn retile_with_viscosity(

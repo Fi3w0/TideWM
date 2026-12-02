@@ -465,6 +465,10 @@ mod depth_sleep_test;
 mod idle_redraw_test;
 
 #[cfg(test)]
+#[path = "input_sequence_test.rs"]
+mod input_sequence_test;
+
+#[cfg(test)]
 #[path = "kde_decoration_test.rs"]
 mod kde_decoration_test;
 
@@ -479,6 +483,10 @@ mod output_management_test;
 #[cfg(test)]
 #[path = "output_pacing_test.rs"]
 mod output_pacing_test;
+
+#[cfg(test)]
+#[path = "actions_small_test.rs"]
+mod actions_small_test;
 
 #[cfg(test)]
 #[path = "pointer_fixture.rs"]

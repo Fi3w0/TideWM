@@ -9,12 +9,15 @@
 //! because nothing behind it reaches that pixel.
 
 use smithay::{
-    backend::renderer::utils::with_renderer_surface_state,
-    desktop::layer_map_for_output,
+    backend::renderer::utils::{with_renderer_surface_state, RendererSurfaceStateUserData},
+    desktop::{layer_map_for_output, PopupManager},
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
-    wayland::shell::wlr_layer::Layer as WlrLayer,
+    wayland::{
+        compositor::{with_surface_tree_downward, TraversalAction},
+        shell::wlr_layer::Layer as WlrLayer,
+    },
 };
 
 use super::Tide;
@@ -120,7 +123,7 @@ impl Tide {
                 return false;
             }
         }
-        surface_opaque_at(surface, local)
+        surface_tree_opaque_at(surface, local)
     }
 
     /// Adds the mapped layer surfaces under `pos` on `kinds`, front to
@@ -154,13 +157,63 @@ impl Tide {
                     continue;
                 }
                 stack.push(VisibleSurface::Layer(layer.namespace().to_string()));
-                if surface_opaque_at(layer.wl_surface(), local) {
+                if surface_tree_opaque_at(layer.wl_surface(), local) {
                     return true;
                 }
             }
         }
         false
     }
+}
+
+/// Whether any surface drawn as part of `root` (the root itself, its
+/// subsurfaces, and its popups with theirs) is opaque at root-local `local`.
+/// They are drawn together above everything behind `root`, so one opaque
+/// surface there hides that pixel whatever their order among themselves.
+fn surface_tree_opaque_at(root: &WlSurface, local: Point<f64, Logical>) -> bool {
+    let mut surfaces = Vec::new();
+    drawn_surfaces(root, Point::default(), &mut surfaces);
+    // Placed the way Smithay's render elements place popups.
+    for (popup, offset) in PopupManager::popups_for_surface(root) {
+        drawn_surfaces(
+            popup.wl_surface(),
+            offset - popup.geometry().loc,
+            &mut surfaces,
+        );
+    }
+    surfaces
+        .iter()
+        .any(|(surface, origin)| surface_opaque_at(surface, local - origin.to_f64()))
+}
+
+/// Every mapped surface in `root`'s subsurface tree with its origin, root
+/// placed at `origin`. Unmapped surfaces hide their children, as in render.
+fn drawn_surfaces(
+    root: &WlSurface,
+    origin: Point<i32, Logical>,
+    out: &mut Vec<(WlSurface, Point<i32, Logical>)>,
+) {
+    let offset = |states: &smithay::wayland::compositor::SurfaceData| {
+        states
+            .data_map
+            .get::<RendererSurfaceStateUserData>()
+            .and_then(|data| data.lock().unwrap().view())
+            .map(|view| view.offset)
+    };
+    with_surface_tree_downward(
+        root,
+        origin,
+        |_, states, location| match offset(states) {
+            Some(offset) => TraversalAction::DoChildren(*location + offset),
+            None => TraversalAction::SkipChildren,
+        },
+        |surface, states, location| {
+            if let Some(offset) = offset(states) {
+                out.push((surface.clone(), *location + offset));
+            }
+        },
+        |_, _, _| true,
+    );
 }
 
 /// Whether `surface`'s committed opaque region covers surface-local

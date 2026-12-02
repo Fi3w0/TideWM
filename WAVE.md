@@ -29,9 +29,15 @@ border {
 The inside is Lua. Every value is an expression, and statements are first-class: conditionals, loops, functions, and a `script { }` block when you want the full language.
 
 ```wave
+theme {
+    primary = #8EDDFF
+    deep    = primary.darken(0.35)
+}
+
 border {
-    width    = 2
-    gradient = [theme.primary, theme.deep]
+    width       = 2
+    active_from = theme.primary
+    active_to   = theme.deep
 }
 ```
 
@@ -104,8 +110,10 @@ A statically known definition (`@mod = SUPER`) substitutes its literal text into
 Variables live in one shared environment, so a variable defined in an included file is visible to the includer and back. Loop variables and `fn` parameters are referenced the same way in strings: `$i`, `$key`, `$app`.
 
 ```wave
+@mod = SUPER
+
 for i = 1, 9 do
-    bind $mod+Num$i { workspace:$i }
+    bind $mod+$i { workspace:$i }
 end
 
 fn media(key, app) {
@@ -117,12 +125,15 @@ media(comma, spotify)
 ### Lua statements
 
 ```wave
+@mod = SUPER
+
+allow_tearing = true
 if tide.gpu.vendor == "nvidia" then
-    udev { disable_overlay_planes = true }
+    allow_tearing = false
 end
 
 for i = 1, 9 do
-    bind $mod+Num$i { workspace:$i }
+    bind $mod+$i { workspace:$i }
 end
 
 fn media(key, app) {
@@ -138,6 +149,7 @@ media(comma, spotify)
 Keybinds are the example that ties it together. The node form:
 
 ```wave
+@mod = SUPER
 bind $mod+Q { close-window }
 ```
 
@@ -145,11 +157,11 @@ desugars to the same registration the function form uses:
 
 ```wave
 script {
-    bind("$mod+Q", "close-window")
+    bind("SUPER+Q", "close-window")
 }
 ```
 
-Same function, same semantics, one registry. The node form is sugar, not a second mechanism, the same way TideWM's IPC socket is the keybind mechanism reachable over a socket, not a second dispatch.
+Same function, same semantics, one registry. A raw `script { }` body is not expanded, so `bind` there takes a resolved combo string (`SUPER+Q`), not `$mod`; Lua can build that string itself. The node form is sugar, not a second mechanism, the same way TideWM's IPC socket is the keybind mechanism reachable over a socket, not a second dispatch.
 
 ## The rules that keep it clean
 
@@ -232,6 +244,7 @@ Single token: a number, `true`/`false`, a color (`#RRGGBB` or `#RRGGBBAA`, seria
 
 Expression: tokenized on whitespace and the operator/separator characters `( ) [ ] { } , + - * / % .. == ~= < > <= >= =`. Dots are part of word tokens, so `theme.primary` is one token. Tokens are then classified:
 
+- all digits with a leading zero (`00000000`, `007`): a quoted string, so an all-digit color keeps every digit (number keys still read `08` as 8)
 - numbers and quoted strings: as-is
 - `true` / `false` / `nil`: as-is
 - Lua keywords (`and`, `or`, `not`, `then`, ...): as-is

@@ -740,14 +740,14 @@ pub(super) fn apply_caustics_block(cfg: &mut CausticsConfig, body: &[waves::Entr
                 Some(list) => cfg.idle_fps = list,
                 None => tracing::warn!(
                     value,
-                    "Expected space-separated integers for caustics.idle_fps, ignoring"
+                    "Expected a list like [30, 15, 10] for caustics.idle_fps, ignoring"
                 ),
             },
             "idle_after" => match parse_duration_list(value) {
                 Some(list) => cfg.idle_after_ms = list,
                 None => tracing::warn!(
                     value,
-                    "Expected space-separated integers for caustics.idle_after_ms, ignoring"
+                    "Expected a list of durations like [5m, 10m, 30m] for caustics.idle_after, ignoring"
                 ),
             },
             other => tracing::warn!(key = %other, "Unknown key in `caustics` block, ignoring"),

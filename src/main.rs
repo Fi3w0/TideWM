@@ -229,43 +229,90 @@ fn apply_user_env(env: &std::collections::HashMap<String, String>) {
     session_env::apply_startup(env, session_defaults::startup_defaults());
 }
 
+/// The commands a reload's `env { }` change must run, in order: the new
+/// values in the D-Bus activation environment, then the removed keys there
+/// as empty values (D-Bus has no remove operation; same workaround as the
+/// startup cleanup of foreign compositor variables), then the complete
+/// removal from the systemd user manager. The clearing step leaves out
+/// `--systemd`: that flag would write the empty value into systemd's own
+/// environment just before the unset below removes it.
+fn env_change_tasks(change: &session_env::EnvChange) -> Vec<(&'static str, Vec<String>)> {
+    let mut tasks: Vec<(&'static str, Vec<String>)> = Vec::new();
+    if !change.set.is_empty() {
+        let mut args = vec!["--systemd".to_string()];
+        args.extend(change.set.iter().map(|(k, v)| format!("{k}={v}")));
+        tasks.push(("dbus-update-activation-environment", args));
+    }
+    if !change.unset.is_empty() {
+        tasks.push((
+            "dbus-update-activation-environment",
+            change.unset.iter().map(|key| format!("{key}=")).collect(),
+        ));
+        let mut args = vec!["--user".to_string(), "unset-environment".to_string()];
+        args.extend(change.unset.iter().cloned());
+        tasks.push(("systemctl", args));
+    }
+    tasks
+}
+
+fn run_env_change<R: SessionEnvironmentRunner>(runner: &R, change: &session_env::EnvChange) {
+    for (program, args) in env_change_tasks(change) {
+        match runner.status(program, &args) {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                tracing::debug!(program, ?status, "Environment update exited non-zero")
+            }
+            Err(err) => {
+                tracing::debug!(%err, program, "Environment update command not available")
+            }
+        }
+    }
+}
+
+/// Starts the one worker that publishes reload-time `env { }` changes. A
+/// single worker applies them in the order the reloads happened, so a key
+/// that is removed and then quickly added back cannot have its older
+/// removal run after the newer value was published.
+fn start_env_export_worker<R: SessionEnvironmentRunner>(
+    runner: R,
+) -> std::io::Result<(mpsc::Sender<session_env::EnvChange>, JoinHandle<()>)> {
+    let (sender, queue) = mpsc::channel::<session_env::EnvChange>();
+    let worker = thread::Builder::new()
+        .name("tidewm-session-environment".to_string())
+        .spawn(move || {
+            for change in queue {
+                run_env_change(&runner, &change);
+            }
+        })?;
+    Ok((sender, worker))
+}
+
 /// Publishes a reload's `env { }` changes to the systemd user manager and
 /// the D-Bus activation environment, with explicit values (the process
-/// environment is deliberately not rewritten after startup). Same
-/// best-effort, never-blocking contract as the startup export.
+/// environment is deliberately not rewritten after startup). A removed key
+/// becomes an empty value in D-Bus and is unset completely in the systemd
+/// user manager. Same best-effort, never-blocking contract as the startup
+/// export: the compositor only queues the change.
 pub(crate) fn export_env_change(change: session_env::EnvChange) {
+    static WORKER: std::sync::OnceLock<Option<mpsc::Sender<session_env::EnvChange>>> =
+        std::sync::OnceLock::new();
     if change.is_empty() {
         return;
     }
-    let spawned = thread::Builder::new()
-        .name("tidewm-session-environment".to_string())
-        .spawn(move || {
-            let runner = ProcessSessionEnvironmentRunner;
-            let mut tasks: Vec<(&str, Vec<String>)> = Vec::new();
-            if !change.set.is_empty() {
-                let mut args = vec!["--systemd".to_string()];
-                args.extend(change.set.iter().map(|(k, v)| format!("{k}={v}")));
-                tasks.push(("dbus-update-activation-environment", args));
-            }
-            if !change.unset.is_empty() {
-                let mut args = vec!["--user".to_string(), "unset-environment".to_string()];
-                args.extend(change.unset.iter().cloned());
-                tasks.push(("systemctl", args));
-            }
-            for (program, args) in tasks {
-                match runner.status(program, &args) {
-                    Ok(status) if status.success() => {}
-                    Ok(status) => {
-                        tracing::debug!(program, ?status, "Environment update exited non-zero")
-                    }
-                    Err(err) => {
-                        tracing::debug!(%err, program, "Environment update command not available")
-                    }
+    let queue =
+        WORKER.get_or_init(
+            || match start_env_export_worker(ProcessSessionEnvironmentRunner) {
+                Ok((sender, _worker)) => Some(sender),
+                Err(err) => {
+                    tracing::debug!(%err, "Failed to start environment update worker");
+                    None
                 }
-            }
-        });
-    if let Err(err) = spawned {
-        tracing::debug!(%err, "Failed to start environment update worker");
+            },
+        );
+    if let Some(queue) = queue {
+        if queue.send(change).is_err() {
+            tracing::debug!("Environment update worker stopped");
+        }
     }
 }
 
@@ -767,22 +814,34 @@ fn portal_frontend_stale(
     }
 }
 
-/// Parsed CLI arguments (`-c`/`--config`, `-s`/`--spawn`; `-v`/`--version`
-/// and `-h`/`--help` exit immediately from `parse_args` itself, since
-/// neither needs the rest of `main` to run at all).
+/// Parsed CLI arguments (`-c`/`--config`, `-s`/`--spawn`, `--validate`,
+/// `--strict`; `-v`/`--version` and `-h`/`--help` still exit immediately
+/// from the flag loop, since neither needs the rest of `main` to run at
+/// all).
 struct Args {
     spawn: Option<String>,
+    config: Option<std::path::PathBuf>,
+    validate: bool,
+    strict: bool,
 }
 
-/// Must run before `Tide::new` (which calls `Config::load`) -- setting
-/// `--config`'s override any later wouldn't affect the load that already
-/// happened. Exits the process directly for `--version`/`--help` or a bad
-/// invocation, rather than threading an exit code back through `main`.
-fn parse_args() -> Args {
+/// The flag loop, without the process environment, so argument handling is
+/// testable. `--config` is only recorded here; `parse_args` applies the
+/// process-global override. Help and version stay standalone: next to
+/// `--validate` they are an error, because the check would silently not run.
+fn parse_arg_list(args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let list: Vec<String> = args.collect();
+    let validate_requested = list.iter().any(|arg| arg == "--validate");
+    let mut args = list.into_iter();
     let mut spawn = None;
-    let mut args = std::env::args().skip(1);
+    let mut config = None;
+    let mut validate = false;
+    let mut strict = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "-v" | "--version" | "-h" | "--help" if validate_requested => {
+                return Err(format!("{arg} cannot be combined with --validate"));
+            }
             "-v" | "--version" => {
                 println!("TideWM {} ({})", env!("CARGO_PKG_VERSION"), build_tag());
                 std::process::exit(0);
@@ -792,19 +851,130 @@ fn parse_args() -> Args {
                 std::process::exit(0);
             }
             "-c" | "--config" => match args.next() {
-                Some(path) => {
-                    config::set_config_path_override(std::path::PathBuf::from(path));
-                }
-                None => fail("--config requires a path argument"),
+                Some(path) => config = Some(std::path::PathBuf::from(path)),
+                None => return Err("--config requires a path argument".to_string()),
             },
             "-s" | "--spawn" => match args.next() {
                 Some(command) => spawn = Some(command),
-                None => fail("--spawn requires a command argument"),
+                None => return Err("--spawn requires a command argument".to_string()),
             },
-            other => fail(&format!("unrecognized argument '{other}' (see --help)")),
+            "--validate" => validate = true,
+            "--strict" => strict = true,
+            other => return Err(format!("unrecognized argument '{other}' (see --help)")),
         }
     }
-    Args { spawn }
+    if strict && !validate {
+        return Err("--strict needs --validate".to_string());
+    }
+    if validate && spawn.is_some() {
+        return Err("--spawn cannot be combined with --validate".to_string());
+    }
+    Ok(Args {
+        spawn,
+        config,
+        validate,
+        strict,
+    })
+}
+
+/// Must run before `Tide::new` (which calls `Config::load`) -- setting
+/// `--config`'s override any later wouldn't affect the load that already
+/// happened. Exits the process directly for `--version`/`--help` or a bad
+/// invocation, rather than threading an exit code back through `main`.
+fn parse_args() -> Args {
+    let args = match parse_arg_list(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(message) => fail(&message),
+    };
+    if let Some(path) = &args.config {
+        config::set_config_path_override(path.clone());
+    }
+    args
+}
+
+/// `--validate`'s output: exit code plus the stdout and stderr lines, kept
+/// apart so each goes to the stream scripts expect.
+struct ValidateOutcome {
+    code: i32,
+    stdout: Vec<String>,
+    stderr: Vec<String>,
+}
+
+/// Maps a config reload result to an exit code and output. Pure, so the
+/// error, clean, warning and `--strict` cases are testable without a config
+/// file or a process-global path override.
+fn validate_outcome(result: Result<Vec<String>, String>, strict: bool) -> ValidateOutcome {
+    match result {
+        Ok(warnings) if warnings.is_empty() => ValidateOutcome {
+            code: 0,
+            stdout: vec!["ok".to_string()],
+            stderr: Vec::new(),
+        },
+        Ok(warnings) => ValidateOutcome {
+            code: if strict { 1 } else { 0 },
+            stdout: Vec::new(),
+            stderr: warnings
+                .into_iter()
+                .map(|warning| format!("warning: {warning}"))
+                .collect(),
+        },
+        Err(error) => ValidateOutcome {
+            code: 1,
+            stdout: Vec::new(),
+            stderr: vec![format!("error: {error}")],
+        },
+    }
+}
+
+/// Whether the default config location cannot be resolved without creating
+/// anything: with neither `XDG_CONFIG_HOME` nor `HOME`, the normal lookup
+/// falls back to a private temporary directory it creates and may chmod.
+/// A read-only check must not do that, so it asks for `-c` instead.
+fn default_config_unresolvable(
+    config_given: bool,
+    xdg_config_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> bool {
+    !config_given && xdg_config_home.is_none() && home.is_none()
+}
+
+/// `TideWM --validate`: re-read the config exactly as a hot reload would,
+/// without starting a backend, display or socket. `warn`-level tracing is
+/// on because the lowering diagnostics are logged rather than returned.
+/// Exits before this is reached when `--validate` is absent.
+fn run_validate(strict: bool, config_given: bool) -> i32 {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(tracing::Level::WARN)
+        .init();
+    if default_config_unresolvable(
+        config_given,
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    ) {
+        eprintln!(
+            "tidewm: cannot locate the config: neither XDG_CONFIG_HOME nor HOME is set, pass -c <path>"
+        );
+        return 1;
+    }
+    let path = config::Config::path();
+    // `Config::reload` never writes starter files (`Config::load` would), so
+    // a missing file is reported here in plain words. Only `stat` it: the
+    // reader behind `reload` opens without blocking and rejects anything but
+    // a regular file, while an `open` here could hang on a FIFO.
+    if let Err(error) = std::fs::metadata(&path) {
+        eprintln!("tidewm: cannot read config {}: {error}", path.display());
+        return 1;
+    }
+    let result = config::Config::reload().map(|(_, warnings)| warnings);
+    let outcome = validate_outcome(result, strict);
+    for line in outcome.stdout {
+        println!("{line}");
+    }
+    for line in outcome.stderr {
+        eprintln!("{line}");
+    }
+    outcome.code
 }
 
 fn fail(msg: &str) -> ! {
@@ -828,6 +998,9 @@ fn print_help() {
                 .to_string(),
             "    -v, --version          Print version and exit".to_string(),
             "    -h, --help             Print this help and exit".to_string(),
+            "    --validate             Check the config file, print every error and warning, exit"
+                .to_string(),
+            "    --strict               With --validate, exit 1 on warnings too".to_string(),
         ]
         .join("\n")
     );
@@ -846,6 +1019,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(xwayland_settings::run_helper());
     }
     let args = parse_args();
+
+    // Config validation is a read-only, headless mode: no display, backend
+    // or socket is created, and the process exits with the validation
+    // result. Runs before tracing setup below, which `run_validate` owns.
+    if args.validate {
+        std::process::exit(run_validate(args.strict, args.config.is_some()));
+    }
 
     // Log to stderr, not fmt()'s default stdout: a display-manager session
     // (SDDM) wires stdout to /dev/null and only stderr to
@@ -948,6 +1128,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     state.xwayland_display = _satellite
         .as_ref()
         .map(|satellite| satellite.display_name.clone());
+    if _satellite.is_none() {
+        // No satellite runs, so children must not inherit the host's
+        // DISPLAY (a nested session would otherwise hand X11 apps the
+        // host's X server). TideWM's own process environment is untouched,
+        // and an explicit `env { DISPLAY = ... }` still wins over this.
+        session_env::clear_runtime("DISPLAY");
+    }
     if let Some(satellite) = _satellite.as_ref() {
         state.x11_overlay =
             crate::x11_overlay::start(&event_loop.handle(), &satellite.display_name);
@@ -1243,6 +1430,98 @@ mod session_environment_tests {
                 .map(str::to_string)
                 .collect(),
             )
+        );
+    }
+
+    #[test]
+    fn env_change_tasks_clear_removed_keys_in_dbus_and_systemd() {
+        let change = session_env::EnvChange {
+            set: vec![("A".to_string(), "1".to_string())],
+            unset: vec!["B".to_string()],
+        };
+        // The set task, then the removed key as an empty D-Bus value (it
+        // has no remove operation), then the full systemd unset.
+        assert_eq!(
+            env_change_tasks(&change),
+            vec![
+                (
+                    "dbus-update-activation-environment",
+                    vec!["--systemd".to_string(), "A=1".to_string()]
+                ),
+                ("dbus-update-activation-environment", vec!["B=".to_string()]),
+                (
+                    "systemctl",
+                    vec![
+                        "--user".to_string(),
+                        "unset-environment".to_string(),
+                        "B".to_string()
+                    ]
+                ),
+            ]
+        );
+        // Nothing changed: nothing to run.
+        assert!(env_change_tasks(&session_env::EnvChange::default()).is_empty());
+        // A set-only change still exports exactly one task.
+        let set_only = session_env::EnvChange {
+            set: vec![("A".to_string(), "1".to_string())],
+            unset: Vec::new(),
+        };
+        assert_eq!(
+            env_change_tasks(&set_only),
+            vec![(
+                "dbus-update-activation-environment",
+                vec!["--systemd".to_string(), "A=1".to_string()]
+            )]
+        );
+    }
+
+    /// Delays the first removal so an unordered implementation would let the
+    /// later re-add overtake it.
+    struct SlowRemovalRunner(RecordingRunner);
+
+    impl SessionEnvironmentRunner for SlowRemovalRunner {
+        fn status(&self, program: &str, args: &[String]) -> std::io::Result<ExitStatus> {
+            if args.iter().any(|arg| arg == "B=") {
+                thread::sleep(Duration::from_millis(100));
+            }
+            self.0.status(program, args)
+        }
+
+        fn output(&self, program: &str, args: &[String]) -> std::io::Result<Output> {
+            self.0.output(program, args)
+        }
+
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            self.0.read(path)
+        }
+    }
+
+    #[test]
+    fn env_exports_run_in_reload_order_so_a_readded_key_wins() {
+        let recorder = RecordingRunner::new(b"");
+        let (sender, worker) =
+            start_env_export_worker(SlowRemovalRunner(recorder.clone())).unwrap();
+        sender
+            .send(session_env::EnvChange {
+                set: Vec::new(),
+                unset: vec!["B".to_string()],
+            })
+            .unwrap();
+        sender
+            .send(session_env::EnvChange {
+                set: vec![("B".to_string(), "2".to_string())],
+                unset: Vec::new(),
+            })
+            .unwrap();
+        drop(sender);
+        worker.join().unwrap();
+        assert_eq!(
+            recorder.calls().last(),
+            Some(&Call::Status(
+                "dbus-update-activation-environment".to_string(),
+                vec!["--systemd".to_string(), "B=2".to_string()]
+            )),
+            "the re-added value must be published after the older removal"
         );
     }
 
@@ -1581,6 +1860,70 @@ mod session_environment_tests {
 #[cfg(test)]
 mod spawn_split_tests {
     use super::split_command as argv;
+    use super::{default_config_unresolvable, parse_arg_list, validate_outcome};
+
+    #[test]
+    fn validate_flags_parse_without_applying_the_config_override() {
+        let parse = |list: &[&str]| parse_arg_list(list.iter().map(|arg| arg.to_string()));
+        let parsed = parse(&["--validate", "--strict", "-c", "x"]).unwrap();
+        assert!(parsed.validate);
+        assert!(parsed.strict);
+        assert_eq!(parsed.config, Some(std::path::PathBuf::from("x")));
+        assert!(parsed.spawn.is_none());
+        // `--strict` alone is meaningless, and `--validate` is a read-only
+        // mode that contradicts launching a command.
+        assert_eq!(
+            parse(&["--strict"]).err().as_deref(),
+            Some("--strict needs --validate")
+        );
+        assert_eq!(
+            parse(&["--validate", "-s", "kitty"]).err().as_deref(),
+            Some("--spawn cannot be combined with --validate")
+        );
+        // Help and version never run next to `--validate`, in either order.
+        for (list, flag) in [
+            (["--validate", "--help"], "--help"),
+            (["--version", "--validate"], "--version"),
+            (["--validate", "-h"], "-h"),
+        ] {
+            assert_eq!(
+                parse(&list).err().as_deref(),
+                Some(format!("{flag} cannot be combined with --validate").as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn validate_needs_a_config_path_when_the_default_cannot_be_resolved() {
+        use std::ffi::OsStr;
+        let set = Some(OsStr::new("/x"));
+        assert!(default_config_unresolvable(false, None, None));
+        assert!(!default_config_unresolvable(true, None, None));
+        assert!(!default_config_unresolvable(false, set, None));
+        assert!(!default_config_unresolvable(false, None, set));
+    }
+
+    #[test]
+    fn validate_outcome_reports_clean_warnings_errors_and_strict() {
+        let clean = validate_outcome(Ok(Vec::new()), false);
+        assert_eq!(clean.code, 0);
+        assert_eq!(clean.stdout, ["ok"]);
+        assert!(clean.stderr.is_empty());
+
+        let warned = validate_outcome(Ok(vec!["dropped bind".to_string()]), false);
+        assert_eq!(warned.code, 0);
+        assert!(warned.stdout.is_empty());
+        assert_eq!(warned.stderr, ["warning: dropped bind"]);
+
+        let strict = validate_outcome(Ok(vec!["dropped bind".to_string()]), true);
+        assert_eq!(strict.code, 1);
+        assert_eq!(strict.stderr, ["warning: dropped bind"]);
+
+        let failed = validate_outcome(Err("in file x.wave: parse error at 3:4".to_string()), false);
+        assert_eq!(failed.code, 1);
+        assert!(failed.stdout.is_empty());
+        assert_eq!(failed.stderr, ["error: in file x.wave: parse error at 3:4"]);
+    }
 
     #[test]
     fn keeps_plain_whitespace_behavior() {

@@ -597,6 +597,12 @@ pub struct OceanReefConfig {
     pub height: Option<i32>,
 }
 
+/// Bounds for `reef` coordinates and sizes. Keeping `x + width` and
+/// `y + height` well inside an `i32` leaves headroom for BSP split
+/// arithmetic and for the reef growth path.
+const REEF_COORD_LIMIT: i32 = 1 << 30;
+const REEF_SIZE_LIMIT: i32 = 1 << 20;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct OceanBookmarkConfig {
     pub name: String,
@@ -894,7 +900,7 @@ pub(super) fn apply_snap_block(cfg: &mut SnapConfig, body: &[waves::Entry]) {
                 Some(color) => cfg.preview_color = color,
                 None => tracing::warn!(
                     value,
-                    "Expected snap preview_color as #RRGGBB/rgb(...), ignoring"
+                    "Expected snap preview_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
             "preview_opacity" | "opacity" => match value.parse::<f32>() {
@@ -1150,7 +1156,7 @@ pub(super) fn apply_buoyancy_block(cfg: &mut BuoyancyConfig, body: &[waves::Entr
                 Ok(value) if value.is_finite() => cfg.max_sink = value.clamp(0.0, 64.0),
                 _ => tracing::warn!(value, "Expected buoyancy.max_sink from 0 to 64, ignoring"),
             },
-            "settle" => match parse_duration_ms(value) {
+            "settle" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 5_000 => cfg.settle_ms = value,
                 _ => tracing::warn!(value, "Expected buoyancy.settle from 0ms to 5s, ignoring"),
             },
@@ -1182,7 +1188,7 @@ pub(super) fn apply_swim_block(cfg: &mut SwimConfig, body: &[waves::Entry]) {
                 Ok(value) if value.is_finite() => cfg.response = value.clamp(0.1, 4.0),
                 _ => tracing::warn!(value, "Expected swim.response from 0.1 to 4, ignoring"),
             },
-            "snap_duration_ms" | "snap_ms" => match parse_duration_ms(value) {
+            "snap_duration_ms" | "snap_ms" => match parse_duration_ms_including_zero(value) {
                 Some(value) => cfg.snap_duration_ms = value.min(2000),
                 _ => tracing::warn!(
                     value,
@@ -1208,7 +1214,7 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
                 } else {
                     tracing::warn!(
                         value,
-                        "Expected compass.urgent_color as #RRGGBB/rgb(...), ignoring"
+                        "Expected compass.urgent_color as #RRGGBB or RRGGBB, ignoring"
                     );
                 }
             }
@@ -1218,7 +1224,7 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
                 } else {
                     tracing::warn!(
                         value,
-                        "Expected compass.deep_color as #RRGGBB/rgb(...), ignoring"
+                        "Expected compass.deep_color as #RRGGBB or RRGGBB, ignoring"
                     );
                 }
             }
@@ -1335,21 +1341,21 @@ pub(super) fn apply_minimap_block(cfg: &mut MinimapConfig, body: &[waves::Entry]
                 Some(color) => cfg.background_color = Some(color),
                 None => tracing::warn!(
                     value,
-                    "Expected minimap.background_color as #RRGGBB/rgb(...), ignoring"
+                    "Expected minimap.background_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
             "window_color" | "window" => match parse_ripple_color(value) {
                 Some(color) => cfg.window_color = Some(color),
                 None => tracing::warn!(
                     value,
-                    "Expected minimap.window_color as #RRGGBB/rgb(...), ignoring"
+                    "Expected minimap.window_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
             "accent_color" | "accent" => match parse_ripple_color(value) {
                 Some(color) => cfg.accent_color = Some(color),
                 None => tracing::warn!(
                     value,
-                    "Expected minimap.accent_color as #RRGGBB/rgb(...), ignoring"
+                    "Expected minimap.accent_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
             "background_top" | "background_bottom" | "window_border_color" | "viewport_color"
@@ -1513,7 +1519,7 @@ pub(super) fn apply_classic_depth_block(cfg: &mut ClassicDepthConfig, body: &[wa
         match key.as_str() {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "animation" | "animate" => set_bool(&mut cfg.animation, key, value),
-            "animation_duration_ms" => match parse_duration_ms(value) {
+            "animation_duration_ms" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 3000 => cfg.animation_duration_ms = value,
                 _ => tracing::warn!(
                     value,
@@ -1828,16 +1834,24 @@ fn lower_ocean_reef(header: &str, body: &[waves::Entry]) -> Option<OceanReefConf
             continue;
         };
         match (key.as_str(), value.parse::<i32>()) {
-            ("x", Ok(parsed)) => reef.x = parsed,
-            ("y", Ok(parsed)) => reef.y = parsed,
-            ("width", Ok(parsed)) if parsed > 0 => reef.width = Some(parsed),
-            ("height", Ok(parsed)) if parsed > 0 => reef.height = Some(parsed),
+            ("x", Ok(parsed)) if (-REEF_COORD_LIMIT..=REEF_COORD_LIMIT).contains(&parsed) => {
+                reef.x = parsed
+            }
+            ("y", Ok(parsed)) if (-REEF_COORD_LIMIT..=REEF_COORD_LIMIT).contains(&parsed) => {
+                reef.y = parsed
+            }
+            ("width", Ok(parsed)) if (1..=REEF_SIZE_LIMIT).contains(&parsed) => {
+                reef.width = Some(parsed)
+            }
+            ("height", Ok(parsed)) if (1..=REEF_SIZE_LIMIT).contains(&parsed) => {
+                reef.height = Some(parsed)
+            }
             ("x" | "y" | "width" | "height", _) => {
                 tracing::warn!(
                     key,
                     value,
                     reef = name,
-                    "Expected a valid integer reef value"
+                    "Expected an integer reef value (x and y within +/-1073741824, width and height from 1 to 1048576)"
                 )
             }
             (other, _) => {

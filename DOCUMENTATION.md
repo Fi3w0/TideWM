@@ -18,6 +18,14 @@ Full reference for configuring and controlling TideWM: every config key, every a
 | `-s, --spawn <command>` | Spawn one specific command right after startup, instead of nothing. Quoted arguments work, but no shell parsing (same rule as the `spawn` config key). |
 | `-v, --version` | Print the version and exit. |
 | `-h, --help` | Print usage and exit. |
+| `--validate` | Re-read the config once and exit without starting a session: 0 when the running compositor would accept it, 1 when it would reject it. Only `-c, --config` and `--strict` may accompany it. |
+| `--strict` | With `--validate`, exit 1 on warnings too. |
+
+`TideWM --validate [-c <path>] [--strict]` is the headless config check for packaging scripts, CI and a look before relogging. Nothing is created: a missing file is an error instead of a first-run default, and no display, backend or socket is opened. Without `-c` it reads the usual config location, and with neither `XDG_CONFIG_HOME` nor `HOME` set it asks for `-c` instead of falling back to a temporary directory. `--help` and `--version` cannot be combined with `--validate`.
+
+Exit codes: 0 when the config loads, 1 when the running compositor would reject it (a missing or unreadable file, a parse, include or evaluation error). A clean file prints `ok` on stdout. A load error is printed unchanged on stderr as `error: ...`, with the file and line when the Wave parser knows them. Problems the loader reports without failing (dropped keybinds, bad env keys, shader and include problems) are printed as `warning: ...` lines and make `--strict` exit 1; without `--strict` they leave the exit code at 0. Diagnostics that are only written to the log are also printed on stderr in the usual `WARN` format, and they never change the exit code, even with `--strict`. Neither kind carries a line number yet, because lowered entries have no source position.
+
+No backend runs, so the `tide` table holds default hardware values: `tide.gpu.vendor` and the other hardware conditionals do not see the machine, and a hardware-specific branch is only checked by running the same command on the target machine. CI example: `TideWM --validate -c config.wave`.
 
 When launched inside an existing desktop session, the nested output follows the host window's monitor refresh and scale. Moving it between monitors updates refresh even when size and scale stay the same. If the host temporarily reports no refresh, TideWM retains the last known rate; before any monitor report it uses a 60 Hz fallback. Reported valid rates are not restricted to a fixed hardware range. Frame deadlines skip missed periods instead of adding rendering time to each period; the host compositor still controls actual presentation.
 
@@ -35,7 +43,7 @@ A line is one of three things:
 - **`name { ... }`**, a block, always real multi-line (an empty one-liner, `vessels { }`, is allowed and means "all defaults"). `output eDP-1 { ... }` and `rule { ... }` are blocks; a block's keyword becomes a Lua table you can reference (`theme.primary`), and inside a block, sibling fields resolve: `deep = primary.darken(0.35)` reads the `primary` leaf above it.
 - **A statement**: `@name = value` defines a variable, `include "path.wave"` includes, `bind`, `if`, `for`, `fn`, `script`, `on`.
 
-**`@` defines, `$` references.** `@mod = SUPER` defines a variable (the only place `@` appears); `$mod` in a bare string references it (the only place `$` appears); expressions use the plain name (`pointer_modifier = mod`). Quoted strings are literal: `"$HOME"` in a spawn command is verbatim text. An undefined `$name` is a compile error with the fix in the message. `$wave(a, b, c, ...)` in a bare string is the portable-candidate builtin: it resolves to the first candidate that is a real executable (directly or via `$PATH`), falling back to the last candidate untried — `terminal = wave(kitty, alacritty, foot)` is the expression form of the same thing. A candidate can be a whole command (`wave("wofi --show drun", "rofi -show drun")`): its first word is the program that has to be installed. When no candidate is installed and a bind spawns the fallback anyway, the press does nothing and logs once at debug level instead of showing an error card. A bare `--` starts a comment, so quote candidates that contain one.
+**`@` defines, `$` references.** `@mod = SUPER` defines a variable (the only place `@` appears); `$mod` in a bare string references it (the only place `$` appears); expressions use the plain name (`drag_modifier = mod`). Quoted strings are literal: `"$HOME"` in a spawn command is verbatim text. An undefined `$name` is a compile error with the fix in the message. `$wave(a, b, c, ...)` in a bare string is the portable-candidate builtin: it resolves to the first candidate that is a real executable (directly or via `$PATH`), falling back to the last candidate untried — `terminal = wave(kitty, alacritty, foot)` is the expression form of the same thing. A candidate can be a whole command (`wave("wofi --show drun", "rofi -show drun")`): its first word is the program that has to be installed. When no candidate is installed and a bind spawns the fallback anyway, the press does nothing and logs once at debug level instead of showing an error card. A bare `--` starts a comment, so quote candidates that contain one.
 
 ```wave
 @mod = SUPER
@@ -62,7 +70,7 @@ on "workspace-changed" {
 }
 ```
 
-`spawn(cmd)` and `action(string)` inside a handler queue an action that runs after the dispatch. Events: `window-opened`, `window-closed`, `window-changed`, `workspace-changed`, `focus-changed`, `urgent-changed`, `depth-changed`, `depth-settings-changed`, `depth-background-changed`, `config-reloaded`, `layout-changed`, `output-changed`, `mode-changed`, `engine-changed`, `scroll-changed`. The same `tide` table powers hardware conditionals at load time: `if tide.backend == "udev" and tide.gpu.vendor == "nvidia" then ... end`.
+`spawn(cmd)` and `action(string)` inside a handler queue an action that runs after the dispatch. Events: `window-opened`, `window-closed`, `window-changed`, `workspace-changed`, `focus-changed`, `urgent-changed`, `depth-changed`, `depth-settings-changed`, `depth-background-changed`, `config-reloaded`, `layout-changed`, `output-changed`, `mode-changed`, `engine-changed`, `scroll-changed`, `ebb-warning`, `ebb-pressure`. The same `tide` table powers hardware conditionals at load time: `if tide.backend == "udev" and tide.gpu.vendor == "nvidia" then ... end`.
 
 **Live queries.** `tidectl eval <expression>` evaluates on the running session's Lua — config variables, section tables, and the live `tide` table are all answerable (`tidectl eval "theme.primary"`, `tidectl eval "tide.workspace"`).
 
@@ -102,7 +110,7 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 | `terminal` | string | unset | What `spawn-terminal` (the shipped `$mod+Return` bind) opens. Unset, TideWM uses the first installed of `kitty`, `alacritty`, `foot`, `wezterm`, `ghostty`, `konsole`, `gnome-terminal`, `xterm`, checked when the config loads. Set it to a program or command to override that, for example `terminal = foot` or `terminal = wave(foot, kitty)`. Also shown on the welcome card. |
 | `engine` | `classic` \| `ocean` \| `scroll` | `classic` | Selects one of TideWM's three spatial engines (see [SPATIAL_MODEL.md](SPATIAL_MODEL.md)). Classic keeps numbered workspaces. Ocean has no workspaces: outputs are cameras into one continuous 2D world. Scroll gives each output a scrolling strip. Hot-reloadable: a change migrates every live window in place. Classic→Ocean turns each output's populated workspace trees into reefs on the lateral line at `X = (N-1) * (output width + 128)` with the camera at the previously-active workspace; depth-deck windows are recalled to their tiles, floating windows translate to world coordinates around their workspace's reef, and pinned windows become Ocean screen pins. Ocean→Classic turns reefs sorted left-to-right into workspaces `1..N` on the output whose camera is nearest, selects the active workspace from each camera, clamps floating windows into the visible area, and restores pins. Tab groups and fullscreen/maximized entries carry across both directions; Ocean bookmarks and camera history are dropped (no Classic counterpart). |
 | `drag_modifier` | modifier or `+`-joined modifiers | `super` | Modifier physically held for compositor mouse actions: left-drag moves floating windows or drags tiles (cross-monitor drops insert into the destination active layout in Classic/Ocean; cancellation restores the source); right-drag resizes floating or tiled windows; also anchors Ocean's pointer zoom and pan. Accepts `super`/`logo`/`mod4`, `alt`/`mod1`, `ctrl`/`control`, and `shift`, joined with `+`. Independent of `@mod`: the shipped config sets `drag_modifier = mod` so it follows `@mod`, but a config without the key keeps Super. |
-| `welcome_hint` | bool | `true` | Shows a persistent empty-desktop card: your live keys for a terminal and the app launcher (with the tool TideWM found, or what to install when none is), the main window and workspace keys, screenshot/volume/brightness keys whose tools are installed, the docs link and a four-step first config edit. Every key is read from your binds. The card shrinks or drops its key lists to fit small outputs. Disappears when a real window maps; delete this key (or set it `false`) to stop it returning. |
+| `welcome_hint` | bool | `false` | Shows a persistent empty-desktop card: your live keys for a terminal and the app launcher (with the tool TideWM found, or what to install when none is), the main window and workspace keys, screenshot/volume/brightness keys whose tools are installed, the docs link and a four-step first config edit. Every key is read from your binds. The card shrinks or drops its key lists to fit small outputs. Disappears when a real window maps; delete this key (or set it `false`) to stop it returning. The shipped `config.wave` writes `welcome_hint = true`, so a fresh install shows the card; a config that does not contain the key keeps it off. |
 | `reload_toast` | bool | `true` | Shows the short compositor card after a successful hot reload. `false` hides that confirmation only; parse errors and configuration warnings remain visible so a bad config cannot silently lock itself in. |
 | `water_effects` | bool | `true` | Master toggle for TideWM's water/aqua render identity. Disables water-glass, frost, glass backdrop capture (custom shaders keep theirs under `shaders { enabled }`), impulse ripples, wave workspace transitions, Cascade pour/drain, automatic depth/buoyancy, interactive viscosity, connected-vessel resize, and floating sway when `false`. |
 | `builtin_wallpaper` | bool | `true` | Whether the embedded 4K aqua fallback wallpaper is decoded and drawn. A layer-shell wallpaper (swaybg/swww/hyprpaper) renders above it regardless, so set this `false` to skip the decode and its GPU texture entirely and reclaim the CPU and VRAM it would otherwise cost — useful on low-RAM machines or when an external wallpaper daemon is always present. Live-reloadable: a running session stops drawing it the moment this becomes `false`. |
@@ -112,7 +120,7 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 | `cursor_always_visible` | bool | `false` | Forces the udev backend's cursor to stay visible even when a client asks to hide it (e.g. a terminal hiding its own pointer glyph after inactivity). Off by default — respecting a client's own hide request is correct behavior; this is an opt-in override. |
 | `cursor_hide_after` | duration | `0` | udev backend only: hides the software cursor after this long without real pointer motion (niri's `cursor.hide-after-inactive-ms`), e.g. `2s` or `2000ms`; `0` disables it. Independent of `cursor_always_visible` — that overrides a *client's* hide request, this is a compositor-driven idle timer, and the two can be combined. |
 | `auto_back_and_forth` | bool | `false` | Re-selecting the already-active workspace jumps back to whichever one was active immediately before it, instead of no-opping (niri's own feature of the same name). |
-| `workspace_name` | repeatable key | none | Names a workspace number for use in `workspace:<name>`/`move-to-workspace:<name>` (niri's `set-workspace-name`, Hyprland's `workspace name:foo`) — `workspace_name = 3 web`, repeat the key once per name. Purely an addressing convenience: the workspace's real identity is still its number. An unknown name at action time warns and no-ops rather than switching. |
+| `workspace_name` | repeatable key | none | Names a workspace number for use in `workspace:<name>`/`move-to-workspace:<name>` (niri's `set-workspace-name`, Hyprland's `workspace name:foo`) — `workspace_name = 3 web`, repeat the key once per name. Purely an addressing convenience: the workspace's real identity is still its number. An unknown name at action time warns and no-ops rather than switching. Classic and Scroll resolve names this way; under Ocean, `workspace:<name>` opens an Ocean bookmark instead and `move-to-workspace` does nothing. |
 | `gaps` | integer | `8` | Pixel gap the tiling engine applies around and between tiles, both layout algorithms. |
 | `workspace_gaps` | repeatable key | none | Per-workspace gap override — `workspace_gaps = 3 0` (workspace 3, no gaps), repeat the key once per workspace. Accepts a `workspace_name` alias in place of the number. Beats both the output-level `gaps` override and the global `gaps`. |
 | `workspace_count` | integer, `0`–`64` | `0` (off) | When set, workspaces `1..=N` are advertised as existing on every output even while empty — by the IPC `workspaces` query and the `ext-workspace-v1` protocol (see below), so a bar can show a persistent strip instead of only the workspaces that currently have windows. `0` restores the original behavior: only a workspace with a window, or the one currently active, is reported. Workspaces themselves stay lazily created either way — this only affects what gets advertised to external tooling, not `Layouts`' own on-demand tree creation, and a manual switch past `N` is still reported truthfully. |
@@ -163,7 +171,7 @@ zone.
 | `distance` | integer, `0`–`512` | `24` | Pointer activation distance from the full logical output edge. |
 | `gap` | integer, `0`–`256`, or `workspace` | `workspace` | Insets the chosen target, `fullscreen` included. `workspace` inherits the resolved destination workspace/output gap. |
 | `preview` | bool | `true` | Shows or hides the drop rectangle without changing drop behavior. |
-| `preview_color` | color | `#2EC7FF` | Solid preview color (`#RRGGBB` or `rgb(...)`). |
+| `preview_color` | color | `#2EC7FF` | Solid preview color: `#RRGGBB` or `#RRGGBBAA` (the alpha byte is ignored; use `preview_opacity`). Write `#`-less hex in quotes (`"2EC7FF"`), because an unquoted all-digit value such as `000000` is read as a number and loses its leading zeros. |
 | `preview_opacity` | float, `0`–`1` | `0.22` | Preview alpha. `0` makes it invisible without disabling snapping. |
 | `fullscreen` | bool | `true` | Whether the top-center drop zone is active. Independent of `preset`; an explicit `zones` list still overrides it either way. |
 
@@ -323,7 +331,7 @@ resolution. Setting either to `0` disables detached close snapshots. Each
 | `enabled` | bool | `true` | Disables only this transition. |
 | `animate_size` | bool | movement `true`, lifecycle `false` | Interpolates the outer window size together with movement. It currently affects the `movement` block; `resize`, `size`, and `animate-size` are aliases. |
 | `duration` | duration | open `190ms`, close `160ms`, movement `190ms` | Geometry lifetime before the visual state reaches its logical target. |
-| `curve` | easing | see example | `linear`, `quad-out`, `cubic-out`, `cubic-in-out`, `exp-out`, or CSS-compatible `cubic-bezier(x1,y1,x2,y2)`. `ease-out-quad`, `ease-out-cubic`, and `ease-out-expo` aliases are accepted. |
+| `curve` | easing | see example | `linear`, `quad-out`, `cubic-out`, `cubic-in-out`, `exp-out`, or CSS-compatible `cubic-bezier(x1,y1,x2,y2)`. `ease-out-quad`, `ease-out-cubic`, and `ease-out-expo` aliases are accepted. A cubic-bezier or spring value contains parentheses, so write it in quotes: `curve = "cubic-bezier(0.16,1,0.3,1)"`. Named easings need no quotes. |
 | `opacity_duration` | duration | follows `duration` | Independent opacity lifetime. |
 | `opacity_curve` | easing | follows `curve` | Independent opacity easing. Accepts the same values as `curve`; `fade_curve` and `opacity_ease` are aliases. |
 | `origin` | direction | `offset` | `offset` uses the configured travel. `nearest-edge` mirrors an unforced Hyprland `slide`; `top`, `right`, `bottom`, and `left` force an output edge. `slide_from`, `slide-from`, and `direction` are aliases. |
@@ -345,7 +353,7 @@ animations {
 
     open {
         duration = 190ms
-        curve = cubic-bezier(0.16,1,0.3,1)
+        curve = "cubic-bezier(0.16,1,0.3,1)"
         origin = offset
         offset = 0x24
         from_opacity = 0.28
@@ -370,7 +378,7 @@ animations {
     movement {
         animate_size = true
         duration = 190ms
-        curve = cubic-bezier(0.16,1,0.3,1)
+        curve = "cubic-bezier(0.16,1,0.3,1)"
         effect = tide
         wave_amplitude = 1.25
         wave_decay = 2.4
@@ -380,7 +388,7 @@ animations {
         enabled = false
         style = slide-fade
         duration = 220ms
-        curve = cubic-bezier(0.16,1,0.3,1)
+        curve = "cubic-bezier(0.16,1,0.3,1)"
         travel = 0.2
     }
 
@@ -395,8 +403,12 @@ For a completely non-water setup with smooth motion, the short form is:
 
 ```wave
 water_effects = false
-animations { preset = silk }
+animations {
+    preset = silk
+}
 ```
+
+Only an empty block can be written on one line (`vessels { }`); a block with keys must span lines.
 
 `workspace { }` is a non-water transition drawn from one temporary outgoing
 workspace snapshot over the live incoming workspace. `style` accepts `slide`,
@@ -494,6 +506,65 @@ sway {
     max_offset = 24
     frequency = 1.6
     damping = 3.0
+}
+```
+
+### `physics { }`
+
+Optional tiered motion for floating windows. It is explicitly opt-in: `tier`
+defaults to `off`, and `water_effects = false` bypasses it regardless of this
+block. To set the tier for one app, put `float_physics = off`, `light` or
+`full` inside a `rule { }` block (see the rule table). A drag kick uses the
+window's resolved tier when it is not `off`, and falls back to `sway`
+(when enabled) otherwise, so the two never stack on one window. A sway that is already running
+when you change the config can still finish. `light` is a render-only
+bob-and-drift that decays to rest; light-tier kicks stop requesting frames once
+they settle. `full` simulates floating windows as mass-spring bodies with
+collisions and an optional traveling wave field, and is intended for capable
+hardware. Window maps and workspace transitions also kick nearby floaters.
+
+`toggle-float-ambient` toggles continuous motion on the focused floating
+window. It does not depend on the tier and can be called with
+`water_effects = false`, and a tiled window ignores it. The motion keeps its
+output redrawing until you toggle it off. A config reload that changes anything
+turns it off for windows with no active physics (tier `off`, or
+`water_effects = false`). Its size comes from `max_offset`
+and its speed from `ambient_period_s`.
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `tier` | `off` \| `light` \| `full` | `off` | Selects the mechanic. |
+| `response` | float, `0`–`1` | `0.08` | Fraction of each disturbance converted into displacement (`light`) or velocity (`full`). `gain` is an alias. |
+| `max_offset` | float, `0`–`128` | `24.0` | In logical pixels: caps a `light` kick's combined offset and a `full` spring's offset, and is the amplitude of the ambient motion. `0` removes the cap on kicks and springs and gives the ambient motion zero amplitude. `amplitude` is an alias. |
+| `frequency` | float, `0.1`–`10` | `1.6` | `light`: oscillations per second. `full`: spring natural frequency. |
+| `damping` | float, `0.1`–`20` | `3.0` | `light`: decay rate. `full`: spring drag. |
+| `bob_ratio` | float, `0`–`2` | `0.6` | `light` only: share of a disturbance always added to the vertical term. |
+| `radius` | float, `0`–`2048` | `256` | Logical pixels around a disturbance within which neighbors are also rocked. `0` limits kicks to floaters centered on the disturbance. |
+| `falloff` | bool | `true` | Neighbors inside `radius` share a scaled fraction of each disturbance. `false` limits kicks to floaters centered on the disturbance. |
+| `ambient_period_s` | float, `0.5`–`60` | `5.0` | Period of the dominant oscillation of the `toggle-float-ambient` motion, in seconds. |
+| `restitution` | float, `0`–`1` | `0.3` | `full` only: collision bounciness. `bounciness` is an alias. |
+| `bounce_off_edges` | bool | `true` | `full` only: windows bounce off their output edge. |
+| `wave { }` | block | enabled | `full` only: `enabled` (bool, default `true`), `amplitude` (float `0`–`128`, default `10`), `wavelength` (float `10`–`4096`, default `400`), `speed` (float `-2000`–`2000`, default `60`). |
+
+```wave
+physics {
+    tier = full
+    response = 0.08
+    max_offset = 24
+    frequency = 1.6
+    damping = 3.0
+    bob_ratio = 0.6
+    radius = 256
+    falloff = true
+    ambient_period_s = 5.0
+    restitution = 0.3
+    bounce_off_edges = true
+    wave {
+        enabled = true
+        amplitude = 10
+        wavelength = 400
+        speed = 60
+    }
 }
 ```
 
@@ -638,9 +709,18 @@ to the largest real viewport that uses Ocean, or set a positive dimension to
 make that world zone intentionally fixed/larger. Once populated, independent
 reefs expand only for their own monitor; another monitor's reef cannot limit
 their growth. Implicit per-monitor regions start at that monitor's viewport.
-Numbered `workspace:N`
-actions become compatibility jumps to reef/bookmark `N`; they do not create
-workspaces. Reef and configured-bookmark declarations are startup-owned;
+Numbered `workspace:N` and `workspace-on:<output>:N` actions do not create
+workspaces. They jump to app slot N: the Nth window, in opening order, that was
+opened since Ocean became the live engine and is still open. Windows carried
+over from Classic or Scroll are not in the slot list. Independent views count
+only the windows visible on that output, shared views share ordinary windows,
+and a screen pin counts only on its own output. A valid slot requests focus on
+that window and centers the camera on it when the window has world geometry. A
+missing slot does nothing while any slot exists on any output; when there are
+no slots at all, the camera goes to the world origin. `workspace:<name>` jumps
+to the bookmark of that name, `workspace-on:<output>:<name>` does nothing, and
+both forms of `move-to-workspace` warn and do nothing. Reef and
+configured-bookmark declarations are startup-owned;
 runtime saved bookmarks last for the session. The remaining Ocean camera,
 zoom, guide, depth and shared-canvas toggles/tuning hot-reload. Switching from
 shared to independent splits mixed tiling trees by monitor; enabling shared
@@ -709,8 +789,8 @@ ocean {
 | `min_zoom` / `max_zoom` | float, `0.05`–`8` | `0.25` / `2.0` | Camera scale limits. |
 | `zoom_step` | float, `1.01`–`3` | `1.2` | Multiplicative keyboard/wheel zoom step. |
 | `depth_enabled` | boolean | `true` | Enables Ocean sink/dredge/surface and Depth Up/Down. Does not affect the 2D camera or zoom. |
-| `reef <name> { x, y, width?, height? }` | nested block | implicit `main` | Local tiling zone in world coordinates. Omitted dimensions follow actual output geometry. |
-| `bookmark <name> { x, y }` | nested block | `home = 0x0` | Named camera top-left position. Reefs also synthesize numeric bookmarks in declaration order for `workspace:N` compatibility. |
+| `reef <name> { x, y, width?, height? }` | nested block | implicit `main` | Local tiling zone in world coordinates. Omitted dimensions follow actual output geometry. `x` and `y` are limited to +/-1073741824 and `width`/`height` to 1048576; out-of-range values are ignored with a warning. |
+| `bookmark <name> { x, y }` | nested block | `home = 0x0` | Named camera top-left position. Each reef also gets a bookmark named by its number (declaration order) and one named by the reef, reachable with `ocean-bookmark:<N>` and `ocean-bookmark:<name>`. |
 
 ### `compass { }`
 
@@ -841,10 +921,11 @@ minimap {
 }
 ```
 
-### `classic_depth { }`
+### `depth_deck { }`
 
-Enables the Classic spatial engine's per-workspace Depth Deck. This is
-structural parking, separate from the automatic visual cooling in `depth { }`,
+Enables the per-workspace Depth Deck, which the Classic and Scroll engines
+share. The block is named `depth_deck`; it is separate from `depth { }`. This
+is structural parking, apart from the automatic visual cooling in `depth { }`,
 and defaults off. `depth-down`/`depth-up` are the main workspace-like path:
 they rotate the focused tile forward/backward through that workspace's deck
 without opening a modal UI. The first Down on an empty deck parks the focused
@@ -877,7 +958,7 @@ Set `animation = false` (or duration `0`) for an immediate switch.
 | `wave_alpha` | float, `0`–`1` | `0.72` | Transition strength. `alpha` is an alias. |
 
 ```wave
-classic_depth {
+depth_deck {
     enabled = true
     animation = true
     animation_duration_ms = 420
@@ -886,10 +967,14 @@ classic_depth {
 }
 
 # No keys are added for you; bind the actions yourself, for example:
-bind $mod+D       { depth-down }
-bind $mod+Shift+D { depth-up }
-bind $mod+Ctrl+D  { dive }
+bind Super+D       { depth-down }
+bind Super+Shift+D { depth-up }
+bind Super+Ctrl+D  { dive }
 ```
+
+Under Ocean the same `depth-down`, `depth-up` and `sink-window` actions do
+something else (see Ocean camera actions) and follow `ocean.depth_enabled`,
+not this block.
 
 ### `depth { }`
 
@@ -947,7 +1032,10 @@ depth {
     look = image
     image = "~/Pictures/depth.png"
 }
-rule { app_id = "steam_app_.*"; depth = false }
+rule {
+    app_id_regex = "steam_app_.*"
+    depth = false
+}
 ```
 
 Live controls (no file rewrite; a config reload restores the file's values):
@@ -1108,14 +1196,14 @@ Controls compositor-owned window geometry. TideWM clips the main toplevel surfac
 ```wave
 rounding {
     enabled = true
-    radius = 18 18 12 12
+    radius = [18, 18, 12, 12]
     power = 2.35
     antialias = 1
     clip = true
 }
 ```
 
-`corners { }` is accepted as a block alias. Inside a rule, `rounding = 20`, `rounding = off`, and `clip_to_geometry = true` are convenient shorthands.
+Inside `rule { }` and `workspace_rule { }`, `corners { }` is accepted as an alias for `rounding { }`. The global block is only `rounding { }`. Inside a rule, `rounding = 20`, `rounding = off`, and `clip_to_geometry = true` are convenient shorthands.
 
 ### `border { }`
 
@@ -1251,8 +1339,8 @@ Configures the Phase R1 impulse ripple shared by window-map, focus-change, and u
 | `urgent_repeat` | bool | `true` | When `true`, the urgent ripple re-fires every `urgent_repeat_interval_ms` until the window is focused or its hint clears, instead of firing once. `urgent_pulse` is an alias. |
 | `urgent_repeat_interval_ms` | integer | `1500` | Milliseconds between urgent-repeat pulses, clamped to `100`–`60000`. `urgent_interval_ms` and `urgent_interval` are aliases. |
 | `shapes` | list, e.g. `[ring, droplet]` | `ring` | Compatibility mode: any combination of `ring`, `square`, `droplet`, and `cross`. Assigning this key automatically selects `preset = legacy`. `shape` and `form` are aliases. |
-| `color` | color | `8EDDFF` | RGB tint. Use bare `RRGGBB` or bare `#RRGGBB`/`#RRGGBBAA` — the parser looks ahead for six or eight hex digits after `#` and only treats it as a comment when that lookahead fails, so quoting is never required for a well-formed hex color. A malformed one (wrong digit count, or extra characters right after the digits with no separating space/`,`/`]`/`)`/`}`) *is* read as `#` starting a comment, silently dropping everything after it on that line — the field then keeps its previous or default value with no warning, so a truncated hex color is a silent no-op, not a parse error. Alpha in the color form is currently ignored; use `peak_alpha`. |
-| `secondary_color` | color | `E8FCFF` | Gradient, membrane, and highlight tint. `accent_color` and `highlight_color` are aliases. |
+| `color` | color | `8CD9FF` | RGB tint. Use bare `RRGGBB` or bare `#RRGGBB`/`#RRGGBBAA` — the parser looks ahead for six or eight hex digits after `#` and only treats it as a comment when that lookahead fails, so quoting is never required for a well-formed hex color. A malformed one (wrong digit count, or extra characters right after the digits with no separating space/`,`/`]`/`)`/`}`) *is* read as `#` starting a comment, silently dropping everything after it on that line — the field then keeps its previous or default value with no warning, so a truncated hex color is a silent no-op, not a parse error. Alpha in the color form is currently ignored; use `peak_alpha`. |
+| `secondary_color` | color | `E8FAFF` | Gradient, membrane, and highlight tint. `accent_color` and `highlight_color` are aliases. |
 | `peak_radius` | positive float | `220` | Maximum radius in logical pixels. `radius` is an alias. |
 | `size_mode` | enum | `fixed` | `fixed` uses `peak_radius`; `window` uses half the diagonal; `width`, `height`, `min`, and `max` use half that window dimension. `radius_mode` and `scale_mode` are aliases. |
 | `size_scale` | float | `1.0` | Multiplies window-derived sizes, clamped to `0.01`–`8.0`. `radius_scale` and `window_scale` are aliases. |
@@ -1299,7 +1387,7 @@ ripple {
     duration = 650ms
     glow = 0.65
     wobble = 0.9
-    triggers = map focus urgent
+    triggers = [map, focus, urgent]
 }
 ```
 
@@ -1336,29 +1424,36 @@ glass {
 
 Ambient caustic light patterns over the wallpaper, below windows. One
 analytical full-output shader element per output: no texture, no framebuffer,
-no element at all when disabled or locked. Works under both Classic and Ocean
-engines. `water_effects = false` is the master bypass.
+no element at all when disabled or locked. Works under the Classic, Scroll and
+Ocean engines. `water_effects = false` is the master bypass.
 
 The motion model preserves the idle-zero-frames rule by default: `fps = 0`
 animates only on frames that are already being rendered for some other reason
 (damage, an active animation elsewhere), so an idle desktop shows static
 caustics that read as part of the wallpaper. A non-zero `fps` opts into
-constant drift at roughly that rate.
+continuous drift at roughly that rate while you are active. After idle
+thresholds with no input the rate steps down, never up: by default to 30 fps
+after 5 minutes, 15 fps after 10 minutes and 10 fps after 30 minutes (each
+capped at `fps`). Each elapsed tier can only lower the current rate, never raise
+it. A tier of 0 freezes the caustics and stops their frames. If the two lists
+differ in length, the extra entries of the longer one are ignored.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | `false` | Enables the overlay. |
 | `intensity` | float | `0.35` | Peak light alpha, clamped to `0`–`1`. `strength` and `alpha` are aliases. |
-| `color` | color | `8CDDFF` | RGB tint of the light ridges. Uses the same color formats as `ripple.color`. |
+| `color` | color | `8CD9FF` | RGB tint of the light ridges. Uses the same color formats as `ripple.color`. |
 | `scale` | float | `1.0` | Pattern size multiplier; higher packs more cells per output, clamped to `0.1`–`8`. |
 | `speed` | float | `1.0` | Phase drift speed multiplier, clamped to `0`–`8`. |
-| `fps` | integer | `0` | `0` piggybacks on damage-driven frames. `1`–`60` opts into constant motion at roughly that rate. |
+| `fps` | integer | `0` | `0` piggybacks on damage-driven frames. `1`–`60` opts into continuous motion at roughly that rate while you are active, subject to idle decay. |
+| `idle_fps` | list of integers | `[30, 15, 10]` | Rates for the idle tiers, a list of one or more. Each tier is capped at `fps`. |
+| `idle_after` | list of durations | `[5m, 10m, 30m]` | Idle time for each tier, ascending, a list of one or more. Pairs with `idle_fps` by position. The key is `idle_after`, not `idle_after_ms`. |
 
 ```
 caustics {
     enabled = true
     intensity = 0.35
-    color = 8CDDFF
+    color = 8CD9FF
     scale = 1.0
     speed = 1.0
     fps = 0
@@ -1491,7 +1586,7 @@ Porting a Hyprland `screen_shader` usually means deleting its `precision` line a
 
 `KEY = VALUE` pairs, applied to TideWM's own process before the backend starts (so e.g. `XCURSOR_THEME` here actually changes the cursor theme TideWM itself loads, not just what child processes see) and exported on standalone sessions to the systemd/D-Bus activation environment alongside `WAYLAND_DISPLAY`. That external export is an ordered, best-effort background task: direct children receive TideWM's process environment immediately, while a missing or wedged session helper may delay session-activated services seeing the update without delaying the compositor, input, or startup commands. Invalid Unix environment names/values are ignored with a config warning; values are never repeated in that diagnostic because they may contain secrets.
 
-Changes apply on save, with no relogin. Programs started afterwards (keybinds, `spawn`, autostart helpers) get the new values, and standalone sessions push them to systemd/D-Bus as `KEY=VALUE` (removed keys are unset there). Removing a key restores the value it had before TideWM set it. Changing `XCURSOR_THEME` or `XCURSOR_SIZE` reloads TideWM's cursor immediately, which also covers apps that use the cursor-shape protocol (most current GTK/Qt apps, Firefox, kitty). Programs that are already running keep the environment they started with; that is how process environments work everywhere, so restart a program to give it new values.
+Changes apply on save, with no relogin. Programs started afterwards (keybinds, `spawn`, autostart helpers) get the new values, and standalone sessions push them to systemd/D-Bus as `KEY=VALUE` (a removed key is unset in the systemd user manager and cleared to an empty value in the D-Bus activation environment, which has no remove operation). Removing a key restores the value it had before TideWM set it. Changing `XCURSOR_THEME` or `XCURSOR_SIZE` reloads TideWM's cursor immediately, which also covers apps that use the cursor-shape protocol (most current GTK/Qt apps, Firefox, kitty). Programs that are already running keep the environment they started with; that is how process environments work everywhere, so restart a program to give it new values.
 
 ```
 env {
@@ -1722,7 +1817,7 @@ Dialogs float by themselves, with no rule. A window is a dialog when it names a 
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `app_id` | string, optional | Matches exactly. At least one of `app_id`/`title`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
+| `app_id` | string, optional | Matches the whole app ID, ignoring ASCII case. At least one of `app_id`/`title`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`initial_class_regex`/`initial_title_regex`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
 | `title` | string, optional | Matches case-insensitively, anywhere in the string. |
 | `app_id_regex` | regular expression, optional | Rust regex matched against the full app ID string. Combines with other criteria in the same rule. |
 | `title_regex` | regular expression, optional | Rust regex matched against the title. Use `(?i)` for case-insensitive matching. |
@@ -1758,6 +1853,7 @@ Dialogs float by themselves, with no rule. A window is a dialog when it names a 
 | `shader` | definition name, or `none` | Custom effect from a `shader "<name>" { }` definition, drawn in place of the window's glass while `shaders { enabled = true }`. `none` also opts out of a `workspace_rule` default. See "Custom shaders". |
 | `viscosity` | float, `0`–`4` | Per-app interactive move/resize damping. Last matching rule wins; `0` disables it for the matched app. |
 | `sway` | bool | Per-app opt-in/out for floating sway. Last matching rule wins; unset falls back to `sway.enabled`. |
+| `float_physics` | `off` \| `light` \| `full` | Per-app tier for `physics { }`. Last matching rule wins; unset falls back to `physics.tier`. |
 | `weight` | float, `0`–`1` | Per-app apparent weight for `buoyancy { }`. Last matching rule wins; unset falls back to `buoyancy.default_weight`; `0` opts the matched floater out. |
 | `depth` | bool | Per-app Depth exception. `false` keeps the window awake forever (never covered or slowed); `true` affirms the normal behavior. Last matching rule wins; unset falls back to `depth.enabled`. |
 | `ebb` | `off`, `low`, `balanced`, `aggressive` | Per-app cache-maintenance mode for this window’s rebuildable caches. `off` keeps them out of every Ebb pass; the other values change when its hidden caches become eligible. Last matching rule wins; unset falls back to `ebb.mode`. |
@@ -1993,8 +2089,11 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 
 **Windows**
 - `close-window`
+- `close-app:<app_id>` — send a graceful close request to every window of that app ID that is mapped in the compositor's scene right now (a dock's "quit app"). Windows on hidden workspaces and parked tabs can be outside that set
 - `toggle-floating`
 - `toggle-fullscreen`
+- `toggle-border-fullscreen` (alias `toggle-maximize`, the shipped `Super+M` bind) — toggle a floating window between its saved geometry and the output's usable area, after reserved layer-shell space and gaps, keeping borders and decoration, unlike `toggle-fullscreen`. A tiled window keeps its tile. In Ocean a maximized window ignores the camera. Same geometry as a client-requested maximize.
+- `toggle-float-ambient` — toggle continuous ambient motion on the focused floating window (see `physics { }`)
 - `toggle-pin`
 - `toggle-output-pin` — pin/unpin the focused window to whichever output it's currently on, the runtime counterpart to `rule { pin_output }`. Unlike `toggle-pin` (workspace-sticky, floating-only), this has nothing to do with tiling state.
 - `toggle-pseudo-tile`
@@ -2007,6 +2106,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 
 **Focus and layout**
 - `cycle-focus` — most-recently-used order, not z-order
+- `focus-window-previous` — focus the window that had focus before the current one, even on another workspace and including windows reached with `cycle-focus`; pressing it again alternates between the two. No-op with one window or no history
 - `focus-monitor-left` / `focus-monitor-right` / `focus-monitor-up` / `focus-monitor-down` — focus the nearest monitor on that side whose perpendicular span overlaps the current monitor. Uses live logical output positions and sizes; stops at the edge without wrapping. Restores the destination's most recently used mapped window (tiled or floating), or clears window focus on an empty monitor. Moves the pointer to the center of the restored window's visible portion, or to the monitor center when empty. Ocean cameras keep their view. No-op during lock, exclusive keyboard layers, pointer grabs or compositor gestures
 - `focus-monitor:<name>` — the same focus and pointer handoff to a connected monitor by exact connector name; an unknown name does nothing. No shortcuts are added automatically
 - `create-virtual-output:<mode>` / `create-virtual-output:<name>:<mode>` — create a compositor-only monitor (see `virtual_output`), `<mode>` as `1920x1080` or `1920x1080@60`. Without a name it is called `VIRTUAL-1`, `VIRTUAL-2`, ... A taken name or an out-of-range mode is refused with a warning in the log. Lives until removed or TideWM exits
@@ -2045,6 +2145,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `toggle-column-tabbed` — Scroll only: turn the focused column into one tab group (tabs in column order, the focused window stays visible), or a tab group back into a stacked column in tab order
 - `resize-left` / `resize-right` / `resize-up` / `resize-down` — shrink/grow the focused floating window by 24 logical pixels, or resize its nearest BSP split and connected parallel ancestors
 - `move-left` / `move-right` / `move-up` / `move-down` — step the focused floating window 24 logical pixels, no-op on a tiled one
+- `center-window` — put the focused floating window in the middle of its output's usable area; no-op on a tiled, fullscreen or maximized window, and in Ocean
 - `snap:left` / `snap:right` / `snap:top` / `snap:bottom` / `snap:top-left` / `snap:top-right` / `snap:bottom-left` / `snap:bottom-right` — place the focused Classic floater with the same zone, usable-area, gap, and rule policy as pointer snapping; disabled zones no-op
 - `snap:fullscreen` — resizes the focused Classic floater to fill the whole usable area, the same as the drag-to-snap top-center drop zone; not real fullscreen protocol state
 - `layout:bsp` / `layout:master` / `layout:cascade` / `layout:floating` — switch the current workspace's tiling algorithm
@@ -2061,14 +2162,15 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `cycle-tab-next` / `cycle-tab-prev`
 
 **Workspaces**
-- `workspace:<N>` — Classic switches to workspace `N`; Ocean jumps to numeric bookmark/reef `N` without creating a workspace
-- `workspace-on:<output-name>:<N>` — the same switch on the named output instead of the focused one; meant for bars, where a click on one monitor's workspace strip must not switch the monitor that holds the focused window (`tidectl workspace-on DP-4 3`)
+- `workspace:<N>` — Classic and Scroll switch to workspace `N`; Ocean jumps to app slot `N` (see the Ocean section) without creating a workspace
+- `workspace-on:<output-name>:<N>` — the same switch on the named output instead of the focused one; meant for bars, where a click on one monitor's workspace strip must not switch the monitor that holds the focused window (`tidectl workspace-on DP-4 3`). Under Ocean a numbered ref jumps to that app slot on the named output, and a named ref does nothing
 - `workspace-down` / `workspace-up` (aliases `focus-workspace-down` / `focus-workspace-up`) — step one numbered workspace on the focused output; in Scroll the step slides vertically as a camera move. Clamps at workspace 1 (workspace 0 is the scratchpad)
-- `move-to-workspace:<N>` — move the focused window to workspace `N`
+- `focus-workspace-previous` (alias `workspace-previous`) — go back to the workspace that was active on this output before the current one, like Alt+Tab for workspaces; pressing it again alternates between the two, except after a return into a scratchpad, where the next press does nothing. Does nothing without history, from a scratchpad, or in Ocean. Pressed twice before a workspace animation has run, the second press cancels the first
+- `move-to-workspace:<N>` — move the focused window to workspace `N`. Under Ocean it warns and does nothing
 - `swap-workspaces:<output-name>` — swap this output's and the named output's active-workspace content
-- `workspace:<name>` / `move-to-workspace:<name>` — same two actions, addressed by a `workspace_name` alias instead of a number (see below) — a workspace's real identity is always its number, this is just another way to spell it
+- `workspace:<name>` / `move-to-workspace:<name>` — same two actions in Classic and Scroll, addressed by a `workspace_name` alias instead of a number (see below) — a workspace's real identity is always its number, this is just another way to spell it. Under Ocean, `workspace:<name>` opens the bookmark of that name and `move-to-workspace:<name>` warns and does nothing
 
-**Ocean camera** (removed from keyboard matching while Classic is selected). `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
+**Ocean camera.** The `ocean-*` camera binds (pan, zoom, center-focused, bookmark, save-bookmark, dredge and surface) are skipped while Classic or Scroll is live. Key matching then continues, so another bind can still take the press, and otherwise it goes to the focused client unless a helper key consumes it. `resize-to-monitor` is not skipped, so its bind can match outside Ocean even though the action does nothing there. `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
 - `ocean-pan-left` / `ocean-pan-right` / `ocean-pan-up` / `ocean-pan-down` — glide only the current output camera by `ocean.camera_step` screen pixels
 - `ocean-zoom-in` / `ocean-zoom-out` / `ocean-zoom-reset` — scale the continuous world around the output center
 - `ocean-center-focused` — center the camera on the focused window without moving that window in world space
@@ -2077,8 +2179,8 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `ocean-save-bookmark:<name>` — store the current camera position for this session without rewriting config
 - `depth-down` / `depth-up` — travel to the next/previous meaningful world Y: a reef origin or explicitly floating/sunk window, never a local tile row
 - `sink-window` — make the focused window a world floater and place it immediately below the current viewport
-- `ocean-dredge-window` — pull the nearest floating window below the viewport into its center
-- `ocean-surface-window` — place the focused window at world Y=0 and center the camera on it
+- `ocean-dredge-window` (alias `dredge-window`) — pull the nearest floating window below the viewport into its center
+- `ocean-surface-window` (alias `surface-window`) — place the focused window at world Y=0 and center the camera on it
 
 The generated example uses `$move = CTRL` for camera arrows and keyboard zoom,
 while pointer-anchored wheel zoom uses `drag_modifier`. Depth examples use
@@ -2091,16 +2193,17 @@ rewriting a line removes or changes it completely.
 - `exit-mode` — leave the active mode
 - `toggle-overview` — schematic grid of every workspace on the current output (see README's Features list; not live thumbnails)
 
-**Classic Depth Deck** (all no-op while `classic_depth.enabled = false`)
+**Depth Deck** (Classic and Scroll; all no-op while `depth_deck.enabled = false`)
 - `depth-down` / `depth-up` — rotate the focused tile through its workspace's deck directly; Down on an empty deck parks the focused window first
 - `sink-window` — park the focused ordinary tiled window in this workspace's deck
 - `dive` — toggle the current workspace's deck overlay
-- `depth-next` / `depth-prev` — move the selected deck card, wrapping
+- `depth-next` / `depth-prev` (alias `depth-previous`) — move the selected deck card, wrapping
 - `depth-select` — exact-slot swap recall, or ordinary tiled restore with no compatible focus target
 - `depth-cancel` — close the deck without changing windows
 
 **Outputs**
 - `toggle-dpms` — toggle every output's power together (all on, or all off)
+- `power-off-monitors` / `power-on-monitors` — set every output's power to an explicit target; unlike `toggle-dpms`, repeating the same action changes nothing, and an output already in that state is not touched
 
 **Keyboard**
 - `switch-layout:next` / `switch-layout:prev` — cycle the XKB layout group, wrapping at the ends. Bare `switch-layout` is `next`. This is the action a bar's layout widget uses; the same toggle a `grp:` xkb option performs can be driven from here instead of a key.
@@ -2132,9 +2235,9 @@ in independent mode, and serves as an input/focus hint in shared mode.
 
 `diagnostics` is the compositor-side half of `tidectl doctor`/`report`: version, git commit, build profile and date, backend (`winit`/`udev`), uptime, spatial engine, `water_effects`, config path and current parse warnings, XWayland enablement, session-lock state, layer-surface count, and keybind/mode counts. It exists so a bug report can state exactly which build ran without guessing from the host.
 
-**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to all seven channels. The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list, so a typo'd filter is visible at handshake time instead of silently matching nothing), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. The connection's lifetime is the subscription's lifetime.
+**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to every channel (window, workspace, focus, urgent, depth, config, layout, output, mode, engine, scroll, ebb). The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. An unknown channel name rejects the whole request with `{"ok": false, "error": "invalid request: unknown variant ..."}`, which names the valid channels, and no subscription is created. The connection's lifetime is the subscription's lifetime.
 
-Event kinds: `window-opened` / `window-closed` / `window-changed` (channel `window`), `workspace-changed` (`workspace`), `focus-changed` (`focus`), `urgent-changed` (`urgent`), `depth-changed` / `depth-settings-changed` / `depth-background-changed` (`depth`), `config-reloaded` (`config`), `layout-changed` (`layout`), `output-changed` (`output`), `mode-changed` (`mode`), `engine-changed` (`engine`), `scroll-changed` (`scroll`). `output-changed` carries `{output, change, info}` with `change` one of `added`/`removed`/`changed` (mode, scale, position or transform) and `info` the output's `outputs` entry (`null` once removed). `mode-changed` carries `{mode}` (`null` back at the base binds). `engine-changed` carries `{from, to}`. `scroll-changed` carries `{output, workspace, offset, columns}`, each column `{width, windows: [window_id...]}`, whenever a Scroll strip moves or its columns change. These four are detected once per event-loop dispatch, so every path that changes the state reports it. While a pointer drag or touchpad swipe is in progress, `scroll-changed` is held back and sent once with the final state when it ends. `layout-changed` carries the same object `keyboard-layouts` returns and fires both for `switch-layout` and for a `grp:` xkb key that changes the group, so a bar never has to poll. Window-carrying events embed the same object shape the `windows` query returns; XDG title/app-id requests emit `window-changed` immediately and do not require a later surface commit. `focus-changed` is `null` when focus clears to nothing, and `window-closed` carries the closed window's last-known `window_id`/`app_id`/`title` directly (its tracking state is already gone by the time the event serializes). A subscriber that falls behind (roughly a quarter-meg of unwritten JSON) is disconnected outright rather than let its backlog grow unbounded.
+Event kinds: `window-opened` / `window-closed` / `window-changed` (channel `window`), `workspace-changed` (`workspace`), `focus-changed` (`focus`), `urgent-changed` (`urgent`), `depth-changed` / `depth-settings-changed` / `depth-background-changed` (`depth`), `config-reloaded` (`config`), `layout-changed` (`layout`), `output-changed` (`output`), `mode-changed` (`mode`), `engine-changed` (`engine`), `scroll-changed` (`scroll`), `ebb-warning` / `ebb-pressure` (`ebb`). `output-changed` carries `{output, change, info}` with `change` one of `added`/`removed`/`changed` (mode, scale, position or transform) and `info` the output's `outputs` entry (`null` once removed). `mode-changed` carries `{mode}` (`null` back at the base binds). `engine-changed` carries `{from, to}`. `scroll-changed` carries `{output, workspace, offset, columns}`, each column `{width, windows: [window_id...]}`, whenever a Scroll strip moves or its columns change. These four are detected once per event-loop dispatch, so every path that changes the state reports it. While a pointer drag or touchpad swipe is in progress, `scroll-changed` is held back and sent once with the final state when it ends. `layout-changed` carries the same object `keyboard-layouts` returns and fires both for `switch-layout` and for a `grp:` xkb key that changes the group, so a bar never has to poll. Window-carrying events embed the same object shape the `windows` query returns; XDG title/app-id requests emit `window-changed` immediately and do not require a later surface commit. `focus-changed` is `null` when focus clears to nothing, and `window-closed` carries the closed window's last-known `window_id`/`app_id`/`title` directly (its tracking state is already gone by the time the event serializes). A subscriber that falls behind (roughly a quarter-meg of unwritten JSON) is disconnected outright rather than let its backlog grow unbounded.
 
 `tidectl` (built alongside the compositor: `cargo build --bin tidectl`) is a small CLI over this socket, auto-discovering the running instance:
 
@@ -2158,9 +2261,12 @@ tidectl eval "theme.primary"               # evaluate on the live session Lua
 tidectl eval "tide.workspace"              # the tide table is refreshed first
 tidectl subscribe focus workspace window   # long-lived event stream, one JSON line per event
 --json                          # before any command, or after a query (tidectl outputs --json)
+--version, -V                   # print the tidectl version and exit, before any command
 ```
 
-`tidectl subscribe [event...]` is the one long-lived CLI command: it opens the subscribe mode above and prints each `{"event": "<kind>", "data": ...}` line verbatim until TideWM exits (socket EOF ends the process cleanly, so a supervisor can restart it). With no event names every channel is subscribed. A bar or panel runs it as a persistent process and parses stdout — instant, event-driven updates with no polling; the QuickShell Tide rice uses exactly this instead of its old fixed-rate `tidectl` polls.
+`tidectl completions bash|zsh|fish` prints a completion script on stdout. For fish, `tidectl completions fish > ~/.config/fish/completions/tidectl.fish`; for bash, `tidectl completions bash > ~/.local/share/bash-completion/completions/tidectl`; for zsh, `tidectl completions zsh > ~/.zfunc/_tidectl` with that directory in your `fpath`. An unknown shell name prints the usage line and exits 1.
+
+`tidectl subscribe [event...]` is the one long-lived CLI command: it opens the subscribe mode above and prints each `{"event": "<kind>", "data": ...}` line verbatim until TideWM exits (socket EOF ends the process cleanly, so a supervisor can restart it). With no event names every channel is subscribed. A name that is not a channel is refused with the list of known ones before any connection is made, so a typo fails the same way whether or not TideWM is running. A bar or panel runs it as a persistent process and parses stdout — instant, event-driven updates with no polling; the QuickShell Tide rice uses exactly this instead of its old fixed-rate `tidectl` polls.
 
 `tidectl perf [--window <secs>] [--json]` takes two IPC `perf` snapshots spaced by the window (default 3s) and prints a compact PSS/RSS/thread-count/render-state summary. CPU% comes from the delta of the compositor's own `getrusage` microsecond counters between the two snapshots, so it's always about the right process and needs no `CLK_TCK` constant. It also reports the ARGB pixel payload of TideWM-owned backdrop, custom shader stage, built-in-wallpaper, caustics, and active workspace-transition textures, derived from their live allocations, plus a `custom_shaders` summary while that feature is on. That estimate excludes client buffers and driver metadata, while GPU-busy% still requires a vendor-specific tool.
 
@@ -2249,7 +2355,11 @@ Everything else on the original protocol/rice compatibility list is implemented.
 `tidectl focus-app <app_id>` selects the most recently focused matching live
 window, including hidden workspaces. Both navigate to the existing owner;
 neither transfers a window to a different monitor. The equivalent bind actions
-are `focus-window:<ID>` and `focus-app:<app_id>`. IDs last only for the current
+are `focus-window:<ID>` and `focus-app:<app_id>`. `close-app:<app_id>` sends a
+graceful close request to every window of that app ID that is mapped in the
+compositor's scene right now (a dock's "quit app"); windows on hidden
+workspaces and parked tabs can be outside that set, and an app that confirms
+before closing handles the request itself. IDs last only for the current
 mapping lifetime; a closed/remapped window must be resolved again.
 
 For notification producers, `tidectl --json resolve-window --pid <PID>` walks

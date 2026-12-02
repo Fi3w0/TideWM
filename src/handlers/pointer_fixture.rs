@@ -9,7 +9,7 @@ use smithay::{
         DeviceCapability, Event, GestureBeginEvent, GestureSwipeBeginEvent,
         GestureSwipeUpdateEvent, InputBackend, InputTime, KeyState, KeyboardKeyEvent, Keycode,
         PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, TouchDownEvent, TouchEvent,
-        TouchSlot, UnusedEvent,
+        TouchFrameEvent, TouchSlot, TouchUpEvent, UnusedEvent,
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{calloop::EventLoop, wayland_server::Display},
@@ -78,6 +78,10 @@ pub(super) struct TestButton(pub u32, pub ButtonState);
 pub(super) struct TestWheel(pub i32);
 pub(super) struct TestKey(pub u32, pub KeyState);
 pub(super) struct TestTouchDown(pub f64, pub f64);
+/// Lifts the finger in slot 0.
+pub(super) struct TestTouchUp;
+/// Ends one group of touch events.
+pub(super) struct TestTouchFrame;
 pub(super) struct TestSwipeBegin(pub u32);
 pub(super) struct TestSwipeUpdate(pub f64, pub f64);
 
@@ -133,6 +137,34 @@ impl AbsolutePositionEvent<TestMouse> for TestTouchDown {
 }
 
 impl TouchDownEvent<TestMouse> for TestTouchDown {}
+
+impl Event<TestMouse> for TestTouchUp {
+    fn time(&self) -> InputTime {
+        InputTime::from_millis(8)
+    }
+    fn device(&self) -> TestMouseDevice {
+        TestMouseDevice
+    }
+}
+
+impl TouchEvent<TestMouse> for TestTouchUp {
+    fn slot(&self) -> TouchSlot {
+        TouchSlot::from(Some(0))
+    }
+}
+
+impl TouchUpEvent<TestMouse> for TestTouchUp {}
+
+impl Event<TestMouse> for TestTouchFrame {
+    fn time(&self) -> InputTime {
+        InputTime::from_millis(9)
+    }
+    fn device(&self) -> TestMouseDevice {
+        TestMouseDevice
+    }
+}
+
+impl TouchFrameEvent<TestMouse> for TestTouchFrame {}
 
 impl Event<TestMouse> for TestSwipeBegin {
     fn time(&self) -> InputTime {
@@ -251,10 +283,10 @@ impl InputBackend for TestMouse {
     type GestureHoldBeginEvent = UnusedEvent;
     type GestureHoldEndEvent = UnusedEvent;
     type TouchDownEvent = TestTouchDown;
-    type TouchUpEvent = UnusedEvent;
+    type TouchUpEvent = TestTouchUp;
     type TouchMotionEvent = UnusedEvent;
     type TouchCancelEvent = UnusedEvent;
-    type TouchFrameEvent = UnusedEvent;
+    type TouchFrameEvent = TestTouchFrame;
     type TabletToolAxisEvent = UnusedEvent;
     type TabletToolProximityEvent = UnusedEvent;
     type TabletToolTipEvent = UnusedEvent;

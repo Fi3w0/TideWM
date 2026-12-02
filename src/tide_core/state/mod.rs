@@ -6,6 +6,8 @@ mod ebb;
 mod ebb_trim;
 mod effects;
 mod focus;
+#[cfg(test)]
+pub(crate) use focus::previous_in_history;
 mod group_tab_frost;
 mod group_tabs;
 mod groups_depth;

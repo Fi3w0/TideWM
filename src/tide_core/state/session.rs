@@ -156,7 +156,8 @@ impl Tide {
     }
 
     /// Entry point for `SessionLockHandler::lock` (`handlers/mod.rs`):
-    /// cancels whatever interactive pointer/popup grab was live (grabs
+    /// cancels whatever interactive pointer/popup grab and touch or pen
+    /// sequence was live (grabs
     /// bypass `surface_under`-based routing entirely, so locking alone
     /// would not stop an in-progress window drag), resolves keyboard/
     /// pointer focus onto the lock surface (or nothing yet, if none is
@@ -205,6 +206,9 @@ impl Tide {
             pointer.unset_grab(self, serial, smithay::backend::input::InputTime::now());
         }
         self.release_popup_grab();
+        // Touch slots and tablet tools stay bound to the surface they went
+        // down on, so end them here; fresh contacts then reach the lock.
+        self.end_input_sequences();
         match self.input.compositor_gesture.take() {
             Some(CompositorGesture::Scroll {
                 output,
@@ -910,9 +914,23 @@ impl Tide {
         let any_on = outputs
             .iter()
             .any(|output| self.wlr_output_power_management_state.is_on(output));
-        let target_on = !any_on;
+        self.set_all_outputs_power(!any_on);
+    }
+
+    /// Sets every output's power to the same explicit target, backing both
+    /// `power-on-monitors` and `power-off-monitors`. Unlike `toggle_dpms`
+    /// this is idempotent, so an idle daemon or script can say what it wants
+    /// instead of inspecting the current state first. An output already at
+    /// the target is skipped, so a repeat reaches neither the backend hook
+    /// nor the protocol broadcast; a failed transition leaves the tracked
+    /// state alone and is retried by the next request.
+    pub fn set_all_outputs_power(&mut self, on: bool) {
+        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         for output in &outputs {
-            self.set_output_power_state(output, target_on);
+            if self.wlr_output_power_management_state.is_on(output) == on {
+                continue;
+            }
+            self.set_output_power_state(output, on);
         }
     }
 

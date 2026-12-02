@@ -454,7 +454,10 @@ impl Tide {
                 if !self.config.classic_depth.enabled {
                     self.restore_all_depth_deck_windows();
                 }
-                if !self.config.classic_depth.enabled || !self.config.classic_depth.animation {
+                if !self.config.classic_depth.enabled
+                    || !self.config.classic_depth.animation
+                    || self.config.classic_depth.animation_duration_ms == 0
+                {
                     self.render.motion.depth_transitions.clear();
                 }
                 if !self.config.animations.enabled || !self.config.animations.open.enabled {

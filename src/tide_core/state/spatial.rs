@@ -2750,6 +2750,7 @@ impl Tide {
         self.render.motion.workspace_glides.clear();
         self.render.motion.swim_cameras.clear();
         self.render.motion.workspace_scroll_cameras.clear();
+        self.reconcile_fullscreen_owners();
         // Rebuild Space as the new engine's render/input cache.
         self.retile_with_viscosity(false, None);
         // Classic retile maps trees only; restore visible migrated floaters.
@@ -2794,6 +2795,66 @@ impl Tide {
         self.emit_ipc_event(crate::ipc::IpcEvent::ConfigReloaded);
         self.request_redraw();
         true
+    }
+
+    /// After a migration has given every window its new owner, pairs each
+    /// fullscreen override with that owner's output. A migration moves whole
+    /// trees: a dormant tree re-homed from a disconnected output, or a shared
+    /// Ocean reef holding fullscreen tiles from two outputs, can land a
+    /// fullscreen window on an output its entry does not name. An entry that
+    /// already matches a live owner stays. A mismatched one moves to its
+    /// owner when that output is live and free; otherwise the window leaves
+    /// fullscreen, so each output keeps at most one fullscreen window.
+    fn reconcile_fullscreen_owners(&mut self) {
+        let live: HashSet<String> = self
+            .space
+            .outputs()
+            .filter(|output| self.space.output_geometry(output).is_some())
+            .map(|output| output.name())
+            .collect();
+        let mut claimed = HashSet::new();
+        let mut mismatched = Vec::new();
+        let mut entries: Vec<(WlSurface, String)> = self
+            .fullscreen
+            .iter()
+            .map(|(surface, entry)| (surface.clone(), entry.output.clone()))
+            .collect();
+        // Map order is arbitrary; keep the outcome stable across runs.
+        entries.sort_by_key(|(surface, _)| {
+            smithay::reexports::wayland_server::Resource::id(surface).protocol_id()
+        });
+        for (surface, output) in entries {
+            let owner = self.owned_output_for_toplevel(&surface);
+            let matches = owner.as_ref().is_none_or(|owner| owner == &output);
+            if matches && live.contains(&output) && claimed.insert(output.clone()) {
+                continue;
+            }
+            mismatched.push((surface, owner));
+        }
+        for (surface, owner) in mismatched {
+            if let Some(owner) = owner.filter(|owner| live.contains(owner)) {
+                if claimed.insert(owner.clone()) {
+                    if let Some(entry) = self.fullscreen.get_mut(&surface) {
+                        tracing::debug!(output = %owner, "fullscreen follows its migrated owner");
+                        entry.output = owner;
+                    }
+                    continue;
+                }
+            }
+            let Some(toplevel) = self
+                .mapped_toplevel_window(&surface)
+                .and_then(|window| window.toplevel().cloned())
+            else {
+                self.fullscreen.remove(&surface);
+                continue;
+            };
+            tracing::debug!(
+                "fullscreen window lost its output in the migration; leaving fullscreen"
+            );
+            let before = self.sizing_state(&surface);
+            self.do_unfullscreen(&toplevel);
+            self.emit_sizing_change(&surface, before);
+        }
     }
 
     /// Tiling work area expressed in the active engine's placement coordinates.
@@ -3442,5 +3503,69 @@ impl Tide {
             return;
         };
         self.apply_snap_target(&window, &target);
+    }
+
+    /// Puts the focused floating window in the middle of its output's usable
+    /// area (already minus layer-shell exclusive zones). A no-op on a tiled
+    /// window, a fullscreen or maximized one, and under Ocean, which has no
+    /// single fixed viewport to center against.
+    pub fn center_floating_window(&mut self) {
+        let Some(surface) = self.focused_window_surface() else {
+            return;
+        };
+        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+            tracing::debug!("center-window has no effect in Ocean, use ocean-center-focused");
+            return;
+        }
+        if self.spatial.workspaces.layout.contains(&surface) {
+            return;
+        }
+        if self.fullscreen.contains_key(&surface) || self.maximized.contains_key(&surface) {
+            return;
+        }
+        let Some(window) = self.mapped_toplevel_window(&surface) else {
+            return;
+        };
+        // A Scroll floater can overlap a neighboring monitor while still
+        // belonging to its own, which is the one that clips it when
+        // rendering. Center against the owner, not whichever output the
+        // rect overlaps most.
+        let owner = (self.spatial.engine.projection()
+            == Some(crate::config::WorkspaceProjection::Scroll))
+        .then(|| {
+            self.spatial
+                .workspaces
+                .floating_workspace
+                .get(&surface)
+                .and_then(|tag| self.output_by_name(&tag.output))
+        })
+        .flatten();
+        let Some(output) = owner.or_else(|| self.output_for_window(&window)) else {
+            return;
+        };
+        let Some(area) = self.output_tiling_area(&output) else {
+            return;
+        };
+        let Some(mut rect) = self.space.element_geometry(&window) else {
+            return;
+        };
+        // A window larger than the usable area cannot be centered: pin its
+        // top-left corner to the area instead of pushing it off the edge.
+        let loc = (
+            area.loc.x + (area.size.w - rect.size.w).max(0) / 2,
+            area.loc.y + (area.size.h - rect.size.h).max(0) / 2,
+        )
+            .into();
+        // `map_element` raises the window even without activating it, so an
+        // already centered floater must not reach it.
+        if loc == rect.loc {
+            return;
+        }
+        rect.loc = loc;
+        self.space.map_element(window, rect.loc, false);
+        if let Some(tag) = self.spatial.workspaces.floating_workspace.get_mut(&surface) {
+            tag.rect = rect;
+        }
+        self.retile();
     }
 }
