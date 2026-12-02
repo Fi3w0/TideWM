@@ -13,8 +13,10 @@ pub(crate) fn valid_workspace_name(name: &str) -> bool {
         && name.chars().all(|c| !c.is_control())
 }
 
-/// Parses a workspace reference: plain u32 is a number, anything else is a
-/// workspace name alias resolved at use time.
+/// The `N` in `"workspace:N"`/`"move-to-workspace:N"` -- a plain number
+/// parses as-is, anything else is deferred as a `workspace_name` alias to
+/// resolve later (`Tide::resolve_workspace_ref`), since parsing here
+/// has no `Config` to check a name against yet.
 pub(super) fn parse_workspace_ref(n: &str) -> WorkspaceRef {
     match n.parse::<u32>() {
         Ok(n) => WorkspaceRef::Number(n),

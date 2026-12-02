@@ -10,8 +10,14 @@ pub struct DesiredWorkspace {
 }
 
 impl ExtWorkspaceState {
-    /// Diffs tracked groups/workspaces against `desired` and pushes exact
-    /// changes to every bound manager, finishing with `done()`.
+    /// Diffs tracked groups/workspaces against `desired` -- one entry per
+    /// live output, each carrying its workspace numbers, names and which one
+    /// is active -- and pushes exactly the changes to every bound manager,
+    /// finishing with one `done()` per manager if anything changed at all.
+    /// Mirrors `WlrOutputManagementState::refresh`'s per-output diff shape,
+    /// generalized one level for workspaces-within-a-group. Called from
+    /// output add/remove, workspace switch, rename, reorder, and config
+    /// reload (see `Tide::refresh_ext_workspaces`).
     pub fn refresh(&mut self, dh: &DisplayHandle, desired: &[(String, Vec<DesiredWorkspace>)]) {
         let mut changed = false;
 
@@ -37,7 +43,9 @@ impl ExtWorkspaceState {
             }
         }
 
-        // Add groups for newly live outputs.
+        // Add groups for newly live outputs; their workspaces are filled
+        // in by the per-group loop below, which runs for every group
+        // whether just-added or pre-existing.
         for (output_name, _) in desired {
             if self.groups.iter().any(|g| &g.output_name == output_name) {
                 continue;

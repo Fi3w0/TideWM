@@ -39,6 +39,25 @@ impl Tide {
         self.output_matching_selector(&selector)
     }
 
+    /// Output a window rule places a new window on: its own `output` when
+    /// that is available, else the output its `workspace = N` is bound to by
+    /// `workspace_rule { output }` (never under Ocean, which has no workspaces).
+    pub(crate) fn rule_output_or_workspace(
+        &self,
+        output: Option<&str>,
+        workspace: Option<u32>,
+    ) -> Option<Output> {
+        output
+            .and_then(|name| self.initial_rule_output(name))
+            .or_else(|| {
+                let ocean =
+                    self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean;
+                workspace
+                    .filter(|_| !ocean)
+                    .and_then(|ws| self.workspace_rule_output(ws))
+            })
+    }
+
     /// `Action::SwitchWorkspace` for Classic/Scroll: honors
     /// `workspace_rule { output }` when that output is connected, otherwise
     /// falls back to the focused output.
@@ -46,6 +65,10 @@ impl Tide {
         let Some(workspace) = self.resolve_workspace_ref(&target) else {
             return;
         };
+        // Without a `workspace_rule { output }` binding: always the
+        // currently-focused/pointer output -- same resolution order
+        // `primary_output` uses everywhere else -- so the keybind acts on
+        // whichever monitor you're actually looking at, not some fixed one.
         let focused = self.primary_output();
         if let Some(bound) = self.workspace_rule_output(workspace) {
             let switching_monitors = focused.as_ref() != Some(&bound);

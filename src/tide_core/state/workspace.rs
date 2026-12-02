@@ -592,6 +592,11 @@ impl Tide {
             })
     }
 
+    /// Resolves a `"workspace:N"`/`"move-to-workspace:N"` target to a real
+    /// workspace number: a `Number` passes through, a `Name` looks itself
+    /// up in `config.workspace_names`. Warns and returns `None` for an
+    /// unknown name, the same "bad input, log and no-op" convention an
+    /// invalid numeric workspace used before names existed.
     pub(crate) fn resolve_workspace_ref(&self, r: &WorkspaceRef) -> Option<u32> {
         let output = self.primary_output().map(|o| o.name());
         self.resolve_workspace_ref_on(output.as_deref(), r)

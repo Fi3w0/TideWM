@@ -78,11 +78,13 @@ pub use decoration::{
 mod rules;
 pub(crate) use rules::WindowMatchFacts;
 #[cfg(test)]
-use rules::{lower_layer_rule_block, lower_window_rule_block, lower_workspace_rule_block};
-use rules::{
-    lower_layer_rule_block_with, lower_window_rule_block_with, lower_workspace_rule_block_with,
-};
-pub use rules::{GlassMode, LayerRule, TearingPolicy, WindowOpacity, WindowRule, WorkspaceRule};
+use rules::{lower_layer_rule_block, lower_window_rule_block};
+use rules::{lower_layer_rule_block_with, lower_window_rule_block_with};
+pub use rules::{GlassMode, LayerRule, TearingPolicy, WindowOpacity, WindowRule};
+#[cfg(test)]
+use workspace_rules::lower_workspace_rule_block;
+use workspace_rules::lower_workspace_rule_block_with;
+pub use workspace_rules::WorkspaceRule;
 
 mod devices;
 #[cfg(test)]
@@ -106,6 +108,7 @@ pub use shaders::{ShaderAssignment, ShaderDefinition, ShaderStage};
 
 mod actions;
 mod workspace_actions;
+mod workspace_rules;
 #[cfg(test)]
 use actions::is_depth_action;
 use actions::{depth_action_enabled, parse_keybind, parse_modifiers, parse_simple_chord};

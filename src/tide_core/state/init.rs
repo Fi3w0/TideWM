@@ -325,7 +325,17 @@ impl Tide {
                         layout.set_workspace_algorithm_overrides(workspace_algorithm_overrides);
                         layout
                     },
-                    ..WorkspaceState::default()
+                    floating_workspace: HashMap::new(),
+                    pinned: HashSet::new(),
+                    pseudo_tiled: HashSet::new(),
+                    scratchpad_previous: HashMap::new(),
+                    scratchpad_named: HashMap::new(),
+                    workspace_previous: HashMap::new(),
+                    workspace_step_output: None,
+                    workspace_created_empty_fired: HashSet::new(),
+                    output_pins: HashMap::new(),
+                    classic_depth: crate::classic_depth::ClassicDepthDeck::default(),
+                    workspace_name_overrides: HashMap::new(),
                 },
                 ocean,
             },

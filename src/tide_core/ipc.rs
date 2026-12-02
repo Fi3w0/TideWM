@@ -1348,7 +1348,12 @@ impl DroppedClientWarning {
     }
 }
 
-/// A named target the action would silently ignore, or an Ocean workspace refusal.
+/// A named target the action would silently ignore: a workspace name with no
+/// `workspace_names` entry, an Ocean bookmark that does not exist, or a mode
+/// with no `mode { }` block. Keybinds keep logging and ignoring these; IPC
+/// callers get an error instead of a false `ok`. Checked when the action
+/// runs, so earlier actions in a batch have already taken effect. The new
+/// workspace rename and reorder actions are refused under Ocean here too.
 fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<String> {
     use config::{Action, WorkspaceRef};
     if let Some(err) = state.validate_workspace_ipc_action(action) {
@@ -1360,6 +1365,8 @@ fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<Str
             return (!state.spatial.ocean.has_bookmark(name))
                 .then(|| format!("unknown Ocean bookmark: {name}"));
         }
+        // Outside the switch, Ocean gives workspace targets no meaning and
+        // the engine reports that itself.
         _ if ocean => None,
         Action::SwitchWorkspaceOn(output, WorkspaceRef::Name(name)) => {
             Some((Some(output.clone()), name.as_str()))
@@ -1563,7 +1570,10 @@ fn workspaces_json(state: &Tide) -> serde_json::Value {
     if state.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
         return json!([]);
     }
-    // Shared populated/active/workspace_count set used by ext-workspace-v1.
+    // `advertised_workspaces` is the shared populated-or-active(-or-`workspace_count`)
+    // definition the `ext-workspace-v1` protocol also uses -- see its doc
+    // comment on `Tide` for why a manual switch past a configured
+    // `workspace_count` is still reported truthfully.
     let workspaces: Vec<_> = state
         .space
         .outputs()
@@ -1597,6 +1607,9 @@ fn workspaces_json(state: &Tide) -> serde_json::Value {
             if let Some(name) = state.workspace_name(&output, workspace) {
                 entry["name"] = json!(name);
             }
+            // Scratchpad workspaces carry their name ("" for the unnamed
+            // one) so bars can label or hide them instead of showing the
+            // raw reserved number.
             if crate::state::is_scratchpad_workspace(workspace) {
                 entry["scratchpad"] = json!(state.scratchpad_name_of(workspace).unwrap_or(""));
             }

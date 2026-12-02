@@ -238,6 +238,13 @@ impl Tide {
         Ok(())
     }
 
+    /// Config reload: runtime renames are session-only, so the config
+    /// `workspace_name` wins again; then re-advertises the workspaces.
+    pub(crate) fn reset_workspace_names_and_refresh(&mut self) {
+        self.spatial.workspaces.workspace_name_overrides.clear();
+        self.refresh_ext_workspaces();
+    }
+
     /// Prunes per-output workspace bookkeeping when an output disconnects.
     pub(crate) fn prune_workspace_output(&mut self, output_name: &str) {
         self.spatial
