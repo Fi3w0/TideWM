@@ -12,8 +12,11 @@
 
 use super::pointer_fixture::{
     absolute_motions, count, run_isolated, Fixture, TestButton, TestKey, TestMotion, TestMouse,
-    TestTouchDown, TestWheel, BTN_LEFT, NEXT_ID, RELATIVE_POINTER, WL_POINTER, WL_POINTER_AXIS,
+    TestWheel, BTN_LEFT, RELATIVE_POINTER, WL_POINTER, WL_POINTER_AXIS,
 };
+// Only the screencast-gated touch test below uses these.
+#[cfg(feature = "screencast")]
+use super::pointer_fixture::{TestTouchDown, NEXT_ID};
 use smithay::backend::input::{ButtonState, InputEvent, KeyState};
 
 fn wheel_after_real_motion_sends_no_synthetic_motion() {
