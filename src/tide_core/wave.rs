@@ -1807,8 +1807,17 @@ pub(crate) fn detect_gpu_vendor() -> &'static str {
     }
 }
 
-// Installs the shared entry-sink, collection flag and block-body tables.
-// The latter preserve raw values for sibling references and section globals.
+/// Installs the registration environment into `lua`. All closures share
+/// the entry-sink `stack` and the `collect` flag: in collect mode (the
+/// resolve pre-pass) only `_vardef` has an effect, so `@name = value`
+/// definitions from every reachable file land in `statics_out` without
+/// producing entries.
+///
+/// The `bodies` stack tracks the Lua table each open `_block` builds:
+/// `_leaf` writes raw values into the innermost body, `_field` reads
+/// them back (sibling access like `primary.darken(0.35)` inside a
+/// `theme { }` block), and `_block` exposes the finished body as the
+/// block's global (`theme.primary` outside the block).
 fn install_env(
     lua: &Lua,
     stack: &EntryStack,

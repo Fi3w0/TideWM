@@ -18,6 +18,11 @@ use tracing::level_filters::LevelFilter;
 use tracing::subscriber::{Interest, Subscriber};
 use tracing::{span, Dispatch, Event, Level, Metadata};
 
+/// Most messages one load keeps. Generous, so a long config still lists
+/// every distinct mistake, but a generated config that repeats mistakes
+/// thousands of times cannot grow the list without bound.
+const MAX_CAPTURED: usize = 512;
+
 use super::{
     closest_match,
     waves::{Entry, SourcePosition},
@@ -203,7 +208,7 @@ impl Subscriber for Tee {
             event.record(&mut line);
             let text = located_message(line.finish());
             let mut sink = self.sink.lock().unwrap_or_else(|e| e.into_inner());
-            if sink.seen.insert(text.clone()) {
+            if sink.lines.len() < MAX_CAPTURED && sink.seen.insert(text.clone()) {
                 sink.lines.push(text);
             }
         }

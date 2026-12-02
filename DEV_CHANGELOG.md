@@ -10,8 +10,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
   their positions.
 - Config lowering attaches those positions to collected and directly
   reported warnings. Keys and block names get section-specific edit-distance
-  suggestions. The warning collector retains distinct diagnostics beyond
-  the former 64-entry limit.
+  suggestions through `closest_match` (distance up to 2 or a third of the
+  name length, and a wrong-case name now suggests the right case). The
+  warning collector keeps up to 512 distinct diagnostics instead of 64.
+  Lowering code moved into `config/lower.rs`, `config/workspace_settings.rs`
+  and `config/shaders/lowering.rs` to keep the size ratchet.
 - udev identifies internal panels from DRM connector types (eDP, LVDS and
   DSI). Lid policy reuses the output-management disable path and restores
   only panels it disabled, using the current Wave output block for mode

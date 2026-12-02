@@ -24,14 +24,14 @@ impl Entry {
 
     pub(crate) fn kind(&self) -> &Self {
         match self {
-            Self::Located(entry, _) => entry,
+            Self::Located(entry, _) => entry.kind(),
             entry => entry,
         }
     }
 
     pub(super) fn kind_mut(&mut self) -> &mut Self {
         match self {
-            Self::Located(entry, _) => entry,
+            Self::Located(entry, _) => entry.kind_mut(),
             entry => entry,
         }
     }
