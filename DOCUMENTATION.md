@@ -120,9 +120,9 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 | `cursor_always_visible` | bool | `false` | Forces the udev backend's cursor to stay visible even when a client asks to hide it (e.g. a terminal hiding its own pointer glyph after inactivity). Off by default — respecting a client's own hide request is correct behavior; this is an opt-in override. |
 | `cursor_hide_after` | duration | `0` | udev backend only: hides the software cursor after this long without real pointer motion (niri's `cursor.hide-after-inactive-ms`), e.g. `2s` or `2000ms`; `0` disables it. Independent of `cursor_always_visible` — that overrides a *client's* hide request, this is a compositor-driven idle timer, and the two can be combined. |
 | `auto_back_and_forth` | bool | `false` | Re-selecting the already-active workspace jumps back to whichever one was active immediately before it, instead of no-opping (niri's own feature of the same name). |
-| `workspace_name` | repeatable key | none | Names a workspace number for use in `workspace:<name>`/`move-to-workspace:<name>` (niri's `set-workspace-name`, Hyprland's `workspace name:foo`) — `workspace_name = 3 web`, repeat the key once per name. Purely an addressing convenience: the workspace's real identity is still its number. An unknown name at action time warns and no-ops rather than switching. Classic and Scroll resolve names this way; under Ocean, `workspace:<name>` opens an Ocean bookmark instead and `move-to-workspace` does nothing. |
+| `workspace_name` | repeatable key | none | Names a workspace number for use in `workspace:<name>`/`move-to-workspace:<name>` (niri's `set-workspace-name`, Hyprland's `workspace name:foo`) — `workspace_name = "3 web"` (quoted: number, then name), repeat the key once per name. Purely an addressing convenience: the workspace's real identity is still its number. An unknown name at action time warns and no-ops rather than switching; over IPC (`tidectl`) it answers with an error. Classic and Scroll resolve names this way; under Ocean, `workspace:<name>` opens an Ocean bookmark instead and `move-to-workspace` does nothing. |
 | `gaps` | integer | `8` | Pixel gap the tiling engine applies around and between tiles, both layout algorithms. |
-| `workspace_gaps` | repeatable key | none | Per-workspace gap override — `workspace_gaps = 3 0` (workspace 3, no gaps), repeat the key once per workspace. Accepts a `workspace_name` alias in place of the number. Beats both the output-level `gaps` override and the global `gaps`. |
+| `workspace_gaps` | repeatable key | none | Per-workspace gap override — `workspace_gaps = "3 0"` (quoted; workspace 3, no gaps), repeat the key once per workspace. Accepts a `workspace_name` alias in place of the number. Beats both the output-level `gaps` override and the global `gaps`. |
 | `workspace_count` | integer, `0`–`64` | `0` (off) | When set, workspaces `1..=N` are advertised as existing on every output even while empty — by the IPC `workspaces` query and the `ext-workspace-v1` protocol (see below), so a bar can show a persistent strip instead of only the workspaces that currently have windows. `0` restores the original behavior: only a workspace with a window, or the one currently active, is reported. Workspaces themselves stay lazily created either way — this only affects what gets advertised to external tooling, not `Layouts`' own on-demand tree creation, and a manual switch past `N` is still reported truthfully. |
 | `layout` | `bsp` \| `master` \| `cascade` \| `floating` | `bsp` | Starting tiling algorithm for a workspace with no runtime override (see `layout:bsp`/`layout:master`/`layout:cascade`/`layout:floating` actions below). In BSP, a client's XDG minimum size grows the surrounding split instead of making the window refuse the tile and float. If a whole row of minimum-sized tiles cannot fit, BSP chooses the perpendicular split direction for the affected subtree so the tiles wrap instead of leaving the output. `bsp` is dwindle-style: split orientation follows each window's own aspect ratio. `master` is one master pane plus an evenly-split stack. `cascade` wraps windows into rows left to right, top to bottom, choosing the row count so the grid's shape best matches the output's own aspect ratio -- TideWM's own "fills the basin" mode. Row height and cell width are manually draggable the same way as BSP (an empty-gap border drag, or a modifier+body drag on the window), except a drag only ever redistributes the two immediate neighbors either side of it, not BSP's wider connected-vessel chain; opening or closing a window keeps a row's manual sizing as long as that row's own window count didn't change. `floating` (spatial roadmap Phase 4) has the same BSP tree underneath, but a newly mapped window is converted to floating immediately instead of tiled -- `rule { tile = true }` still force-tiles a specific window into it, and `toggle-floating`/drag-to-tile still move a window between floating and this tree by hand, exactly as under any other algorithm. Because the tree normally stays empty (every window floats itself back out at map time), the `layout:<name>` runtime-switch keybind's existing "no-op on an empty workspace" behavior applies here too -- it takes effect once at least one window has been manually tiled into it. |
 | `master_side` | `left` \| `right` \| `top` \| `bottom` | `left` | Which side the master pane sits on under `layout = master`. `left`/`right` stack the other windows vertically in the remaining strip; `top`/`bottom` stack them horizontally instead. One global setting, not per-workspace. |
@@ -2058,7 +2058,7 @@ layer_rule {
 
 ### `workspace_rule { }`
 
-Per-workspace-number overrides — Hyprland's `workspace_rule` block. Matches by raw workspace number on any output, the same convention `workspace_gaps` already uses (no `workspace_name` alias support yet). One block per rule; a later block naming the same number overrides an earlier one field by field, last-match-wins. `default_name` isn't a field here — `workspace_name = <N> <name>` (top-level key) already names a workspace unconditionally, so it isn't duplicated.
+Per-workspace-number overrides — Hyprland's `workspace_rule` block. Matches by raw workspace number on any output, the same convention `workspace_gaps` already uses (no `workspace_name` alias support yet). One block per rule; a later block naming the same number overrides an earlier one field by field, last-match-wins. `default_name` isn't a field here — `workspace_name = "<N> <name>"` (top-level key) already names a workspace unconditionally, so it isn't duplicated.
 
 | Key | Type | Notes |
 | --- | --- | --- |
@@ -2237,7 +2237,7 @@ synthesizes Ocean or Depth bindings behind the config, and deleting or
 rewriting a line removes or changes it completely.
 
 **Modes**
-- `mode:<name>` — enter a `mode <name> { }` block
+- `mode:<name>` — enter a `mode <name> { }` block. An unknown name warns and does nothing from a keybind; over IPC it answers with an error
 - `exit-mode` — leave the active mode
 - `toggle-overview` — schematic grid of every workspace on the current output (see README's Features list; not live thumbnails)
 
@@ -2273,8 +2273,11 @@ Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`,
 
 Every one-shot reply is `{"ok": true, "data": ...}` on success and
 `{"ok": false, "error": "..."}` on failure, except that a successful `action`
-is `{"ok": true}` with no `data` key. The tables below describe the `data`
-value. A key marked absent is left out entirely, which is different
+is `{"ok": true}` with no `data` key. An action naming a workspace, Ocean bookmark or
+mode that does not exist fails (`unknown workspace name: <name>`,
+`unknown Ocean bookmark: <name>`, `unknown mode: <name>`) instead of
+answering `ok` and doing nothing; in a batch it stops the batch at that step.
+The tables below describe the `data` value. A key marked absent is left out entirely, which is different
 from a key present with `null`.
 
 **`outputs`**
