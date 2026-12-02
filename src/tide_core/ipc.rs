@@ -285,10 +285,12 @@ pub(crate) enum EventKind {
     /// `scroll-changed`: a Scroll strip's position or columns changed.
     Scroll,
     Ebb,
+    /// `system-bell`: a client rang the system bell.
+    Bell,
 }
 
 impl EventKind {
-    const ALL: [EventKind; 12] = [
+    const ALL: [EventKind; 13] = [
         EventKind::Window,
         EventKind::Workspace,
         EventKind::Focus,
@@ -301,6 +303,7 @@ impl EventKind {
         EventKind::Engine,
         EventKind::Scroll,
         EventKind::Ebb,
+        EventKind::Bell,
     ];
 
     /// Lowercase kebab string used in the ack and in the `events` array of
@@ -321,6 +324,7 @@ impl EventKind {
             EventKind::Engine => "engine",
             EventKind::Scroll => "scroll",
             EventKind::Ebb => "ebb",
+            EventKind::Bell => "bell",
         }
     }
 }
@@ -413,6 +417,12 @@ pub(crate) enum IpcEvent {
     ScrollChanged {
         output: String,
     },
+    /// A client rang the system bell (`xdg_system_bell_v1`). The surface is
+    /// the one that asked, if it named one; TideWM itself draws and plays
+    /// nothing, the shell decides what a bell means.
+    SystemBell {
+        surface: Option<WlSurface>,
+    },
 }
 
 impl IpcEvent {
@@ -437,6 +447,7 @@ impl IpcEvent {
             IpcEvent::ModeChanged { .. } => EventKind::Mode,
             IpcEvent::EngineChanged { .. } => EventKind::Engine,
             IpcEvent::ScrollChanged { .. } => EventKind::Scroll,
+            IpcEvent::SystemBell { .. } => EventKind::Bell,
         }
     }
 
@@ -463,6 +474,7 @@ impl IpcEvent {
             IpcEvent::ModeChanged { .. } => "mode-changed",
             IpcEvent::EngineChanged { .. } => "engine-changed",
             IpcEvent::ScrollChanged { .. } => "scroll-changed",
+            IpcEvent::SystemBell { .. } => "system-bell",
         }
     }
 
@@ -530,6 +542,10 @@ impl IpcEvent {
             IpcEvent::ModeChanged { mode } => json!({ "mode": mode }),
             IpcEvent::EngineChanged { from, to } => json!({ "from": from, "to": to }),
             IpcEvent::ScrollChanged { output } => scroll_json(state, output),
+            IpcEvent::SystemBell { surface } => surface
+                .as_ref()
+                .and_then(|surface| snapshot_window(state, surface))
+                .unwrap_or(serde_json::Value::Null),
             IpcEvent::DepthSettingsChanged | IpcEvent::DepthBackgroundChanged => depth_json(state),
             IpcEvent::EbbWarning { warning } => json!(warning),
             IpcEvent::EbbPressure {
@@ -2180,6 +2196,27 @@ mod tests {
             serde_json::from_str::<EventKind>("\"config\"").unwrap(),
             EventKind::Config
         );
+        assert_eq!(
+            serde_json::from_str::<EventKind>("\"bell\"").unwrap(),
+            EventKind::Bell
+        );
+    }
+
+    #[test]
+    fn event_kind_all_lists_every_channel_once() {
+        assert_eq!(EventKind::ALL.len(), 13);
+        assert!(EventKind::ALL.contains(&EventKind::Bell));
+        // A duplicate or missing entry would make the subscribe ack lie
+        // about the channel set.
+        let names: HashSet<_> = EventKind::ALL.iter().map(|kind| kind.wire_name()).collect();
+        assert_eq!(names.len(), EventKind::ALL.len());
+    }
+
+    #[test]
+    fn system_bell_is_its_own_channel() {
+        let event = IpcEvent::SystemBell { surface: None };
+        assert!(event_matches(&HashSet::from([EventKind::Bell]), &event));
+        assert!(!event_matches(&HashSet::from([EventKind::Window]), &event));
     }
 
     #[test]
@@ -2302,6 +2339,11 @@ mod tests {
                 },
                 EventKind::Depth,
                 "depth-changed",
+            ),
+            (
+                IpcEvent::SystemBell { surface: None },
+                EventKind::Bell,
+                "system-bell",
             ),
             (
                 IpcEvent::ConfigReloaded,

@@ -60,6 +60,7 @@ pub const EVENTS: &[&str] = &[
     "engine",
     "scroll",
     "ebb",
+    "bell",
 ];
 
 /// Completion script for `shell`, or `None` when the shell is unknown.

@@ -673,7 +673,7 @@ fn check_subscribe_events(events: &[String]) -> Result<(), String> {
 /// prints one JSON line per matching event until the compositor closes the
 /// connection. Channel names are the IPC `events` array entries (`window`,
 /// `workspace`, `focus`, `urgent`, `depth`, `config`, `layout`, `output`,
-/// `mode`, `engine`, `scroll`, `ebb`); with no arguments every kind is
+/// `mode`, `engine`, `scroll`, `ebb`, `bell`); with no arguments every kind is
 /// subscribed. A stale socket file (TideWM gone without a
 /// clean drop) is removed and auto-discovery runs again, same as the
 /// one-shot path. An explicit `--socket` is never removed or replaced.
@@ -1509,7 +1509,7 @@ STREAMING:
                         ({"event": "...", "data": ...}) until TideWM exits.
                         Channel names: window, workspace, focus, urgent,
                         depth, config, layout, output, mode, engine,
-                        scroll, ebb. No names subscribes to all. Use
+                        scroll, ebb, bell. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
 DIAGNOSTICS:

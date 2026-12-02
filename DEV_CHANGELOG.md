@@ -321,6 +321,40 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `allow_tearing`, `@mod` where `$mod` is used, `$mod+$i` workspace binds, and a
   literal combo in raw `script { }` binds.
 
+- Advertised `wl_fixes` (`FixesState::new`), which lets a client destroy a
+  `wl_registry` explicitly; `delegate_dispatch2!` supplies the required
+  dispatch and no handler code was needed.
+- `ext-workspace-v1` `activate` requests now queue per manager
+  (`ExtWorkspaceState::pending`, keyed by the manager `ObjectId`) and apply
+  on that manager's `commit`, in request order, through the existing
+  `switch_workspace` path. Each workspace handle stores the `ObjectId` of the
+  manager it was created for, so a client holding two managers commits each
+  batch on the right one. A later `activate` for the same output replaces an
+  earlier one in the batch, so a repeated request cannot toggle back through
+  `workspace_auto_back_and_forth`. The batch is capped at 64 entries; `stop`
+  and `destroyed` drop it. Capability-gated requests stay off. Tests bind the
+  global over the raw wire in `handlers/ext_workspace.rs`.
+- Added `zwlr_virtual_pointer_v1` (`VirtualPointerManagerState` behind
+  `trusted_client`, `handlers/virtual_pointer.rs`). Its Smithay events go
+  through `process_input_event` unchanged. `MappedInputDevice::configured_output`
+  for `VirtualPointerDevice` returns the output the client attached, which
+  places absolute motion on it (the first physical output when none is
+  attached) and also clamps relative motion to it (to the whole layout when
+  none is attached). Absolute motion does not check pointer constraints, like
+  other absolute devices. No bypass of the session-lock checks in
+  `process_input_event`.
+- Advertised `ext_data_control_manager_v1` (`ExtDataControlState`, aliased
+  on import because the name collides with the wlr `DataControlState`) next
+  to `zwlr_data_control_manager_v1`. Both share the existing
+  `SelectionHandler for Tide`, primary selection and the `trusted_client`
+  filter.
+- Added the `xdg-system-bell-v1` global (`XdgSystemBellState`, created in
+  `Tide::new`) and `IpcEvent::SystemBell`/`EventKind::Bell` (`system-bell`,
+  channel `bell`), carrying the ringing window's snapshot or `null`. Rings
+  less than 50 ms apart are dropped so a client cannot flood subscribers.
+  Served through `tidectl subscribe bell` and Wave `on "system-bell"`
+  handlers through the existing `emit_ipc_event` path. The `ring` handler and
+  the `SystemBell` window payload are covered by tests.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

@@ -13,6 +13,7 @@ use smithay::{
         compositor::{CompositorClientState, CompositorState},
         cursor_shape::CursorShapeManagerState,
         dmabuf::DmabufState,
+        fixes::FixesState,
         foreign_toplevel_list::ForeignToplevelListState,
         fractional_scale::FractionalScaleManagerState,
         idle_inhibit::IdleInhibitManagerState,
@@ -30,8 +31,9 @@ use smithay::{
         relative_pointer::RelativePointerManagerState,
         security_context::SecurityContextState,
         selection::{
-            data_device::DataDeviceState, primary_selection::PrimarySelectionState,
-            wlr_data_control::DataControlState,
+            data_device::DataDeviceState,
+            ext_data_control::DataControlState as ExtDataControlState,
+            primary_selection::PrimarySelectionState, wlr_data_control::DataControlState,
         },
         session_lock::SessionLockManagerState,
         shell::{
@@ -45,8 +47,10 @@ use smithay::{
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
         virtual_keyboard::VirtualKeyboardManagerState,
+        virtual_pointer::VirtualPointerManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
+        xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
     },
 };
@@ -103,6 +107,7 @@ impl Tide {
         let dh = display.handle();
 
         let compositor_state = CompositorState::new::<Self>(&dh);
+        let fixes_state = FixesState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
         let kde_decoration_state = KdeDecorationState::new::<Self>(
@@ -119,6 +124,11 @@ impl Tide {
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         let data_control_state =
             DataControlState::new::<Self, _>(&dh, Some(&primary_selection_state), trusted_client);
+        let ext_data_control_state = ExtDataControlState::new::<Self, _>(
+            &dh,
+            Some(&primary_selection_state),
+            trusted_client,
+        );
         let session_lock_state = SessionLockManagerState::new::<Self, _>(&dh, trusted_client);
         let xdg_activation_state = XdgActivationState::new::<Self>(&dh);
         let xdg_foreign_state = XdgForeignState::new::<Self>(&dh);
@@ -153,6 +163,9 @@ impl Tide {
             InputMethodManagerState::new::<Self, _>(&dh, trusted_client);
         let virtual_keyboard_manager_state =
             VirtualKeyboardManagerState::new::<Self, _>(&dh, trusted_client);
+        let virtual_pointer_manager_state =
+            VirtualPointerManagerState::new::<Self, _>(&dh, trusted_client);
+        let xdg_system_bell_state = XdgSystemBellState::new::<Self>(&dh);
         let _security_context_state = SecurityContextState::new::<Self, _>(&dh, trusted_client);
         let popups = PopupManager::default();
         let viewporter_state = ViewporterState::new::<Self>(&dh);
@@ -340,6 +353,7 @@ impl Tide {
             welcome_hint: None,
             last_config_event: Instant::now() - Duration::from_secs(1),
             config_reload_timer_armed: false,
+            last_bell: None,
 
             ipc: IpcState {
                 pick: None,
@@ -431,6 +445,7 @@ impl Tide {
             socket_name,
 
             compositor_state,
+            fixes_state,
             drm_syncobj_state: None,
             dmabuf_blocker_sources: HashMap::new(),
             dmabuf_blocker_source_count: 0,
@@ -446,6 +461,7 @@ impl Tide {
             data_device_state,
             primary_selection_state,
             data_control_state,
+            ext_data_control_state,
             session_lock_state,
             session_lock: SessionLock::Unlocked,
             session_lock_client: None,
@@ -480,6 +496,8 @@ impl Tide {
             text_input_manager_state,
             input_method_manager_state,
             virtual_keyboard_manager_state,
+            virtual_pointer_manager_state,
+            xdg_system_bell_state,
             popups,
             unmapped_popup_surfaces: HashSet::new(),
             unmapped_toplevels: HashMap::new(),

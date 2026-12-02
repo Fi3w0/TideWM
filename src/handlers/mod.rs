@@ -7,6 +7,7 @@ mod layer_shell;
 mod screencopy;
 pub(crate) mod tearing_control;
 pub(crate) mod virtual_keyboard;
+mod virtual_pointer;
 pub(crate) mod wlr_foreign_toplevel;
 pub(crate) mod wlr_gamma_control;
 pub(crate) mod wlr_output_management;
@@ -52,6 +53,9 @@ use smithay::wayland::security_context::{
 use smithay::wayland::selection::data_device::{
     set_data_device_focus, DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler,
 };
+use smithay::wayland::selection::ext_data_control::{
+    DataControlHandler as ExtDataControlHandler, DataControlState as ExtDataControlState,
+};
 use smithay::wayland::selection::primary_selection::{
     set_primary_focus, PrimarySelectionHandler, PrimarySelectionState,
 };
@@ -66,6 +70,7 @@ use smithay::wayland::shell::xdg::ToplevelSurface;
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
+use smithay::wayland::xdg_system_bell::XdgSystemBellHandler;
 use smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler;
 smithay::delegate_dispatch2!(Tide);
 
@@ -224,6 +229,21 @@ impl DataControlHandler for Tide {
 }
 
 //
+// ext-data-control-v1
+//
+// The newer clipboard-manager protocol, served next to the wlr variant
+// above through the same `SelectionHandler` impl and primary-selection
+// state. Newer wl-clip-persist and cliphist builds prefer it, while older
+// managers keep using `zwlr_data_control`, so both stay advertised.
+//
+
+impl ExtDataControlHandler for Tide {
+    fn data_control_state(&mut self) -> &mut ExtDataControlState {
+        &mut self.ext_data_control_state
+    }
+}
+
+//
 // Wl Output & Xdg Output
 //
 
@@ -307,6 +327,34 @@ impl IdleInhibitHandler for Tide {
 impl IdleNotifierHandler for Tide {
     fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
         &mut self.idle_notifier_state
+    }
+}
+
+//
+// xdg-system-bell-v1
+//
+// A client (usually a terminal receiving `\a`) asks for the system bell.
+// TideWM has no bell of its own: the ring becomes a `system-bell` IPC event
+// so a shell decides whether to flash, play a sound or ignore it. Rings
+// closer together than `BELL_MIN_INTERVAL` are dropped, so a client ringing
+// in a loop cannot flood subscribers or Wave handlers.
+//
+
+/// Minimum gap between accepted system-bell rings.
+const BELL_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
+fn bell_allowed(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last.is_none_or(|last| now.duration_since(last) >= BELL_MIN_INTERVAL)
+}
+
+impl XdgSystemBellHandler for Tide {
+    fn ring(&mut self, surface: Option<WlSurface>) {
+        let now = std::time::Instant::now();
+        if !bell_allowed(self.last_bell, now) {
+            return;
+        }
+        self.last_bell = Some(now);
+        self.emit_ipc_event(crate::ipc::IpcEvent::SystemBell { surface });
     }
 }
 
@@ -507,6 +555,10 @@ mod pointer_wheel_test;
 #[cfg(test)]
 #[path = "pointer_scale_test.rs"]
 mod pointer_scale_test;
+
+#[cfg(test)]
+#[path = "protocol_gaps_test.rs"]
+mod protocol_gaps_test;
 
 #[cfg(test)]
 #[path = "virtual_output_test.rs"]

@@ -65,6 +65,7 @@ use smithay::{
         compositor::{CompositorClientState, CompositorState},
         cursor_shape::CursorShapeManagerState,
         dmabuf::{DmabufGlobal, DmabufState},
+        fixes::FixesState,
         foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState},
         fractional_scale::FractionalScaleManagerState,
         idle_inhibit::IdleInhibitManagerState,
@@ -82,8 +83,9 @@ use smithay::{
         relative_pointer::RelativePointerManagerState,
         security_context::SecurityContext,
         selection::{
-            data_device::DataDeviceState, primary_selection::PrimarySelectionState,
-            wlr_data_control::DataControlState,
+            data_device::DataDeviceState,
+            ext_data_control::DataControlState as ExtDataControlState,
+            primary_selection::PrimarySelectionState, wlr_data_control::DataControlState,
         },
         session_lock::{LockSurface, SessionLockManagerState, SessionLocker},
         shell::{
@@ -97,8 +99,10 @@ use smithay::{
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
         virtual_keyboard::VirtualKeyboardManagerState,
+        virtual_pointer::VirtualPointerManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
+        xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
     },
 };
@@ -258,6 +262,9 @@ pub struct Tide {
     pub welcome_hint: Option<crate::welcome::WelcomeHint>,
     last_config_event: Instant,
     config_reload_timer_armed: bool,
+    /// Last accepted `xdg_system_bell_v1` ring, for the throttle in
+    /// `handlers/mod.rs`. `None` until the first ring.
+    pub(crate) last_bell: Option<Instant>,
 
     /// IPC event subscribers and the state they were last told about.
     pub(crate) ipc: ipc::IpcState,
@@ -273,6 +280,11 @@ pub struct Tide {
 
     // Smithay State
     pub compositor_state: CompositorState,
+    /// `wl_fixes`: lets a client explicitly destroy a `wl_registry` object,
+    /// which newer GTK and Mesa use instead of leaking it until disconnect.
+    /// No handler logic; Smithay does the object teardown.
+    #[allow(dead_code)]
+    pub fixes_state: FixesState,
     pub(crate) drm_syncobj_state: Option<smithay::wayland::drm_syncobj::DrmSyncobjState>,
     /// Implicit and explicit fence watchers keyed by their Wayland client. Signalled
     /// sources remove themselves; disconnect cleanup removes the rest.
@@ -327,6 +339,12 @@ pub struct Tide {
     /// needed here beyond the getter `DataControlHandler` requires (see
     /// `handlers/mod.rs`).
     pub data_control_state: DataControlState,
+    /// `ext-data-control-v1`: the newer clipboard-manager protocol (newer
+    /// `wl-clip-persist` and `cliphist` builds), served next to the wlr
+    /// variant above through the same `SelectionHandler` impl. Same
+    /// privileged-client rule: sandboxed security-context clients do not
+    /// see the global.
+    pub ext_data_control_state: ExtDataControlState,
     /// `ext-session-lock-v1`: lets a privileged client (swaylock, a
     /// hyprlock-style daemon) take over every output and gate all
     /// window/layer input until it decides to unlock. See
@@ -439,6 +457,20 @@ pub struct Tide {
     /// hidden from sandboxed security-context clients.
     #[allow(dead_code)]
     pub virtual_keyboard_manager_state: VirtualKeyboardManagerState,
+    /// `zwlr_virtual_pointer_v1`: lets a privileged client (wayvnc,
+    /// remote-input tools) inject pointer motion, buttons and scroll. Each
+    /// pointer is an input device: its events go through
+    /// `process_input_event` like real hardware, binds and the session lock
+    /// included (`handlers/virtual_pointer.rs`). Hidden from sandboxed
+    /// security-context clients like the virtual keyboard.
+    #[allow(dead_code)]
+    pub virtual_pointer_manager_state: VirtualPointerManagerState,
+    /// `xdg_system_bell_v1`: lets a client ring the system bell (a terminal
+    /// emitting `\a`). TideWM draws nothing and plays nothing itself; the
+    /// ring is forwarded as a `system-bell` IPC event (`handlers/mod.rs`
+    /// throttles repeated rings) so a shell can flash or make a sound.
+    #[allow(dead_code)]
+    pub xdg_system_bell_state: XdgSystemBellState,
     /// `ext-foreign-toplevel-list-v1`: exposes every mapped toplevel to
     /// external tooling (bars, taskbars, window switchers) as a handle
     /// carrying title/app_id. One handle per mapped toplevel, created in

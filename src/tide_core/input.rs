@@ -43,6 +43,7 @@ use smithay::{
         pointer_constraints::{with_pointer_constraint, PointerConstraint},
         shell::wlr_layer::KeyboardInteractivity,
         virtual_keyboard::VirtualKeyboardDevice,
+        virtual_pointer::VirtualPointerDevice,
     },
 };
 
@@ -89,6 +90,14 @@ impl MappedInputDevice for VirtualKeyboardDevice {
 
     fn virtual_keyboard(&self) -> Option<&VirtualKeyboardDevice> {
         Some(self)
+    }
+}
+
+impl MappedInputDevice for VirtualPointerDevice {
+    fn configured_output(&self, _mappings: &HashMap<InputDevice, Output>) -> Option<Output> {
+        // A `zwlr_virtual_pointer_v1` carries its own output choice; an
+        // absolute position is relative to that output, not the layout.
+        self.output()
     }
 }
 

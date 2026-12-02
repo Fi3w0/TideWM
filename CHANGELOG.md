@@ -110,6 +110,19 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   rule key, the caustics idle frame-rate decay (`idle_fps`, `idle_after`),
   and the Wave examples that did not load now do.
 
+- Newer GTK and Mesa clients can destroy their registry object explicitly
+  (`wl_fixes`) instead of keeping it until they disconnect.
+- A bar switching workspaces through `ext-workspace-v1` now sees the switch
+  happen when it commits its batch, as the protocol says, instead of
+  instantly on each request.
+- Remote-desktop tools such as wayvnc can move the pointer, click and
+  scroll through the virtual-pointer protocol, handled like a real mouse.
+- Newer clipboard managers that speak the newer `ext-data-control-v1`
+  protocol (recent `wl-clip-persist` and `cliphist`) now work next to the
+  existing `wlr-data-control` support.
+- Terminals and other apps can ring the system bell: TideWM reports it as a
+  `system-bell` event (channel `bell`) so a shell can flash or play a sound,
+  and rapid rings are throttled.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.
