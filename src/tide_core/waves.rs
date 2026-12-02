@@ -16,10 +16,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod source;
+pub(crate) use source::SourcePosition;
+
 /// One parsed line (or block) from a `.wave` file. Deliberately untyped
 /// beyond this shape -- `config.rs` decides what a given `keyword`/`key`
 /// means when lowering a fully-merged list of these into `RawConfig`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) enum Entry {
     /// `key = value`
     Assign(String, String),
@@ -36,6 +39,7 @@ pub(crate) enum Entry {
     /// `on "event" { ... }` -- the event name and the transpiled Lua
     /// function source (a `function() ... end` literal).
     Handler(String, String),
+    Located(Box<Entry>, SourcePosition),
 }
 
 /// Strips a `#` comment, but only outside a quoted string -- a spawn
@@ -79,7 +83,7 @@ pub(crate) fn merge_into(target: &mut Vec<Entry>, incoming: Vec<Entry>) {
         .enumerate()
         .filter_map(|(index, entry)| entry.as_ref().map(|entry| (index, entry)))
     {
-        match entry {
+        match entry.kind() {
             Entry::Assign(key, _) if !assign_is_multi(key) => {
                 assigns.entry(key.clone()).or_default().push(index);
             }
@@ -97,60 +101,44 @@ pub(crate) fn merge_into(target: &mut Vec<Entry>, incoming: Vec<Entry>) {
         }
     }
 
-    for entry in incoming {
-        match entry {
-            Entry::Assign(key, value) => {
-                if assign_is_multi(&key) {
-                    slots.push(Some(Entry::Assign(key, value)));
-                } else {
-                    invalidate_slots(&mut slots, assigns.remove(&key));
-                    let index = slots.len();
-                    assigns.insert(key.clone(), vec![index]);
-                    slots.push(Some(Entry::Assign(key, value)));
-                }
+    for mut entry in incoming {
+        match entry.kind() {
+            Entry::Assign(key, _) if !assign_is_multi(key) => {
+                invalidate_slots(&mut slots, assigns.remove(key));
+                assigns.insert(key.clone(), vec![slots.len()]);
             }
-            Entry::VarDef(name, value) => {
-                invalidate_slots(&mut slots, variables.remove(&name));
-                let index = slots.len();
-                variables.insert(name.clone(), vec![index]);
-                slots.push(Some(Entry::VarDef(name, value)));
+            Entry::VarDef(name, _) => {
+                invalidate_slots(&mut slots, variables.remove(name));
+                variables.insert(name.clone(), vec![slots.len()]);
             }
-            Entry::Bind(combo, action) => {
-                invalidate_slots(&mut slots, binds.remove(&combo));
-                let index = slots.len();
-                binds.insert(combo.clone(), vec![index]);
-                slots.push(Some(Entry::Bind(combo, action)));
+            Entry::Bind(combo, _) => {
+                invalidate_slots(&mut slots, binds.remove(combo));
+                binds.insert(combo.clone(), vec![slots.len()]);
             }
-            Entry::Handler(event, body) => {
-                invalidate_slots(&mut slots, handlers.remove(&event));
-                let index = slots.len();
-                handlers.insert(event.clone(), vec![index]);
-                slots.push(Some(Entry::Handler(event, body)));
+            Entry::Handler(event, _) => {
+                invalidate_slots(&mut slots, handlers.remove(event));
+                handlers.insert(event.clone(), vec![slots.len()]);
             }
-            Entry::Include(_) => {
-                // Resolved away before merging ever sees it -- see `resolve`.
-            }
-            Entry::Block(keyword, header, body) if block_is_keyed(&keyword) => {
-                let existing = keyed_blocks
-                    .get(&keyword)
-                    .and_then(|headers| headers.get(&header))
-                    .copied();
-                if let Some(index) = existing {
-                    let Some(Entry::Block(_, _, existing_body)) = slots[index].as_mut() else {
-                        unreachable!("keyed block index must address a live block")
+            Entry::Include(_) => continue, // Already handled by the resolver.
+            Entry::Block(keyword, header, _) if block_is_keyed(keyword) => {
+                let headers = keyed_blocks.entry(keyword.clone()).or_default();
+                if let Some(&index) = headers.get(header) {
+                    let Some(Entry::Block(_, _, existing_body)) =
+                        slots[index].as_mut().map(Entry::kind_mut)
+                    else {
+                        unreachable!("keyed block index must address a live block");
                     };
-                    merge_into(existing_body, body);
-                } else {
-                    let index = slots.len();
-                    keyed_blocks
-                        .entry(keyword.clone())
-                        .or_default()
-                        .insert(header.clone(), index);
-                    slots.push(Some(Entry::Block(keyword, header, body)));
+                    let Entry::Block(_, _, body) = entry.kind_mut() else {
+                        unreachable!()
+                    };
+                    merge_into(existing_body, std::mem::take(body));
+                    continue;
                 }
+                headers.insert(header.clone(), slots.len());
             }
-            entry @ Entry::Block(..) => slots.push(Some(entry)),
+            _ => {}
         }
+        slots.push(Some(entry));
     }
     target.extend(slots.into_iter().flatten());
 }

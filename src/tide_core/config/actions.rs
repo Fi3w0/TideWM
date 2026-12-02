@@ -500,36 +500,36 @@ pub(super) fn parse_keybind(
         }
     }
 
+    let mut skip = |msg| {
+        warnings::push(warnings, msg);
+        None
+    };
     let Some(key_name) = ordinary_keys.pop() else {
-        warnings.push(format!("Keybind \"{combo}\" has no key, skipped"));
-        return None;
+        return skip(format!("Keybind \"{combo}\" has no key, skipped"));
     };
     let keysym = xkb::keysym_from_name(&key_name, xkb::KEYSYM_CASE_INSENSITIVE);
     if keysym.raw() == 0 {
         tracing::warn!(key = %key_name, combo, "Unknown key name in keybind, skipping");
-        warnings.push(format!(
+        return skip(format!(
             "Unknown key \"{key_name}\" in keybind \"{combo}\", skipped"
         ));
-        return None;
     }
     let mut held_keysyms = Vec::with_capacity(ordinary_keys.len());
     for held_name in ordinary_keys {
         let held = xkb::keysym_from_name(&held_name, xkb::KEYSYM_CASE_INSENSITIVE);
         if held.raw() == 0 {
-            warnings.push(format!(
+            return skip(format!(
                 "Unknown helper key \"{held_name}\" in keybind \"{combo}\", skipped"
             ));
-            return None;
         }
         held_keysyms.push(held);
     }
 
     let action_text = action.to_string();
     let Some(action) = parse_action(action) else {
-        warnings.push(format!(
+        return skip(format!(
             "Unknown action \"{action}\" for keybind \"{combo}\", skipped"
         ));
-        return None;
     };
 
     if lint_footguns

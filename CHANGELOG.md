@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Config warnings show the source file and line when available. Misspelled
+  settings and blocks suggest the closest valid name in the warning panel,
+  `tidectl diagnostics`, and `TideWM --validate`.
 - Closing a laptop lid with an external display enabled moves windows and
   workspaces off the built-in panel. Opening the lid brings the panel back.
 - Keyboard, pointer, or touch input wakes monitors put to sleep by a TideWM
