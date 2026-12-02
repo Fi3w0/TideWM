@@ -89,15 +89,17 @@ mod devices;
 use devices::apply_touchpad_block;
 pub(crate) use devices::valid_virtual_output_name;
 use devices::{
-    apply_gpu_block, apply_input_block, apply_switch_events_block, apply_xwayland_block,
-    lower_output_block, lower_virtual_output_block, parse_adaptive_sync, parse_position,
-    GpuConfigRaw, SwitchEventsRaw,
+    apply_input_block, apply_switch_events_block, apply_xwayland_block, lower_output_block,
+    lower_virtual_output_block, parse_adaptive_sync, parse_position, SwitchEventsRaw,
 };
 pub use devices::{
-    parse_mode_str, AdaptiveSync, GpuConfig, GpuSelector, GpuVendor, InputConfig,
-    InputDeviceConfig, MouseConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig, TrackLayout,
-    VirtualOutputConfig, XwaylandConfig,
+    parse_mode_str, AdaptiveSync, InputConfig, InputDeviceConfig, MouseConfig, OutputConfig,
+    SwitchEventsConfig, TouchpadConfig, TrackLayout, VirtualOutputConfig, XwaylandConfig,
 };
+
+mod gpu;
+use gpu::{apply_gpu_block, GpuConfigRaw};
+pub use gpu::{GpuConfig, GpuSelector, GpuVendor};
 
 mod shaders;
 pub(crate) use shaders::expand_shader_sources;
@@ -356,19 +358,31 @@ pub struct Config {
     pub input: InputConfig,
     pub xwayland: XwaylandConfig,
     pub spawn: Vec<String>,
-    /// Global adaptive-sync default, overridable per output.
+    /// Global adaptive-sync default; a `output { }`'s own `adaptive_sync`
+    /// beats it, same override shape `gaps`/`scale`/etc. already use. See
+    /// `AdaptiveSync`'s own doc for what actually happens with this today.
     pub adaptive_sync: AdaptiveSync,
-    /// Fullscreen direct-scanout tearing, overridable per output and app.
+    /// Global opt-in for fullscreen direct-scanout async page flips (tearing).
+    /// Off by default; per-output `output { allow_tearing = ... }` and per-app
+    /// `rule { allow_tearing = true|false|force }` can refine it.
     pub allow_tearing: bool,
+    /// While tearing, move a hardware cursor that only changed position with
+    /// the legacy DRM cursor ioctl instead of leaving async flips for a
+    /// synchronous frame. On by default; a switch for drivers that misbehave.
     pub async_cursor_move: bool,
     pub lid_close_disables_panel: bool,
     pub dpms_wake_on_input: bool,
     pub outputs: Vec<OutputConfig>,
-    /// Compositor-only outputs created at startup and reconciled on reload.
+    /// `virtual_output` blocks: compositor-only outputs created at startup
+    /// and reconciled on reload.
     pub virtual_outputs: Vec<VirtualOutputConfig>,
-    /// Startup-only DRM GPU ownership and render-node policy.
+    /// Startup-only DRM GPU ownership and render-node policy. The nested
+    /// backend is initialized before config hot reload can replace hardware,
+    /// so changes take effect on the next TideWM start.
     pub gpu: GpuConfig,
-    /// Laptop lid and tablet-mode bindings, available under udev.
+    /// Laptop lid / tablet-mode switch bindings, udev backend only. winit
+    /// has no host-independent access to libinput's switch capability, so
+    /// on a nested session these just sit unused.
     pub switch_events: SwitchEventsConfig,
     /// Per-app placement applied when a window first maps (`for_window`/
     /// `windowrule`'s own idea). See `WindowRule::matches`.
