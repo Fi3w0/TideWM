@@ -76,7 +76,7 @@ on "workspace-changed" {
 
 **Multi-file:** `include "path.wave"` as its own statement, repeatable (one per line), in any file (the main one, or one it includes). Each path resolves relative to the file that lists it; `~/` expands to your home directory. Rules:
 
-- `input { }`, `input { touchpad { } }`, `env { }`, `gpu { }`, `switch_events { }`, and a given `mode <name> { }` merge field-by-field across files — the same key set from two files combines rather than one replacing the other.
+- `input { }`, `input { touchpad { } }`, `input { mouse { } }`, `env { }`, `gpu { }`, `switch_events { }`, and a given `mode <name> { }` merge field-by-field across files — the same key set from two files combines rather than one replacing the other.
 - `input { device <name> { } }`, `output <name> { }`, `rule { }`, and `layer_rule { }` blocks accumulate — entries from every file all end up present. Later device blocks with the same exact name replace only the fields they set.
 - A later `include` overlays an earlier one.
 - **The including file's own keys always win over anything it includes.** If `config.wave` includes `overrides.wave`, and both set `gaps`, `config.wave`'s own value wins — put an override directly in the file doing the including, not in a file you list last.
@@ -1609,21 +1609,31 @@ env {
 | `repeat_rate` | integer (Hz) | `25` | Repeat rate once it starts. |
 | `focus_follows_mouse` | bool | `true` | Moving the pointer over a window focuses it. |
 | `unfocus_on_empty` | bool | `false` | With hover focus enabled, moving onto empty desktop/Ocean canvas clears keyboard focus instead of retaining the last window. |
+| `numlock` | bool | `false` | Turn Num Lock on when the session keyboard is created. Applied at startup only; a config reload leaves the current state alone. |
 | `xkb_layout` | string | unset | xkbcommon layout(s), comma-separated for a switchable multi-layout setup (e.g. `us,de`). Unset falls back to the `XKB_DEFAULT_*` env vars. Hot-reloaded; an invalid value is logged and ignored, keeping the previous keymap. |
 | `xkb_variant` | string | unset | xkbcommon variant(s), one per layout. |
 | `xkb_options` | string | unset | xkbcommon options, e.g. `grp:alt_shift_toggle` to cycle multiple layouts. |
 | `xkb_model` | string | unset | xkbcommon keyboard model. |
 | `xkb_rules` | string | unset | xkbcommon rules file. |
 | `track_layout` | `global` \| `window` | `global` | `global` keeps one layout for the whole session (today's behaviour). `window` gives each window its own XKB layout group: focus changes store the layout of the window being left and restore the new window's layout, so typing Russian in one window and English in another needs no manual switch. A window's first focus starts at the first layout. `switch-layout` and `layout-changed` work the same either way; with `window`, `layout-changed` also fires on focus-driven switches. |
+| `mouse { }` | block | unset | Libinput settings for mice and trackpoints; see below. |
 
 ### `input { device <name> { } }`
 
-Per-device output mapping and calibration are available on the standalone udev backend. The block header is the exact, case-sensitive descriptive name reported by `libinput list-devices`. This follows Hyprland's exact device-name selection while using niri's `map-to-output` and six-number calibration semantics. Multiple matching blocks fold in config order, with the last value for each field winning.
+Per-device output mapping, calibration and libinput pointer settings are available on the standalone udev backend. The block header is the exact, case-sensitive descriptive name reported by `libinput list-devices`. This follows Hyprland's exact device-name selection while using niri's `map-to-output` and six-number calibration semantics. Multiple matching blocks fold in config order, with the last value for each field winning.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `map_to_output` | output name | unset | Maps absolute pointer, touch, and tablet coordinates into that output's logical geometry. Relative devices are confined to the same output. If the output is disconnected, the device temporarily uses TideWM's ordinary fallback and binds again when the output returns. |
 | `calibration_matrix` | list of 6 finite floats | unset | Sends `[a, b, c, d, e, f]` to libinput as the first two rows of its affine calibration matrix: `x' = ax + by + c`, `y' = dx + ey + f`. Removing the key on reload restores the device's libinput/udev default matrix. |
+| `accel_speed` | float | unset | `-1.0` (slowest) to `1.0` (fastest). Out-of-range and non-finite values are ignored. |
+| `accel_profile` | string | unset | `adaptive` or `flat`. |
+| `natural_scroll` | bool | unset | Reverse scroll direction for this device. |
+| `left_handed` | bool | unset | Swap left and right buttons for this device. |
+| `middle_emulation` | bool | unset | Emulate a middle click from a simultaneous left+right press. |
+| `enabled` | bool | unset | `false` disables the device completely; `true` re-enables it. Unset leaves the current send-events mode alone, so a touchpad toggled off with `toggle-touchpad` stays off. When set, it wins over `toggle-touchpad`: the toggle skips this device. |
+
+These pointer settings override the `mouse { }` and `touchpad { }` blocks for this device. Removing one of them on reload does not restore libinput's default; restart TideWM or set the value explicitly. `calibration_matrix` keeps its existing reset behaviour.
 
 ```
 input {
@@ -1679,6 +1689,31 @@ input {
     }
 }
 ```
+
+### `input { mouse { } }`
+
+udev backend only, like the touchpad block. Applies to every libinput device that has the pointer capability and no tap fingers, so mice, trackpoints and trackballs get these settings while touchpads keep using `touchpad { }`. Every key is opt-in: omit it and libinput's current value stays.
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `natural_scroll` | bool | unset | Reverse scroll direction. |
+| `left_handed` | bool | unset | Swap left and right buttons. |
+| `middle_emulation` | bool | unset | Emulate a middle click from a simultaneous left+right press. |
+| `accel_speed` | float | unset | `-1.0` (slowest) to `1.0` (fastest). Out-of-range and non-finite values are ignored. |
+| `accel_profile` | string | unset | `adaptive` or `flat`. |
+| `scroll_method` | string | unset | `none` or `on-button-down`. `two-finger` and `edge` need a touchpad and are ignored here. |
+
+```
+input {
+    mouse {
+        accel_profile = flat
+        accel_speed = -0.5
+        natural_scroll = true
+    }
+}
+```
+
+Applied at startup/hotplug and re-applied to already-connected devices on config reload.
 
 ### `xwayland { }`
 
@@ -2117,7 +2152,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `focus-urgent` — jump to whichever window is currently marked urgent, if any
 - `focus-floating` / `focus-tiling` — focus the most recently used floating or tiled window on the focused output; `switch-focus-between-floating-and-tiling` toggles between the two layers
 - `toggle-keyboard-shortcuts-inhibit` — turn the focused client's shortcuts inhibitor off or back on (VMs, remote desktops). While an inhibitor is active this is the only bind that still fires, so keep it bound
-- `toggle-touchpad` — disable or re-enable every touchpad (physical touchpads only; the choice survives hotplug and config reloads, not a restart)
+- `toggle-touchpad` — disable or re-enable every touchpad (physical touchpads only; the choice survives hotplug and config reloads, not a restart). A touchpad whose `input { device "<name>" { } }` block sets `enabled` is skipped, since that value always wins
 - `load-config-file:<path>` — switch this session to another config file and reload it (`tidectl load-config <file>` resolves a relative path first). If the file is missing or fails to load, the current config stays and the error overlay says why. Session-only: nothing is written, and a restart goes back to the normal path (or `-c`). It is as powerful as editing your config, so keep the IPC socket private
 - `reload-config` — re-read the config files now (what the file watcher does automatically); `tidectl reload` is the shorthand
 - `focus-left` / `focus-right` / `focus-up` / `focus-down` — Classic selects by live screen geometry. Ocean compares the current camera projection, keeps the camera still for a visible neighbor, and glides it to an off-camera neighbor using `ocean.camera_animation_ms`/`camera_sway`; screen pins use their viewport position.

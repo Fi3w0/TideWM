@@ -33,7 +33,8 @@ use smithay::{
     },
     output::Output,
     reexports::input::{
-        AccelProfile, ClickMethod, Device as InputDevice, DeviceConfigResult, DragLockState,
+        AccelProfile, ClickMethod, Device as InputDevice,
+        DeviceCapability as LibinputDeviceCapability, DeviceConfigResult, DragLockState,
         ScrollMethod, SendEventsMode,
     },
     utils::{Logical, Point, Rectangle, Size, SERIAL_COUNTER},
@@ -53,7 +54,10 @@ use std::{
 };
 
 use crate::{
-    config::{Action, Direction, InputDeviceConfig, Keybind, LayoutSwitch, Mods, TouchpadConfig},
+    config::{
+        Action, Direction, InputDeviceConfig, Keybind, LayoutSwitch, Mods, MouseConfig,
+        TouchpadConfig,
+    },
     grabs::{
         resize_grab::ResizeEdge, CascadeResizeGrab, GrabCompletion, MoveSurfaceGrab, OceanPanGrab,
         OceanTileMoveGrab, ResizeSurfaceGrab, TileMoveGrab, TileResizeGrab, TileWindowResizeGrab,
@@ -321,6 +325,82 @@ pub fn apply_touchpad_config(cfg: &TouchpadConfig, device: &mut InputDevice) {
     }
 }
 
+/// A pointer device that is not a touchpad: mice, trackpoints and
+/// trackballs all report the pointer capability and zero tap fingers,
+/// while touchpads report at least one.
+fn is_mouse_class(has_pointer: bool, tap_fingers: u32) -> bool {
+    has_pointer && tap_fingers == 0
+}
+
+/// Scroll methods a mouse or trackpoint can use. Two-finger and edge scroll
+/// need a touchpad's fingers, so the mouse block does not offer them.
+fn mouse_scroll_method(value: &str) -> Option<ScrollMethod> {
+    match value {
+        "none" => Some(ScrollMethod::NoScroll),
+        "on-button-down" => Some(ScrollMethod::OnButtonDown),
+        _ => None,
+    }
+}
+
+/// Applies `input { mouse { } }` to a libinput device that is a pointer and
+/// not a touchpad. Touchpads keep their own block, so this returns before
+/// changing anything for them. Unset fields leave libinput alone.
+pub fn apply_mouse_config(cfg: &MouseConfig, device: &mut InputDevice) {
+    if !is_mouse_class(
+        device.has_capability(LibinputDeviceCapability::Pointer),
+        device.config_tap_finger_count(),
+    ) {
+        return;
+    }
+
+    if let Some(enabled) = cfg.natural_scroll {
+        warn_on_config_err(
+            device.config_scroll_set_natural_scroll_enabled(enabled),
+            "natural_scroll",
+        );
+    }
+    if let Some(enabled) = cfg.left_handed {
+        warn_on_config_err(device.config_left_handed_set(enabled), "left_handed");
+    }
+    if let Some(enabled) = cfg.middle_emulation {
+        warn_on_config_err(
+            device.config_middle_emulation_set_enabled(enabled),
+            "middle_emulation",
+        );
+    }
+    if let Some(speed) = cfg.accel_speed {
+        warn_on_config_err(device.config_accel_set_speed(speed), "accel_speed");
+    }
+    if let Some(profile) = &cfg.accel_profile {
+        apply_accel_profile(device, profile);
+    }
+    if let Some(method) = &cfg.scroll_method {
+        match mouse_scroll_method(method) {
+            Some(method) => {
+                warn_on_config_err(device.config_scroll_set_method(method), "scroll_method")
+            }
+            None => tracing::warn!(
+                value = %method,
+                "Unknown scroll_method for a mouse, ignoring"
+            ),
+        }
+    }
+}
+
+fn apply_accel_profile(device: &mut InputDevice, profile: &str) {
+    match profile {
+        "flat" => warn_on_config_err(
+            device.config_accel_set_profile(AccelProfile::Flat),
+            "accel_profile",
+        ),
+        "adaptive" => warn_on_config_err(
+            device.config_accel_set_profile(AccelProfile::Adaptive),
+            "accel_profile",
+        ),
+        other => tracing::warn!(value = other, "Unknown accel_profile, ignoring"),
+    }
+}
+
 /// Disables or re-enables a touchpad-class device without touching the rest
 /// of `[input.touchpad]` (`toggle-touchpad`).
 fn apply_touchpad_power(device: &mut InputDevice, disabled: bool) {
@@ -333,6 +413,14 @@ fn apply_touchpad_power(device: &mut InputDevice, disabled: bool) {
         SendEventsMode::ENABLED
     };
     warn_on_config_err(device.config_send_events_set_mode(mode), "toggle_touchpad");
+}
+
+/// `toggle-touchpad` leaves a device alone when its `device` block sets
+/// `enabled`: registration and config reload apply that value after the
+/// toggle, so letting the toggle override it would only last until the next
+/// reload.
+fn toggle_touchpad_applies(device_enabled: Option<bool>) -> bool {
+    device_enabled.is_none()
 }
 
 fn warn_on_config_err(result: DeviceConfigResult, setting: &str) {
@@ -357,6 +445,43 @@ fn apply_device_calibration(
         warn_on_config_err(
             device.config_calibration_set_matrix(matrix),
             "calibration_matrix",
+        );
+    }
+}
+
+/// Applies a matching `input { device "<name>" { } }` block. Class blocks
+/// (`touchpad`, `mouse`) run first, so these fields win. `toggle-touchpad`
+/// also runs before this, so an `enabled = false` device block still wins;
+/// an unset `enabled` leaves send-events mode alone and cannot re-enable a
+/// touchpad the user toggled off.
+fn apply_device_overrides(config: &InputDeviceConfig, device: &mut InputDevice) {
+    if let Some(enabled) = config.enabled {
+        let mode = if enabled {
+            SendEventsMode::ENABLED
+        } else {
+            SendEventsMode::DISABLED
+        };
+        warn_on_config_err(device.config_send_events_set_mode(mode), "enabled");
+    }
+    if let Some(speed) = config.accel_speed {
+        warn_on_config_err(device.config_accel_set_speed(speed), "accel_speed");
+    }
+    if let Some(profile) = &config.accel_profile {
+        apply_accel_profile(device, profile);
+    }
+    if let Some(enabled) = config.natural_scroll {
+        warn_on_config_err(
+            device.config_scroll_set_natural_scroll_enabled(enabled),
+            "natural_scroll",
+        );
+    }
+    if let Some(enabled) = config.left_handed {
+        warn_on_config_err(device.config_left_handed_set(enabled), "left_handed");
+    }
+    if let Some(enabled) = config.middle_emulation {
+        warn_on_config_err(
+            device.config_middle_emulation_set_enabled(enabled),
+            "middle_emulation",
         );
     }
 }
@@ -470,11 +595,13 @@ fn completed_swipe_direction(delta_x: f64, delta_y: f64, threshold: f64) -> Opti
 impl Tide {
     pub(crate) fn register_input_device(&mut self, device: &mut InputDevice) {
         apply_touchpad_config(&self.config.input.touchpad, device);
+        apply_mouse_config(&self.config.input.mouse, device);
         if self.input.touchpads_disabled {
             apply_touchpad_power(device, true);
         }
         let device_config = self.config.input.resolve_device(device.name().as_ref());
         apply_device_calibration(&device_config, device, false);
+        apply_device_overrides(&device_config, device);
         if !self.input.known_input_devices.contains(device) {
             self.input.known_input_devices.push(device.clone());
         }
@@ -487,7 +614,10 @@ impl Tide {
         self.input.touchpads_disabled = !self.input.touchpads_disabled;
         let disabled = self.input.touchpads_disabled;
         for device in &mut self.input.known_input_devices {
-            apply_touchpad_power(device, disabled);
+            let configured = self.config.input.resolve_device(device.name().as_ref());
+            if toggle_touchpad_applies(configured.enabled) {
+                apply_touchpad_power(device, disabled);
+            }
         }
         tracing::info!(disabled, "Touchpads toggled");
     }
@@ -504,6 +634,7 @@ impl Tide {
         let touchpad = &self.config.input.touchpad;
         for device in &mut self.input.known_input_devices {
             apply_touchpad_config(touchpad, device);
+            apply_mouse_config(&self.config.input.mouse, device);
             if self.input.touchpads_disabled {
                 apply_touchpad_power(device, true);
             }
@@ -513,6 +644,7 @@ impl Tide {
             let reset =
                 previous.calibration_matrix.is_some() && current.calibration_matrix.is_none();
             apply_device_calibration(&current, device, reset);
+            apply_device_overrides(&current, device);
         }
         self.refresh_input_device_outputs();
     }
@@ -3983,6 +4115,32 @@ mod tests {
 
     fn rect() -> Rectangle<i32, Logical> {
         Rectangle::new(Point::from((100, 100)), Size::from((200, 200)))
+    }
+
+    #[test]
+    fn mouse_class_needs_a_pointer_and_no_tap_fingers() {
+        assert!(is_mouse_class(true, 0));
+        assert!(!is_mouse_class(true, 3));
+        assert!(!is_mouse_class(false, 0));
+        assert!(!is_mouse_class(false, 3));
+    }
+
+    #[test]
+    fn toggle_touchpad_skips_devices_with_an_explicit_enabled() {
+        assert!(toggle_touchpad_applies(None));
+        assert!(!toggle_touchpad_applies(Some(true)));
+        assert!(!toggle_touchpad_applies(Some(false)));
+    }
+
+    #[test]
+    fn mouse_scroll_method_only_accepts_methods_a_mouse_has() {
+        assert_eq!(mouse_scroll_method("none"), Some(ScrollMethod::NoScroll));
+        assert_eq!(
+            mouse_scroll_method("on-button-down"),
+            Some(ScrollMethod::OnButtonDown)
+        );
+        assert_eq!(mouse_scroll_method("two-finger"), None);
+        assert_eq!(mouse_scroll_method("edge"), None);
     }
 
     #[test]

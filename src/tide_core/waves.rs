@@ -43,7 +43,7 @@ pub(crate) enum Entry {
 fn block_is_keyed(keyword: &str) -> bool {
     matches!(
         keyword,
-        "input" | "touchpad" | "env" | "gpu" | "switch_events" | "mode" | "ripple_preset"
+        "input" | "touchpad" | "mouse" | "env" | "gpu" | "switch_events" | "mode" | "ripple_preset"
     )
 }
 
@@ -288,6 +288,36 @@ mod tests {
                     vec![Entry::Assign("scale".into(), "2.0".into())]
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn mouse_blocks_merge_field_by_field_across_files() {
+        let mouse = |body| block("input", "", vec![block("mouse", "", body)]);
+        let mut acc = Vec::new();
+        merge_into(
+            &mut acc,
+            vec![mouse(vec![
+                assign("accel_speed", "0.5"),
+                assign("natural_scroll", "true"),
+            ])],
+        );
+        merge_into(&mut acc, vec![mouse(vec![assign("accel_speed", "bad")])]);
+
+        assert_eq!(
+            acc,
+            vec![block(
+                "input",
+                "",
+                vec![block(
+                    "mouse",
+                    "",
+                    vec![
+                        assign("natural_scroll", "true"),
+                        assign("accel_speed", "bad")
+                    ]
+                )]
+            )]
         );
     }
 }

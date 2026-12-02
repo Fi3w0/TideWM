@@ -132,6 +132,14 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   toolbars, while TideWM keeps it in its tile or floating rect and keeps
   every other window visible. The `windows` query reports it as
   `windowed_fullscreen`.
+- A specific mouse or touchpad can now be tuned or turned off with
+  per-device acceleration, scrolling, button and `enabled` settings in
+  `input { device "<name>" { } }`. A device with `enabled` set is skipped
+  by `toggle-touchpad`.
+- `input { numlock = true }` turns Num Lock on when the session starts.
+- Mice and trackpoints can now be configured with an `input { mouse { } }`
+  block for acceleration, natural scrolling, left-handed buttons, middle
+  emulation and scroll method.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

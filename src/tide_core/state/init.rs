@@ -71,13 +71,24 @@ use super::{
 };
 
 use smithay::{
-    input::keyboard::XkbConfig,
+    input::keyboard::{KeyboardHandle, XkbConfig},
     reexports::{
         calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction},
         wayland_server::Display,
     },
     wayland::socket::ListeningSocketSource,
 };
+
+/// Turns Num Lock on from the first frame when `input { numlock = true }`.
+/// Startup only, like niri; a config reload leaves the current state alone.
+fn apply_startup_numlock(keyboard: &KeyboardHandle<Tide>, enabled: bool) {
+    if !enabled {
+        return;
+    }
+    let mut modifier_state = keyboard.modifier_state();
+    modifier_state.num_lock = true;
+    keyboard.set_modifier_state(modifier_state);
+}
 
 impl Tide {
     pub fn new(event_loop: &mut EventLoop<'static, Tide>, display: Display<Self>) -> Self {
@@ -196,27 +207,28 @@ impl Tide {
         // config must not take the whole compositor down with it -- fall
         // back to the default keymap (which always compiles) and log it,
         // rather than unwrapping a config-controlled `Result`.
-        if seat
-            .add_keyboard(
-                config.input.xkb_config(),
-                config.input.repeat_delay,
-                config.input.repeat_rate,
-            )
-            .is_err()
-        {
-            tracing::error!(
-                layout = %config.input.xkb_layout,
-                variant = %config.input.xkb_variant,
-                options = ?config.input.xkb_options,
-                "Configured XKB keymap failed to compile, falling back to default layout"
-            );
-            seat.add_keyboard(
-                XkbConfig::default(),
-                config.input.repeat_delay,
-                config.input.repeat_rate,
-            )
-            .expect("default XKB keymap must always compile");
-        }
+        let keyboard = match seat.add_keyboard(
+            config.input.xkb_config(),
+            config.input.repeat_delay,
+            config.input.repeat_rate,
+        ) {
+            Ok(keyboard) => keyboard,
+            Err(_) => {
+                tracing::error!(
+                    layout = %config.input.xkb_layout,
+                    variant = %config.input.xkb_variant,
+                    options = ?config.input.xkb_options,
+                    "Configured XKB keymap failed to compile, falling back to default layout"
+                );
+                seat.add_keyboard(
+                    XkbConfig::default(),
+                    config.input.repeat_delay,
+                    config.input.repeat_rate,
+                )
+                .expect("default XKB keymap must always compile")
+            }
+        };
+        apply_startup_numlock(&keyboard, config.input.numlock);
 
         // Notify clients that we have a pointer (mouse)
         // Here we assume that there is always pointer plugged in

@@ -517,6 +517,10 @@ mod idle_redraw_test;
 mod input_sequence_test;
 
 #[cfg(test)]
+#[path = "input_config_test.rs"]
+mod input_config_test;
+
+#[cfg(test)]
 #[path = "kde_decoration_test.rs"]
 mod kde_decoration_test;
 
