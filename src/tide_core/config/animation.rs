@@ -1404,7 +1404,7 @@ pub(super) fn apply_workspace_transition_block(
                 Some(color) => cfg.color = color,
                 None => tracing::warn!(
                     value,
-                    "Expected a transition hex color (RRGGBB or quoted #RRGGBB), ignoring"
+                    "Expected a transition hex color (RRGGBB or #RRGGBB), ignoring"
                 ),
             },
             "wave_size" | "size" => match value.parse::<f32>() {
@@ -1465,7 +1465,7 @@ pub(super) fn apply_workspace_transition_block(
                 Some(color) => cfg.foam_color = color,
                 None => tracing::warn!(
                     value,
-                    "Expected a foam hex color (RRGGBB or quoted #RRGGBB), ignoring"
+                    "Expected a foam hex color (RRGGBB or #RRGGBB), ignoring"
                 ),
             },
             "foam_size" => match value.parse::<f32>() {
