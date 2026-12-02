@@ -8,6 +8,8 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `natural_scroll`, `left_handed`, `middle_emulation` and `enabled`;
   `resolve` folds them in block order and `apply_device_overrides` applies
   them after the class blocks at registration and on config reload.
+  `toggle_touchpad` skips a device whose block sets `enabled`, so the toggle
+  cannot undo it until the next reload.
 - `input.numlock` defaults to false and is applied once in `Tide::new`
   through `apply_startup_numlock` after either `add_keyboard` path. Config
   reload swaps the xkb state, which clears the locks, so

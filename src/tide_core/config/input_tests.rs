@@ -74,34 +74,38 @@ fn numlock_lowers_to_true_and_defaults_off() {
 
 #[test]
 fn device_blocks_fold_libinput_overrides_in_order() {
+    let device = |body| waves::Entry::Block("device".into(), "Mouse".into(), body);
+    let assign = |key: &str, value: &str| waves::Entry::Assign(key.into(), value.into());
     let raw = lower_entries(&[waves::Entry::Block(
         "input".into(),
         "".into(),
         vec![
-            waves::Entry::Block(
-                "device".into(),
-                "Mouse".into(),
-                vec![
-                    waves::Entry::Assign("accel_speed".into(), "-0.25".into()),
-                    waves::Entry::Assign("accel_profile".into(), "flat".into()),
-                ],
-            ),
-            waves::Entry::Block(
-                "device".into(),
-                "Mouse".into(),
-                vec![
-                    waves::Entry::Assign("natural_scroll".into(), "true".into()),
-                    waves::Entry::Assign("accel_speed".into(), "0.5".into()),
-                    waves::Entry::Assign("enabled".into(), "false".into()),
-                ],
-            ),
+            device(vec![
+                assign("accel_speed", "-0.25"),
+                assign("accel_profile", "flat"),
+                assign("natural_scroll", "false"),
+                assign("left_handed", "false"),
+                assign("middle_emulation", "false"),
+                assign("enabled", "true"),
+            ]),
+            device(vec![
+                assign("accel_speed", "0.5"),
+                assign("accel_profile", "adaptive"),
+                assign("natural_scroll", "true"),
+                assign("left_handed", "true"),
+                assign("middle_emulation", "true"),
+                assign("enabled", "false"),
+            ]),
+            device(vec![assign("accel_speed", "0.75")]),
         ],
     )]);
 
     let mouse = raw.input.resolve_device("Mouse");
-    assert_eq!(mouse.accel_speed, Some(0.5));
-    assert_eq!(mouse.accel_profile.as_deref(), Some("flat"));
+    assert_eq!(mouse.accel_speed, Some(0.75));
+    assert_eq!(mouse.accel_profile.as_deref(), Some("adaptive"));
     assert_eq!(mouse.natural_scroll, Some(true));
+    assert_eq!(mouse.left_handed, Some(true));
+    assert_eq!(mouse.middle_emulation, Some(true));
     assert_eq!(mouse.enabled, Some(false));
 
     let unknown = raw.input.resolve_device("Other Mouse");

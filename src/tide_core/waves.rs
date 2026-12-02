@@ -312,7 +312,10 @@ mod tests {
                 vec![block(
                     "mouse",
                     "",
-                    vec![assign("natural_scroll", "true"), assign("accel_speed", "bad")]
+                    vec![
+                        assign("natural_scroll", "true"),
+                        assign("accel_speed", "bad")
+                    ]
                 )]
             )]
         );

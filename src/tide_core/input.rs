@@ -406,6 +406,14 @@ fn apply_touchpad_power(device: &mut InputDevice, disabled: bool) {
     warn_on_config_err(device.config_send_events_set_mode(mode), "toggle_touchpad");
 }
 
+/// `toggle-touchpad` leaves a device alone when its `device` block sets
+/// `enabled`: registration and config reload apply that value after the
+/// toggle, so letting the toggle override it would only last until the next
+/// reload.
+fn toggle_touchpad_applies(device_enabled: Option<bool>) -> bool {
+    device_enabled.is_none()
+}
+
 fn warn_on_config_err(result: DeviceConfigResult, setting: &str) {
     if let Err(e) = result {
         tracing::warn!(setting, error = ?e, "Failed to apply libinput setting");
@@ -597,7 +605,10 @@ impl Tide {
         self.input.touchpads_disabled = !self.input.touchpads_disabled;
         let disabled = self.input.touchpads_disabled;
         for device in &mut self.input.known_input_devices {
-            apply_touchpad_power(device, disabled);
+            let configured = self.config.input.resolve_device(device.name().as_ref());
+            if toggle_touchpad_applies(configured.enabled) {
+                apply_touchpad_power(device, disabled);
+            }
         }
         tracing::info!(disabled, "Touchpads toggled");
     }
@@ -4034,6 +4045,13 @@ mod tests {
         assert!(!is_mouse_class(true, 3));
         assert!(!is_mouse_class(false, 0));
         assert!(!is_mouse_class(false, 3));
+    }
+
+    #[test]
+    fn toggle_touchpad_skips_devices_with_an_explicit_enabled() {
+        assert!(toggle_touchpad_applies(None));
+        assert!(!toggle_touchpad_applies(Some(true)));
+        assert!(!toggle_touchpad_applies(Some(false)));
     }
 
     #[test]
