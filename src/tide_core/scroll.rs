@@ -1068,7 +1068,8 @@ mod tests {
 
     #[test]
     fn preset_widths_sort_dedupe_and_enforce_the_size_limit() {
-        let presets = PresetWidths::new(&[0.75, 0.25, 0.5, 0.5]).unwrap();
+        let presets =
+            PresetWidths::new(&[0.75, 0.25, 0.5, 0.5]).expect("sorted and deduped widths");
         assert_eq!(presets.as_slice(), &[0.25, 0.5, 0.75]);
         assert!(PresetWidths::new(&[]).is_none());
 
@@ -1081,16 +1082,17 @@ mod tests {
         assert!(PresetWidths::new(&too_many).is_none());
 
         // No range check here; the config parser validates widths separately.
-        let loose = PresetWidths::new(&[0.0, -0.5, 0.5]).unwrap();
+        let loose =
+            PresetWidths::new(&[0.0, -0.5, 0.5]).expect("unchecked negative and zero widths");
         assert_eq!(loose.as_slice(), &[-0.5, 0.0, 0.5]);
 
         // `total_cmp` sorts NaN last but `dedup` cannot see two NaNs as
         // equal, so NaN reaches the stored list. The config parser rejects
         // non-finite widths before this point, so configs cannot trigger it.
-        let nan = PresetWidths::new(&[0.5, f64::NAN]).unwrap();
+        let nan = PresetWidths::new(&[0.5, f64::NAN]).expect("finite and NaN widths");
         assert_eq!(nan.as_slice().len(), 2);
         assert!(nan.as_slice()[1].is_nan());
-        let nans = PresetWidths::new(&[f64::NAN, f64::NAN]).unwrap();
+        let nans = PresetWidths::new(&[f64::NAN, f64::NAN]).expect("duplicate NaN widths");
         assert_eq!(nans.as_slice().len(), 2);
         assert!(nans.as_slice().iter().all(|width| width.is_nan()));
     }
@@ -1190,7 +1192,7 @@ mod tests {
             })
         );
 
-        // Surrounding and pre-sign spaces are trimmed.
+        // Surrounding spaces and spaces before '%' are trimmed.
         assert_eq!(parse(" 50% "), parse("50%"));
         assert_eq!(parse("50 %"), parse("50%"));
         // `parse::<f64>` accepts an exponent.
@@ -1452,7 +1454,7 @@ mod tests {
         assert_eq!(reveal(200., 100., 300., 800., false), 100.);
         // Off the right edge.
         assert_eq!(reveal(0., 700., 400., 800., false), 300.);
-        // The leading edge never moves the view negative.
+        // Neither edge moves the view negative.
         assert_eq!(reveal(0., -50., 100., 800., false), 0.);
         assert_eq!(reveal(-1000., -100., 100., 800., false), 0.);
 
@@ -1600,7 +1602,8 @@ mod tests {
         );
 
         // All-zero weights fall back to an epsilon total: the first row keeps
-        // one pixel, then a normal gap, and the last row takes the rest.
+        // one pixel, which eats one pixel of the gap, and the last row takes
+        // the rest.
         let zero: Vec<_> = (0..2)
             .map(|row| {
                 column_tile_rect(
@@ -1724,6 +1727,7 @@ mod tests {
         assert!(!row_resize_enabled(0, StackMode::Fit));
         assert!(row_resize_enabled(0, StackMode::Scroll));
         assert!(row_resize_enabled(0, StackMode::Hybrid));
+        assert!(column_row_heights(300.0, &[], StackMode::Fit, 0.5, 0.33).is_empty());
 
         // Fit normalises to exactly fill the available height.
         assert_eq!(
