@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "virtual_output_action.rs"]
+mod virtual_output_action;
+
 /// A parsed, ready-to-match keybind: which modifiers must be held, which base
 /// (unshifted) key symbol triggers it, and what it does.
 #[derive(Debug, Clone)]
@@ -410,6 +413,8 @@ pub enum Action {
     /// carrying it on repeated presses. No-op if no mapped window carries
     /// the tag. See `Tide::toggle_tag`.
     ToggleTag(String),
+    /// Stops one active screencast session by its numeric IPC id.
+    ScreencastStop(u64),
     Quit,
 }
 
@@ -634,7 +639,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
             .then(|| Action::MoveWindowToMonitorNamed(name.trim().to_string()));
     }
     if let Some(rest) = action.strip_prefix("create-virtual-output:") {
-        return parse_create_virtual_output(rest);
+        return virtual_output_action::parse_create_virtual_output(rest);
     }
     if let Some(name) = action.strip_prefix("remove-virtual-output:") {
         let name = name.trim();
@@ -767,6 +772,17 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     }
     if let Some(name) = action.strip_prefix("toggle-tag:") {
         return (!name.trim().is_empty()).then(|| Action::ToggleTag(name.trim().to_string()));
+    }
+    if let Some(id) = action
+        .strip_prefix("screencast-stop:")
+        .or_else(|| action.strip_prefix("screencast-stop "))
+    {
+        return id
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map(Action::ScreencastStop);
     }
     match action {
         "move-workspace-to-monitor-left" => Some(Action::MoveWorkspaceToMonitor(Direction::Left)),
@@ -943,36 +959,4 @@ fn parse_workspace_ref(n: &str) -> WorkspaceRef {
         Ok(n) => WorkspaceRef::Number(n),
         Err(_) => WorkspaceRef::Name(n.to_string()),
     }
-}
-
-/// `create-virtual-output:<mode>` or `create-virtual-output:<name>:<mode>`,
-/// where `<mode>` is `1920x1080` or `1920x1080@60`.
-fn parse_create_virtual_output(rest: &str) -> Option<Action> {
-    let (name, mode) = match rest.split_once(':') {
-        Some((name, mode)) => {
-            let name = name.trim();
-            if !crate::config::valid_virtual_output_name(name) {
-                return None;
-            }
-            (Some(name.to_string()), mode)
-        }
-        None => (None, rest),
-    };
-    let (width, height, refresh) = crate::config::parse_mode_str(mode.trim())?;
-    let refresh_mhz = match refresh {
-        Some(hz) => {
-            let mhz = (hz * 1000.0).round();
-            if !(1.0..=f64::from(u32::MAX)).contains(&mhz) {
-                return None;
-            }
-            Some(mhz as u32)
-        }
-        None => None,
-    };
-    Some(Action::CreateVirtualOutput {
-        name,
-        width,
-        height,
-        refresh_mhz,
-    })
 }

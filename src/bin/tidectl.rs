@@ -31,6 +31,7 @@ mod tidectl_ebb;
 mod tidectl_input;
 #[cfg(test)]
 mod tidectl_parse_tests;
+mod tidectl_screencast;
 
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -895,6 +896,7 @@ const QUERIES: &[&str] = &[
     "version",
     "binds",
     "depth",
+    "screencasts",
     "eval",
     "pick-window",
     "resolve-window",
@@ -1032,6 +1034,9 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "version" => Err("usage: tidectl version [--json]".into()),
         "binds" if rest.is_empty() => Ok(json!({ "request": "binds" })),
         "binds" => Err("usage: tidectl binds [--json]".into()),
+        "screencasts" if rest.is_empty() => Ok(json!({ "request": "screencasts" })),
+        "screencasts" => Err("usage: tidectl screencasts [--json]".into()),
+        "screencast" => tidectl_screencast::build_screencast_request(rest),
         "eval" if !rest.is_empty() => Ok(json!({
             "request": "eval",
             "expression": rest.join(" ")
@@ -1320,6 +1325,7 @@ fn print_response(command: &str, data: &Value) {
         }
         "layers" => print_layers(data),
         "binds" => print_binds(data),
+        "screencasts" => tidectl_screencast::print_screencasts(data),
         "cursor-position" => println!("{}", format_cursor_position(data)),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
         "devices" => print_devices(data),
@@ -1547,6 +1553,7 @@ QUERIES:
     binds               every active keybind (mode, combo and action)
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
+    screencasts         list live screencast sessions (requires the screencast feature)
 
 DEPTH (live overrides; edit depth {} in config.wave to persist):
     tidectl depth set --enabled on --after-ms 300000 --wake click|hover
@@ -1559,7 +1566,7 @@ STREAMING:
                         ({"event": "...", "data": ...}) until TideWM exits.
                         Channel names: window, workspace, focus, urgent,
                         depth, config, layout, device, output, mode, engine,
-                        scroll, ebb, bell. No names subscribes to all. Use
+                        scroll, ebb, bell, screencast. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
 DIAGNOSTICS:
@@ -1612,6 +1619,7 @@ ACTIONS:
         tidectl swap-workspaces <output>   same as "swap-workspaces:<output>"
         tidectl spawn <cmd...>             same as "spawn:<cmd...>"
         tidectl mode <name>                same as "mode:<name>"
+        tidectl screencast stop <ID>       same as "screencast-stop:<ID>"
         tidectl action <string>            explicit passthrough
         tidectl reload                     same as "reload-config"
         tidectl batch <action>...          validate then execute up to 128 actions
@@ -2048,7 +2056,7 @@ mod tests {
     fn help_lists_every_subscribe_channel() {
         let help = help_text();
         assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
-        assert!(help.contains("scroll, ebb, bell. No names subscribes to all."));
+        assert!(help.contains("scroll, ebb, bell, screencast. No names subscribes to all."));
         assert!(!help.contains("Event names:"));
         let listed = help
             .split("Channel names:")
@@ -2070,6 +2078,7 @@ mod tests {
             "scroll",
             "ebb",
             "bell",
+            "screencast",
         ] {
             assert!(listed.contains(name), "{name}");
         }
