@@ -452,17 +452,8 @@ mod tests {
     #[test]
     fn zone_at_rejects_points_outside_the_output_and_its_exclusive_edges() {
         let output = rect(-100, -50, 1000, 600);
-        for point in [
-            (-101.0, 0.0),
-            (-100.0, -51.0),
-            (900.0, 0.0),
-            (0.0, 550.0),
-        ] {
-            assert_eq!(
-                zone_at(point.into(), output, &config()),
-                None,
-                "{point:?}"
-            );
+        for point in [(-101.0, 0.0), (-100.0, -51.0), (900.0, 0.0), (0.0, 550.0)] {
+            assert_eq!(zone_at(point.into(), output, &config()), None, "{point:?}");
         }
         assert_eq!(
             zone_at((-100.0, -50.0).into(), output, &config()),
@@ -635,19 +626,10 @@ mod tests {
     fn target_rect_even_area_pins_halves_quarters_and_fullscreen() {
         let area = rect(0, 0, 100, 50);
         assert_eq!(target_rect(area, SnapZone::Left, 0), rect(0, 0, 50, 50));
-        assert_eq!(
-            target_rect(area, SnapZone::Right, 0),
-            rect(50, 0, 50, 50)
-        );
+        assert_eq!(target_rect(area, SnapZone::Right, 0), rect(50, 0, 50, 50));
         assert_eq!(target_rect(area, SnapZone::Top, 0), rect(0, 0, 100, 25));
-        assert_eq!(
-            target_rect(area, SnapZone::Bottom, 0),
-            rect(0, 25, 100, 25)
-        );
-        assert_eq!(
-            target_rect(area, SnapZone::TopLeft, 0),
-            rect(0, 0, 50, 25)
-        );
+        assert_eq!(target_rect(area, SnapZone::Bottom, 0), rect(0, 25, 100, 25));
+        assert_eq!(target_rect(area, SnapZone::TopLeft, 0), rect(0, 0, 50, 25));
         assert_eq!(
             target_rect(area, SnapZone::TopRight, 0),
             rect(50, 0, 50, 25)
@@ -672,10 +654,7 @@ mod tests {
         assert_eq!(right, rect(50, 0, 51, 51));
         assert_eq!(left.size.w + right.size.w, area.size.w);
         assert_eq!(target_rect(area, SnapZone::Top, 0), rect(0, 0, 101, 25));
-        assert_eq!(
-            target_rect(area, SnapZone::Bottom, 0),
-            rect(0, 25, 101, 26)
-        );
+        assert_eq!(target_rect(area, SnapZone::Bottom, 0), rect(0, 25, 101, 26));
         assert_eq!(
             target_rect(area, SnapZone::BottomRight, 0),
             rect(50, 25, 51, 26)
@@ -685,25 +664,16 @@ mod tests {
     #[test]
     fn target_rect_applies_gaps_and_clamps_negative_and_oversized_ones() {
         let area = rect(0, 0, 100, 50);
-        assert_eq!(
-            target_rect(area, SnapZone::Left, 8),
-            rect(8, 8, 34, 34)
-        );
+        assert_eq!(target_rect(area, SnapZone::Left, 8), rect(8, 8, 34, 34));
         assert_eq!(
             target_rect(area, SnapZone::Left, -8),
             target_rect(area, SnapZone::Left, 0)
         );
         // (min(100, 50) - 1) / 2 = 24, so a giant gap leaves 2x2.
-        assert_eq!(
-            target_rect(area, SnapZone::Left, 1_000),
-            rect(24, 24, 2, 2)
-        );
+        assert_eq!(target_rect(area, SnapZone::Left, 1_000), rect(24, 24, 2, 2));
 
         let odd = rect(0, 0, 101, 51);
-        assert_eq!(
-            target_rect(odd, SnapZone::Right, 8),
-            rect(58, 8, 35, 35)
-        );
+        assert_eq!(target_rect(odd, SnapZone::Right, 8), rect(58, 8, 35, 35));
     }
 
     #[test]

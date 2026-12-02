@@ -296,13 +296,7 @@ mod tests {
     #[test]
     fn logical_size_rejects_invalid_scales_and_unrepresentable_modes() {
         let mode = (1920, 1080).into();
-        for scale in [
-            0.0,
-            -1.0,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ] {
+        for scale in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert_eq!(
                 logical_output_size(mode, Transform::Normal, scale),
                 None,

@@ -3005,11 +3005,17 @@ mod tests {
 
     #[test]
     fn split_axis_square_zero_and_flat_areas_pin_the_auto_tie() {
-        assert_eq!(split_axis(area(100, 100), SplitBias::Auto), Axis::Horizontal);
+        assert_eq!(
+            split_axis(area(100, 100), SplitBias::Auto),
+            Axis::Horizontal
+        );
         assert_eq!(split_axis(area(0, 0), SplitBias::Auto), Axis::Horizontal);
         assert_eq!(split_axis(area(0, 10), SplitBias::Auto), Axis::Vertical);
         assert_eq!(split_axis(area(10, 0), SplitBias::Auto), Axis::Horizontal);
-        assert_eq!(split_axis(area(0, 0), SplitBias::Horizontal), Axis::Horizontal);
+        assert_eq!(
+            split_axis(area(0, 0), SplitBias::Horizontal),
+            Axis::Horizontal
+        );
         assert_eq!(split_axis(area(0, 0), SplitBias::Vertical), Axis::Vertical);
     }
 

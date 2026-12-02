@@ -293,13 +293,7 @@ mod tests {
             (10, 10).into()
         );
         assert_eq!(
-            anchored_rect(
-                shrinking,
-                (80, 80).into(),
-                SizeAnchor::End,
-                SizeAnchor::End
-            )
-            .loc,
+            anchored_rect(shrinking, (80, 80).into(), SizeAnchor::End, SizeAnchor::End).loc,
             (11, 11).into()
         );
     }
@@ -461,9 +455,6 @@ mod tests {
         assert_eq!(bounds.clamp((900, 900).into()), (500, 400).into());
         assert_eq!(bounds.clamp((250, 200).into()), (250, 200).into());
         assert_eq!(bounds.clamp_dimensions(-10, -20), (100, 80).into());
-        assert_eq!(
-            bounds.clamp((i32::MAX, i32::MAX).into()),
-            (500, 400).into()
-        );
+        assert_eq!(bounds.clamp((i32::MAX, i32::MAX).into()), (500, 400).into());
     }
 }

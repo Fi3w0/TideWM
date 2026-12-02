@@ -478,7 +478,10 @@ mod tests {
 
     #[test]
     fn a_preferred_mode_with_zero_height_does_not_panic() {
-        assert_eq!(pick_default_mode(&[mode(1920, 0, 60, true)], false), Some(0));
+        assert_eq!(
+            pick_default_mode(&[mode(1920, 0, 60, true)], false),
+            Some(0)
+        );
     }
 
     #[test]
