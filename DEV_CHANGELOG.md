@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Added char-boundary-splitting non-ASCII hex regression cases to `parse_helper_tests.rs`.
 - Removed the duplicate keysym helper and dangling comment in `keybind_parse_tests.rs`.
 - Hardened action alias assertions and removed the suspected-bug empty-argument pin in `action_parse_tests.rs`.
 - Added 21 tests for `tidectl` argument parsing and quoting.

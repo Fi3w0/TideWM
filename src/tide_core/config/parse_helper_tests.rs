@@ -187,6 +187,28 @@ fn parse_ripple_color_accepts_bare_and_hash_prefixed_hex() {
 }
 
 #[test]
+fn parse_ripple_color_rejects_malformed_input() {
+    for input in [
+        "#8EDDFF0",
+        "#FFF",
+        "nothex",
+        "é1234",
+        "1é234",
+        "#1é234",
+        "12345é6",
+        "#12345é6",
+        "",
+        "#",
+    ] {
+        assert_eq!(
+            parse_ripple_color(input),
+            None,
+            "parse_ripple_color({input:?})"
+        );
+    }
+}
+
+#[test]
 fn decode_hex_rgb_accepts_six_or_eight_digits() {
     assert_eq!(
         decode_hex_rgb("8EDDFF"),
@@ -201,7 +223,12 @@ fn decode_hex_rgb_accepts_six_or_eight_digits() {
 
 #[test]
 fn decode_hex_rgb_rejects_other_lengths_and_non_hex_input() {
-    for input in ["#8EDDFF", "#FFF", "8EDDFF0", "zzzzzz", "é1234", ""] {
+    // `"1é234"` (6 bytes) and `"12345é6"` (8 bytes) put a multi-byte UTF-8
+    // character across byte indices 2 and 6 so removing the ASCII hex guard
+    // would panic instead of returning `None`.
+    for input in [
+        "#8EDDFF", "#FFF", "8EDDFF0", "zzzzzz", "é1234", "1é234", "12345é6", "",
+    ] {
         assert_eq!(decode_hex_rgb(input), None, "decode_hex_rgb({input:?})");
     }
 }
@@ -220,7 +247,18 @@ fn parse_rgba_color_keeps_the_alpha_channel() {
 
 #[test]
 fn parse_rgba_color_rejects_malformed_input() {
-    for input in ["#8EDDFF0", "#FFF", "nothex", "é1234", "", "#"] {
+    for input in [
+        "#8EDDFF0",
+        "#FFF",
+        "nothex",
+        "é1234",
+        "1é234",
+        "#1é234",
+        "12345é6",
+        "#12345é6",
+        "",
+        "#",
+    ] {
         assert_eq!(parse_rgba_color(input), None, "parse_rgba_color({input:?})");
     }
 }
