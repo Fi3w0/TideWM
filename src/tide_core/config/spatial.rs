@@ -597,6 +597,12 @@ pub struct OceanReefConfig {
     pub height: Option<i32>,
 }
 
+/// Bounds for `reef` coordinates and sizes. Keeping `x + width` and
+/// `y + height` well inside an `i32` leaves headroom for BSP split
+/// arithmetic and for the reef growth path.
+const REEF_COORD_LIMIT: i32 = 1 << 30;
+const REEF_SIZE_LIMIT: i32 = 1 << 20;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct OceanBookmarkConfig {
     pub name: String,
@@ -1828,16 +1834,24 @@ fn lower_ocean_reef(header: &str, body: &[waves::Entry]) -> Option<OceanReefConf
             continue;
         };
         match (key.as_str(), value.parse::<i32>()) {
-            ("x", Ok(parsed)) => reef.x = parsed,
-            ("y", Ok(parsed)) => reef.y = parsed,
-            ("width", Ok(parsed)) if parsed > 0 => reef.width = Some(parsed),
-            ("height", Ok(parsed)) if parsed > 0 => reef.height = Some(parsed),
+            ("x", Ok(parsed)) if (-REEF_COORD_LIMIT..=REEF_COORD_LIMIT).contains(&parsed) => {
+                reef.x = parsed
+            }
+            ("y", Ok(parsed)) if (-REEF_COORD_LIMIT..=REEF_COORD_LIMIT).contains(&parsed) => {
+                reef.y = parsed
+            }
+            ("width", Ok(parsed)) if (1..=REEF_SIZE_LIMIT).contains(&parsed) => {
+                reef.width = Some(parsed)
+            }
+            ("height", Ok(parsed)) if (1..=REEF_SIZE_LIMIT).contains(&parsed) => {
+                reef.height = Some(parsed)
+            }
             ("x" | "y" | "width" | "height", _) => {
                 tracing::warn!(
                     key,
                     value,
                     reef = name,
-                    "Expected a valid integer reef value"
+                    "Expected an integer reef value (x and y within +/-1073741824, width and height from 1 to 1048576)"
                 )
             }
             (other, _) => {

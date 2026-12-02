@@ -89,6 +89,23 @@ Every TideWM release in full technical detail, newest first. For a short summary
   swallowed by the picker or the peek; Smithay only sends it where the tip
   went down. Test: `input_sequence_test.rs` drives a real client through
   lock (touch, pen, then a fresh touch on the lock surface) and the picker.
+- `grow_reef_to_fit` adds its deficit through `grown_reef_edge`, which uses
+  `saturating_add`, the neighbor ceiling and `MAX_REEF_GROWTH_EDGE`, so a
+  client's huge `min_size` cannot overflow the addition. The cap also keeps
+  a grown reef away from `i32::MAX`, where `growth_ceiling`'s
+  `rect.loc + rect.size` would overflow on the next call.
+  `growth_ceiling` itself now computes reef edges and neighbor distances in
+  `i64` (two reefs at opposite accepted coordinate limits are more than
+  `i32::MAX` apart) and limits each axis to `i32::MAX - origin`, so growing an
+  implicit reef near the coordinate edge cannot push its far edge past
+  `i32`. `grown_reef_edge` never shrinks an edge that is already past the
+  cap. Tests: `growth_ceiling_survives_reefs_at_opposite_coordinate_limits`,
+  `growth_ceiling_stops_where_the_far_edge_would_pass_i32_max`,
+  `reattaching_a_huge_floating_window_near_the_coordinate_edge_does_not_overflow`.
+- `lower_ocean_reef` bounds reef `x`/`y` to +/-1073741824 and
+  `width`/`height` to 1..=1048576 before they reach the BSP split and
+  float-placement arithmetic, so out-of-range config values are dropped
+  with a warning instead of overflowing an `i32` sum in a debug build.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
