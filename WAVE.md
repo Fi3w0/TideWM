@@ -177,7 +177,7 @@ Same function, same semantics, one registry. A raw `script { }` body is not expa
 - **One palette.** Colors are values: `primary.darken(0.35)` and `primary.lighten(0.15)` derive a whole theme from one line.
 - **Loops and macros.** Nine workspace binds in three lines. Your own bind groups as `fn`.
 - **Reactive config.** `on "workspace-changed" { }` handlers, fed by the same event pipeline TideWM's IPC subscribe uses.
-- **Live everything.** Hot reload with a diff: the new file evaluates, only the changed sections apply, and a broken edit shows the error while the old config keeps running. `tidectl eval "theme.primary"` evaluates an expression against the live session.
+- **Live everything.** Hot reload with a diff: the new file evaluates, only the changed sections apply, and a broken edit shows the error while the old config keeps running. `tidectl eval "tide.workspace"` evaluates an expression against the live session.
 
 ## Rough edges (honest notes)
 
@@ -240,7 +240,7 @@ Single token: a number, `true`/`false`, a color (`#RRGGBB` or `#RRGGBBAA`, seria
 
 **Durations are values.** `600ms * 2` is `1200ms`, `1.5s * 2` is `3s`, `90m / 2` is `45m`, `1s + 500ms` keeps the first operand's unit. A bare `600` still parses as milliseconds.
 
-**Section globals.** A `name { }` block exposes its body as a Lua table under `name`, so `theme.primary` reads as an expression outside the block, and sibling fields resolve inside the block: `deep = primary.darken(0.35)` reads the `primary` leaf defined above it. A block never clobbers an existing global (the `math` library, the registration functions).
+**Section globals.** A `name { }` block exposes its body as a Lua table under `name`, so `theme.primary` reads as an expression outside the block, and sibling fields resolve inside the block: `deep = primary.darken(0.35)` reads the `primary` leaf defined above it. A block never clobbers an existing non-section global (the `math` library, the registration functions). When the same header-less section is defined more than once (for example by two includes), the later block's fields update the section table: later fields win and fields only an earlier block set stay, so `border.active_from` reads what the compositor applies.
 
 Expression: tokenized on whitespace and the operator/separator characters `( ) [ ] { } , + - * / % .. == ~= < > <= >= =`. Dots are part of word tokens, so `theme.primary` is one token. Tokens are then classified:
 

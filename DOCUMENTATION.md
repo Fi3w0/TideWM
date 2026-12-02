@@ -72,7 +72,7 @@ on "workspace-changed" {
 
 `spawn(cmd)` and `action(string)` inside a handler queue an action that runs after the dispatch. Events: `window-opened`, `window-closed`, `window-changed`, `workspace-changed`, `focus-changed`, `urgent-changed`, `depth-changed`, `depth-settings-changed`, `depth-background-changed`, `config-reloaded`, `layout-changed`, `output-changed`, `mode-changed`, `engine-changed`, `scroll-changed`, `ebb-warning`, `ebb-pressure`. The same `tide` table powers hardware conditionals at load time: `if tide.backend == "udev" and tide.gpu.vendor == "nvidia" then ... end`.
 
-**Live queries.** `tidectl eval <expression>` evaluates on the running session's Lua — config variables, section tables, and the live `tide` table are all answerable (`tidectl eval "theme.primary"`, `tidectl eval "tide.workspace"`).
+**Live queries.** `tidectl eval <expression>` evaluates on the running session's Lua — config variables, section tables, and the live `tide` table are all answerable (`tidectl eval "tide.workspace"`, or `tidectl eval "theme.primary"` when your config has a `theme { }` block).
 
 **Multi-file:** `include "path.wave"` as its own statement, repeatable (one per line), in any file (the main one, or one it includes). Each path resolves relative to the file that lists it; `~/` expands to your home directory. Rules:
 
@@ -2257,8 +2257,8 @@ tidectl batch workspace:2 spawn:kitty
 tidectl active-mode
 tidectl keyboard-layouts                   # current_idx / names / codes (--json for scripting)
 tidectl diagnostics                        # build, backend, engine and config state
-tidectl eval "theme.primary"               # evaluate on the live session Lua
-tidectl eval "tide.workspace"              # the tide table is refreshed first
+tidectl eval "tide.workspace"              # evaluate on the live session Lua; the tide table is refreshed first
+tidectl eval "theme.primary"               # a section table, if your config defines `theme { }`
 tidectl subscribe focus workspace window   # long-lived event stream, one JSON line per event
 --json                          # before any command, or after a query (tidectl outputs --json)
 --version, -V                   # print the tidectl version and exit, before any command
