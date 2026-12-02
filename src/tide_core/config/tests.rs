@@ -4988,3 +4988,42 @@ fn unknown_block_and_rule_diagnostics_are_listed_once_on_reload() {
         assert_eq!(hits, 1, "{needle}: {warnings:?}");
     }
 }
+
+#[test]
+fn shipped_default_config_loads_without_logged_warnings() {
+    // Through the full reload path, so warnings the section parsers only
+    // log are counted too: a first boot must not open the warning panel.
+    let dir = TestDir::new(&format!(
+        "default-config-logged-{:?}",
+        std::thread::current().id()
+    ));
+    dir.write("keybinds.wave", DEFAULT_KEYBINDS_WAVE);
+    dir.write("ebb.wave", DEFAULT_EBB_WAVE);
+    let main = dir.write("config.wave", DEFAULT_CONFIG_WAVE);
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("default loads");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn unknown_gesture_and_switch_actions_reach_the_warning_list() {
+    let dir = TestDir::new("unknown-device-actions");
+    let main = dir.write(
+        "config.wave",
+        "input {\n    touchpad {\n        swipe_left = not-an-action\n    }\n}\nswitch_events {\n    lid_close = also-not-an-action\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert!(config.switch_events.lid_close.is_none());
+    for (key, action) in [
+        ("swipe_left", "not-an-action"),
+        ("lid_close", "also-not-an-action"),
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("Unknown action") && w.contains(key) && w.contains(action)),
+            "{key}: {warnings:?}"
+        );
+    }
+}

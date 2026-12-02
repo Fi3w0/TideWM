@@ -244,7 +244,7 @@ Single token: a number, `true`/`false`, a color (`#RRGGBB` or `#RRGGBBAA`, seria
 
 Expression: tokenized on whitespace and the operator/separator characters `( ) [ ] { } , + - * / % .. == ~= < > <= >= =`. Dots are part of word tokens, so `theme.primary` is one token. Tokens are then classified:
 
-- all digits with a leading zero (`00000000`, `007`): a quoted string, so an all-digit color keeps every digit (number keys still read `08` as 8)
+- a six- or eight-character hex color that Lua would read as a different number (a leading zero like `00000000`, or an `E` like `1E0000`): a quoted string, so the color keeps every digit. Other numbers, `08` included, stay numbers
 - numbers and quoted strings: as-is
 - `true` / `false` / `nil`: as-is
 - Lua keywords (`and`, `or`, `not`, `then`, ...): as-is

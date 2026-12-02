@@ -50,15 +50,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `rounding`): `TOP_LEVEL_KEYS` (one list behind
   `is_known_top_level_key`) and `TOP_LEVEL_BLOCKS` also drive the "did
   you mean" hints. Computation blocks (`theme { }`) stay silent.
-- All-digit color tokens keep their text (#27). The Wave rewriter checked
-  `is_number` before anything else, so a bare `00000000` lowered to the Lua
-  number `0` and serialized back as `"0"`; `00112233` came back as
-  `112233` and parsed as an opaque color. A bare token of two or more
-  ASCII digits that starts with `0` (`is_zero_padded`) now lowers as a
-  quoted string in all three classifiers (`rewrite_value` single tokens,
-  `Rewriter::classify_word` in expressions and lists, `classify_literal`
-  for variables). Number keys parse the text the same way, so `gaps = 08`
-  is still 8; `10203040` and `0` stay numbers.
+- Number-shaped color tokens keep their text (#27). The Wave rewriter
+  checked `is_number` before anything else, so a bare `00000000` lowered
+  to the Lua number `0` and serialized back as `"0"`; `00112233` came back
+  as `112233` and parsed as an opaque color, and `1E0000` became the float
+  `1`. A bare six- or eight-character hex token that parses as a number
+  and starts with `0` or contains `e`/`E` (`is_number_shaped_color`) now
+  lowers as a quoted string in all three classifiers (`rewrite_value`
+  single tokens, `Rewriter::classify_word` in expressions and lists,
+  `classify_literal` for variables). Shorter numbers like `08` stay Lua
+  numbers, so comparisons, lists such as `offset = [00, 08]` and
+  `tidectl eval` keep number semantics; `10203040` stays a number and
+  parses as the same color.
 - Config warnings logged during lowering reach `config_warnings` (#28).
   Only `shader_warnings`, `ebb_warnings` and the keybind/env pushes fed
   the list; the few hundred `tracing::warn!` sites in `config/` only hit
@@ -69,8 +72,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
   unchanged and keeps WARN/ERROR events whose target is in `config`, as
   `message (field=value, ...)`, deduplicated and capped at 64.
   `config::actions` is skipped because keybind parsing already pushes its
-  own worded warnings. Used by the startup load, `reload_in` and
-  `reload_staged_from`; `--validate` prints them through the same list.
+  own worded warnings; `switch_events` and touchpad gesture actions go
+  through the new `devices::device_action`, which logs an unknown action
+  from `config::devices`. The tee registers config warning callsites as
+  `Interest::sometimes` with a WARN hint, and a drop guard calls
+  `tracing::callsite::rebuild_interest_cache` after it is gone, so a
+  stricter session filter (`RUST_LOG=error`) is restored. Used by the
+  startup load, `reload_in` and `reload_staged_from`; `--validate` caps
+  its own tracing at ERROR and prints the list once.
 - Ripples follow their window's drawn position. `spawn_ripple` stored the
   center in output-local screen space once, but placements move under it:
   the Scroll vertical workspace camera and swim previews add a

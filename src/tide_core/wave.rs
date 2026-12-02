@@ -211,12 +211,15 @@ fn is_number(word: &str) -> bool {
     word.parse::<f64>().is_ok()
 }
 
-/// A bare all-digit token with leading zeros (`00000000`, `007`) stays
-/// text: as a Lua number the zeros vanish, so an all-digit hex color like
-/// `00000000` would come back as `0` and `00112233` as the color `112233`.
-/// Number keys parse the text the same way they parse the number.
-fn is_zero_padded(word: &str) -> bool {
-    word.len() > 1 && word.starts_with('0') && word.bytes().all(|b| b.is_ascii_digit())
+/// A bare six- or eight-digit hex color that Lua would read as a
+/// different number stays text: leading zeros vanish (`00000000` becomes
+/// `0`, `00112233` the color `112233`) and an `E` makes a float (`1E0000`
+/// becomes `1`). Other numbers, `08` or `123456` included, stay numbers.
+fn is_number_shaped_color(word: &str) -> bool {
+    matches!(word.len(), 6 | 8)
+        && word.bytes().all(|b| b.is_ascii_hexdigit())
+        && (word.starts_with('0') || word.contains(['e', 'E']))
+        && is_number(word)
 }
 
 fn is_color(word: &str) -> bool {
@@ -451,7 +454,7 @@ impl<'a> Rewriter<'a> {
                 "`${name}` is not defined; define it with `@{name} = value`, and use `{name}` (no `$`) in expressions"
             ));
         }
-        if is_zero_padded(word) {
+        if is_number_shaped_color(word) {
             return Ok(lua_quote(word));
         }
         if is_number(word) || is_lua_keyword(word) || matches!(word, "true" | "false" | "nil") {
@@ -704,7 +707,7 @@ fn op_token_len(chars: &[char], i: usize) -> Option<usize> {
 /// a quoted string. This is what makes `@mod = SUPER` usable as
 /// `drag_modifier = mod` in an expression.
 fn classify_literal(text: &str) -> String {
-    if is_zero_padded(text) {
+    if is_number_shaped_color(text) {
         lua_quote(text)
     } else if is_number(text) || matches!(text, "true" | "false") {
         text.to_string()
@@ -1132,7 +1135,7 @@ fn rewrite_value(value: &str, sym: &Symbols) -> Result<String, String> {
                 "`${name}` is not defined; define it with `@{name} = value`, and use `{name}` (no `$`) as a value"
             ));
         }
-        if is_zero_padded(value) {
+        if is_number_shaped_color(value) {
             return Ok(lua_quote(value));
         }
         if is_number(value) || matches!(value, "true" | "false") {
@@ -2720,14 +2723,22 @@ mod tests {
     }
 
     #[test]
-    fn zero_padded_digits_stay_text() {
-        let lua = compile_str("color = 00000000\nother = 00112233\nplain = 10203040\nzero = 0\n");
+    fn number_shaped_colors_stay_text() {
+        let lua = compile_str(
+            "color = 00000000\nother = 00112233\nexp = 1E0000\nplain = 10203040\nzero = 0\ngap = 08\n",
+        );
         assert!(lua.contains("_leaf(\"color\", \"00000000\")"));
         assert!(lua.contains("_leaf(\"other\", \"00112233\")"));
+        assert!(lua.contains("_leaf(\"exp\", \"1E0000\")"));
         assert!(lua.contains("_leaf(\"plain\", 10203040)"));
         assert!(lua.contains("_leaf(\"zero\", 0)"));
-        let list = compile_str("colors = [000000, 112233]\n");
+        assert!(lua.contains("_leaf(\"gap\", 08)"));
+        let list = compile_str("colors = [000000, 112233]\noffset = [00, 08]\n");
         assert!(list.contains("\"000000\""), "{list}");
+        assert!(
+            list.contains("[00, 08]") || list.contains("{00, 08}"),
+            "{list}"
+        );
     }
 
     #[test]
