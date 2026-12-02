@@ -1,7 +1,5 @@
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsString,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -10,7 +8,7 @@ use smithay::{
     input::{pointer::CursorImageStatus, Seat, SeatState},
     utils::{Clock, Monotonic},
     wayland::{
-        compositor::{CompositorClientState, CompositorState},
+        compositor::CompositorState,
         content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         dmabuf::DmabufState,
@@ -69,16 +67,12 @@ use super::{
     render::{RenderGpuState, RenderMotionState, RenderState, RenderWindowsState},
     trusted_client,
     workspace::WorkspaceState,
-    ClientState, KeyboardFocusTarget, SessionLock, SpatialState, Tide,
+    KeyboardFocusTarget, SessionLock, SpatialState, Tide,
 };
 
 use smithay::{
     input::keyboard::{KeyboardHandle, XkbConfig},
-    reexports::{
-        calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction},
-        wayland_server::Display,
-    },
-    wayland::socket::ListeningSocketSource,
+    reexports::{calloop::EventLoop, wayland_server::Display},
 };
 
 /// Turns Num Lock on from the first frame when `input { numlock = true }`.
@@ -124,6 +118,10 @@ impl Tide {
         let dh = display.handle();
 
         let compositor_state = CompositorState::new::<Self>(&dh);
+        crate::handlers::alpha_modifier::register(&dh);
+        crate::handlers::commit_timing::register(&dh);
+        crate::handlers::fifo::register(&dh);
+        crate::handlers::pointer_warp::register(&dh);
         let fixes_state = FixesState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
@@ -461,6 +459,8 @@ impl Tide {
             socket_name,
 
             compositor_state,
+            commit_timing: Default::default(),
+            fifo: Default::default(),
             fixes_state,
             drm_syncobj_state: None,
             dmabuf_blocker_sources: HashMap::new(),
@@ -567,63 +567,5 @@ impl Tide {
             #[cfg(feature = "accessibility")]
             accessibility_sync_timer_armed: false,
         }
-    }
-
-    fn init_wayland_listener(display: Display<Tide>, event_loop: &mut EventLoop<Tide>) -> OsString {
-        // Creates a new listening socket, automatically choosing the next available `wayland` socket name.
-        let listening_socket = ListeningSocketSource::new_auto().unwrap();
-
-        // Get the name of the listening socket.
-        // Clients will connect to this socket.
-        let socket_name = listening_socket.socket_name().to_os_string();
-
-        let loop_handle = event_loop.handle();
-
-        let (disconnect_sender, disconnect_source) =
-            smithay::reexports::calloop::channel::channel();
-        loop_handle
-            .insert_source(disconnect_source, |event, _, state: &mut Tide| {
-                if let smithay::reexports::calloop::channel::Event::Msg(client_id) = event {
-                    state.handle_client_disconnect(client_id);
-                }
-            })
-            .expect("Failed to init the client-disconnect event source.");
-
-        let sender_for_clients = disconnect_sender.clone();
-        loop_handle
-            .insert_source(listening_socket, move |client_stream, _, state| {
-                // Inside the callback, you should insert the client into the display.
-                //
-                // You may also associate some data with the client when inserting the client.
-                if let Err(err) = state.display_handle.insert_client(
-                    client_stream,
-                    Arc::new(ClientState {
-                        compositor_state: CompositorClientState::default(),
-                        security_context: None,
-                        disconnect_sender: Some(sender_for_clients.clone()),
-                    }),
-                ) {
-                    tracing::warn!(%err, "Failed to register incoming Wayland client");
-                }
-            })
-            .expect("Failed to init the wayland event source.");
-
-        // You also need to add the display itself to the event loop, so that client events will be processed by wayland-server.
-        loop_handle
-            .insert_source(
-                Generic::new(display, Interest::READ, Mode::Level),
-                |_, display, state| {
-                    // Safety: we don't drop the display
-                    if let Err(err) = unsafe { display.get_mut().dispatch_clients(state) } {
-                        tracing::error!(%err, "Wayland display dispatch failed; stopping cleanly");
-                        state.loop_signal.stop();
-                        return Ok(PostAction::Remove);
-                    }
-                    Ok(PostAction::Continue)
-                },
-            )
-            .unwrap();
-
-        socket_name
     }
 }

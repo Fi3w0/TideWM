@@ -6,6 +6,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 - The Depth artwork decoder reuses one thread when you change the image
   instead of starting a new one each time, so it leaves less memory behind.
+- Apps can use the Wayland alpha modifier to set surface opacity.
+- Focused apps can request pointer warps within their own surface.
+- Wayland clients can schedule when a surface commit takes effect.
+- Wayland games can pace FIFO updates against display refreshes.
 - With Depth on, a window whose dialog has focus (a Save dialog, a file
   picker) no longer falls asleep behind it.
 - In Ocean, bars that use ext-workspace (waybar's `ext/workspaces`) show no

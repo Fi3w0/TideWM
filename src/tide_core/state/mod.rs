@@ -6,11 +6,15 @@ mod ebb;
 mod ebb_trim;
 mod effects;
 mod focus;
+mod frame_tick;
 #[cfg(test)]
 pub(crate) use focus::previous_in_history;
+mod client;
 mod group_tab_frost;
 mod group_tabs;
 mod groups_depth;
+pub(crate) use client::trusted_client;
+pub use client::ClientState;
 mod init;
 mod ipc;
 mod ocean;
@@ -27,6 +31,7 @@ mod scroll;
 mod session;
 mod spatial;
 mod visible_stack;
+mod wayland_socket;
 pub(crate) use visible_stack::VisibleSurface;
 mod workspace;
 
@@ -54,15 +59,11 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::{LoopHandle, LoopSignal, RegistrationToken},
-        wayland_server::{
-            backend::{ClientData, ClientId, DisconnectReason},
-            protocol::wl_surface::WlSurface,
-            Client, DisplayHandle,
-        },
+        wayland_server::{backend::ClientId, protocol::wl_surface::WlSurface, DisplayHandle},
     },
     utils::{Clock, Logical, Monotonic, Point, Rectangle, Size},
     wayland::{
-        compositor::{CompositorClientState, CompositorState},
+        compositor::CompositorState,
         content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         dmabuf::{DmabufGlobal, DmabufState},
@@ -82,7 +83,6 @@ use smithay::{
         pointer_gestures::PointerGesturesState,
         presentation::PresentationState,
         relative_pointer::RelativePointerManagerState,
-        security_context::SecurityContext,
         selection::{
             data_device::DataDeviceState,
             ext_data_control::DataControlState as ExtDataControlState,
@@ -282,6 +282,8 @@ pub struct Tide {
 
     // Smithay State
     pub compositor_state: CompositorState,
+    pub(crate) commit_timing: crate::handlers::commit_timing::CommitTiming,
+    pub(crate) fifo: crate::handlers::fifo::Fifo,
     /// `wl_fixes`: lets a client explicitly destroy a `wl_registry` object,
     /// which newer GTK and Mesa use instead of leaking it until disconnect.
     /// No handler logic; Smithay does the object teardown.
@@ -1558,6 +1560,23 @@ fn tide_workspace_value(engine: crate::config::SpatialEngine, first_workspace: O
     }
 }
 
+/// A surface's effect: a layer's `layer_rule { shader }` assignment, or a
+/// window's rule assignment and workspace default. Takes the fields it reads
+/// so render code can resolve while holding other `Tide` state mutably.
+#[allow(clippy::mutable_key_type)] // WlSurface keys, same as every other map here
+fn surface_shader<'a>(
+    config: &'a crate::config::Config,
+    layers: &'a HashMap<WlSurface, crate::config::ShaderAssignment>,
+    windows: &'a HashMap<WlSurface, crate::config::ShaderAssignment>,
+    surface: &WlSurface,
+    workspace: Option<u32>,
+) -> Option<(&'a str, &'a crate::config::ShaderDefinition)> {
+    match layers.get(surface) {
+        Some(assignment) => config.shader_for(Some(assignment), None),
+        None => config.shader_for(windows.get(surface), workspace),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2084,51 +2103,5 @@ mod tests {
             surface_origin_for_view_parts(Point::from((100, 200)), Point::from((19, 17)), 1.0),
             Point::from((81.0, 183.0))
         );
-    }
-}
-
-#[derive(Default)]
-pub struct ClientState {
-    pub compositor_state: CompositorClientState,
-    /// Present only for clients accepted through a
-    /// `wp_security_context_v1` listener. Privileged global filters use
-    /// this marker; the metadata is also retained for diagnostics/policy.
-    pub security_context: Option<SecurityContext>,
-    pub(crate) disconnect_sender: Option<smithay::reexports::calloop::channel::Sender<ClientId>>,
-}
-
-impl ClientData for ClientState {
-    fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, client_id: ClientId, _reason: DisconnectReason) {
-        if let Some(sender) = &self.disconnect_sender {
-            let _ = sender.send(client_id);
-        }
-    }
-}
-
-/// Only clients connected to TideWM's ordinary socket are trusted with
-/// desktop-control protocols. A sandboxed application still receives the
-/// regular compositor/shell/input globals, but cannot become the session
-/// locker or IME, inject keys, or scrape/control the clipboard globally.
-pub(crate) fn trusted_client(client: &Client) -> bool {
-    client
-        .get_data::<ClientState>()
-        .is_none_or(|state| state.security_context.is_none())
-}
-
-/// A surface's effect: a layer's `layer_rule { shader }` assignment, or a
-/// window's rule assignment and workspace default. Takes the fields it reads
-/// so render code can resolve while holding other `Tide` state mutably.
-#[allow(clippy::mutable_key_type)] // WlSurface keys, same as every other map here
-fn surface_shader<'a>(
-    config: &'a crate::config::Config,
-    layers: &'a HashMap<WlSurface, crate::config::ShaderAssignment>,
-    windows: &'a HashMap<WlSurface, crate::config::ShaderAssignment>,
-    surface: &WlSurface,
-    workspace: Option<u32>,
-) -> Option<(&'a str, &'a crate::config::ShaderDefinition)> {
-    match layers.get(surface) {
-        Some(assignment) => config.shader_for(Some(assignment), None),
-        None => config.shader_for(windows.get(surface), workspace),
     }
 }

@@ -1,10 +1,15 @@
+pub(crate) mod alpha_modifier;
 mod capture;
+pub(crate) mod commit_timing;
 mod compositor;
 mod explicit_sync;
 pub(crate) mod ext_workspace;
+pub(crate) mod fifo;
 mod hyprland_toplevel_export;
 mod layer_shell;
+pub(crate) mod pointer_warp;
 mod screencopy;
+mod security_context;
 pub(crate) mod tearing_control;
 pub(crate) mod virtual_keyboard;
 mod virtual_pointer;
@@ -47,9 +52,6 @@ use smithay::wayland::keyboard_shortcuts_inhibit::{
 };
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerConstraintsHandler};
-use smithay::wayland::security_context::{
-    SecurityContext, SecurityContextHandler, SecurityContextListenerSource,
-};
 use smithay::wayland::selection::data_device::{
     set_data_device_focus, DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler,
 };
@@ -553,6 +555,10 @@ mod ipc_action_errors_test;
 pub(crate) mod pointer_fixture;
 
 #[cfg(test)]
+#[path = "wire_fixture.rs"]
+mod wire_fixture;
+
+#[cfg(test)]
 #[path = "pointer_lock_test.rs"]
 mod pointer_lock_test;
 
@@ -847,28 +853,6 @@ impl KeyboardShortcutsInhibitHandler for Tide {
 
     fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
         inhibitor.activate();
-    }
-}
-
-impl SecurityContextHandler for Tide {
-    fn context_created(&mut self, source: SecurityContextListenerSource, context: SecurityContext) {
-        let result = self
-            .loop_handle
-            .insert_source(source, move |client_stream, _, state| {
-                let client_state = crate::state::ClientState {
-                    security_context: Some(context.clone()),
-                    ..Default::default()
-                };
-                if let Err(err) = state
-                    .display_handle
-                    .insert_client(client_stream, std::sync::Arc::new(client_state))
-                {
-                    tracing::warn!(%err, "Failed to register security-context Wayland client");
-                }
-            });
-        if let Err(err) = result {
-            tracing::warn!(%err, "Failed to register security-context listener");
-        }
     }
 }
 
