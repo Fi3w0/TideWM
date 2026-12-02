@@ -2,6 +2,23 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- With Depth on, a window whose dialog has focus (a Save dialog, a file
+  picker) no longer falls asleep behind it.
+- In Ocean, bars that use ext-workspace (waybar's `ext/workspaces`) show no
+  workspaces, since Ocean has none, and clicking a stale one does nothing.
+  Bars can no longer switch workspaces while the screen is locked.
+- Taskbars can no longer close, maximize or fullscreen windows while the
+  screen is locked.
+- Wave config scripts are capped at 64 MiB of Lua memory, so a runaway
+  script fails with an error instead of eating the compositor's memory.
+- On a real session the Wayland seat now carries the system seat's name
+  (`seat0`) instead of `winit`.
+- With the `accessibility` feature, a screen reader no longer hears keys
+  typed on the lock screen, and it can no longer hold Ctrl or Alt back
+  from Ctrl+Alt+F<N> VT switching.
+
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 
 - Showing a scratchpad now moves keyboard focus to its window, and hiding
