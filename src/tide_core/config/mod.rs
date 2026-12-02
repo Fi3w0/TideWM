@@ -89,15 +89,17 @@ mod devices;
 use devices::apply_touchpad_block;
 pub(crate) use devices::valid_virtual_output_name;
 use devices::{
-    apply_gpu_block, apply_input_block, apply_switch_events_block, apply_xwayland_block,
-    lower_output_block, lower_virtual_output_block, parse_adaptive_sync, parse_position,
-    GpuConfigRaw, SwitchEventsRaw,
+    apply_input_block, apply_switch_events_block, apply_xwayland_block, lower_output_block,
+    lower_virtual_output_block, parse_adaptive_sync, parse_position, SwitchEventsRaw,
 };
 pub use devices::{
-    parse_mode_str, AdaptiveSync, GpuConfig, GpuSelector, GpuVendor, InputConfig,
-    InputDeviceConfig, MouseConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig, TrackLayout,
-    VirtualOutputConfig, XwaylandConfig,
+    parse_mode_str, AdaptiveSync, InputConfig, InputDeviceConfig, MouseConfig, OutputConfig,
+    SwitchEventsConfig, TouchpadConfig, TrackLayout, VirtualOutputConfig, XwaylandConfig,
 };
+
+mod gpu;
+use gpu::{apply_gpu_block, GpuConfigRaw};
+pub use gpu::{GpuConfig, GpuSelector, GpuVendor};
 
 mod shaders;
 pub(crate) use shaders::expand_shader_sources;

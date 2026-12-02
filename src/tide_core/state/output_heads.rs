@@ -19,7 +19,7 @@ use super::Tide;
 
 pub(crate) use super::output_modes::{
     default_head_mode, head_modes, mark_serial_unknown, match_mode, output_modes, output_serial,
-    set_output_modes, HeadMode, MAX_HEAD_MODES,
+    set_output_modes, HeadMode,
 };
 
 /// A connected display that has no scanout surface, as its backend saw it.
@@ -225,6 +225,7 @@ impl Tide {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::output_modes::MAX_HEAD_MODES;
 
     fn mode(w: i32, h: i32, refresh: i32) -> Mode {
         Mode {
