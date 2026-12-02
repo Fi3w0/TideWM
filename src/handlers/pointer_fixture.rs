@@ -305,7 +305,7 @@ pub(super) fn string(value: &str) -> Vec<u8> {
     bytes
 }
 
-pub(super) struct Fixture {
+pub(crate) struct Fixture {
     pub event_loop: EventLoop<'static, Tide>,
     pub state: Tide,
     pub peer: UnixStream,

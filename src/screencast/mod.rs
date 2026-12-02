@@ -18,8 +18,11 @@
 //! compositor state.
 
 mod dbus;
+mod dbus_session;
+pub(crate) mod ipc;
 mod pipewire_thread;
 mod portal;
+mod portal_session;
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -53,7 +56,7 @@ pub(crate) struct WindowSnapshot {
     pub(crate) height: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ScreencastSource {
     Output(String),
     Window(u64),
@@ -150,6 +153,8 @@ pub enum ScreencastEvent {
         draw_cursor: bool,
         done: mpsc::SyncSender<bool>,
     },
+    SessionStarted(ipc::ScreencastSessionInfo),
+    SessionStopped(ipc::ScreencastSessionInfo),
 }
 
 /// Screencast subsystem handle.
@@ -158,6 +163,7 @@ pub struct ScreencastState {
     active_targets: std::cell::RefCell<Vec<std::sync::Weak<AtomicBool>>>,
     outputs: Arc<Mutex<Vec<OutputSnapshot>>>,
     windows: Arc<Mutex<HashMap<u64, WindowSnapshot>>>,
+    registry: Arc<ipc::ScreencastRegistry>,
 }
 
 impl ScreencastState {
@@ -220,14 +226,20 @@ impl ScreencastState {
         self.windows.lock().unwrap().remove(&id);
     }
 
+    pub(crate) fn registry(&self) -> &Arc<ipc::ScreencastRegistry> {
+        &self.registry
+    }
+
     #[cfg(test)]
     pub(crate) fn new_for_test() -> Self {
         let (sender, _source) = channel::channel();
+        let registry = Arc::new(ipc::ScreencastRegistry::new(sender.clone()));
         Self {
             sender,
             active_targets: std::cell::RefCell::new(Vec::new()),
             outputs: Arc::new(Mutex::new(Vec::new())),
             windows: Arc::new(Mutex::new(HashMap::new())),
+            registry,
         }
     }
 
@@ -393,98 +405,32 @@ pub fn init<'a>(
                     completion: CaptureCompletion::PipewireDmabuf { dmabuf, done },
                 });
             }
+            ScreencastEvent::SessionStarted(info) => ipc::handle_session_started(state, info),
+            ScreencastEvent::SessionStopped(info) => ipc::handle_session_stopped(state, info),
         }
     }) {
         tracing::warn!(%err, "Failed to register screencast compositor channel");
         return None;
     }
 
+    let registry = Arc::new(ipc::ScreencastRegistry::new(sender.clone()));
     let state = ScreencastState {
         sender,
         active_targets: Default::default(),
         outputs: Arc::new(Mutex::new(Vec::new())),
         windows: Arc::new(Mutex::new(HashMap::new())),
+        registry,
     };
     state.refresh_outputs(outputs);
     dbus::spawn(
         state.outputs.clone(),
         state.windows.clone(),
         state.sender.clone(),
+        state.registry.clone(),
     );
     Some(state)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn capture_protection_uses_weak_liveness_not_frame_ownership() {
-        let (sender, _) = channel::channel();
-        let state = ScreencastState {
-            sender,
-            outputs: Default::default(),
-            windows: Default::default(),
-            active_targets: Default::default(),
-        };
-        let target = FrameTarget::new(false);
-        state.observe_target(&target);
-        state.observe_target(&target);
-        assert!(state.has_live_targets());
-        assert_eq!(state.active_targets.borrow().len(), 1);
-        target.close();
-        assert!(!state.has_live_targets());
-        let target = FrameTarget::new(false);
-        state.observe_target(&target);
-        drop(target);
-        assert!(!state.has_live_targets());
-    }
-
-    #[test]
-    fn failed_frame_clears_stale_pixels_and_close_is_terminal() {
-        let target = FrameTarget::new(false);
-        target.complete(Some(Arc::new(ScreencastFrame {
-            pixels: vec![1, 2, 3, 4],
-            width: 1,
-            height: 1,
-            stride: 4,
-        })));
-        assert!(target.frame.lock().unwrap().is_some());
-
-        target.complete(None);
-        assert!(target.frame.lock().unwrap().is_none());
-
-        target.close();
-        assert!(target.is_closed());
-        assert!(target.frame.lock().unwrap().is_none());
-    }
-
-    #[test]
-    fn skipped_frame_keeps_last_picture_and_allows_a_new_request() {
-        let (sender, channel) = channel::channel();
-        let target = FrameTarget::new(false);
-        target.complete(Some(Arc::new(ScreencastFrame {
-            pixels: vec![9, 9, 9, 9],
-            width: 1,
-            height: 1,
-            stride: 4,
-        })));
-        let source = ScreencastSource::Output("HDMI-A-2".into());
-
-        target.request(&sender, &source);
-        target.skip();
-        assert!(!target.is_closed());
-        assert_eq!(
-            target.frame.lock().unwrap().as_ref().unwrap().pixels,
-            [9, 9, 9, 9]
-        );
-
-        // A skipped request does not block the next one.
-        target.request(&sender, &source);
-        drop(sender);
-        let requests = std::iter::from_fn(|| channel.recv().ok())
-            .filter(|event| matches!(event, ScreencastEvent::FrameRequested { .. }))
-            .count();
-        assert_eq!(requests, 2);
-    }
-}
+#[path = "mod_tests.rs"]
+mod tests;
