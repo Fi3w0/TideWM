@@ -27,6 +27,8 @@ const MAX_CAPTURED: usize = 64;
 pub(super) fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     let inner = tracing::dispatcher::get_default(Dispatch::clone);
     let sink = Arc::new(Mutex::new(Vec::new()));
+    // Declared before `tee` so it drops after it, on return or unwind.
+    let _restore = RestoreInterest;
     let tee = Dispatch::new(Tee {
         inner,
         sink: Arc::clone(&sink),
@@ -35,6 +37,18 @@ pub(super) fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     drop(tee);
     let warnings = std::mem::take(&mut *sink.lock().unwrap_or_else(|e| e.into_inner()));
     (value, warnings)
+}
+
+/// Creating the tee widens the process-wide callsite interest and max
+/// level to WARN for config targets; dropping it does not narrow them
+/// back. Rebuilding after the tee is gone restores what the session
+/// subscriber asked for, so `RUST_LOG=error` stays error-only.
+struct RestoreInterest;
+
+impl Drop for RestoreInterest {
+    fn drop(&mut self) {
+        tracing::callsite::rebuild_interest_cache();
+    }
 }
 
 /// The target prefix of this module's parent: `<crate>::tide_core::config`.
@@ -62,18 +76,19 @@ struct Tee {
 
 impl Subscriber for Tee {
     fn register_callsite(&self, meta: &'static Metadata<'static>) -> Interest {
-        let inner = self.inner.register_callsite(meta);
+        // The session subscriber registers its own interest; this only adds
+        // config warnings, checked per event through `enabled`.
         if is_config_warning(meta) {
-            Interest::always()
+            Interest::sometimes()
         } else {
-            inner
+            self.inner.register_callsite(meta)
         }
     }
 
     fn max_level_hint(&self) -> Option<LevelFilter> {
-        // `Dispatch` keeps its hint private; the global maximum already
-        // includes the subscriber this tee wraps.
-        Some(LevelFilter::current().max(LevelFilter::WARN))
+        // The session subscriber contributes its own hint; tracing takes
+        // the most verbose of all live dispatchers.
+        Some(LevelFilter::WARN)
     }
 
     fn enabled(&self, meta: &Metadata<'_>) -> bool {

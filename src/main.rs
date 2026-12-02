@@ -939,13 +939,14 @@ fn default_config_unresolvable(
 }
 
 /// `TideWM --validate`: re-read the config exactly as a hot reload would,
-/// without starting a backend, display or socket. `warn`-level tracing is
-/// on because the lowering diagnostics are logged rather than returned.
-/// Exits before this is reached when `--validate` is absent.
+/// without starting a backend, display or socket. Config warnings come
+/// back from `Config::reload` and print once as `warning:` lines, so
+/// tracing only shows errors. Exits before this is reached when
+/// `--validate` is absent.
 fn run_validate(strict: bool, config_given: bool) -> i32 {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        .with_max_level(tracing::Level::WARN)
+        .with_max_level(tracing::Level::ERROR)
         .init();
     if default_config_unresolvable(
         config_given,

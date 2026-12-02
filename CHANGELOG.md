@@ -4,14 +4,16 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
-- Colors written only with digits, like `00000000` (fully transparent) or
-  `00112233`, now work in the config. Before, the leading zeros were lost:
-  `00000000` was rejected and `00112233` quietly became a different,
-  opaque color. Abyssal's transparent shadow theme hit this. (#27)
+- Colors written without letters or with an `E`, like `00000000` (fully
+  transparent), `00112233` or `1E0000`, now work in the config. Before,
+  they were read as numbers: `00000000` was rejected, `00112233` quietly
+  became a different, opaque color and `1E0000` became `1`. Abyssal's
+  transparent shadow theme hit this. (#27)
 - Every config warning now shows up in `tidectl diagnostics`,
   `tidectl doctor`, `TideWM --validate` and the on-screen warning panel,
   not just in the session log. Before, only shader and Ebb warnings did.
-  (#28)
+  This includes unknown actions in `switch_events` and touchpad gestures,
+  and `--validate` prints each warning once. (#28)
 - A window's water ripple now stays on its window when the view moves: a
   workspace slide or switch, a Scroll camera move or an Ocean canvas pan no
   longer leaves the ripple behind above or below the window. A window on a

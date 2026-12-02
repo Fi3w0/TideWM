@@ -415,12 +415,27 @@ pub(super) struct SwitchEventsRaw {
 impl SwitchEventsConfig {
     pub(super) fn from_raw(raw: SwitchEventsRaw) -> Self {
         Self {
-            lid_close: raw.lid_close.and_then(|s| parse_action(&s)),
-            lid_open: raw.lid_open.and_then(|s| parse_action(&s)),
-            tablet_mode_on: raw.tablet_mode_on.and_then(|s| parse_action(&s)),
-            tablet_mode_off: raw.tablet_mode_off.and_then(|s| parse_action(&s)),
+            lid_close: raw.lid_close.and_then(|s| device_action("lid_close", &s)),
+            lid_open: raw.lid_open.and_then(|s| device_action("lid_open", &s)),
+            tablet_mode_on: raw
+                .tablet_mode_on
+                .and_then(|s| device_action("tablet_mode_on", &s)),
+            tablet_mode_off: raw
+                .tablet_mode_off
+                .and_then(|s| device_action("tablet_mode_off", &s)),
         }
     }
+}
+
+/// [`parse_action`] for a switch event or touchpad gesture, logged under
+/// this module so the warning reaches `config_warnings` (keybind parsing
+/// reports its own, so `config::actions` lines are not collected).
+fn device_action(key: &str, value: &str) -> Option<Action> {
+    let action = parse_action(value);
+    if action.is_none() {
+        tracing::warn!(key, action = value, "Unknown action, ignoring");
+    }
+    action
 }
 
 /// Parses a `mode` string like `"1920x1080"` or `"1920x1080@60"` into
@@ -603,15 +618,15 @@ pub(super) fn apply_touchpad_block(touchpad: &mut TouchpadConfig, body: &[waves:
             "gesture_swipe_fingers" => {
                 set_gesture_fingers(&mut touchpad.gesture_swipe_fingers, key, value)
             }
-            "swipe_left" => touchpad.swipe_left = parse_action(value),
-            "swipe_right" => touchpad.swipe_right = parse_action(value),
-            "swipe_up" => touchpad.swipe_up = parse_action(value),
-            "swipe_down" => touchpad.swipe_down = parse_action(value),
+            "swipe_left" => touchpad.swipe_left = device_action(key, value),
+            "swipe_right" => touchpad.swipe_right = device_action(key, value),
+            "swipe_up" => touchpad.swipe_up = device_action(key, value),
+            "swipe_down" => touchpad.swipe_down = device_action(key, value),
             "gesture_pinch_fingers" => {
                 set_gesture_fingers(&mut touchpad.gesture_pinch_fingers, key, value)
             }
-            "pinch_in" => touchpad.pinch_in = parse_action(value),
-            "pinch_out" => touchpad.pinch_out = parse_action(value),
+            "pinch_in" => touchpad.pinch_in = device_action(key, value),
+            "pinch_out" => touchpad.pinch_out = device_action(key, value),
             "modifier_pan_fingers" => {
                 set_gesture_fingers(&mut touchpad.modifier_pan_fingers, key, value)
             }
