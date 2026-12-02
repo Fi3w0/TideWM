@@ -7,7 +7,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - A specific mouse or touchpad can now be tuned or turned off with
   per-device acceleration, scrolling, button and `enabled` settings in
   `input { device "<name>" { } }`.
-- `input { numlock = true }` lights Num Lock when the session starts.
+- `input { numlock = true }` turns Num Lock on when the session starts.
 - Mice and trackpoints can now be configured with an `input { mouse { } }`
   block for acceleration, natural scrolling, left-handed buttons, middle
   emulation and scroll method.

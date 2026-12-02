@@ -196,14 +196,19 @@ impl Tide {
 
     /// Forgets any active virtual keymap after the configured keymap was
     /// replaced on the seat (config reload), keeping the user's lock state.
-    pub(crate) fn configured_keymap_replaced(&mut self) {
+    /// `before` is the state read just before the swap; it is what comes
+    /// back when no virtual keymap was active, since a fresh xkb state
+    /// starts with every lock off.
+    pub(crate) fn configured_keymap_replaced(&mut self, before: SavedKeyboardState) {
         self.input.configured_keymap = None;
-        if let Some(active) = self.input.virtual_keyboard_keymap.take() {
-            self.restore_keyboard_state(active.saved);
-        }
+        let saved = match self.input.virtual_keyboard_keymap.take() {
+            Some(active) => active.saved,
+            None => before,
+        };
+        self.restore_keyboard_state(saved);
     }
 
-    fn current_keyboard_state(&mut self) -> SavedKeyboardState {
+    pub(crate) fn current_keyboard_state(&mut self) -> SavedKeyboardState {
         let keyboard = self.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();
         let layout = keyboard.with_xkb_state(self, |context| {

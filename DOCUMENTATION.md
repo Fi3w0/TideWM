@@ -1514,7 +1514,7 @@ env {
 | `repeat_rate` | integer (Hz) | `25` | Repeat rate once it starts. |
 | `focus_follows_mouse` | bool | `true` | Moving the pointer over a window focuses it. |
 | `unfocus_on_empty` | bool | `false` | With hover focus enabled, moving onto empty desktop/Ocean canvas clears keyboard focus instead of retaining the last window. |
-| `numlock` | bool | `false` | Light Num Lock when the session keyboard is created. Applied at startup only; a config reload leaves the current state alone. |
+| `numlock` | bool | `false` | Turn Num Lock on when the session keyboard is created. Applied at startup only; a config reload leaves the current state alone. |
 | `xkb_layout` | string | unset | xkbcommon layout(s), comma-separated for a switchable multi-layout setup (e.g. `us,de`). Unset falls back to the `XKB_DEFAULT_*` env vars. Hot-reloaded; an invalid value is logged and ignored, keeping the previous keymap. |
 | `xkb_variant` | string | unset | xkbcommon variant(s), one per layout. |
 | `xkb_options` | string | unset | xkbcommon options, e.g. `grp:alt_shift_toggle` to cycle multiple layouts. |

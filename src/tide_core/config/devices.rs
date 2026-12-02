@@ -21,7 +21,7 @@ pub struct InputConfig {
     /// Clear keyboard focus when hover focus reaches empty desktop/canvas.
     /// False preserves the last focused window while crossing gaps.
     pub unfocus_on_empty: bool,
-    /// Light Num Lock when the seat keyboard is created. Startup only;
+    /// Turn Num Lock on when the seat keyboard is created. Startup only;
     /// a config reload leaves the user's current lock state alone.
     pub numlock: bool,
     /// xkbcommon rules/model/layout/variant/options. Empty string / `None`

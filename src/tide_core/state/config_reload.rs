@@ -375,6 +375,9 @@ impl Tide {
                     // the startup path in `Tide::new`: on failure this
                     // just logs and leaves the previously-loaded keymap in
                     // place, it doesn't touch `inner.keyboard` at all.
+                    // A new xkb state starts with every lock off, so the
+                    // current Num Lock, Caps Lock and layout are put back.
+                    let keyboard_before = self.current_keyboard_state();
                     if let Err(e) = keyboard.set_xkb_config(self, new_config.input.xkb_config()) {
                         tracing::error!(
                             error = ?e,
@@ -382,7 +385,7 @@ impl Tide {
                             "Reloaded XKB keymap failed to compile, keeping the previous one"
                         );
                     } else {
-                        self.configured_keymap_replaced();
+                        self.configured_keymap_replaced(keyboard_before);
                     }
                 }
                 // Drop any cached font lookups (including negative results for

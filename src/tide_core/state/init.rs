@@ -75,7 +75,7 @@ use smithay::{
     wayland::socket::ListeningSocketSource,
 };
 
-/// Lights Num Lock from the first frame when `input { numlock = true }`.
+/// Turns Num Lock on from the first frame when `input { numlock = true }`.
 /// Startup only, like niri; a config reload leaves the current state alone.
 fn apply_startup_numlock(keyboard: &KeyboardHandle<Tide>, enabled: bool) {
     if !enabled {
