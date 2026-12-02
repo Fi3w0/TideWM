@@ -780,14 +780,21 @@ struct Args {
 
 /// The flag loop, without the process environment, so argument handling is
 /// testable. `--config` is only recorded here; `parse_args` applies the
-/// process-global override.
-fn parse_arg_list(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+/// process-global override. Help and version stay standalone: next to
+/// `--validate` they are an error, because the check would silently not run.
+fn parse_arg_list(args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let list: Vec<String> = args.collect();
+    let validate_requested = list.iter().any(|arg| arg == "--validate");
+    let mut args = list.into_iter();
     let mut spawn = None;
     let mut config = None;
     let mut validate = false;
     let mut strict = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "-v" | "--version" | "-h" | "--help" if validate_requested => {
+                return Err(format!("{arg} cannot be combined with --validate"));
+            }
             "-v" | "--version" => {
                 println!("TideWM {} ({})", env!("CARGO_PKG_VERSION"), build_tag());
                 std::process::exit(0);
@@ -872,20 +879,43 @@ fn validate_outcome(result: Result<Vec<String>, String>, strict: bool) -> Valida
     }
 }
 
+/// Whether the default config location cannot be resolved without creating
+/// anything: with neither `XDG_CONFIG_HOME` nor `HOME`, the normal lookup
+/// falls back to a private temporary directory it creates and may chmod.
+/// A read-only check must not do that, so it asks for `-c` instead.
+fn default_config_unresolvable(
+    config_given: bool,
+    xdg_config_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> bool {
+    !config_given && xdg_config_home.is_none() && home.is_none()
+}
+
 /// `TideWM --validate`: re-read the config exactly as a hot reload would,
 /// without starting a backend, display or socket. `warn`-level tracing is
 /// on because the lowering diagnostics are logged rather than returned.
 /// Exits before this is reached when `--validate` is absent.
-fn run_validate(strict: bool) -> i32 {
+fn run_validate(strict: bool, config_given: bool) -> i32 {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_max_level(tracing::Level::WARN)
         .init();
+    if default_config_unresolvable(
+        config_given,
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    ) {
+        eprintln!(
+            "tidewm: cannot locate the config: neither XDG_CONFIG_HOME nor HOME is set, pass -c <path>"
+        );
+        return 1;
+    }
     let path = config::Config::path();
-    // `Config::reload` would report a missing file as a parse failure and
-    // `Config::load` would create the starter files; validating for CI must
-    // do neither, so report the read failure plainly and stop.
-    if let Err(error) = std::fs::File::open(&path) {
+    // `Config::reload` never writes starter files (`Config::load` would), so
+    // a missing file is reported here in plain words. Only `stat` it: the
+    // reader behind `reload` opens without blocking and rejects anything but
+    // a regular file, while an `open` here could hang on a FIFO.
+    if let Err(error) = std::fs::metadata(&path) {
         eprintln!("tidewm: cannot read config {}: {error}", path.display());
         return 1;
     }
@@ -947,7 +977,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // or socket is created, and the process exits with the validation
     // result. Runs before tracing setup below, which `run_validate` owns.
     if args.validate {
-        std::process::exit(run_validate(args.strict));
+        std::process::exit(run_validate(args.strict, args.config.is_some()));
     }
 
     // Log to stderr, not fmt()'s default stdout: a display-manager session
@@ -1684,7 +1714,7 @@ mod session_environment_tests {
 #[cfg(test)]
 mod spawn_split_tests {
     use super::split_command as argv;
-    use super::{parse_arg_list, validate_outcome};
+    use super::{default_config_unresolvable, parse_arg_list, validate_outcome};
 
     #[test]
     fn validate_flags_parse_without_applying_the_config_override() {
@@ -1704,6 +1734,27 @@ mod spawn_split_tests {
             parse(&["--validate", "-s", "kitty"]).err().as_deref(),
             Some("--spawn cannot be combined with --validate")
         );
+        // Help and version never run next to `--validate`, in either order.
+        for (list, flag) in [
+            (["--validate", "--help"], "--help"),
+            (["--version", "--validate"], "--version"),
+            (["--validate", "-h"], "-h"),
+        ] {
+            assert_eq!(
+                parse(&list).err().as_deref(),
+                Some(format!("{flag} cannot be combined with --validate").as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn validate_needs_a_config_path_when_the_default_cannot_be_resolved() {
+        use std::ffi::OsStr;
+        let set = Some(OsStr::new("/x"));
+        assert!(default_config_unresolvable(false, None, None));
+        assert!(!default_config_unresolvable(true, None, None));
+        assert!(!default_config_unresolvable(false, set, None));
+        assert!(!default_config_unresolvable(false, None, set));
     }
 
     #[test]

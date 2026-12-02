@@ -8,24 +8,37 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `tidectl_completions::EVENTS` before socket discovery, so a typo fails
   with `unknown event '...' (known: ...)` and no connection; an empty list
   still subscribes to all. The help event list now includes `ebb`, and its
-  body moved into `help_text()` so a test can check every channel appears.
+  body moved into `help_text()` so a test can compare the listed names with
+  `EVENTS` exactly.
 - `tidectl completions bash|zsh|fish` prints a completion script built from
-  `tidectl_completions::COMMANDS` and `EVENTS` with no extra crate. Tests
-  guard the script against the `QUERIES` list and every event channel, and
-  unknown shell names exit 1 with a usage line.
+  `tidectl_completions::COMMANDS` and `EVENTS` with no extra crate. Each
+  script finds the command as the first word after the leading global flags
+  (consuming the `--socket` value) and offers channels only after
+  `subscribe`. Tests guard the script against the `QUERIES` list and run the
+  bash and fish scripts to check the candidates offered (skipped when the
+  shell is not installed); unknown shell names exit 1 with a usage line.
 - `tidectl` global argument scanning moved into `scan_global_flags`, which
   now also accepts `-V`/`--version` and prints the client version without
-  discovering a socket. Flags after the first command word still pass
-  through unchanged (`tidectl spawn mpv --version`).
+  discovering a socket. Scanning stops at the first global help or version
+  flag, so `tidectl --help --socket` still prints help. Flags after the
+  first command word still pass through unchanged
+  (`tidectl spawn mpv --version`).
 - `TideWM --validate [-c <path>] [--strict]` runs `Config::reload` before
   tracing setup, backend, display and socket creation and exits through
   `validate_outcome`: 0 on a clean load, 1 on a reload error or (with
-  `--strict`) a warning, with `ok`, `warning:` and `error:` lines split
-  between stdout and stderr. A missing file is reported as
-  `tidewm: cannot read config` instead of being created by `Config::load`.
+  `--strict`) a collected warning, with `ok`, `warning:` and `error:` lines
+  split between stdout and stderr; log-only diagnostics print through the
+  logger and never change the code. A missing file is reported as
+  `tidewm: cannot read config` after a `stat` (never an `open`, which could
+  block on a FIFO; `Config::reload`'s own nonblocking reader rejects
+  non-regular files) instead of being created by `Config::load`. With
+  neither `XDG_CONFIG_HOME` nor `HOME` and no `-c`, it exits 1 asking for
+  `-c` rather than letting `config_path` create a temporary directory.
   Argument handling moved into testable `parse_arg_list`, which records
-  `--config` without touching the process-global override; `--spawn` is
-  refused with `--validate` and `--strict` without `--validate`.
+  `--config` without touching the process-global override; `--spawn`,
+  `--help` and `--version` are refused with `--validate` and `--strict`
+  without `--validate`. `tests/cli_flags.rs` drives both binaries as
+  processes (FIFO, missing file, no config location, flag order).
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

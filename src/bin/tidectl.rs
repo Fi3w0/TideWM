@@ -82,8 +82,16 @@ fn scan_global_flags(raw: Vec<String>) -> Result<GlobalFlags, String> {
                 Some(path) => flags.socket = Some(PathBuf::from(path)),
                 None => return Err("--socket requires a path argument".to_string()),
             },
-            "-V" | "--version" => flags.version = true,
-            "-h" | "--help" => flags.help = true,
+            // Whichever of help and version comes first decides the
+            // outcome; nothing after it is read, as before.
+            "-V" | "--version" => {
+                flags.version = true;
+                break;
+            }
+            "-h" | "--help" => {
+                flags.help = true;
+                break;
+            }
             _ => flags.rest.push(arg),
         }
     }
@@ -640,13 +648,6 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1);
 }
 
-/// `tidectl subscribe [event...]`: opens the long-lived subscribe mode and
-/// prints one JSON line per matching event until the compositor closes the
-/// connection. Event names are the IPC `events` array entries (`window`,
-/// `workspace`, `focus`, `urgent`, `depth`, `config`); with no arguments
-/// every kind is subscribed. A stale socket file (TideWM gone without a
-/// clean drop) is removed and auto-discovery runs again, same as the
-/// one-shot path. An explicit `--socket` is never removed or replaced.
 /// Rejects subscribe channel names the server would refuse, before any
 /// socket work.
 fn check_subscribe_events(events: &[String]) -> Result<(), String> {
@@ -661,6 +662,13 @@ fn check_subscribe_events(events: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `tidectl subscribe [event...]`: opens the long-lived subscribe mode and
+/// prints one JSON line per matching event until the compositor closes the
+/// connection. Event names are the IPC `events` array entries (`window`,
+/// `workspace`, `focus`, `urgent`, `depth`, `config`); with no arguments
+/// every kind is subscribed. A stale socket file (TideWM gone without a
+/// clean drop) is removed and auto-discovery runs again, same as the
+/// one-shot path. An explicit `--socket` is never removed or replaced.
 fn cmd_subscribe(socket_path: &Path, auto_discovered: bool, events: &[String]) -> ! {
     let request = if events.is_empty() {
         json!({ "request": "subscribe" })
@@ -1597,16 +1605,18 @@ mod tests {
     }
 
     #[test]
-    fn help_lists_every_subscribe_event() {
+    fn help_lists_exactly_the_subscribe_events() {
         let help = help_text();
-        let streaming = help
-            .split_once("STREAMING:")
-            .and_then(|(_, rest)| rest.split_once("DIAGNOSTICS:"))
-            .map(|(block, _)| block)
-            .expect("help has a STREAMING section");
-        for event in tidectl_completions::EVENTS {
-            assert!(streaming.contains(event), "STREAMING lacks {event}");
-        }
+        let (_, after) = help
+            .split_once("Event names:")
+            .expect("help names the subscribe events");
+        let (names, _) = after
+            .split_once(". No names")
+            .expect("the event list ends before the default");
+        // Compare whole names, so a channel that only appears inside a
+        // longer word cannot pass.
+        let listed: Vec<&str> = names.split(',').map(str::trim).collect();
+        assert_eq!(listed, tidectl_completions::EVENTS);
     }
 
     #[test]

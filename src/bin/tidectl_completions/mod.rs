@@ -72,20 +72,58 @@ pub fn script(shell: &str) -> Option<String> {
     }
 }
 
+/// Global flags that precede the command word, as listed in `tidectl --help`.
+const GLOBAL_FLAGS: &[&str] = &[
+    "--json",
+    "-j",
+    "--socket",
+    "-V",
+    "--version",
+    "-h",
+    "--help",
+];
+
+// Each script finds the command as the first word after the leading global
+// flags, consuming the value of `--socket`. Subscribe channels are offered
+// only after that command is `subscribe`, never because the word happens to
+// appear somewhere else (`tidectl spawn subscribe`).
+
 fn bash() -> String {
     format!(
         r#"# bash completion for tidectl
 _tidectl() {{
-    local cur
-    cur="${{COMP_WORDS[COMP_CWORD]}}"
-    if [[ $COMP_CWORD -eq 1 ]]; then
-        COMPREPLY=($(compgen -W "{commands}" -- "$cur"))
-    elif [[ ${{COMP_WORDS[1]}} == subscribe ]]; then
+    local cur="${{COMP_WORDS[COMP_CWORD]}}" i=1 cmd=""
+    while [[ $i -lt $COMP_CWORD ]]; do
+        case "${{COMP_WORDS[i]}}" in
+            --socket)
+                if [[ $((i + 1)) -eq $COMP_CWORD ]]; then
+                    COMPREPLY=($(compgen -f -- "$cur"))
+                    return
+                fi
+                i=$((i + 2))
+                continue
+                ;;
+            -*) ;;
+            *)
+                cmd="${{COMP_WORDS[i]}}"
+                break
+                ;;
+        esac
+        i=$((i + 1))
+    done
+    if [[ -z $cmd ]]; then
+        if [[ $cur == -* ]]; then
+            COMPREPLY=($(compgen -W "{flags}" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "{commands}" -- "$cur"))
+        fi
+    elif [[ $cmd == subscribe ]]; then
         COMPREPLY=($(compgen -W "{events}" -- "$cur"))
     fi
 }}
 complete -F _tidectl tidectl
 "#,
+        flags = GLOBAL_FLAGS.join(" "),
         commands = COMMANDS.join(" "),
         events = EVENTS.join(" "),
     )
@@ -96,33 +134,88 @@ fn zsh() -> String {
         r#"#compdef tidectl
 
 _tidectl() {{
-    case $words[2] in
-        subscribe)
-            _arguments '1: :({commands})' '*: :({events})'
-            ;;
-        *)
-            _arguments '1: :({commands})'
-            ;;
-    esac
+    local i=2 cmd=""
+    while (( i < CURRENT )); do
+        case "$words[i]" in
+            --socket)
+                if (( i + 1 == CURRENT )); then
+                    _files
+                    return
+                fi
+                i=$(( i + 2 ))
+                continue
+                ;;
+            -*) ;;
+            *)
+                cmd="$words[i]"
+                break
+                ;;
+        esac
+        i=$(( i + 1 ))
+    done
+    if [[ -z $cmd ]]; then
+        if [[ $PREFIX == -* ]]; then
+            compadd -- {flags}
+        else
+            compadd -- {commands}
+        fi
+    elif [[ $cmd == subscribe ]]; then
+        compadd -- {events}
+    fi
 }}
 
-_tidectl
+_tidectl "$@"
 "#,
+        flags = GLOBAL_FLAGS.join(" "),
         commands = COMMANDS.join(" "),
         events = EVENTS.join(" "),
     )
 }
 
 fn fish() -> String {
-    let mut script = String::from("# fish completion for tidectl\n");
+    let mut script = String::from(
+        r#"# fish completion for tidectl
+function __tidectl_command
+    set -l words (commandline -opc)
+    set -e words[1]
+    set -l skip 0
+    for word in $words
+        if test $skip -eq 1
+            set skip 0
+            continue
+        end
+        switch $word
+            case --socket
+                set skip 1
+            case '-*'
+            case '*'
+                echo $word
+                return 0
+        end
+    end
+    return 1
+end
+function __tidectl_needs_command
+    not __tidectl_command >/dev/null
+end
+function __tidectl_command_is
+    test (__tidectl_command) = $argv[1]
+end
+complete -c tidectl -f
+complete -c tidectl -l json -s j -d 'print the raw JSON response'
+complete -c tidectl -l socket -r -F -d 'connect to this socket'
+complete -c tidectl -l version -s V -d 'print the version and exit'
+complete -c tidectl -l help -s h -d 'show help'
+"#,
+    );
     for command in COMMANDS {
         script.push_str(&format!(
-            "complete -c tidectl -n '__fish_use_subcommand' -a '{command}'\n"
+            "complete -c tidectl -f -n '__tidectl_needs_command' -a '{command}'\n"
         ));
     }
     for event in EVENTS {
         script.push_str(&format!(
-            "complete -c tidectl -n '__fish_seen_subcommand_from subscribe' -a '{event}'\n"
+            "complete -c tidectl -f -n '__tidectl_command_is subscribe' -a '{event}'\n"
         ));
     }
     script
@@ -153,6 +246,91 @@ mod tests {
             }
             assert!(!text.contains('\r'), "{shell} script has CR");
             assert!(text.ends_with('\n'), "{shell} script has no final newline");
+        }
+    }
+
+    /// Runs `shell` with the script loaded and returns the candidates it
+    /// offers for the command line `words`, the last word being the one
+    /// under the cursor. `None` when the shell is not installed.
+    fn candidates(shell: &str, words: &[&str]) -> Option<Vec<String>> {
+        use std::process::Command;
+        let text = script(shell).unwrap();
+        let output = match shell {
+            "bash" => {
+                let cword = words.len() - 1;
+                let quoted: Vec<String> = words.iter().map(|word| format!("'{word}'")).collect();
+                let driver = format!(
+                    "eval \"$1\"; COMP_WORDS=({}); COMP_CWORD={cword}; _tidectl; printf '%s\\n' \"${{COMPREPLY[@]}}\"",
+                    quoted.join(" ")
+                );
+                Command::new("bash")
+                    .args(["--norc", "--noprofile", "-c", &driver, "_", &text])
+                    .output()
+                    .ok()?
+            }
+            "fish" => Command::new("fish")
+                .args([
+                    "--no-config",
+                    "-c",
+                    "echo $argv[1] | source; complete -C $argv[2]",
+                    &text,
+                    &words.join(" "),
+                ])
+                .output()
+                .ok()?,
+            _ => return None,
+        };
+        assert!(
+            output.status.success(),
+            "{shell}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Some(
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(|line| line.split('\t').next().unwrap_or("").to_string())
+                .filter(|line| !line.is_empty())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn shells_offer_events_only_after_the_subscribe_command() {
+        for shell in ["bash", "fish"] {
+            let offers = |words: &[&str]| candidates(shell, words);
+            let Some(bare) = offers(&["tidectl", "subscribe", "eb"]) else {
+                eprintln!("{shell} is not installed, skipping");
+                continue;
+            };
+            assert_eq!(bare, ["ebb"], "{shell}: bare subscribe");
+            let flagged = offers(&["tidectl", "-j", "subscribe", "eb"]).unwrap();
+            assert_eq!(flagged, ["ebb"], "{shell}: after -j");
+            let socket = offers(&["tidectl", "--socket", "s.sock", "subscribe", "eb"]).unwrap();
+            assert_eq!(socket, ["ebb"], "{shell}: after --socket <path>");
+            // `subscribe` as an argument of another command is not the command.
+            let spawned = offers(&["tidectl", "spawn", "subscribe", "eb"]).unwrap();
+            assert!(spawned.is_empty(), "{shell}: {spawned:?}");
+            // Another command offers no channels at all.
+            let other = offers(&["tidectl", "windows", "eb"]).unwrap();
+            assert!(other.is_empty(), "{shell}: {other:?}");
+        }
+    }
+
+    #[test]
+    fn shells_offer_commands_in_the_command_position_only() {
+        for shell in ["bash", "fish"] {
+            let Some(first) = candidates(shell, &["tidectl", "subsc"]) else {
+                eprintln!("{shell} is not installed, skipping");
+                continue;
+            };
+            assert_eq!(first, ["subscribe"], "{shell}: first word");
+            let after_flag = candidates(shell, &["tidectl", "-j", "subsc"]).unwrap();
+            assert_eq!(after_flag, ["subscribe"], "{shell}: after -j");
+            let after_socket =
+                candidates(shell, &["tidectl", "--socket", "s.sock", "subsc"]).unwrap();
+            assert_eq!(after_socket, ["subscribe"], "{shell}: after --socket");
+            let later = candidates(shell, &["tidectl", "windows", "subsc"]).unwrap();
+            assert!(later.is_empty(), "{shell}: {later:?}");
         }
     }
 
