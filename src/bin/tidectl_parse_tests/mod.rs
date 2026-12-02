@@ -16,6 +16,17 @@ fn action_of(words: &[&str]) -> String {
 }
 
 #[test]
+fn devices_accepts_a_trailing_json_flag_and_no_arguments() {
+    let mut command = args(&["devices", "--json"]);
+    assert!(take_trailing_json_flag(&mut command));
+    assert_eq!(
+        build_request(&command).unwrap(),
+        json!({"request": "devices"})
+    );
+    assert!(build_request(&args(&["devices", "pointer"])).is_err());
+}
+
+#[test]
 fn workspace_shorthands_build_action_strings() {
     for (words, expected) in [
         (&["workspace", "3"][..], "workspace:3"),
