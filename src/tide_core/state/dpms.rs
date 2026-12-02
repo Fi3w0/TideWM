@@ -4,6 +4,7 @@ use smithay::{
         PointerButtonEvent,
     },
     output::Output,
+    wayland::{virtual_keyboard::VirtualKeyboardBackend, virtual_pointer::VirtualPointerBackend},
 };
 
 use super::Tide;
@@ -35,6 +36,14 @@ fn wake_decision(enabled: bool, action_powered_off: bool, input: WakeInput) -> W
         | WakeInput::PointerButton(ButtonState::Released)
         | WakeInput::Other => WakeDecision::Ignore,
     }
+}
+
+/// Virtual keyboards and pointers are client-injected, not user presence.
+fn is_synthetic_backend<I: InputBackend>() -> bool {
+    use std::any::type_name;
+    // `TypeId` would need `I: 'static`, which `process_input_event` does not require.
+    let name = type_name::<I>();
+    name == type_name::<VirtualKeyboardBackend>() || name == type_name::<VirtualPointerBackend>()
 }
 
 impl Tide {
@@ -111,7 +120,9 @@ impl Tide {
             .wlr_output_power_management_state
             .action_powered_off_outputs()
             .peekable();
+        // Events a client injects (virtual keyboard or pointer) never wake.
         let input = match event {
+            _ if is_synthetic_backend::<I>() => WakeInput::Other,
             InputEvent::Keyboard { event } => WakeInput::Key(event.state()),
             InputEvent::PointerButton { event } => WakeInput::PointerButton(event.state()),
             InputEvent::PointerMotion { .. }
@@ -147,6 +158,12 @@ impl Tide {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_injected_input_is_synthetic() {
+        assert!(is_synthetic_backend::<VirtualKeyboardBackend>());
+        assert!(is_synthetic_backend::<VirtualPointerBackend>());
+    }
 
     #[test]
     fn wake_input_consumes_only_key_presses() {

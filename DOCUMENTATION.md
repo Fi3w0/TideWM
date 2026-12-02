@@ -1743,8 +1743,8 @@ These are top-level Wave settings. Both default to `true`.
 
 | Key | Behavior |
 | --- | --- |
-| `lid_close_disables_panel` | On the native DRM backend, closing the lid with an external display enabled disables the built-in eDP, LVDS or DSI panel and migrates its windows and workspaces. Opening the lid restores the panel using its configured mode. With no external display enabled, the panel stays available to the session manager's lid policy. |
-| `dpms_wake_on_input` | A key press, pointer motion, pointer button press or touch press/motion wakes outputs turned off by `power-off-monitors` or `toggle-dpms`. TideWM consumes the waking key and its release. Pointer and touch events still reach normal input dispatch. A locked session wakes to its lock screen. |
+| `lid_close_disables_panel` | On the native DRM backend, closing the lid with an external display enabled disables the built-in eDP, LVDS or DSI panel and migrates its windows and workspaces. Opening the lid restores the panel using its configured mode. With no external display enabled, the panel stays available to the session manager's lid policy, and unplugging the last external display while the lid is closed brings the panel back. A panel disabled in the `output` block stays off. |
+| `dpms_wake_on_input` | A key press, pointer motion, pointer button press or touch press/motion wakes outputs turned off by `power-off-monitors` or `toggle-dpms`. TideWM consumes the waking key and its release. Pointer and touch events still reach normal input dispatch. A locked session wakes to its lock screen. Input injected by a client (virtual keyboard or pointer) never wakes. Outputs powered off through wlr-output-power-management do not wake on input. |
 
 Set either option to `false` to turn off that behavior. To change which
 outputs are enabled, use the `output` block or an output-management client.

@@ -11,6 +11,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
   and VT resume.
 - DPMS tracks the origin of each power-off. Input wakes outputs powered off
   by `power-off-monitors` or `toggle-dpms`, preserving the session lock.
+  Virtual keyboard and pointer events (matched by backend type) never wake.
   The waking key and its release are consumed before XKB. Pointer and
   touch events continue through normal dispatch.
 - `visual/depth_background.rs`: the artwork decoder is one lazily started,
