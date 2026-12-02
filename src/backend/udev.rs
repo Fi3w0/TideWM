@@ -2488,7 +2488,7 @@ fn render_surface(
     let ripple_layers = if locked {
         Default::default()
     } else {
-        state.ripple_frame_elements(renderer, output)
+        state.ripple_frame_elements(renderer, output, placements)
     };
     let ocean_canvas = (!locked)
         .then(|| state.ocean_canvas_frame_element(renderer, output))

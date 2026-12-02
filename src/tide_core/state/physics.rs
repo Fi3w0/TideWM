@@ -1422,10 +1422,16 @@ impl Tide {
         let Some(window) = self.mapped_toplevel_window(surface) else {
             return;
         };
+        let workspaces =
+            self.spatial.engine.ownership() == crate::config::SpatialOwnership::Workspaces;
+        // A window on a hidden workspace (or a parked tab) is not in Space.
+        // Its layout slot would put the ripple over the visible workspace.
+        if workspaces && !self.window_is_visible(surface) {
+            return;
+        }
         // A Classic tiled window belongs to its layout's output even while
         // its committed size still overlaps a neighbor.
-        let layout_owner = (self.spatial.engine.ownership()
-            == crate::config::SpatialOwnership::Workspaces)
+        let layout_owner = workspaces
             .then(|| self.spatial.workspaces.layout.output_of(surface))
             .flatten()
             .and_then(|name| self.output_by_name(name));
@@ -1527,20 +1533,29 @@ impl Tide {
             cfg.edge_offset.unwrap_or(0.0),
         );
         let center = Point::from((base.x + dx as f64, base.y + dy as f64));
+        // The center is screen space, but the view can move before the
+        // ripple fades (a workspace slide, a camera pan). A window ripple
+        // rides with its window; a cursor ripple stays where the pointer was.
+        let ripple = crate::ripple::Ripple::new(output.name(), center, cfg);
+        let ripple = if anchor == RippleAnchor::Cursor {
+            ripple
+        } else {
+            let drawn = self
+                .rendered_rect_on_output(surface, &output)
+                .map(|rect| rect.loc - output_geo.loc);
+            ripple.following(surface.clone(), drawn)
+        };
         tracing::debug!(
             trigger = ?trigger,
             output = output.name(),
             center = ?center,
-            preset = ?cfg.preset,
-            shapes = ?cfg.shapes,
-            color = ?cfg.color,
-            layer = ?cfg.layer,
+            preset = ?ripple.cfg.preset,
+            shapes = ?ripple.cfg.shapes,
+            color = ?ripple.cfg.color,
+            layer = ?ripple.cfg.layer,
             "spawning ripple"
         );
-        self.render
-            .motion
-            .ripples
-            .push(crate::ripple::Ripple::new(output.name(), center, cfg));
+        self.render.motion.ripples.push(ripple);
         // A ripple is drawn only on its own output.
         self.request_output_redraw(&output);
     }
@@ -1570,6 +1585,7 @@ impl Tide {
         &mut self,
         renderer: &mut GlesRenderer,
         output: &Output,
+        placements: &[crate::placement::PlacedWindow],
     ) -> RippleLayers {
         let mut layers = RippleLayers::default();
         if !self.config.water_effects || self.render.motion.ripples.is_empty() {
@@ -1584,9 +1600,10 @@ impl Tide {
         else {
             return layers;
         };
+        self.sync_ripple_anchors(output, placements);
         let output_name = output.name();
         for ripple in self.render.motion.ripples.iter_mut() {
-            if ripple.output != output_name {
+            if ripple.output != output_name || ripple.hidden {
                 continue;
             }
             for element in crate::ripple::RippleElement::from_ripple(ripple, program.clone()) {
@@ -1594,6 +1611,36 @@ impl Tide {
             }
         }
         layers
+    }
+
+    /// Moves each window ripple on `output` to where this frame draws its
+    /// window, using the frame's own placements so the ripple and the
+    /// window share one view offset.
+    pub(crate) fn sync_ripple_anchors(
+        &mut self,
+        output: &Output,
+        placements: &[crate::placement::PlacedWindow],
+    ) {
+        let Some(origin) = self.space.output_geometry(output).map(|geo| geo.loc) else {
+            return;
+        };
+        let output_name = output.name();
+        for ripple in self.render.motion.ripples.iter_mut() {
+            if ripple.output != output_name {
+                continue;
+            }
+            let Some(follow) = ripple.follow.as_ref() else {
+                continue;
+            };
+            let drawn = placements
+                .iter()
+                .find(|placement| placement.surface() == Some(&follow.surface))
+                .map(|placement| {
+                    crate::placement::translated_rect(placement.rect, placement.view_offset).loc
+                        - origin
+                });
+            ripple.follow_window(drawn);
+        }
     }
 
     pub(super) fn retile_with_viscosity(

@@ -427,7 +427,8 @@ pub fn init_winit(
                         // a Vec directly rather than `.chain()`ed because
                         // four distinct insertion points don't fit the
                         // chain's single-insertion-point shape.
-                        let ripple_layers = state.ripple_frame_elements(renderer, &entry.output);
+                        let ripple_layers =
+                            state.ripple_frame_elements(renderer, &entry.output, placements);
                         // The canvas grid, caustics, and BelowWindows ripples
                         // all sit between windows and the wallpaper. They are
                         // passed INTO `desktop_render_elements` so they land
