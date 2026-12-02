@@ -1674,9 +1674,10 @@ fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
             let hint = closest_match(other, TOP_LEVEL_KEYS)
                 .map(|guess| format!(" (did you mean \"{guess}\"?)"))
                 .unwrap_or_default();
-            tracing::warn!(key = %other, value, "Unknown config key, ignoring");
-            raw.lowering_warnings
-                .push(format!("Unknown config key \"{other}\"{hint}; ignored"));
+            warnings::report(
+                &mut raw.lowering_warnings,
+                format!("Unknown config key \"{other}\"{hint}; ignored"),
+            );
         }
     }
 }
@@ -1791,19 +1792,24 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
                     || matches!(entry, waves::Entry::Block(k, _, _) if k == other)
             });
             if let Some((old, new)) = RENAMED_BLOCKS.iter().find(|(old, _)| *old == other) {
-                tracing::warn!(keyword = %other, "Unknown config block, ignoring");
-                raw.lowering_warnings.push(format!(
-                    "Config block \"{old}\" is not accepted at the top level; use \"{new}\""
-                ));
+                warnings::report(
+                    &mut raw.lowering_warnings,
+                    format!(
+                        "Config block \"{old}\" is not accepted at the top level; use \"{new}\""
+                    ),
+                );
             } else if let Some(guess) = closest_match(other, TOP_LEVEL_BLOCKS) {
-                tracing::warn!(keyword = %other, "Unknown config block, ignoring");
-                raw.lowering_warnings.push(format!(
-                    "Unknown config block \"{other}\" (did you mean \"{guess}\"?); ignored"
-                ));
+                warnings::report(
+                    &mut raw.lowering_warnings,
+                    format!(
+                        "Unknown config block \"{other}\" (did you mean \"{guess}\"?); ignored"
+                    ),
+                );
             } else if !computation_only {
-                tracing::warn!(keyword = %other, "Unknown config block, ignoring");
-                raw.lowering_warnings
-                    .push(format!("Unknown config block \"{other}\"; ignored"));
+                warnings::report(
+                    &mut raw.lowering_warnings,
+                    format!("Unknown config block \"{other}\"; ignored"),
+                );
             }
         }
     }

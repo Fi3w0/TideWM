@@ -4962,3 +4962,29 @@ fn logged_config_warnings_reach_the_warning_list() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn unknown_top_level_key_is_listed_once_on_reload() {
+    let dir = TestDir::new("unknown-key-once");
+    let main = dir.write("config.wave", "gapz = 4\n");
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    let hits: Vec<_> = warnings.iter().filter(|w| w.contains("gapz")).collect();
+    assert_eq!(hits.len(), 1, "{warnings:?}");
+    assert!(hits[0].contains("did you mean \"gaps\""), "{warnings:?}");
+}
+
+#[test]
+fn unknown_block_and_rule_diagnostics_are_listed_once_on_reload() {
+    let dir = TestDir::new("unknown-block-once");
+    let main = dir.write(
+        "config.wave",
+        "corners {\n    radius = 4\n}\nrule {\n    app_id = \"x\"\n    opacty = 1\n}\n",
+    );
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    for needle in ["corners", "opacty"] {
+        let hits = warnings.iter().filter(|w| w.contains(needle)).count();
+        assert_eq!(hits, 1, "{needle}: {warnings:?}");
+    }
+}

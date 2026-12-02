@@ -50,12 +50,34 @@ fn connector_name_block_does_not_match_a_monitor_description() {
 
 #[test]
 fn output_block_header_with_spaces_lowers_intact() {
-    let raw = lower_entries(&[waves::Entry::Block(
-        "output".into(),
-        "Foo Bar 123".into(),
-        vec![waves::Entry::Assign("scale".into(), "2".into())],
-    )]);
+    // Through Wave text, so the quoted-header syntax the docs show is what
+    // gets tested, not a hand-built entry.
+    let raw = lower_entries(
+        &wave::evaluate(
+            "output \"Foo Bar 123\" {\n    scale = 2\n}\n",
+            Path::new("test.wave"),
+        )
+        .expect("config should evaluate"),
+    );
     let config = &raw.outputs[0];
     assert_eq!(config.name, "Foo Bar 123");
     assert_eq!(config.scale, Some(2.0));
+    assert!(config.matches("DP-1", "Foo", "Bar", Some("123")));
+}
+
+#[test]
+fn first_matching_block_wins_whatever_it_addresses() {
+    let mut connector = output_config("DP-1");
+    connector.enabled = true;
+    let mut description = output_config("Dell Inc. DELL U2720Q 8YJ0Q13");
+    description.enabled = false;
+    let find = |outputs: &[OutputConfig]| {
+        OutputConfig::find(outputs, "DP-1", "Dell Inc.", "DELL U2720Q", Some("8YJ0Q13"))
+            .map(|config| config.enabled)
+    };
+    // The connector block comes first, so it overrides the description.
+    assert_eq!(find(&[connector.clone(), description.clone()]), Some(true));
+    // Reversed, the description block is the first match.
+    assert_eq!(find(&[description, connector]), Some(false));
+    assert_eq!(find(&[]), None);
 }

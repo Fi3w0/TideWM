@@ -1575,14 +1575,14 @@ fn connector_head_modes(connector: &connector::Info, edid: Option<NativeTiming>)
 /// The block may address the monitor by connector name or by its
 /// `make model serial` description, like every other output lookup.
 fn disabled_in_config(state: &Tide, identity: &ConnectorIdentity, connector_name: &str) -> bool {
-    state.config.outputs.iter().any(|config| {
-        config.matches(
-            connector_name,
-            &identity.make,
-            &identity.model,
-            identity.serial_number.as_deref(),
-        ) && !config.enabled
-    })
+    crate::config::OutputConfig::find(
+        &state.config.outputs,
+        connector_name,
+        &identity.make,
+        &identity.model,
+        identity.serial_number.as_deref(),
+    )
+    .is_some_and(|config| !config.enabled)
 }
 
 /// Lists connected connectors that have no scanout surface as disabled
@@ -1632,19 +1632,14 @@ fn create_surface(
 ) -> Option<SurfaceData> {
     let connector_name = connector_type_name(connector);
     let identity = ConnectorIdentity::read(drm, connector, &connector_name);
-    let output_config = state
-        .config
-        .outputs
-        .iter()
-        .find(|o| {
-            o.matches(
-                &connector_name,
-                &identity.make,
-                &identity.model,
-                identity.serial_number.as_deref(),
-            )
-        })
-        .cloned();
+    let output_config = crate::config::OutputConfig::find(
+        &state.config.outputs,
+        &connector_name,
+        &identity.make,
+        &identity.model,
+        identity.serial_number.as_deref(),
+    )
+    .cloned();
 
     let modes = match setup {
         Some(setup) => vec![connector
@@ -1725,7 +1720,10 @@ fn create_surface_in_mode(
     match drm_surface.vrr_supported(connector.handle()) {
         Ok(support) => tracing::info!(
             connector_name,
-            configured = ?state.adaptive_sync_for(&connector_name),
+            configured = ?output_config
+                .as_ref()
+                .and_then(|config| config.adaptive_sync)
+                .unwrap_or(state.config.adaptive_sync),
             hardware_support = ?support,
             "Adaptive-sync (VRR) capability"
         ),

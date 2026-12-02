@@ -268,6 +268,22 @@ impl OutputConfig {
         self.name
             .eq_ignore_ascii_case(&format!("{make} {model} {}", serial.unwrap_or("Unknown")))
     }
+
+    /// The block that applies to a monitor: the first one in config order
+    /// that [`matches`](Self::matches), whether it names the connector or
+    /// the description. Every per-output lookup goes through here so
+    /// config order is the only precedence rule.
+    pub fn find<'a>(
+        outputs: &'a [OutputConfig],
+        connector: &str,
+        make: &str,
+        model: &str,
+        serial: Option<&str>,
+    ) -> Option<&'a OutputConfig> {
+        outputs
+            .iter()
+            .find(|config| config.matches(connector, make, model, serial))
+    }
 }
 
 impl Default for OutputConfig {

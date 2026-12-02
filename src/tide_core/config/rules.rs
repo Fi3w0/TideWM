@@ -95,8 +95,7 @@ const LAYER_RULE_KEYS: &[&str] = &[
 /// panel (`config_warnings`), prefixed with the block it came from so the
 /// message reads the same in the log and in the panel.
 fn rule_warn(warnings: &mut Vec<String>, block: &str, message: String) {
-    tracing::warn!("{block}: {message}");
-    warnings.push(format!("{block}: {message}"));
+    warnings::report(warnings, format!("{block}: {message}"));
 }
 
 /// Per-window fullscreen tearing policy inside `rule { allow_tearing = ... }`.

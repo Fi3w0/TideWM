@@ -40,7 +40,7 @@ pub(super) fn closest_match<'a>(unknown: &str, candidates: &[&'a str]) -> Option
             return None;
         }
         let distance = levenshtein(&unknown, &candidate_lower);
-        if distance > 2 || distance >= unknown.len() {
+        if distance > 2 || distance >= unknown.chars().count() {
             continue;
         }
         if best.is_none_or(|(best_distance, _)| distance < best_distance) {

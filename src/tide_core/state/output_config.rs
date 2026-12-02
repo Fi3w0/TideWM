@@ -204,6 +204,33 @@ pub(crate) fn apply_output_changes(state: &mut Tide, changes: &[(Output, OutputC
 }
 
 impl Tide {
+    /// The first `output { }` block that addresses the output called
+    /// `output_name`: by connector name, or by the monitor's
+    /// `make model serial` description once the output is mapped. A
+    /// virtual output matches by name only, as it has no real monitor.
+    /// Every per-output setting read at runtime goes through here, so a
+    /// description block behaves exactly like a connector block.
+    pub(crate) fn output_config_for(
+        &self,
+        output_name: &str,
+    ) -> Option<&crate::config::OutputConfig> {
+        let physical_output = self
+            .output_by_name(output_name)
+            .filter(|output| !self.is_virtual_output(output));
+        let Some(output) = physical_output else {
+            return self.config.outputs.iter().find(|o| o.name == output_name);
+        };
+        let physical = output.physical_properties();
+        let serial = output_serial(&output);
+        crate::config::OutputConfig::find(
+            &self.config.outputs,
+            output_name,
+            &physical.make,
+            &physical.model,
+            serial.as_deref(),
+        )
+    }
+
     /// Checks a transaction without changing anything. A test that passes
     /// can still fail to apply, as the protocol allows.
     pub(crate) fn test_output_configuration(
@@ -371,11 +398,13 @@ impl Tide {
                     None => (String::new(), String::new(), None),
                 },
             };
-            let configured = self
-                .config
-                .outputs
-                .iter()
-                .find(|config| config.matches(name, &make, &model, serial.as_deref()));
+            let configured = crate::config::OutputConfig::find(
+                &self.config.outputs,
+                name,
+                &make,
+                &model,
+                serial.as_deref(),
+            );
             let transform = enable
                 .transform
                 .or_else(|| output.as_ref().map(Output::current_transform))
