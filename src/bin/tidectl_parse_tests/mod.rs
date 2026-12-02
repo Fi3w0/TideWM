@@ -36,6 +36,20 @@ fn workspace_shorthands_build_action_strings() {
         (&["swap-workspaces", "DP-2"][..], "swap-workspaces:DP-2"),
         (&["mode", "nav"][..], "mode:nav"),
         (&["engine", "ocean"][..], "engine:ocean"),
+        (
+            &["set-workspace-name", "--workspace", "2", "web"][..],
+            "set-workspace-name --workspace 2 web",
+        ),
+        (
+            &["set-workspace-name", "my", "name"][..],
+            "set-workspace-name my name",
+        ),
+        (&["unset-workspace-name"][..], "unset-workspace-name"),
+        (&["move-workspace-up"][..], "move-workspace-up"),
+        (
+            &["move-workspace-to-index", "3"][..],
+            "move-workspace-to-index 3",
+        ),
     ] {
         assert_eq!(action_of(words), expected, "{words:?}");
     }

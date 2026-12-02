@@ -1390,10 +1390,14 @@ impl DroppedClientWarning {
 /// with no `mode { }` block. Keybinds keep logging and ignoring these; IPC
 /// callers get an error instead of a false `ok`. Checked when the action
 /// runs, so earlier actions in a batch have already taken effect.
+/// The workspace rename and reorder actions are refused under Ocean here too.
 fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<String> {
     use config::{Action, WorkspaceRef};
+    if let Some(err) = state.validate_workspace_ipc_action(action) {
+        return Some(err);
+    }
     let ocean = state.spatial.engine.ownership() == config::SpatialOwnership::Ocean;
-    let workspace_name = match action {
+    let workspace_lookup = match action {
         Action::SwitchWorkspace(WorkspaceRef::Name(name)) if ocean => {
             return (!state.spatial.ocean.has_bookmark(name))
                 .then(|| format!("unknown Ocean bookmark: {name}"));
@@ -1401,14 +1405,20 @@ fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<Str
         // Outside the switch, Ocean gives workspace targets no meaning and
         // the engine reports that itself.
         _ if ocean => None,
+        Action::SwitchWorkspaceOn(output, WorkspaceRef::Name(name)) => {
+            Some((Some(output.clone()), name.as_str()))
+        }
         Action::SwitchWorkspace(WorkspaceRef::Name(name))
-        | Action::SwitchWorkspaceOn(_, WorkspaceRef::Name(name))
         | Action::MoveToWorkspace(WorkspaceRef::Name(name))
-        | Action::MoveColumnToWorkspace(WorkspaceRef::Name(name)) => Some(name),
+        | Action::MoveColumnToWorkspace(WorkspaceRef::Name(name)) => {
+            Some((state.primary_output().map(|o| o.name()), name.as_str()))
+        }
         _ => None,
     };
-    if let Some(name) = workspace_name {
-        return (!state.config.workspace_names.contains_key(name))
+    if let Some((output, name)) = workspace_lookup {
+        return state
+            .resolve_workspace_name_on(output.as_deref(), name)
+            .is_none()
             .then(|| format!("unknown workspace name: {name}"));
     }
     match action {
@@ -1631,6 +1641,9 @@ fn workspaces_json(state: &Tide) -> serde_json::Value {
                 "active": state.spatial.workspaces.layout.active_workspace(&output) == workspace,
                 "window_count": tiled + floating,
             });
+            if let Some(name) = state.workspace_name(&output, workspace) {
+                entry["name"] = json!(name);
+            }
             // Scratchpad workspaces carry their name ("" for the unnamed
             // one) so bars can label or hide them instead of showing the
             // raw reserved number.

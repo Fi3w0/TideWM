@@ -331,11 +331,7 @@ impl OutputConfig {
     /// serial containing spaces stays one field, and a connector-name
     /// block never matches a description by accident.
     pub fn matches(&self, connector: &str, make: &str, model: &str, serial: Option<&str>) -> bool {
-        if self.name == connector {
-            return true;
-        }
-        self.name
-            .eq_ignore_ascii_case(&format!("{make} {model} {}", serial.unwrap_or("Unknown")))
+        super::output_selector_matches(&self.name, connector, make, model, serial)
     }
 
     /// The block that applies to a monitor: the first one in config order

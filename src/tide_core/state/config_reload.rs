@@ -320,7 +320,7 @@ impl Tide {
                 // ext-workspace-v1/IPC workspace listing immediately, same
                 // as everything else hot-reloadable. Cheap no-op diff when
                 // nothing actually changed.
-                self.refresh_ext_workspaces();
+                self.reset_workspace_names_and_refresh();
                 if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
                     if self.config.ocean.zoom_enabled {
                         self.spatial

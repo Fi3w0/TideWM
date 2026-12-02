@@ -28,6 +28,7 @@
 mod tidectl_completions;
 mod tidectl_diagnostics;
 mod tidectl_ebb;
+mod tidectl_help;
 mod tidectl_input;
 #[cfg(test)]
 mod tidectl_parse_tests;
@@ -1433,7 +1434,11 @@ fn print_workspaces(data: &Value) {
         let active = w.get("active").and_then(Value::as_bool).unwrap_or(false);
         let count = w.get("window_count").and_then(Value::as_u64).unwrap_or(0);
         let marker = if active { "*" } else { " " };
-        let place = scratchpad_label(w).unwrap_or_else(|| format!("workspace={workspace}"));
+        let place =
+            scratchpad_label(w).unwrap_or_else(|| match w.get("name").and_then(Value::as_str) {
+                Some(name) => format!("workspace={workspace} ({name})"),
+                None => format!("workspace={workspace}"),
+            });
         println!("{marker} {output}  {place}  windows={count}");
     }
 }
@@ -1522,121 +1527,7 @@ fn scratchpad_label(w: &Value) -> Option<String> {
 }
 
 fn print_help() {
-    print!("{}", help_text());
-}
-
-fn help_text() -> String {
-    r#"tidectl - control interface for a running TideWM
-
-USAGE:
-    tidectl <query>
-    tidectl <action>
-    tidectl subscribe [event...]
-
-QUERIES:
-    outputs             list outputs (name, mode, scale, position, transform, active workspace)
-    workspaces          list known workspaces (output, number, active, window count)
-    windows             list currently mapped windows
-    window-rules <ID>   indexes of the `rule {{ }}` blocks that apply to a window
-    focused-window       (alias: focused) the currently focused window, if any
-    focused-output      the output keybinds land on (same fields as outputs)
-    pointer-output      the output under the mouse, ignoring focus (same fields)
-    cursor-position     pointer position in global logical pixels and its output
-    layers              mapped layer-shell surfaces (namespace, layer, output)
-    active-mode         the currently active `mode <name> { }` block, if any
-    resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
-                        resolve a notification source; ambiguous matches fail
-    keyboard-layouts     current XKB layout (alias: layout; `--json`: current_idx, names, codes)
-    devices              list input devices (`--json` includes capabilities and touchpad settings)
-    eval <expression>   evaluate a Wave expression on the running session (tidectl eval "tide.workspace")
-    version             TideWM version, commit and IPC revision
-    binds               every active keybind (mode, combo and action)
-    diagnostics         build, backend, engine and config state of the running compositor
-    depth                Depth settings, sleeping windows and artwork state
-    screencasts         list live screencast sessions (requires the screencast feature)
-
-DEPTH (live overrides; edit depth {} in config.wave to persist):
-    tidectl depth set --enabled on --after-ms 300000 --wake click|hover
-    tidectl depth set --look dim|desaturate|last-frame|color|image
-    tidectl depth set --color 1A2B3C|none --image "/path/to/art.png" --fit cover|contain
-    tidectl depth set --image none
-
-STREAMING:
-    subscribe [event...]   long-lived: print one JSON line per event
-                        ({"event": "...", "data": ...}) until TideWM exits.
-                        Channel names: window, workspace, focus, urgent,
-                        depth, config, layout, device, output, mode, engine,
-                        scroll, ebb, bell, screencast. No names subscribes to all. Use
-                        --socket to point at a specific compositor.
-
-DIAGNOSTICS:
-    doctor              run quick health checks (PASS/WARN/FAIL/SKIP)
-    doctor --json       same checks as machine-readable JSON
-    pick-window [--timeout <s>]  click a window to print it; Escape cancels
-    pick-color [--timeout <s>]   click to print the on-screen pixel color;
-                        Escape cancels
-    ebb stats [--json]     show Ebb resource history and warnings
-    ebb run [--deep]       queue a safe cache pass
-    ebb init [--config <path>] create ebb.wave and add its include
-    perf [--window|-w <s>] sample the compositor's RAM/CPU and render state
-                        over a window (default 3s); --json for raw output.
-                        No GPU-busy% (not portable); use a vendor tool.
-    report [--output|-o <path>]   write a full diagnostic report file (default
-                        tidewm-report.txt) for attaching to a GitHub issue;
-                        embeds the doctor quick check, stays compact unless
-                        problems were detected
-
-SHELL:
-    completions bash|zsh|fish  print a shell completion script
-
-ACTIONS:
-    Any action a `bind` accepts in config.wave works here too, e.g.:
-        spawn:<command>, spawn-terminal,
-        close-window, toggle-floating, toggle-fullscreen, toggle-windowed-fullscreen, toggle-pin,
-        toggle-scratchpad, move-to-scratchpad, toggle-pseudo-tile,
-        toggle-float-ambient, toggle-float-anchor,
-        raise-window, lower-window, focus-urgent, focus-floating, focus-tiling, switch-focus-between-floating-and-tiling, reload-config, load-config-file:<path> (or `tidectl load-config <file>`), toggle-keyboard-shortcuts-inhibit, toggle-touchpad, toggle-dpms, power-off-monitors, power-on-monitors,
-        cycle-focus, focus-window-previous, focus-left/right/up/down, swap-left/right/up/down,
-        group-left/right/up/down, ungroup, cycle-tab-next/prev, quit,
-        mode:<name>, exit-mode, layout:bsp, layout:master,
-        master-grow, master-shrink, resize-left/right/up/down,
-        move-left/right/up/down, center-window, snap:left/right/top/bottom,
-        consume-or-expel-left/right, consume-into-column, expel-from-column,
-        switch-preset-width(-back), set-column-width:<+10%|50%|800>, maximize-column, expand-column, center-column, center-visible-columns, move-column-to-workspace:<n|name>, set-window-height:<+10%|50%|400>, reset-window-height, switch-preset-height(-back),
-        focus-column-first/last, focus-column-right-or-first,
-        focus-column-left-or-last, focus-window-top/bottom, move-column-first/last, move-column-to-index:<n>, toggle-column-tabbed,
-        workspace-down/up (focus-workspace-down/up), focus-workspace-previous,
-        snap:top-left/top-right/bottom-left/bottom-right, snap:fullscreen,
-        toggle-overview
-
-    A few space-separated shorthands, equivalent to the colon syntax above:
-        tidectl engine classic|ocean|scroll  switch the live spatial engine
-        tidectl focus-window <ID>          reveal and activate an exact window
-        tidectl focus-app <app_id>         reveal the most recently used matching app
-        tidectl workspace <N>              same as "workspace:N"
-        tidectl workspace-on <output> <N>  same as "workspace-on:<output>:N"
-        tidectl move-to-workspace <N>      same as "move-to-workspace:N"
-        tidectl swap-workspaces <output>   same as "swap-workspaces:<output>"
-        tidectl spawn <cmd...>             same as "spawn:<cmd...>"
-        tidectl mode <name>                same as "mode:<name>"
-        tidectl screencast stop <ID>       same as "screencast-stop:<ID>"
-        tidectl action <string>            explicit passthrough
-        tidectl reload                     same as "reload-config"
-        tidectl batch <action>...          validate then execute up to 128 actions
-
-FLAGS:
-    --json, -j        print the raw JSON response instead of a formatted view;
-                      before any command, or after a query (tidectl outputs --json)
-    --socket <path>   connect to this socket instead of auto-discovering one;
-                      give it before the command: tidectl --socket <path> outputs
-    -V, --version     print the tidectl version and exit
-    -h, --help        global help, before the command; after a command the
-                      flag belongs to that command
-
-By default tidectl uses $TIDEWM_SOCKET if set, otherwise the newest
-tidewm-*.sock under $XDG_RUNTIME_DIR.
-"#
-    .to_string()
+    print!("{}", tidectl_help::help_text());
 }
 
 #[cfg(test)]
@@ -1674,21 +1565,6 @@ mod tests {
         assert_eq!(check_subscribe_events(&known), Ok(()));
         let error = check_subscribe_events(&["windows".to_string()]).unwrap_err();
         assert!(error.contains("unknown event 'windows'"), "{error}");
-    }
-
-    #[test]
-    fn help_lists_exactly_the_subscribe_events() {
-        let help = help_text();
-        let (_, after) = help
-            .split_once("Channel names:")
-            .expect("help names the subscribe events");
-        let (names, _) = after
-            .split_once(". No names")
-            .expect("the event list ends before the default");
-        // Compare whole names, so a channel that only appears inside a
-        // longer word cannot pass.
-        let listed: Vec<&str> = names.split(',').map(str::trim).collect();
-        assert_eq!(listed, tidectl_completions::EVENTS);
     }
 
     #[test]
@@ -2039,59 +1915,5 @@ mod tests {
         );
         let err = read_bounded_to_end(std::io::Cursor::new(b"12345"), 4).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    }
-
-    #[test]
-    fn help_says_global_flags_go_before_the_command() {
-        let help = help_text();
-        assert!(help.contains("tidectl --socket <path> outputs"));
-        assert!(!help.contains("(after it, it is ignored)"));
-        assert!(help.contains("global help, before the command"));
-        // The text is no longer a format string, so escaped braces must not leak.
-        assert!(help.contains("mode <name> { }"));
-        assert!(help.contains(r#"({"event": "...", "data": ...})"#));
-    }
-
-    #[test]
-    fn help_lists_every_subscribe_channel() {
-        let help = help_text();
-        assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
-        assert!(help.contains("scroll, ebb, bell, screencast. No names subscribes to all."));
-        assert!(!help.contains("Event names:"));
-        let listed = help
-            .split("Channel names:")
-            .nth(1)
-            .and_then(|rest| rest.split("No names").next())
-            .expect("channel list");
-        for name in [
-            "window",
-            "workspace",
-            "focus",
-            "urgent",
-            "depth",
-            "config",
-            "layout",
-            "device",
-            "output",
-            "mode",
-            "engine",
-            "scroll",
-            "ebb",
-            "bell",
-            "screencast",
-        ] {
-            assert!(listed.contains(name), "{name}");
-        }
-    }
-
-    #[test]
-    fn help_lists_every_query_and_shorthand() {
-        let help = help_text();
-        assert!(help.contains("current XKB layout (alias: layout;"));
-        assert!(help.contains("eval <expression>"));
-        assert!(help.contains("tidectl eval \"tide.workspace\""));
-        assert!(help.contains("tidectl reload"));
-        assert!(help.contains("perf [--window|-w <s>]"));
-        assert!(help.contains("report [--output|-o <path>]"));
     }
 }

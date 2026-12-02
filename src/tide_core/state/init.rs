@@ -341,6 +341,7 @@ impl Tide {
                     workspace_created_empty_fired: HashSet::new(),
                     output_pins: HashMap::new(),
                     classic_depth: crate::classic_depth::ClassicDepthDeck::default(),
+                    workspace_name_overrides: HashMap::new(),
                 },
                 ocean,
             },

@@ -39,6 +39,9 @@ mod visible_stack;
 mod wayland_socket;
 pub(crate) use visible_stack::VisibleSurface;
 mod workspace;
+mod workspace_names;
+mod workspace_output;
+mod workspace_reorder;
 
 use std::{
     collections::{HashMap, HashSet},
