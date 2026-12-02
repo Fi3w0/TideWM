@@ -229,43 +229,90 @@ fn apply_user_env(env: &std::collections::HashMap<String, String>) {
     session_env::apply_startup(env, session_defaults::startup_defaults());
 }
 
+/// The commands a reload's `env { }` change must run, in order: the new
+/// values in the D-Bus activation environment, then the removed keys there
+/// as empty values (D-Bus has no remove operation; same workaround as the
+/// startup cleanup of foreign compositor variables), then the complete
+/// removal from the systemd user manager. The clearing step leaves out
+/// `--systemd`: that flag would write the empty value into systemd's own
+/// environment just before the unset below removes it.
+fn env_change_tasks(change: &session_env::EnvChange) -> Vec<(&'static str, Vec<String>)> {
+    let mut tasks: Vec<(&'static str, Vec<String>)> = Vec::new();
+    if !change.set.is_empty() {
+        let mut args = vec!["--systemd".to_string()];
+        args.extend(change.set.iter().map(|(k, v)| format!("{k}={v}")));
+        tasks.push(("dbus-update-activation-environment", args));
+    }
+    if !change.unset.is_empty() {
+        tasks.push((
+            "dbus-update-activation-environment",
+            change.unset.iter().map(|key| format!("{key}=")).collect(),
+        ));
+        let mut args = vec!["--user".to_string(), "unset-environment".to_string()];
+        args.extend(change.unset.iter().cloned());
+        tasks.push(("systemctl", args));
+    }
+    tasks
+}
+
+fn run_env_change<R: SessionEnvironmentRunner>(runner: &R, change: &session_env::EnvChange) {
+    for (program, args) in env_change_tasks(change) {
+        match runner.status(program, &args) {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                tracing::debug!(program, ?status, "Environment update exited non-zero")
+            }
+            Err(err) => {
+                tracing::debug!(%err, program, "Environment update command not available")
+            }
+        }
+    }
+}
+
+/// Starts the one worker that publishes reload-time `env { }` changes. A
+/// single worker applies them in the order the reloads happened, so a key
+/// that is removed and then quickly added back cannot have its older
+/// removal run after the newer value was published.
+fn start_env_export_worker<R: SessionEnvironmentRunner>(
+    runner: R,
+) -> std::io::Result<(mpsc::Sender<session_env::EnvChange>, JoinHandle<()>)> {
+    let (sender, queue) = mpsc::channel::<session_env::EnvChange>();
+    let worker = thread::Builder::new()
+        .name("tidewm-session-environment".to_string())
+        .spawn(move || {
+            for change in queue {
+                run_env_change(&runner, &change);
+            }
+        })?;
+    Ok((sender, worker))
+}
+
 /// Publishes a reload's `env { }` changes to the systemd user manager and
 /// the D-Bus activation environment, with explicit values (the process
-/// environment is deliberately not rewritten after startup). Same
-/// best-effort, never-blocking contract as the startup export.
+/// environment is deliberately not rewritten after startup). A removed key
+/// becomes an empty value in D-Bus and is unset completely in the systemd
+/// user manager. Same best-effort, never-blocking contract as the startup
+/// export: the compositor only queues the change.
 pub(crate) fn export_env_change(change: session_env::EnvChange) {
+    static WORKER: std::sync::OnceLock<Option<mpsc::Sender<session_env::EnvChange>>> =
+        std::sync::OnceLock::new();
     if change.is_empty() {
         return;
     }
-    let spawned = thread::Builder::new()
-        .name("tidewm-session-environment".to_string())
-        .spawn(move || {
-            let runner = ProcessSessionEnvironmentRunner;
-            let mut tasks: Vec<(&str, Vec<String>)> = Vec::new();
-            if !change.set.is_empty() {
-                let mut args = vec!["--systemd".to_string()];
-                args.extend(change.set.iter().map(|(k, v)| format!("{k}={v}")));
-                tasks.push(("dbus-update-activation-environment", args));
-            }
-            if !change.unset.is_empty() {
-                let mut args = vec!["--user".to_string(), "unset-environment".to_string()];
-                args.extend(change.unset.iter().cloned());
-                tasks.push(("systemctl", args));
-            }
-            for (program, args) in tasks {
-                match runner.status(program, &args) {
-                    Ok(status) if status.success() => {}
-                    Ok(status) => {
-                        tracing::debug!(program, ?status, "Environment update exited non-zero")
-                    }
-                    Err(err) => {
-                        tracing::debug!(%err, program, "Environment update command not available")
-                    }
+    let queue =
+        WORKER.get_or_init(
+            || match start_env_export_worker(ProcessSessionEnvironmentRunner) {
+                Ok((sender, _worker)) => Some(sender),
+                Err(err) => {
+                    tracing::debug!(%err, "Failed to start environment update worker");
+                    None
                 }
-            }
-        });
-    if let Err(err) = spawned {
-        tracing::debug!(%err, "Failed to start environment update worker");
+            },
+        );
+    if let Some(queue) = queue {
+        if queue.send(change).is_err() {
+            tracing::debug!("Environment update worker stopped");
+        }
     }
 }
 
@@ -948,6 +995,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     state.xwayland_display = _satellite
         .as_ref()
         .map(|satellite| satellite.display_name.clone());
+    if _satellite.is_none() {
+        // No satellite runs, so children must not inherit the host's
+        // DISPLAY (a nested session would otherwise hand X11 apps the
+        // host's X server). TideWM's own process environment is untouched,
+        // and an explicit `env { DISPLAY = ... }` still wins over this.
+        session_env::clear_runtime("DISPLAY");
+    }
     if let Some(satellite) = _satellite.as_ref() {
         state.x11_overlay =
             crate::x11_overlay::start(&event_loop.handle(), &satellite.display_name);
@@ -1243,6 +1297,98 @@ mod session_environment_tests {
                 .map(str::to_string)
                 .collect(),
             )
+        );
+    }
+
+    #[test]
+    fn env_change_tasks_clear_removed_keys_in_dbus_and_systemd() {
+        let change = session_env::EnvChange {
+            set: vec![("A".to_string(), "1".to_string())],
+            unset: vec!["B".to_string()],
+        };
+        // The set task, then the removed key as an empty D-Bus value (it
+        // has no remove operation), then the full systemd unset.
+        assert_eq!(
+            env_change_tasks(&change),
+            vec![
+                (
+                    "dbus-update-activation-environment",
+                    vec!["--systemd".to_string(), "A=1".to_string()]
+                ),
+                ("dbus-update-activation-environment", vec!["B=".to_string()]),
+                (
+                    "systemctl",
+                    vec![
+                        "--user".to_string(),
+                        "unset-environment".to_string(),
+                        "B".to_string()
+                    ]
+                ),
+            ]
+        );
+        // Nothing changed: nothing to run.
+        assert!(env_change_tasks(&session_env::EnvChange::default()).is_empty());
+        // A set-only change still exports exactly one task.
+        let set_only = session_env::EnvChange {
+            set: vec![("A".to_string(), "1".to_string())],
+            unset: Vec::new(),
+        };
+        assert_eq!(
+            env_change_tasks(&set_only),
+            vec![(
+                "dbus-update-activation-environment",
+                vec!["--systemd".to_string(), "A=1".to_string()]
+            )]
+        );
+    }
+
+    /// Delays the first removal so an unordered implementation would let the
+    /// later re-add overtake it.
+    struct SlowRemovalRunner(RecordingRunner);
+
+    impl SessionEnvironmentRunner for SlowRemovalRunner {
+        fn status(&self, program: &str, args: &[String]) -> std::io::Result<ExitStatus> {
+            if args.iter().any(|arg| arg == "B=") {
+                thread::sleep(Duration::from_millis(100));
+            }
+            self.0.status(program, args)
+        }
+
+        fn output(&self, program: &str, args: &[String]) -> std::io::Result<Output> {
+            self.0.output(program, args)
+        }
+
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            self.0.read(path)
+        }
+    }
+
+    #[test]
+    fn env_exports_run_in_reload_order_so_a_readded_key_wins() {
+        let recorder = RecordingRunner::new(b"");
+        let (sender, worker) =
+            start_env_export_worker(SlowRemovalRunner(recorder.clone())).unwrap();
+        sender
+            .send(session_env::EnvChange {
+                set: Vec::new(),
+                unset: vec!["B".to_string()],
+            })
+            .unwrap();
+        sender
+            .send(session_env::EnvChange {
+                set: vec![("B".to_string(), "2".to_string())],
+                unset: Vec::new(),
+            })
+            .unwrap();
+        drop(sender);
+        worker.join().unwrap();
+        assert_eq!(
+            recorder.calls().last(),
+            Some(&Call::Status(
+                "dbus-update-activation-environment".to_string(),
+                vec!["--systemd".to_string(), "B=2".to_string()]
+            )),
+            "the re-added value must be published after the older removal"
         );
     }
 
