@@ -2116,13 +2116,14 @@ rewriting a line removes or changes it completely.
 `$XDG_RUNTIME_DIR/tidewm-<pid>.sock`: one JSON request line in, one JSON response line out, per connection. Read queries return structured data; `{"request": "action", "action": "<any string above>"}` runs any action string. `{"request":"batch","actions":["workspace:2","spawn:kitty"]}` validates the complete list first, then executes up to 128 actions in order, so an invalid later item cannot leave a half-run batch. This is genuinely the same path a keybind press uses (`config::parse_action` → `Tide::run_action`).
 Normal process termination through SIGINT, SIGTERM, or SIGHUP exits through the compositor event loop and removes this socket. SIGKILL and machine/process failure cannot run cleanup; PID-scoped discovery and stale-socket handling cover that unavoidable case.
 
-Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`, `pointer-output`, `layers`, `active-mode`, `keyboard-layouts`, `diagnostics`, `depth`. Each `outputs` entry carries the connector `name` plus the monitor's `make`, `model` and `serial` and the `description` (`make - model - name`) that `wl_output`, xdg-output and wlr-output-management also report; the text form of `tidectl outputs` ends each line with them. On native DRM they come from the monitor's EDID: the make is the manufacturer name from the hwdata PNP ID list built into TideWM (the names libdisplay-info, wlroots compositors and niri report) and the three-letter PNP ID when the list lacks it, the model is the EDID product name (else the product code as `0x%04X`), and the serial is the EDID serial string (else the serial number as `0x%08X`). A monitor without a readable EDID reports make `Unknown` and the connector name as model. An unknown serial is `null` in `outputs`, left off the `tidectl outputs` line, and not sent to wlr-output-management clients (the event is optional, and wlroots and niri skip it too); the nested window reports `Smithay`, and virtual outputs `TideWM`/`Virtual`/their name. Each `windows` entry carries `pid`, `geometry` (`x`/`y`/`width`/`height` in global logical pixels, `null` while unmapped) and, in Scroll, a `scroll` object with `column`, `row`, `column_width` and `row_weight`. `focused-output` returns the output keybinds land on, in the same shape as one `outputs` entry. `pointer-output` returns the output under the mouse in the same shape, regardless of keyboard focus or where windows are open (`null` without a pointer), for launchers and shell popups that should open on the monitor the user is looking at. `layers` lists every mapped layer-shell surface with `namespace`, `layer` (`background`/`bottom`/`top`/`overlay`), `output`, `geometry` and `pid`. `keyboard-layouts` returns `{"current_idx": N, "names": [...], "codes": [...]}` — the zero-based active layout, every keymap layout name, and the configured `xkb_layout` codes positionally (the same `current_idx`/`names` pair niri's `keyboard-layouts` request reports, so a client written for one needs no new parsing for the other). `{"request": "eval", "expression": "<wave expression>"}` evaluates on the live session Lua (config variables, section tables, and the refreshed `tide` table) and returns the value as JSON.
+Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`, `pointer-output`, `layers`, `active-mode`, `keyboard-layouts`, `diagnostics`, `depth`, `perf`, `ebb-stats` (reply described in the Ebb section). Each `outputs` entry carries the connector `name` plus the monitor's `make`, `model` and `serial` and the `description` (`make - model - name`) that `wl_output`, xdg-output and wlr-output-management also report; the text form of `tidectl outputs` ends each line with them. On native DRM they come from the monitor's EDID: the make is the manufacturer name from the hwdata PNP ID list built into TideWM (the names libdisplay-info, wlroots compositors and niri report) and the three-letter PNP ID when the list lacks it, the model is the EDID product name (else the product code as `0x%04X`), and the serial is the EDID serial string (else the serial number as `0x%08X`). A monitor without a readable EDID reports make `Unknown` and the connector name as model. An unknown serial is `null` in `outputs`, left off the `tidectl outputs` line, and not sent to wlr-output-management clients (the event is optional, and wlroots and niri skip it too); the nested window reports `Smithay`, and virtual outputs `TideWM`/`Virtual`/their name. Each `windows` entry carries `pid`, `geometry` (`x`/`y`/`width`/`height` in global logical pixels, `null` while the window is not in the current scene) and, in Scroll, a `scroll` object with `column`, `row`, `column_width` and `row_weight`. `focused-output` returns the output keybinds land on, in the same shape as one `outputs` entry. `pointer-output` returns the output under the mouse in the same shape, regardless of keyboard focus or where windows are open (`null` without a pointer), for launchers and shell popups that should open on the monitor the user is looking at. `layers` lists every mapped layer-shell surface with `namespace`, `layer` (`background`/`bottom`/`top`/`overlay`), `output`, `geometry` and `pid`. `keyboard-layouts` returns `{"current_idx": N, "names": [...], "codes": [...]}` — the zero-based active layout, every keymap layout name, and the configured `xkb_layout` codes positionally (the same `current_idx`/`names` pair niri's `keyboard-layouts` request reports, so a client written for one needs no new parsing for the other). `{"request": "eval", "expression": "<wave expression>"}` evaluates on the live session Lua (config variables, section tables, and the refreshed `tide` table) and returns the value as JSON.
 
 ### Reply schemas
 
 Every one-shot reply is `{"ok": true, "data": ...}` on success and
-`{"ok": false, "error": "..."}` on failure. The tables below describe the
-`data` value. A key marked absent is left out entirely, which is different
+`{"ok": false, "error": "..."}` on failure, except that a successful `action`
+is `{"ok": true}` with no `data` key. The tables below describe the `data`
+value. A key marked absent is left out entirely, which is different
 from a key present with `null`.
 
 **`outputs`**
@@ -2146,7 +2147,7 @@ when no output matches.
 | `transform` | string | Smithay transform name: `Normal`, `_90`, `_180`, `_270`, `Flipped`, `Flipped90`, `Flipped180` or `Flipped270`. The leading underscore is part of the name. |
 | `virtual` | bool | True for a compositor-only virtual output. |
 | `active_workspace` | integer or null | Active workspace number; `null` in Ocean, which has no workspaces. |
-| `scroll.offset` | number | Only inside the `scroll` object, which is absent outside Scroll. Strip view offset in logical pixels; negative when centering moved the view before the first column. |
+| `scroll.offset` | number | Only inside the `scroll` object, which is absent outside Scroll. The strip's view offset along the scroll axis; `0` until the view has moved. |
 | `scroll.orientation` | string | Only inside `scroll`. `horizontal` or `vertical`, from the `scroll` block. |
 | `scroll.workspaces` | string | Only inside `scroll`. `separate` or `sections`, from the `scroll` block. |
 | `camera_origin` | `[x, y]`, numbers | Ocean only. Camera origin in world coordinates. |
@@ -2202,8 +2203,8 @@ the same object.
 | `maximized` | bool | True while maximized. Always false while `fullscreen` is true: the maximized state is then only the size to restore on exit. |
 | `focused` | bool | True for the keyboard-focused window. |
 | `pid` | integer or null | Owning process; `null` when unknown. |
-| `geometry` | object or null | `{x, y, width, height}` in global logical pixels; `null` while unmapped. |
-| `scroll.column` | integer | Only inside the `scroll` object, which is absent outside Scroll. Zero-based column in the strip. |
+| `geometry` | object or null | `{x, y, width, height}` in global logical pixels; `null` while the window is not in the current scene (unmapped, or hidden on an inactive Classic workspace, as a parked group tab or as a Depth Deck entry). |
+| `scroll.column` | integer | Only inside the `scroll` object, which is absent outside Scroll and for a Scroll window that is not in a strip column (a floating or parked window, or one with no placement yet). Zero-based column in the strip. |
 | `scroll.row` | integer | Only inside `scroll`. Zero-based row inside the column. |
 | `scroll.column_width` | number or null | Only inside `scroll`. Column width as a share of the viewport; `null` if the column is no longer in the strip. |
 | `scroll.row_weight` | number | Only inside `scroll`. The window's row weight, `1.0` by default. |
@@ -2345,9 +2346,9 @@ and `ebb`. One channel can carry several events: `window` carries three,
 
 | Event | Channel | `data` payload |
 | --- | --- | --- |
-| `window-opened` | `window` | A `windows` entry. |
+| `window-opened` | `window` | A `windows` entry, or `null` if the window is already gone. |
 | `window-closed` | `window` | `{window_id, app_id, title}`, each the last known value; any of them can be `null`. |
-| `window-changed` | `window` | A `windows` entry. |
+| `window-changed` | `window` | A `windows` entry, or `null` if the window is already gone. |
 | `workspace-changed` | `workspace` | `{output, from, to}`. |
 | `focus-changed` | `focus` | A `windows` entry, or `null` when focus clears to nothing. |
 | `urgent-changed` | `urgent` | A `windows` entry (or `{window_id}` if the window is already gone) plus `urgent`. |
@@ -2383,14 +2384,11 @@ a client can see:
 | Message | When |
 | --- | --- |
 | `unknown action: <action>` | `action` or `batch` names an action the parser does not know. A batch validates the complete list first, so no action has run. |
-| `invalid request: <serde message>` | The request line is not valid JSON for the request enum: an unknown `request` name, a wrong value type or a missing required field. A truncated line ended by EOF is reported the same way. |
+| `invalid request: <serde message>` | The request line is not valid JSON for the request enum: an unknown `request` name, a wrong value type, a missing required field or, for `subscribe`, an unknown channel name. A truncated line ended by EOF is reported the same way. |
 | `internal error` | The reply could not be serialized. |
 | `batch must contain 1..=128 actions` | `batch` has zero actions or more than 128. |
-| `pick-window must be its own request` | `pick-window` is sent as a batch member, which cannot wait for a click. |
-| `pick-color must be its own request` | Same for `pick-color`. |
-| `subscribe must be the first and only request on a fresh connection` | `subscribe` is sent after another request on the same connection. |
 | `no keyboard on the seat` | `keyboard-layouts` when the seat has no keyboard. |
-| `no matching live window` | `focus-window`, `focus-app` or `resolve-window` matches no mapped toplevel. |
+| `no matching live window` | `focus-window`, `focus-app` or `resolve-window` matches no mapped toplevel. The `resolve-window` reply also carries `"candidates": []`. |
 | `activation blocked by session lock or exclusive layer` | `focus-window` or `focus-app` while the session is locking or locked, or an exclusive layer has the seat. |
 | `provide window_id, app_id, or pid` | `resolve-window` with none of the three selectors. |
 | `pid and app_id must be nonempty valid selectors` | `resolve-window` with `pid` at or below zero, or an empty `app_id`. |
@@ -2403,10 +2401,11 @@ a client can see:
 | `cancelled` | `pick-window` answered with Escape or a button other than left. `pick-color` answers `null` instead. |
 | `timed out waiting for a click` | `pick-window` passed its timeout. `pick-color` answers `null` instead. |
 | `replaced by a newer pick request` | A newer pick of either kind replaced this one. |
-| `the session is locked` | A pick was requested while the session is locking or locked. |
+| `the session is locked` | A pick was requested while the session is locking or locked, or a `pick-color` click arrived after the session locked. |
 | `the session was locked` | The session began locking while a `pick-window` was waiting. `pick-color` answers `null` instead. |
-| `client disconnected` | The pick's client closed its socket before the click. |
+| `client disconnected` | The pick's client closed its socket before the click. The compositor notices on the next click and has no peer left to receive the message, so a client rarely sees it. |
 | `could not start the pick timer` | The pick timer could not be registered. |
+| `could not read the pixel` | `pick-color` could not read the picked pixel back from the GPU. |
 
 `eval` returns the Lua evaluator's error text, not a fixed message. A batch can
 also return any error from the action it ran.
@@ -2433,9 +2432,9 @@ in independent mode, and serves as an input/focus hint in shared mode.
 
 `diagnostics` is the compositor-side half of `tidectl doctor`/`report`: version, git commit, build profile and date, backend (`winit`/`udev`), uptime, spatial engine, `water_effects`, config path and current parse warnings, XWayland enablement, session-lock state, layer-surface count, and keybind/mode counts. It exists so a bug report can state exactly which build ran without guessing from the host.
 
-**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to all twelve channels. The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list, so a typo'd filter is visible at handshake time instead of silently matching nothing), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. The connection's lifetime is the subscription's lifetime.
+**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to every channel (window, workspace, focus, urgent, depth, config, layout, output, mode, engine, scroll, ebb). The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. An unknown channel name rejects the whole request with `{"ok": false, "error": "invalid request: unknown variant ..."}`, which names the valid channels, and no subscription is created. The connection's lifetime is the subscription's lifetime.
 
-Event kinds, channels and payloads are in the event table under Reply schemas. `output-changed`, `mode-changed`, `engine-changed` and `scroll-changed` are detected once per event-loop dispatch, so every path that changes the state reports it. While a pointer drag or touchpad swipe is in progress, `scroll-changed` is held back and sent once with the final state when it ends. `layout-changed` carries the same object `keyboard-layouts` returns and fires both for `switch-layout` and for a `grp:` xkb key that changes the group, so a bar never has to poll. Window-carrying events embed the same object shape the `windows` query returns; XDG title/app-id requests emit `window-changed` immediately and do not require a later surface commit. `focus-changed` is `null` when focus clears to nothing, and `window-closed` carries the closed window's last-known `window_id`/`app_id`/`title` directly (its tracking state is already gone by the time the event serializes). A subscriber that falls behind (roughly a quarter-meg of unwritten JSON) is disconnected outright rather than let its backlog grow unbounded.
+Event kinds, channels, payloads and the delivery rules (per-dispatch detection, `scroll-changed` coalescing, immediate `window-changed` for title and app-id, slow-subscriber disconnect) are under **Events (`subscribe`)** in Reply schemas.
 
 `tidectl` (built alongside the compositor: `cargo build --bin tidectl`) is a small CLI over this socket, auto-discovering the running instance:
 
