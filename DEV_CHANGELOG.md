@@ -414,6 +414,28 @@ Every TideWM release in full technical detail, newest first. For a short summary
 - `input { mouse { } }` lowers to `MouseConfig`; `apply_mouse_config`
   applies it at device registration and on config reload to pointer
   devices with zero tap fingers, leaving touchpads to `TouchpadConfig`.
+- `Tide` owns a `ContentTypeState`, created in `init.rs` near the idle
+  inhibitor global; no handler trait is needed because `delegate_dispatch2!`
+  covers Smithay's `GlobalData` dispatch. `window_json` reads the committed
+  `ContentTypeSurfaceCachedState` and maps the non-exhaustive
+  `wp_content_type_v1::Type` to lowercase strings, defaulting unknown and
+  `None` values to `"none"`.
+- `Keybind` retains `combo` and `action_text` as written in the config,
+  filled in `parse_keybind`; test literals in `input.rs` and
+  `welcome.rs` pass empty strings. `binds_json` merges `config.keybinds`
+  and `config.modes`, sorts by `(mode, combo)` with `None` first, and
+  omits `rescue_keybinds`. `Config::test_default`/`test_keybind` are
+  `cfg(test)` helpers for cross-module tests.
+- `window_json` adds `focus_rank` from `state.input.focus_history`
+  (`position` of the surface, null when absent), so `windows`,
+  `focused-window`, `pick-window` and window events share it. A handler
+  test helper seeds the history and checks 0, 1 and null.
+- `Request::CursorPosition` replies with `pointer.current_location()` in
+  global logical coordinates and `pointer_output()`'s name, or an error
+  when the seat has no pointer. `tidectl` formats it to one decimal.
+- `ipc.rs` gained `Request::Version` and `IPC_VERSION`, a constant that
+  means an incompatible wire change, not an added field. `tidectl version`
+  formats the four fields into one line.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

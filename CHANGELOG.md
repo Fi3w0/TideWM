@@ -140,6 +140,21 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Mice and trackpoints can now be configured with an `input { mouse { } }`
   block for acceleration, natural scrolling, left-handed buttons, middle
   emulation and scroll method.
+- TideWM now advertises `wp-content-type-v1`, so games and video players
+  can say what they show. Window listings report the value as
+  `content_type`; nothing about how windows are drawn or paced changes
+  yet.
+- `tidectl binds` (IPC `binds`) lists every active keybind, including
+  mode binds, so a shell can draw a cheat sheet without parsing the
+  config file itself.
+- Window listings, including the `windows` query, now carry `focus_rank`
+  so a task switcher can order windows by recent use without polling the
+  compositor's own Alt+Tab state.
+- `tidectl cursor-position` (IPC `cursor-position`) reports where the
+  pointer is and which monitor holds it, so a shell can open launchers
+  where the user is looking.
+- `tidectl version` reports the running TideWM's version, git commit and
+  IPC revision without pulling the full diagnostics.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

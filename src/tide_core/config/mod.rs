@@ -1218,6 +1218,22 @@ impl Config {
     }
 }
 
+#[cfg(test)]
+impl Config {
+    /// A parsed default configuration for tests in other modules, which
+    /// cannot reach `from_raw` itself.
+    pub(crate) fn test_default() -> Self {
+        Self::from_raw(RawConfig::default()).0
+    }
+
+    /// A keybind built through the real parser, so `combo` and
+    /// `action_text` are what config text would produce.
+    pub(crate) fn test_keybind(combo: &str, action: &str) -> Keybind {
+        let mut warnings = Vec::new();
+        parse_keybind(combo, action, false, &mut warnings).expect("test keybind must parse")
+    }
+}
+
 #[derive(Debug)]
 struct RawConfig {
     terminal: String,

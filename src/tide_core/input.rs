@@ -4173,18 +4173,24 @@ mod tests {
                 held_keysyms: Vec::new(),
                 keysym: h,
                 action: Action::ToggleFullscreen,
+                combo: String::new(),
+                action_text: String::new(),
             },
             Keybind {
                 mods: Default::default(),
                 held_keysyms: vec![p],
                 keysym: h,
                 action: Action::CloseWindow,
+                combo: String::new(),
+                action_text: String::new(),
             },
             Keybind {
                 mods: Default::default(),
                 held_keysyms: vec![p, r],
                 keysym: h,
                 action: Action::ToggleFloating,
+                combo: String::new(),
+                action_text: String::new(),
             },
         ];
 
@@ -4219,6 +4225,8 @@ mod tests {
             held_keysyms: Vec::new(),
             keysym: v,
             action: Action::CloseWindow,
+            combo: String::new(),
+            action_text: String::new(),
         }];
         let none = HashSet::new();
 
@@ -4252,12 +4260,16 @@ mod tests {
                 held_keysyms: Vec::new(),
                 keysym: cyrillic_em,
                 action: Action::ToggleFullscreen,
+                combo: String::new(),
+                action_text: String::new(),
             },
             Keybind {
                 mods: Default::default(),
                 held_keysyms: Vec::new(),
                 keysym: v,
                 action: Action::CloseWindow,
+                combo: String::new(),
+                action_text: String::new(),
             },
         ];
         let none = HashSet::new();

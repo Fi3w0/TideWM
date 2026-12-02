@@ -63,6 +63,7 @@ use smithay::{
     utils::{Clock, Logical, Monotonic, Point, Rectangle, Size},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
+        content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         dmabuf::{DmabufGlobal, DmabufState},
         fixes::FixesState,
@@ -620,6 +621,12 @@ pub struct Tide {
     /// `idle_notifier_state.set_is_inhibited` below -- TideWM has no
     /// idle/DPMS/lock behavior of its own to suppress.
     pub idle_inhibit_manager_state: IdleInhibitManagerState,
+    /// `wp_content_type_manager_v1`: the global exists so clients can declare
+    /// photo/video/game content. TideWM reads the value for IPC only and does
+    /// not change rendering or VRR based on it yet. Held here, like the other
+    /// protocol states, as the owner of the global.
+    #[allow(dead_code)]
+    pub content_type_state: ContentTypeState,
     /// `ext-idle-notifier-v1`, for an external tool (a swayidle-style daemon)
     /// to watch idle/resume transitions and act on them (screen off, lock,
     /// suspend). `notify_activity` is driven from every real input event in

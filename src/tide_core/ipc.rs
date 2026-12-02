@@ -24,13 +24,17 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::json;
-use smithay::reexports::{
-    calloop::{
-        generic::Generic,
-        timer::{TimeoutAction, Timer},
-        EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+use smithay::{
+    reexports::{
+        calloop::{
+            generic::Generic,
+            timer::{TimeoutAction, Timer},
+            EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+        },
+        wayland_protocols::wp::content_type::v1::server::wp_content_type_v1,
+        wayland_server::protocol::wl_surface::WlSurface,
     },
-    wayland_server::protocol::wl_surface::WlSurface,
+    wayland::content_type::ContentTypeSurfaceCachedState,
 };
 
 use crate::{config, state::Tide};
@@ -39,6 +43,9 @@ use crate::{config, state::Tide};
 /// gets disconnected rather than growing the per-connection buffer
 /// unbounded -- there's no legitimate request anywhere near this size.
 pub(crate) const MAX_REQUEST_BYTES: usize = 64 * 1024;
+/// The IPC request/response revision. Bumped only for an incompatible
+/// change to the wire format, not when a field is added.
+pub(crate) const IPC_VERSION: u32 = 1;
 const MAX_CONNECTIONS: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -131,6 +138,9 @@ enum Request {
     /// same shape as one `outputs` entry. For launchers and popups that
     /// should open where the user is looking.
     PointerOutput,
+    /// The pointer in global logical coordinates plus the output under it.
+    /// Read-only: never moves or warps the pointer.
+    CursorPosition,
     /// Every mapped layer-shell surface: namespace, layer, output.
     Layers,
     /// XKB layout group and layout names, for bars showing or switching
@@ -142,6 +152,11 @@ enum Request {
     /// profile, commit, backend, uptime, engine, config path and warnings,
     /// and counts that a bug report wants without guessing from the host.
     Diagnostics,
+    /// The cheap alternative to `diagnostics` for a client that only wants
+    /// to know which build and IPC revision it is talking to.
+    Version,
+    /// Every active keybind, top-level and per-mode, for a cheat sheet.
+    Binds,
     Depth,
     SetDepth {
         #[serde(flatten)]
@@ -1124,6 +1139,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
             let name = state.pointer_output().map(|output| output.name());
             json!({ "ok": true, "data": name.and_then(|name| output_json(state, &name)) })
         }
+        Request::CursorPosition => cursor_position_json(state),
         Request::Layers => json!({ "ok": true, "data": layers_json(state) }),
         Request::KeyboardLayouts => match state.keyboard_layouts() {
             Some((group, names)) => json!({ "ok": true, "data": {
@@ -1148,6 +1164,8 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
             }
         }
         Request::Diagnostics => json!({ "ok": true, "data": diagnostics_json(state) }),
+        Request::Version => json!({ "ok": true, "data": version_json() }),
+        Request::Binds => json!({ "ok": true, "data": binds_json(&state.config) }),
         Request::EbbRun { deep } => match state.queue_ebb_pass(deep) {
             Ok(()) => json!({"ok":true,"data":{"queued":true,"deep":deep}}),
             Err(error) => json!({"ok":false,"error":error}),
@@ -1313,6 +1331,36 @@ fn resolve_window_response(
     json!({ "ok": true, "data": { "window_id": id, "app_id": app_id, "title": title } })
 }
 
+/// Every keybind currently in effect, top-level (`mode: null`) and from
+/// every named mode. Sorted because both sources come from hash maps;
+/// `None` sorts before any mode name, so the base table comes first.
+/// `rescue_keybinds` are deliberately absent: they are not active binds.
+fn binds_json(config: &config::Config) -> serde_json::Value {
+    let mut binds: Vec<(Option<&str>, &str, &str)> = config
+        .keybinds
+        .iter()
+        .map(|bind| (None, bind.combo.as_str(), bind.action_text.as_str()))
+        .collect();
+    for (mode, mode_binds) in &config.modes {
+        for bind in mode_binds {
+            binds.push((
+                Some(mode.as_str()),
+                bind.combo.as_str(),
+                bind.action_text.as_str(),
+            ));
+        }
+    }
+    binds.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    json!(binds
+        .into_iter()
+        .map(|(mode, combo, action)| json!({
+            "mode": mode,
+            "combo": combo,
+            "action": action,
+        }))
+        .collect::<Vec<_>>())
+}
+
 pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
     let ocean_engine = state.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean;
     let outputs: Vec<_> = state
@@ -1392,6 +1440,21 @@ fn scroll_json(state: &Tide, output: &str) -> serde_json::Value {
         "offset": state.spatial.workspaces.layout.scroll.offset(output, state.spatial.workspaces.layout.scroll_key(workspace)),
         "columns": columns,
     })
+}
+
+/// The pointer location in global logical coordinates and the output under
+/// it, sharing `pointer_output`'s one rule for every engine. A locked
+/// pointer reports its frozen location, which is where it is drawn.
+fn cursor_position_json(state: &Tide) -> serde_json::Value {
+    let Some(pointer) = state.seat.get_pointer() else {
+        return json!({ "ok": false, "error": "no pointer on the seat" });
+    };
+    let location = pointer.current_location();
+    json!({ "ok": true, "data": {
+        "x": location.x,
+        "y": location.y,
+        "output": state.pointer_output().map(|output| output.name()),
+    } })
 }
 
 fn layers_json(state: &Tide) -> serde_json::Value {
@@ -1516,6 +1579,18 @@ pub(crate) fn depth_json(state: &Tide) -> serde_json::Value {
         "media_streams": state.render.windows.depth_media.stream_count(),
         "artwork": state.render.motion.depth_background.diagnostics(),
         "persistence": "live overrides last until config reload; edit depth {} to persist"
+    })
+}
+
+/// The build and protocol revision `version` answers with, from the same
+/// sources `diagnostics_json` uses. `commit` is null for a build without
+/// git information.
+fn version_json() -> serde_json::Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": option_env!("TIDEWM_GIT_COMMIT"),
+        "dirty": option_env!("TIDEWM_GIT_DIRTY").is_some(),
+        "ipc_version": IPC_VERSION,
     })
 }
 
@@ -1836,6 +1911,19 @@ fn read_self_cpu_us() -> Option<(u64, u64)> {
     Some((to_us(ru.ru_utime), to_us(ru.ru_stime)))
 }
 
+/// The IPC-facing lowercase name for a client's `wp-content-type-v1` hint.
+/// Unknown future values read as `none`, which is also what a client that
+/// never bound the protocol reports.
+fn content_type_name(content_type: wp_content_type_v1::Type) -> &'static str {
+    match content_type {
+        wp_content_type_v1::Type::Photo => "photo",
+        wp_content_type_v1::Type::Video => "video",
+        wp_content_type_v1::Type::Game => "game",
+        wp_content_type_v1::Type::None => "none",
+        _ => "none",
+    }
+}
+
 fn window_json(
     state: &Tide,
     window: &smithay::desktop::Window,
@@ -1907,6 +1995,15 @@ fn window_json(
         "maximized": state.maximized.contains_key(surface)
             && !state.fullscreen.contains_key(surface),
         "focused": focused == Some(surface),
+        // Recent-use position for external switchers: 0 is the most recently
+        // focused window, null for one that never held focus.
+        "focus_rank": state.input.focus_history.iter().position(|s| s == surface),
+        "content_type": smithay::wayland::compositor::with_states(surface, |states| {
+            let mut guard = states
+                .cached_state
+                .get::<ContentTypeSurfaceCachedState>();
+            content_type_name(*guard.current().content_type())
+        }),
         "pid": state.client_pid(surface),
         "geometry": state.space.element_geometry(window).map(|g| json!({
             "x": g.loc.x, "y": g.loc.y, "width": g.size.w, "height": g.size.h,
@@ -2072,6 +2169,36 @@ pub(crate) fn navigation_regression(
 }
 
 #[cfg(test)]
+pub(crate) fn focus_rank_regression(state: &mut Tide, windows: &[smithay::desktop::Window]) {
+    let Some(first_window) = windows.first() else {
+        return;
+    };
+    let Some(second_window) = windows.get(1) else {
+        return;
+    };
+    let first = first_window.toplevel().unwrap().wl_surface().clone();
+    let second = second_window.toplevel().unwrap().wl_surface().clone();
+    let rank = |state: &Tide, window: &smithay::desktop::Window| {
+        window_json(state, window, None).unwrap()["focus_rank"].clone()
+    };
+    state.input.focus_history.clear();
+    state.input.focus_history.push(second.clone());
+    state.input.focus_history.push(first);
+    assert_eq!(rank(state, second_window), 0);
+    assert_eq!(rank(state, first_window), 1);
+    state
+        .input
+        .focus_history
+        .retain(|surface| surface != &second);
+    assert!(rank(state, second_window).is_null());
+    // A client that never bound wp-content-type reports `none`.
+    assert_eq!(
+        window_json(state, first_window, None).unwrap()["content_type"],
+        "none"
+    );
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2170,6 +2297,73 @@ mod tests {
         client
             .create_resource::<WlSurface, (), DummyDispatch>(&handle, 1, ())
             .unwrap()
+    }
+
+    #[test]
+    fn version_request_parses_and_reports_the_ipc_revision() {
+        match serde_json::from_str(r#"{"request":"version"}"#).unwrap() {
+            Request::Version => {}
+            other => panic!("expected Version, got {other:?}"),
+        }
+        let version = version_json();
+        assert_eq!(version["ipc_version"], 1);
+        assert_eq!(version["version"], env!("CARGO_PKG_VERSION"));
+        assert!(version["dirty"].is_boolean());
+        assert!(version["commit"].is_string() || version["commit"].is_null());
+    }
+
+    #[test]
+    fn cursor_position_request_parses() {
+        match serde_json::from_str(r#"{"request":"cursor-position"}"#).unwrap() {
+            Request::CursorPosition => {}
+            other => panic!("expected CursorPosition, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn binds_request_parses() {
+        match serde_json::from_str(r#"{"request":"binds"}"#).unwrap() {
+            Request::Binds => {}
+            other => panic!("expected Binds, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn binds_lists_top_level_and_mode_binds_sorted() {
+        let mut config = config::Config::test_default();
+        config.keybinds.clear();
+        config.modes.clear();
+        config
+            .keybinds
+            .push(config::Config::test_keybind("Super+Z", "close-window"));
+        config
+            .keybinds
+            .push(config::Config::test_keybind("Super+A", "toggle-floating"));
+        config.modes.insert(
+            "nav".into(),
+            vec![config::Config::test_keybind("Escape", "exit-mode")],
+        );
+        let binds = binds_json(&config);
+        let binds = binds.as_array().unwrap();
+        assert_eq!(binds.len(), 3);
+        assert_eq!(binds[0]["mode"], serde_json::Value::Null);
+        assert_eq!(binds[0]["combo"], "Super+A");
+        assert_eq!(binds[0]["action"], "toggle-floating");
+        assert_eq!(binds[1]["mode"], serde_json::Value::Null);
+        assert_eq!(binds[1]["combo"], "Super+Z");
+        assert_eq!(binds[1]["action"], "close-window");
+        assert_eq!(binds[2]["mode"], "nav");
+        assert_eq!(binds[2]["combo"], "Escape");
+        assert_eq!(binds[2]["action"], "exit-mode");
+    }
+
+    #[test]
+    fn content_type_names_are_lowercase() {
+        use smithay::reexports::wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type;
+        assert_eq!(content_type_name(Type::None), "none");
+        assert_eq!(content_type_name(Type::Photo), "photo");
+        assert_eq!(content_type_name(Type::Video), "video");
+        assert_eq!(content_type_name(Type::Game), "game");
     }
 
     #[test]
