@@ -3395,6 +3395,8 @@ impl Tide {
             Action::ToggleDpms => {
                 self.toggle_dpms();
             }
+            Action::PowerOffMonitors => self.set_all_outputs_power(false),
+            Action::PowerOnMonitors => self.set_all_outputs_power(true),
             Action::SwitchLayout(target) => {
                 let Some(keyboard) = self.seat.get_keyboard() else {
                     return;
@@ -3456,6 +3458,7 @@ impl Tide {
             Action::CycleFocus => {
                 self.cycle_focus();
             }
+            Action::FocusWindowPrevious => self.focus_previous_window(),
             Action::FocusDirection(direction) => {
                 self.focus_direction(direction);
             }
@@ -3530,6 +3533,7 @@ impl Tide {
             Action::Snap(zone) => {
                 self.keyboard_snap(zone);
             }
+            Action::CenterWindow => self.center_floating_window(),
             Action::GroupDirection(direction) => {
                 self.group_direction(direction);
             }
@@ -3587,6 +3591,7 @@ impl Tide {
                 }
             }
             Action::WorkspaceStep(step) => self.workspace_step(step),
+            Action::FocusWorkspacePrevious => self.focus_previous_workspace(),
             Action::MoveToWorkspace(workspace) => {
                 if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
                     tracing::warn!(

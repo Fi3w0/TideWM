@@ -1696,4 +1696,7 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
 }
 
 #[cfg(test)]
+mod action_small_tests;
+
+#[cfg(test)]
 mod tests;

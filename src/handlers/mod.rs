@@ -485,6 +485,10 @@ mod output_management_test;
 mod output_pacing_test;
 
 #[cfg(test)]
+#[path = "actions_small_test.rs"]
+mod actions_small_test;
+
+#[cfg(test)]
 #[path = "pointer_fixture.rs"]
 mod pointer_fixture;
 

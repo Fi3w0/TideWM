@@ -55,6 +55,16 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   only before the command.
 - `tidectl perf --window` now rejects values over 86,400 seconds with an
   error before sampling, instead of crashing.
+- A new `focus-window-previous` action focuses the window you were on
+  before this one, even on another workspace, and pressing it again
+  alternates between the two.
+- A new `focus-workspace-previous` action jumps back to the workspace you
+  were on before, and pressing it again alternates between the two.
+- New `power-off-monitors` and `power-on-monitors` actions set every monitor
+  on or off directly instead of toggling, so a script or idle daemon can ask
+  for the state it wants.
+- A new `center-window` action puts the focused floating window in the middle
+  of its monitor.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

@@ -169,6 +169,37 @@ Every TideWM release in full technical detail, newest first. For a short summary
   only `0 < seconds <= 86400`, so the `Duration::from_secs_f64` at the
   sampling sleep cannot panic on values such as `1e300`. Test:
   `perf_window_accepts_only_a_bounded_positive_span`.
+- `focus-window-previous` added (`Action::FocusWindowPrevious`,
+  `Tide::focus_previous_window`): walks `input.focus_recent`, the real order
+  windows took keyboard focus (recorded in `reconcile_keyboard_focus`
+  including `cycle-focus` and `toggle-tag` handoffs, which leave
+  `focus_history` frozen), past the focused entry, keeps the first surface
+  that is alive and `mapped_toplevel_window` still knows, and calls
+  `activate_toplevel`, which reveals its workspace. Both lists are pruned in
+  `detach_mapped_toplevel`. The pure selection is `previous_in_history`,
+  re-exported under `cfg(test)` for its table test.
+- `focus-workspace-previous` added (alias `workspace-previous`,
+  `Action::FocusWorkspacePrevious`): reads `WorkspaceState::workspace_previous`
+  for the action output and calls `switch_workspace`, which records the
+  current workspace as the next previous. No-op in Ocean, from a scratchpad,
+  with no history, under an exclusive layer, or when the entry equals the
+  active workspace; only a press that switches records
+  `workspace_step_output`. When the target is already pending in
+  `pending_workspace_transitions` it selects the visible workspace instead,
+  which cancels the pending switch.
+- `power-off-monitors` / `power-on-monitors` added
+  (`Action::PowerOffMonitors` / `PowerOnMonitors`). Both call the new
+  `Tide::set_all_outputs_power`, which loops `set_output_power_state` over
+  every output that is not already at the target (so a repeat never reaches
+  the backend hook or the protocol broadcast); `toggle_dpms` now computes its
+  target and delegates to it.
+- `center-window` added (`Action::CenterWindow`,
+  `Tide::center_floating_window`): centers the focused floating window's live
+  `Space` rect in `output_tiling_area` of the output that owns it (the
+  `FloatingTag` output under Scroll, the geometry lookup otherwise), updates
+  its `FloatingTag` rect and retiles. Returns before mapping when the window
+  is already centered, since `map_element` raises it. No-op on a tiled,
+  fullscreen or maximized window, and under Ocean.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

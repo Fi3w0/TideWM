@@ -61,7 +61,7 @@ pub struct WorkspaceState {
     /// Used only while no visible window holds focus (an empty workspace):
     /// `primary_output` then falls back to the pointer, which may be on the
     /// other monitor and would step the wrong screen on the way back.
-    pub(super) workspace_step_output: Option<String>,
+    pub(crate) workspace_step_output: Option<String>,
     /// (output, workspace) pairs that have already fired their
     /// `workspace_rule { on_created_empty }` command (see
     /// `apply_workspace_switch`). TideWM's numbered workspaces always
@@ -693,6 +693,69 @@ impl Tide {
             crate::swim::WorkspaceScrollCamera::start(from, current, duration),
         );
         self.request_redraw();
+    }
+
+    /// `focus-workspace-previous`: switch back to the workspace this output
+    /// was on before the current one. The switch itself records the current
+    /// workspace as the new previous, so pressing it again goes back.
+    pub(crate) fn focus_previous_workspace(&mut self) {
+        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+            return;
+        }
+        // Same output choice as `workspace_step`: follow a visible focused
+        // window, and on an empty workspace reuse the output of the last
+        // step so the action does not jump to the pointer's monitor.
+        let output = if self.focused_window_surface().is_some() {
+            self.primary_output()
+        } else {
+            self.spatial
+                .workspaces
+                .workspace_step_output
+                .as_deref()
+                .and_then(|name| self.output_by_name(name))
+                .or_else(|| self.primary_output())
+        };
+        let Some(output) = output else {
+            return;
+        };
+        let output_name = output.name();
+        let current = self
+            .spatial
+            .workspaces
+            .layout
+            .active_workspace(&output_name);
+        if is_scratchpad_workspace(current) {
+            return;
+        }
+        let Some(previous) = self
+            .spatial
+            .workspaces
+            .workspace_previous
+            .get(&output_name)
+            .copied()
+        else {
+            return;
+        };
+        if previous == current || self.exclusive_layer().is_some() {
+            return;
+        }
+        // Only a press that switches may steer later steps to this output.
+        self.spatial.workspaces.workspace_step_output = Some(output_name.clone());
+        // A second press before the first one's switch ran asks for the
+        // workspace that is already pending. Selecting the still-visible
+        // one cancels the pending switch, which is the way back.
+        let target = if self
+            .render
+            .motion
+            .pending_workspace_transitions
+            .get(&output_name)
+            == Some(&previous)
+        {
+            current
+        } else {
+            previous
+        };
+        self.switch_workspace(&output, target);
     }
 
     pub fn switch_workspace(&mut self, output: &Output, workspace: u32) {
