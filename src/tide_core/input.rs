@@ -1154,7 +1154,8 @@ impl Tide {
     where
         I::Device: MappedInputDevice,
     {
-        // Device topology changes don't count as user activity.
+        // Device topology changes aren't user activity; every other variant
+        // reaching this function is a real keyboard/pointer/touch event.
         if !matches!(
             event,
             InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
@@ -2924,7 +2925,18 @@ impl Tide {
                 pointer.frame(self);
             }
             InputEvent::SwitchToggle { event, .. } => {
-                // libinput reports lid and tablet-mode switches under udev.
+                // libinput's switch capability (laptop lid, tablet-mode
+                // hinge) -- udev backend only, winit can't surface it. The
+                // `notify_activity` call above already ran for this event,
+                // which is correct for lid-open (user came back) and a
+                // harmless no-op for lid-close: on a system running
+                // systemd-logind, its own `HandleLidSwitch=` policy decides
+                // suspend/lock/ignore independently, so we're not racing it
+                // either way -- and on a system without logind, nothing else
+                // is racing this either. A
+                // `switch()` of `None` would mean libinput introduced a
+                // switch type Smithay doesn't name -- log and ignore
+                // rather than panic on a future enum extension.
                 let Some(switch) = event.switch() else {
                     tracing::debug!("Switch toggle for an unknown switch type, ignoring");
                     return;

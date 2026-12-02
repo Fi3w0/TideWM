@@ -1,7 +1,10 @@
 use super::*;
 
+/// Parses every raw `"<N|name> <pixels>"` `workspace_gaps` line into a
+/// `workspace number -> gap` map. A name resolves through the already-parsed
 /// `workspace_name` aliases; malformed entries warn and are skipped, same
-/// convention as `parse_workspace_names`.
+/// convention as `parse_workspace_names`. `sources` carries each entry's
+/// config position so its warning points at the right line.
 pub(super) fn parse_workspace_gaps_at(
     raw: &[String],
     names: &HashMap<String, u32>,
@@ -33,6 +36,12 @@ pub(super) fn parse_workspace_gaps_at(
     gaps
 }
 
+/// Parses every raw `"<N> <name>"` `workspace_name` line into a
+/// `name -> number` map. A malformed entry (no name, or a non-numeric `N`)
+/// warns and is skipped, same "bad config, log and move on" convention as
+/// an unrecognized keybind action. A repeated name keeps the last entry,
+/// same "last one wins" convention `resolve_window_rules` uses for a
+/// scalar field. `sources` carries each entry's config position.
 pub(super) fn parse_workspace_names_at(
     raw: &[String],
     sources: &[Option<waves::SourcePosition>],

@@ -43,7 +43,12 @@ enum PowerOffReason {
 pub struct WlrOutputPowerManagementState {
     #[allow(dead_code)]
     global: GlobalId,
-    /// Only powered-off outputs need an entry. The reason controls input wake.
+    /// Logical off state per output, independent of whether the udev hook
+    /// actually confirmed a real CRTC change -- read back on a fresh
+    /// `get_output_power` bind so a second client sees the state the first
+    /// one set. Only powered-off outputs need an entry, so an output never
+    /// touched defaults to "on". The reason says who turned it off and
+    /// decides whether input wakes it.
     powered_off: HashMap<Output, PowerOffReason>,
     /// Live per-(output, client) control resources, so a mode change from
     /// any source broadcasts to everyone watching that output, not just
@@ -67,6 +72,11 @@ impl WlrOutputPowerManagementState {
         !self.powered_off.contains_key(output)
     }
 
+    /// Records `output`'s tracked power state and broadcasts it to every
+    /// client watching that output -- the two steps `SetMode` below and
+    /// `Tide::set_action_output_power` (behind the bindable `toggle-dpms`
+    /// action, see `state/dpms.rs`) both need, factored out so there's one
+    /// place that does them together rather than two copies drifting apart.
     pub fn set(&mut self, output: &Output, on: bool) {
         if on {
             self.powered_off.remove(output);

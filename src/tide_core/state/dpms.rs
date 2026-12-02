@@ -47,6 +47,12 @@ fn is_synthetic_backend<I: InputBackend>() -> bool {
 }
 
 impl Tide {
+    /// Runs the udev backend's real DRM power hook (if any -- `None` under
+    /// winit, logical-only there) for `output`, then updates
+    /// `wlr_output_power_management_state`'s own tracking/broadcast on
+    /// success. Unlike the protocol's own `SetMode` handler, this records
+    /// an off as a monitor action so input can wake it again. Shared by
+    /// `toggle_dpms`, `set_all_outputs_power` and the wake path.
     fn set_action_output_power(&mut self, output: &Output, on: bool) -> bool {
         let applied = self.is_virtual_output(output)
             || self
@@ -68,7 +74,14 @@ impl Tide {
         applied
     }
 
-    /// Turn every output off if any is on, or turn them all on.
+    /// `toggle-dpms` (Phase N tier 2): both niri (`power-off-monitors`) and
+    /// Hyprland (`dpms`) treat this as an ordinary bindable WM action, not
+    /// external-tool-only, even though `wlr-output-power-management-v1`
+    /// already exposes the same control to a client like `wlopm`. Toggles
+    /// every output together rather than just one -- if any output is
+    /// currently on, this turns all of them off, otherwise turns all back
+    /// on, so a multi-monitor setup doesn't end up in a mixed on/off state
+    /// from one bind press.
     pub fn toggle_dpms(&mut self) {
         let any_on = self
             .space
@@ -77,8 +90,13 @@ impl Tide {
         self.set_all_outputs_power(!any_on);
     }
 
-    /// Skip outputs already at the target. A failed transition keeps the
-    /// previous state and can be retried by the next request.
+    /// Sets every output's power to the same explicit target, backing both
+    /// `power-on-monitors` and `power-off-monitors`. Unlike `toggle_dpms`
+    /// this is idempotent, so an idle daemon or script can say what it wants
+    /// instead of inspecting the current state first. An output already at
+    /// the target is skipped, so a repeat reaches neither the backend hook
+    /// nor the protocol broadcast; a failed transition leaves the tracked
+    /// state alone and is retried by the next request.
     pub fn set_all_outputs_power(&mut self, on: bool) {
         let outputs: Vec<_> = self.space.outputs().cloned().collect();
         for output in &outputs {

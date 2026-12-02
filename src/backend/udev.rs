@@ -740,14 +740,22 @@ pub fn init_udev(
         })?;
     state.install_redraw_wakeup(redraw_wakeup);
 
+    // wlr-output-management's backend: mode switches and enabling or
+    // disabling connectors, plus the connected connectors left disabled.
     publish_disabled_heads(&device.borrow(), state);
     state.install_output_backend(Box::new(output_control::UdevOutputBackend {
         device: Rc::clone(&device),
         lid_disabled: Default::default(),
     }));
 
-    // Clear the planes and stop presenting on a powered-off CRTC. On
-    // wake, the ordinary render path re-enables it on the next queue_frame.
+    // wlr-output-power-management-v1's real backend hook (see
+    // `Tide::set_output_power`, `handlers/wlr_output_power_management.rs`).
+    // Off: `GbmDrmCompositor::clear()` -- DPMS off, planes disabled, no
+    // further page-flips attempted on this CRTC until turned back on. On:
+    // just stop skipping it and mark dirty; the ordinary render path's own
+    // `queue_frame` is what actually re-enables per `clear()`'s own doc
+    // comment. `find` rather than a direct crtc lookup: the hook is only
+    // ever given an `Output`, not a `crtc::Handle`.
     let device_for_power = Rc::clone(&device);
     state.set_output_power = Some(Box::new(move |target: &Output, on: bool| {
         let mut dev = device_for_power.borrow_mut();
@@ -1920,7 +1928,11 @@ fn create_surface_in_mode(
     })
 }
 
-/// Reconciles scanout surfaces with the latest DRM connector scan.
+/// Rescans connectors on `dev`'s GPU and reconciles `dev.surfaces` with
+/// whatever changed: a newly connected display gets a fresh `create_surface`
+/// call (same path startup uses), a disconnected one gets torn down and
+/// unmapped from `state.space`. Called on the udev `Changed` event for this
+/// device -- see `init_udev`'s hotplug registration.
 fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
     let scan_result = match dev.scanner.scan_connectors(&dev.drm) {
         Ok(r) => r,
