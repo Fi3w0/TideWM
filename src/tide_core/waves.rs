@@ -119,7 +119,8 @@ pub(crate) fn merge_into(target: &mut Vec<Entry>, incoming: Vec<Entry>) {
                 invalidate_slots(&mut slots, handlers.remove(event));
                 handlers.insert(event.clone(), vec![slots.len()]);
             }
-            Entry::Include(_) => continue, // Already handled by the resolver.
+            // Resolved away before merging ever sees it -- see `resolve`.
+            Entry::Include(_) => continue,
             Entry::Block(keyword, header, _) if block_is_keyed(keyword) => {
                 let headers = keyed_blocks.entry(keyword.clone()).or_default();
                 if let Some(&index) = headers.get(header) {
