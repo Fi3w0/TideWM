@@ -117,8 +117,7 @@ pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, 
 #[cfg(test)]
 use workspace_actions::MAX_WORKSPACE_NAME_BYTES;
 use workspace_actions::{
-    apply_workspace_rule_output, merge_workspace_rule, parse_create_virtual_output,
-    parse_workspace_action, parse_workspace_ref,
+    apply_workspace_rule_output, merge_workspace_rule, parse_workspace_action, parse_workspace_ref,
 };
 pub(crate) use workspace_actions::{output_selector_matches, valid_workspace_name};
 
