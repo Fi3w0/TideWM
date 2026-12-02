@@ -160,7 +160,8 @@ impl Tide {
         let fractional_scale_manager_state = FractionalScaleManagerState::new::<Self>(&dh);
         let foreign_toplevel_list_state =
             ForeignToplevelListState::new_with_filter::<Self>(&dh, trusted_client);
-        // TideWM implements the older wlr-foreign-toplevel-management-v1.
+        // The older wlr-foreign-toplevel-management-v1 protocol (hand-rolled,
+        // no Smithay module). See `handlers/wlr_foreign_toplevel.rs`.
         let wlr_foreign_toplevel_state =
             crate::handlers::wlr_foreign_toplevel::WlrForeignToplevelState::new(&dh);
         let wlr_output_management_state =
@@ -200,9 +201,14 @@ impl Tide {
             (),
         >(2, ());
 
+        // A seat is a group of keyboards, pointer and touch devices.
+        // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
         // Named by the backend: libseat's seat natively, `winit` nested.
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, seat_name);
 
+        // Notify clients that we have a keyboard, for the sake of the example we assume that keyboard is always present.
+        // You may want to track keyboard hot-plug in real compositor.
+        //
         // A bad `xkb_layout`/`xkb_variant`/`xkb_options` in the user's
         // config must not take the whole compositor down with it -- fall
         // back to the default keymap (which always compiles) and log it,

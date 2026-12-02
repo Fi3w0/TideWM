@@ -37,6 +37,8 @@ impl fmt::Display for Emitter {
     }
 }
 
+/// One capture sink holds the entries produced while a `_block` builder
+/// runs; the stack below holds one sink per open block.
 type EntrySink = Rc<RefCell<Vec<Entry>>>;
 
 /// One sink per open block. The source map stays live during resolution so
@@ -59,6 +61,9 @@ impl EntryStack {
         stack
     }
 
+    /// The entry-sink stack's topmost sink: the current one, one per open
+    /// `_block` capture. A method on the shared stack so every environment
+    /// closure can call it without sharing a captured closure.
     pub(super) fn top(&self) -> EntrySink {
         self.sinks.borrow().last().unwrap().clone()
     }
