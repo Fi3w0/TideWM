@@ -25,6 +25,7 @@
 //! A bar widget runs it as a persistent process and parses stdout instead
 //! of polling the one-shot queries -- instant updates, no busy loop.
 
+mod tidectl_completions;
 mod tidectl_diagnostics;
 mod tidectl_ebb;
 
@@ -49,32 +50,68 @@ const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 /// larger. The client independently enforces the same wire-level envelope.
 const MAX_SUBSCRIPTION_RECORD_BYTES: usize = 256 * 1024;
 
-fn main() {
-    let raw_args: Vec<String> = env::args().skip(1).collect();
+/// Flags parsed before the command word. `rest` is the command and every
+/// argument after it, untouched.
+struct GlobalFlags {
+    json: bool,
+    socket: Option<PathBuf>,
+    version: bool,
+    help: bool,
+    rest: Vec<String>,
+}
 
-    let mut json_output = false;
-    let mut socket_override: Option<PathBuf> = None;
-    let mut args: Vec<String> = Vec::with_capacity(raw_args.len());
-    let mut iter = raw_args.into_iter();
+/// Global flags only before the command: everything after it belongs to the
+/// command (`tidectl spawn mpv --help` must not print ours).
+fn scan_global_flags(raw: Vec<String>) -> Result<GlobalFlags, String> {
+    let mut flags = GlobalFlags {
+        json: false,
+        socket: None,
+        version: false,
+        help: false,
+        rest: Vec::with_capacity(raw.len()),
+    };
+    let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
-        // Global flags only before the command: everything after it belongs
-        // to the command (`tidectl spawn mpv --help` must not print ours).
-        if !args.is_empty() {
-            args.push(arg);
+        if !flags.rest.is_empty() {
+            flags.rest.push(arg);
             continue;
         }
         match arg.as_str() {
-            "--json" | "-j" => json_output = true,
+            "--json" | "-j" => flags.json = true,
             "--socket" => match iter.next() {
-                Some(path) => socket_override = Some(PathBuf::from(path)),
-                None => fail("--socket requires a path argument"),
+                Some(path) => flags.socket = Some(PathBuf::from(path)),
+                None => return Err("--socket requires a path argument".to_string()),
             },
-            "-h" | "--help" => {
-                print_help();
-                std::process::exit(0);
+            // Whichever of help and version comes first decides the
+            // outcome; nothing after it is read, as before.
+            "-V" | "--version" => {
+                flags.version = true;
+                break;
             }
-            _ => args.push(arg),
+            "-h" | "--help" => {
+                flags.help = true;
+                break;
+            }
+            _ => flags.rest.push(arg),
         }
+    }
+    Ok(flags)
+}
+
+fn main() {
+    let flags =
+        scan_global_flags(env::args().skip(1).collect()).unwrap_or_else(|message| fail(&message));
+    let mut json_output = flags.json;
+    let socket_override = flags.socket;
+    let mut args = flags.rest;
+
+    if flags.version {
+        println!("tidectl {}", env!("CARGO_PKG_VERSION"));
+        std::process::exit(0);
+    }
+    if flags.help {
+        print_help();
+        std::process::exit(0);
     }
 
     if args.is_empty() {
@@ -89,6 +126,18 @@ fn main() {
     // Host-side commands: run before any socket work, so a compositor that
     // won't even start can still be diagnosed.
     match args[0].as_str() {
+        "completions" => {
+            match args
+                .get(1)
+                .and_then(|shell| tidectl_completions::script(shell))
+            {
+                Some(text) => {
+                    print!("{text}");
+                    return;
+                }
+                None => fail("usage: tidectl completions bash|zsh|fish"),
+            }
+        }
         "doctor" => {
             let json_output =
                 parse_doctor_args(&args[1..], json_output).unwrap_or_else(|message| fail(&message));
@@ -96,6 +145,12 @@ fn main() {
         }
         "report" => return cmd_report(&args[1..], socket_override.as_deref()),
         _ => {}
+    }
+
+    // Reject unknown subscribe channels before socket discovery or a
+    // connection, so a typo fails the same way whether or not TideWM runs.
+    if args[0] == "subscribe" {
+        check_subscribe_events(&args[1..]).unwrap_or_else(|message| fail(&message));
     }
 
     if args.first().is_some_and(|arg| arg == "ebb") && args.get(1).is_some_and(|arg| arg == "init")
@@ -598,6 +653,20 @@ fn print_perf_summary(snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
 fn fail(msg: &str) -> ! {
     eprintln!("tidectl: {msg}");
     std::process::exit(1);
+}
+
+/// Rejects subscribe channel names the server would refuse, before any
+/// socket work.
+fn check_subscribe_events(events: &[String]) -> Result<(), String> {
+    for event in events {
+        if !tidectl_completions::EVENTS.contains(&event.as_str()) {
+            return Err(format!(
+                "unknown event '{event}' (known: {})",
+                tidectl_completions::EVENTS.join(", ")
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `tidectl subscribe [event...]`: opens the long-lived subscribe mode and
@@ -1460,6 +1529,9 @@ DIAGNOSTICS:
                         embeds the doctor quick check, stays compact unless
                         problems were detected
 
+SHELL:
+    completions bash|zsh|fish  print a shell completion script
+
 ACTIONS:
     Any action a `bind` accepts in config.wave works here too, e.g.:
         spawn:<command>, spawn-terminal,
@@ -1499,6 +1571,7 @@ FLAGS:
                       before any command, or after a query (tidectl outputs --json)
     --socket <path>   connect to this socket instead of auto-discovering one;
                       give it before the command: tidectl --socket <path> outputs
+    -V, --version     print the tidectl version and exit
     -h, --help        global help, before the command; after a command the
                       flag belongs to that command
 
@@ -1511,6 +1584,54 @@ tidewm-*.sock under $XDG_RUNTIME_DIR.
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_flag_is_global_but_passes_through_after_a_command() {
+        for raw in [vec!["--version"], vec!["-V"]] {
+            let flags = scan_global_flags(raw.into_iter().map(String::from).collect()).unwrap();
+            assert!(flags.version);
+            assert!(flags.rest.is_empty());
+        }
+        let flags = scan_global_flags(
+            ["spawn", "mpv", "--version"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+        )
+        .unwrap();
+        assert!(!flags.version);
+        assert_eq!(flags.rest, ["spawn", "mpv", "--version"]);
+        // Help still exits for the client, and a socket flag stays global.
+        let flags = scan_global_flags(vec!["--help".into()]).unwrap();
+        assert!(flags.help);
+        let flags = scan_global_flags(vec!["-j".into(), "outputs".into()]).unwrap();
+        assert!(flags.json);
+        assert_eq!(flags.rest, ["outputs"]);
+    }
+
+    #[test]
+    fn subscribe_rejects_unknown_event_names_before_connecting() {
+        assert_eq!(check_subscribe_events(&[]), Ok(()));
+        let known = ["focus".to_string(), "ebb".to_string()];
+        assert_eq!(check_subscribe_events(&known), Ok(()));
+        let error = check_subscribe_events(&["windows".to_string()]).unwrap_err();
+        assert!(error.contains("unknown event 'windows'"), "{error}");
+    }
+
+    #[test]
+    fn help_lists_exactly_the_subscribe_events() {
+        let help = help_text();
+        let (_, after) = help
+            .split_once("Channel names:")
+            .expect("help names the subscribe events");
+        let (names, _) = after
+            .split_once(". No names")
+            .expect("the event list ends before the default");
+        // Compare whole names, so a channel that only appears inside a
+        // longer word cannot pass.
+        let listed: Vec<&str> = names.split(',').map(str::trim).collect();
+        assert_eq!(listed, tidectl_completions::EVENTS);
+    }
 
     #[test]
     fn output_lines_carry_the_monitor_identity() {

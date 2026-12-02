@@ -65,6 +65,15 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   for the state it wants.
 - A new `center-window` action puts the focused floating window in the middle
   of its monitor.
+- `tidectl subscribe` rejects an unknown channel name before connecting,
+  and its help lists every channel including `ebb`.
+- `tidectl completions bash|zsh|fish` prints a shell completion script for
+  every command and subscribe channel.
+- `tidectl --version` (or `-V`) prints the client's own version and exits
+  without contacting the compositor.
+- `TideWM --validate` checks a config file from a shell, a packaging
+  script or CI without starting a session; `--strict` makes warnings fail
+  the check too.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.
