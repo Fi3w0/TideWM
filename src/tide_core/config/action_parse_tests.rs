@@ -108,17 +108,16 @@ fn parse_action_keeps_named_action_aliases_equal() {
         ("surface-window", "ocean-surface-window"),
         ("focus-workspace-up", "workspace-up"),
         ("focus-workspace-down", "workspace-down"),
+        ("switch-layout:previous", "switch-layout:prev"),
     ] {
+        let expected = parsed(canonical)
+            .unwrap_or_else(|| panic!("parse_action({canonical:?}) returned None"));
         assert_eq!(
-            parsed(alias),
-            parsed(canonical),
+            parsed(alias).as_deref(),
+            Some(expected.as_str()),
             "parse_action({alias:?}) should equal parse_action({canonical:?})"
         );
     }
-    assert_eq!(
-        parsed("switch-layout:previous"),
-        parsed("switch-layout:prev")
-    );
 }
 
 #[test]
@@ -426,16 +425,4 @@ fn parse_action_rejects_invalid_input_forms() {
     for input in ["", " ", "unknown-action", "CLOSE-WINDOW"] {
         assert_eq!(parsed(input), None, "parse_action({input:?})");
     }
-}
-
-/// These empty arguments are accepted today. They are pinned so a change
-/// is a deliberate decision, not an accident.
-#[test]
-fn parse_action_accepts_empty_spawn_mode_and_workspace_arguments() {
-    assert_eq!(parsed("spawn:").as_deref(), Some("Spawn(\"\")"));
-    assert_eq!(parsed("mode:").as_deref(), Some("EnterMode(\"\")"));
-    assert_eq!(
-        parsed("workspace:").as_deref(),
-        Some("SwitchWorkspace(Name(\"\"))")
-    );
 }

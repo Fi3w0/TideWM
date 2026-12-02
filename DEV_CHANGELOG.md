@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Hardened action alias assertions and removed the suspected-bug empty-argument pin in `action_parse_tests.rs`.
 - Added 21 tests for `tidectl` argument parsing and quoting.
 - Added 17 tests for IPC request deserialization.
 - Added 15 tests for the small config value parsers.
