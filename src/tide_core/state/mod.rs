@@ -23,6 +23,7 @@ mod ocean;
 mod output_config;
 pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
 pub(crate) mod output_heads;
+pub(crate) mod output_modes;
 mod output_lifecycle;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
 mod physics;
