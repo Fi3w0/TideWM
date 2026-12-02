@@ -1620,7 +1620,7 @@ env {
 
 ### `input { device <name> { } }`
 
-Per-device output mapping, calibration and libinput pointer settings are available on the standalone udev backend. The block header is the exact, case-sensitive descriptive name reported by `libinput list-devices`. This follows Hyprland's exact device-name selection while using niri's `map-to-output` and six-number calibration semantics. Multiple matching blocks fold in config order, with the last value for each field winning.
+Per-device output mapping, calibration and libinput pointer settings are available on the standalone udev backend. The block header is the exact, case-sensitive name reported by `tidectl devices` and `libinput list-devices`. This follows Hyprland's exact device-name selection while using niri's `map-to-output` and six-number calibration semantics. Multiple matching blocks fold in config order, with the last value for each field winning.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -2267,7 +2267,7 @@ rewriting a line removes or changes it completely.
 `$XDG_RUNTIME_DIR/tidewm-<pid>.sock`: one JSON request line in, one JSON response line out, per connection. Read queries return structured data; `{"request": "action", "action": "<any string above>"}` runs any action string. `{"request":"batch","actions":["workspace:2","spawn:kitty"]}` validates the complete list first, then executes up to 128 actions in order, so an invalid later item cannot leave a half-run batch. This is genuinely the same path a keybind press uses (`config::parse_action` → `Tide::run_action`).
 Normal process termination through SIGINT, SIGTERM, or SIGHUP exits through the compositor event loop and removes this socket. SIGKILL and machine/process failure cannot run cleanup; PID-scoped discovery and stale-socket handling cover that unavoidable case.
 
-Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`, `pointer-output`, `cursor-position`, `window-rules`, `layers`, `active-mode`, `keyboard-layouts`, `diagnostics`, `version`, `binds`, `depth`, `perf`, `ebb-stats` (reply described in the Ebb section). `binds` returns every active bind as `{"mode": null | "<mode name>", "combo": "...", "action": "..."}`: top-level binds have `mode: null`, mode binds carry their mode name, and the list is sorted by mode then combo. It reflects the config currently in effect after a reload, and entries disabled or dropped by the parser are absent. `cursor-position` returns `{"x": f64, "y": f64, "output": "<name>" | null}`, the pointer in global logical coordinates with the output under it (`null` when no output is under it); it is a read and never moves or warps the pointer, a locked pointer reports its frozen location, and a seat without a pointer answers `{"ok":false,"error":"no pointer on the seat"}`. `version` returns `{"version": "...", "commit": "..." | null, "dirty": bool, "ipc_version": N}`: the TideWM package version, the git commit the build came from (`null` when the build had no git information), whether the tree was dirty, and the IPC wire revision, which changes only for an incompatible request or response change. `window-rules` (`tidectl window-rules <ID>`, IPC `{"request":"window-rules","window_id":7}`) answers `{"window_id":7,"matched":[0,3],"total":7}` with the zero-based indexes, in config order, of every `rule { }` block that applies to that live window right now, including windows hidden on an inactive workspace or parked in a group tab; an unknown or closed window answers `{"ok":false,"error":"no matching live window"}`. Each `outputs` entry carries the connector `name` plus the monitor's `make`, `model` and `serial` and the `description` (`make - model - name`) that `wl_output`, xdg-output and wlr-output-management also report; the text form of `tidectl outputs` ends each line with them. On native DRM they come from the monitor's EDID: the make is the manufacturer name from the hwdata PNP ID list built into TideWM (the names libdisplay-info, wlroots compositors and niri report) and the three-letter PNP ID when the list lacks it, the model is the EDID product name (else the product code as `0x%04X`), and the serial is the EDID serial string (else the serial number as `0x%08X`). A monitor without a readable EDID reports make `Unknown` and the connector name as model. An unknown serial is `null` in `outputs`, left off the `tidectl outputs` line, and not sent to wlr-output-management clients (the event is optional, and wlroots and niri skip it too); the nested window reports `Smithay`, and virtual outputs `TideWM`/`Virtual`/their name. Each `windows` entry carries `pid`, `geometry` (`x`/`y`/`width`/`height` in global logical pixels, `null` while the window is not in the current scene), `windowed_fullscreen` (true while a window is in windowed fake fullscreen, where the client believes it is fullscreen but keeps its tile or floating rect), and, in Scroll, a `scroll` object with `column`, `row`, `column_width` and `row_weight`. `focused-output` returns the output keybinds land on, in the same shape as one `outputs` entry. `pointer-output` returns the output under the mouse in the same shape, regardless of keyboard focus or where windows are open (`null` without a pointer), for launchers and shell popups that should open on the monitor the user is looking at. `layers` lists every mapped layer-shell surface with `namespace`, `layer` (`background`/`bottom`/`top`/`overlay`), `output`, `geometry` and `pid`. `keyboard-layouts` returns `{"current_idx": N, "names": [...], "codes": [...]}` — the zero-based active layout, every keymap layout name, and the configured `xkb_layout` codes positionally (the same `current_idx`/`names` pair niri's `keyboard-layouts` request reports, so a client written for one needs no new parsing for the other). `{"request": "eval", "expression": "<wave expression>"}` evaluates on the live session Lua (config variables, section tables, and the refreshed `tide` table) and returns the value as JSON.
+Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`, `pointer-output`, `cursor-position`, `window-rules`, `layers`, `active-mode`, `keyboard-layouts`, `devices`, `diagnostics`, `version`, `binds`, `depth`, `perf`, `ebb-stats` (reply described in the Ebb section). `binds` returns every active bind as `{"mode": null | "<mode name>", "combo": "...", "action": "..."}`: top-level binds have `mode: null`, mode binds carry their mode name, and the list is sorted by mode then combo. It reflects the config currently in effect after a reload, and entries disabled or dropped by the parser are absent. `cursor-position` returns `{"x": f64, "y": f64, "output": "<name>" | null}`, the pointer in global logical coordinates with the output under it (`null` when no output is under it); it is a read and never moves or warps the pointer, a locked pointer reports its frozen location, and a seat without a pointer answers `{"ok":false,"error":"no pointer on the seat"}`. `version` returns `{"version": "...", "commit": "..." | null, "dirty": bool, "ipc_version": N}`: the TideWM package version, the git commit the build came from (`null` when the build had no git information), whether the tree was dirty, and the IPC wire revision, which changes only for an incompatible request or response change. `window-rules` (`tidectl window-rules <ID>`, IPC `{"request":"window-rules","window_id":7}`) answers `{"window_id":7,"matched":[0,3],"total":7}` with the zero-based indexes, in config order, of every `rule { }` block that applies to that live window right now, including windows hidden on an inactive workspace or parked in a group tab; an unknown or closed window answers `{"ok":false,"error":"no matching live window"}`. Each `outputs` entry carries the connector `name` plus the monitor's `make`, `model` and `serial` and the `description` (`make - model - name`) that `wl_output`, xdg-output and wlr-output-management also report; the text form of `tidectl outputs` ends each line with them. On native DRM they come from the monitor's EDID: the make is the manufacturer name from the hwdata PNP ID list built into TideWM (the names libdisplay-info, wlroots compositors and niri report) and the three-letter PNP ID when the list lacks it, the model is the EDID product name (else the product code as `0x%04X`), and the serial is the EDID serial string (else the serial number as `0x%08X`). A monitor without a readable EDID reports make `Unknown` and the connector name as model. An unknown serial is `null` in `outputs`, left off the `tidectl outputs` line, and not sent to wlr-output-management clients (the event is optional, and wlroots and niri skip it too); the nested window reports `Smithay`, and virtual outputs `TideWM`/`Virtual`/their name. Each `windows` entry carries `pid`, `geometry` (`x`/`y`/`width`/`height` in global logical pixels, `null` while the window is not in the current scene), `windowed_fullscreen` (true while a window is in windowed fake fullscreen, where the client believes it is fullscreen but keeps its tile or floating rect), and, in Scroll, a `scroll` object with `column`, `row`, `column_width` and `row_weight`. `focused-output` returns the output keybinds land on, in the same shape as one `outputs` entry. `pointer-output` returns the output under the mouse in the same shape, regardless of keyboard focus or where windows are open (`null` without a pointer), for launchers and shell popups that should open on the monitor the user is looking at. `layers` lists every mapped layer-shell surface with `namespace`, `layer` (`background`/`bottom`/`top`/`overlay`), `output`, `geometry` and `pid`. `keyboard-layouts` returns `{"current_idx": N, "names": [...], "codes": [...]}` — the zero-based active layout, every keymap layout name, and the configured `xkb_layout` codes positionally (the same `current_idx`/`names` pair niri's `keyboard-layouts` request reports, so a client written for one needs no new parsing for the other). `{"request": "eval", "expression": "<wave expression>"}` evaluates on the live session Lua (config variables, section tables, and the refreshed `tide` table) and returns the value as JSON.
 
 ### Reply schemas
 
@@ -2391,6 +2391,23 @@ added for reading:
 }
 ```
 
+**`devices`**
+
+`{"request":"devices"}` returns an array of devices on the compositor's
+input seat. Under winit the array contains `winit keyboard` and
+`winit pointer` with only `name` and `type`.
+
+| Key | Value |
+| --- | --- |
+| `name` | Device name. Use this string in a Wave `input { device "<name>" { } }` block. |
+| `type` | `keyboard`, `pointer`, `touchpad`, `touch`, `tablet`, `switch`, or `other`. |
+| `id` | Libinput's kernel device name. Use it to distinguish identical devices while connected. The kernel can reuse it after removal. |
+| `capabilities` | Array of libinput capabilities from `keyboard`, `pointer`, `touch`, `tablet-tool`, `tablet-pad`, `gesture`, and `switch`. |
+| `vendor_id`, `product_id` | Numeric IDs from libinput. |
+| `enabled` | Boolean. False when libinput's send-events mode disables the device. |
+| `mapped_output` | The resolved output name, or `null` when no explicit mapping resolves to a live output. |
+| `touchpad` | Present on touchpads only. Contains boolean `tap`, `natural_scroll`, and `disable_while_typing`, plus `accel_profile` (`flat`, `adaptive`, or `null`) and `accel_speed` (number or `null` if unsupported). These are libinput's current settings after configuration and per-device overrides. |
+
 **`diagnostics`**
 
 | Key | Type | Notes |
@@ -2497,9 +2514,9 @@ the `cpu_user_us` / `cpu_system_us` delta.
 After the ack, each matching change is one
 `{"event": "<name>", "data": ...}` line. These are the channel names used in
 the `events` filter and echoed in the ack: `window`, `workspace`, `focus`,
-`urgent`, `depth`, `config`, `layout`, `output`, `mode`, `engine`, `scroll`,
-`ebb` and `bell`. One channel can carry several events: `window` carries three,
-`depth` three and `ebb` two.
+`urgent`, `depth`, `config`, `layout`, `device`, `output`, `mode`, `engine`,
+`scroll`, `ebb` and `bell`. One channel can carry several events: `window` carries three,
+`depth` three, `ebb` two and `device` two.
 
 | Event | Channel | `data` payload |
 | --- | --- | --- |
@@ -2516,6 +2533,8 @@ the `events` filter and echoed in the ack: `window`, `workspace`, `focus`,
 | `ebb-pressure` | `ebb` | `{source, system_available_bytes, pressure_some_avg10}`; the last two can be `null`. |
 | `config-reloaded` | `config` | `null`. |
 | `layout-changed` | `layout` | `{current_idx, names, codes}`, the same object `keyboard-layouts` returns. |
+| `device-added` | `device` | A `devices` entry after TideWM applies the device configuration. |
+| `device-removed` | `device` | The last `devices` entry for the removed device. |
 | `output-changed` | `output` | `{output, change, info}`; `change` is `added`, `removed` or `changed`, and `info` is an `outputs` entry or `null` after removal. |
 | `mode-changed` | `mode` | `{mode}`: the mode name, or `null` back at the base binds. |
 | `engine-changed` | `engine` | `{from, to}`. |
@@ -2534,6 +2553,9 @@ requests emit `window-changed` immediately and do not require a later surface
 commit. A subscriber that falls behind (roughly a quarter-meg of unwritten
 JSON) is disconnected outright rather than let its backlog grow unbounded.
 Wave `on "window-opened" { }` handlers receive the same events.
+The `device` channel follows native libinput seat changes. Query `devices`
+for the initial list and to read settings after a reload or toggle. Winit's
+virtual devices stay present for the nested session.
 
 ### Errors and limits
 
@@ -2591,7 +2613,7 @@ in independent mode, and serves as an input/focus hint in shared mode.
 
 `diagnostics` is the compositor-side half of `tidectl doctor`/`report`: version, git commit, build profile and date, backend (`winit`/`udev`), uptime, spatial engine, `water_effects`, config path and current parse warnings, XWayland enablement, session-lock state, layer-surface count, and keybind/mode counts. It exists so a bug report can state exactly which build ran without guessing from the host.
 
-**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to every channel (window, workspace, focus, urgent, depth, config, layout, output, mode, engine, scroll, ebb, bell). The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. An unknown channel name rejects the whole request with `{"ok": false, "error": "invalid request: unknown variant ..."}`, which names the valid channels, and no subscription is created. The connection's lifetime is the subscription's lifetime.
+**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout", "device"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to every channel (window, workspace, focus, urgent, depth, config, layout, device, output, mode, engine, scroll, ebb, bell). The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. An unknown channel name rejects the whole request with `{"ok": false, "error": "invalid request: unknown variant ..."}`, which names the valid channels, and no subscription is created. The connection's lifetime is the subscription's lifetime.
 
 Event kinds, channels, payloads and the delivery rules (per-dispatch detection, `scroll-changed` coalescing, immediate `window-changed` for title and app-id, slow-subscriber disconnect) are under **Events (`subscribe`)** in Reply schemas.
 
@@ -2612,6 +2634,8 @@ tidectl action toggle-floating  # explicit passthrough, works for any action str
 tidectl batch workspace:2 spawn:kitty
 tidectl active-mode
 tidectl keyboard-layouts                   # current_idx / names / codes (--json for scripting)
+tidectl devices --json                     # list input devices and current settings
+tidectl subscribe device                   # watch devices join or leave the native seat
 tidectl diagnostics                        # build, backend, engine and config state
 tidectl eval "tide.workspace"              # evaluate on the live session Lua; the tide table is refreshed first
 tidectl eval "theme.primary"               # a section table, if your config defines `theme { }`

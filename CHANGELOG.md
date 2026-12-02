@@ -18,6 +18,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - With the `accessibility` feature, a screen reader no longer hears keys
   typed on the lock screen, and it can no longer hold Ctrl or Alt back
   from Ctrl+Alt+F<N> VT switching.
+- List input devices with `tidectl devices` and watch for additions and
+  removals with `tidectl subscribe device`.
 
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 

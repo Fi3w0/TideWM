@@ -69,6 +69,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
   grabs a full keystroke or the whole keyboard can still swallow the VT
   key itself. Inline tests moved to `accessibility/tests.rs`, with tests
   for both. Audit finding 1.
+- `devices` query and `device` subscription channel (`device-added`,
+  `device-removed`); the IPC revision stays 1 because both are additive. The
+  query reads live libinput settings and resolved output mappings from the
+  tracked udev seat, or returns two name-and-type entries under winit.
+  Additions emit after configuration and mapping. Removals carry the final
+  device snapshot and emit after the device leaves the list.
 
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 
