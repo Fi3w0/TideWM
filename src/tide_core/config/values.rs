@@ -1,8 +1,3 @@
-/// Lowers a fully-merged Waves entry list into a `RawConfig`, starting
-/// from its defaults and overwriting whatever was actually present.
-/// Unknown keys/blocks warn and are ignored rather than failing the whole
-/// config (a typo shouldn't take down a working session).
-
 /// Levenshtein distance over `char`s (insert, delete, substitute). Config
 /// names are short ASCII strings, so the plain two-row dynamic program
 /// is plenty and no dependency is needed.

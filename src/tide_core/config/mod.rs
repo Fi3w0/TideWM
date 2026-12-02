@@ -1491,6 +1491,10 @@ impl Default for RawConfig {
     }
 }
 
+/// Lowers a fully-merged Waves entry list into a `RawConfig`, starting
+/// from its defaults and overwriting whatever was actually present.
+/// Unknown keys/blocks warn and are ignored rather than failing the whole
+/// config (a typo shouldn't take down a working session).
 fn lower_entries(entries: &[waves::Entry]) -> RawConfig {
     let mut raw = RawConfig::default();
     // A parsed Waves file is authoritative. Defaults belong in the
