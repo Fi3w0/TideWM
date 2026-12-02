@@ -106,6 +106,10 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `width`/`height` to 1..=1048576 before they reach the BSP split and
   float-placement arithmetic, so out-of-range config values are dropped
   with a warning instead of overflowing an `i32` sum in a debug build.
+- `in_rounded_rect` (`src/visual/source_picker.rs`) clamps the corner radius
+  with `(w - 1) / 2` and `(h - 1) / 2`, so the two `Ord::clamp` bounds stay
+  ordered when a rectangle is narrower than twice the radius. A 20x20 picker
+  panel used to panic there; odd sizes and every normal panel look the same.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

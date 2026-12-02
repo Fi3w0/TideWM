@@ -33,6 +33,8 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - An Ocean reef declared with an out-of-range coordinate or size now ignores
   just that value with a warning and keeps the rest of the reef, instead of
   breaking the tiling and split maths.
+- Opening the screen-share source picker on a very small output no longer
+  crashes TideWM.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.
