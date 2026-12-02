@@ -8,10 +8,11 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   shorthand and the short `-w` / `-o` flags.
 - `tidectl --help` now lists the `ebb` event channel and calls the list
   channel names, matching what `tidectl subscribe` accepts.
-- `tidectl --help` now says that `--socket` and `-h` only work before the
-  command, instead of leaving a path after the command silently ignored.
-- `tidectl perf --window` now rejects a value it cannot use, such as zero or
-  an absurdly large number, with a clear message instead of crashing.
+- `tidectl --help` now says to give `--socket` before the command, for
+  example `tidectl --socket <path> outputs`, and that `-h` is global help
+  only before the command.
+- `tidectl perf --window` now rejects values over 86,400 seconds with an
+  error before sampling, instead of crashing.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

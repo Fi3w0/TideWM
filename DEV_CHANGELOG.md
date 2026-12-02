@@ -12,9 +12,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
   "Channel names"; the `cmd_subscribe` doc comment matches
   `EventKind::ALL`. Test: `help_lists_every_subscribe_channel`.
 - `tidectl` help moved into `help_text()` (printed with `print!`, trailing
-  newline included) so tests can assert on it. The FLAGS block now states
-  that `--socket` and `-h` are parsed only before the command, matching
-  `main`'s global-flag loop. Test:
+  newline included) so tests can assert on it. The FLAGS block now tells
+  users to give `--socket` before the command (`tidectl --socket <path>
+  outputs`) and calls `-h`/`--help` global help before the command, matching
+  `main`'s global-flag loop; after a command each command decides what an
+  extra argument means. Test:
   `help_says_global_flags_go_before_the_command`.
 - `tidectl perf` parses `--window` through `parse_perf_window`, which accepts
   only `0 < seconds <= 86400`, so the `Duration::from_secs_f64` at the

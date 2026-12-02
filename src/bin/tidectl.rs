@@ -1498,8 +1498,9 @@ FLAGS:
     --json, -j        print the raw JSON response instead of a formatted view;
                       before any command, or after a query (tidectl outputs --json)
     --socket <path>   connect to this socket instead of auto-discovering one;
-                      must come before the command (after it, it is ignored)
-    -h, --help        show this help (before the command only)
+                      give it before the command: tidectl --socket <path> outputs
+    -h, --help        global help, before the command; after a command the
+                      flag belongs to that command
 
 By default tidectl uses $TIDEWM_SOCKET if set, otherwise the newest
 tidewm-*.sock under $XDG_RUNTIME_DIR.
@@ -1806,8 +1807,9 @@ mod tests {
     #[test]
     fn help_says_global_flags_go_before_the_command() {
         let help = help_text();
-        assert!(help.contains("must come before the command (after it, it is ignored)"));
-        assert!(help.contains("-h, --help        show this help (before the command only)"));
+        assert!(help.contains("tidectl --socket <path> outputs"));
+        assert!(!help.contains("(after it, it is ignored)"));
+        assert!(help.contains("global help, before the command"));
         // The text is no longer a format string, so escaped braces must not leak.
         assert!(help.contains("mode <name> { }"));
         assert!(help.contains(r#"({"event": "...", "data": ...})"#));
@@ -1819,6 +1821,27 @@ mod tests {
         assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
         assert!(help.contains("scroll, ebb. No names subscribes to all."));
         assert!(!help.contains("Event names:"));
+        let listed = help
+            .split("Channel names:")
+            .nth(1)
+            .and_then(|rest| rest.split("No names").next())
+            .expect("channel list");
+        for name in [
+            "window",
+            "workspace",
+            "focus",
+            "urgent",
+            "depth",
+            "config",
+            "layout",
+            "output",
+            "mode",
+            "engine",
+            "scroll",
+            "ebb",
+        ] {
+            assert!(listed.contains(name), "{name}");
+        }
     }
 
     #[test]
