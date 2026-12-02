@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "virtual_output_action.rs"]
+mod virtual_output_action;
+
 /// A parsed, ready-to-match keybind: which modifiers must be held, which base
 /// (unshifted) key symbol triggers it, and what it does.
 #[derive(Debug, Clone)]
@@ -422,6 +425,8 @@ pub enum Action {
     /// carrying it on repeated presses. No-op if no mapped window carries
     /// the tag. See `Tide::toggle_tag`.
     ToggleTag(String),
+    /// Stops one active screencast session by its numeric IPC id.
+    ScreencastStop(u64),
     Quit,
 }
 
@@ -649,7 +654,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
             .then(|| Action::MoveWindowToMonitorNamed(name.trim().to_string()));
     }
     if let Some(rest) = action.strip_prefix("create-virtual-output:") {
-        return parse_create_virtual_output(rest);
+        return virtual_output_action::parse_create_virtual_output(rest);
     }
     if let Some(name) = action.strip_prefix("remove-virtual-output:") {
         let name = name.trim();
@@ -782,6 +787,17 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     }
     if let Some(name) = action.strip_prefix("toggle-tag:") {
         return (!name.trim().is_empty()).then(|| Action::ToggleTag(name.trim().to_string()));
+    }
+    if let Some(id) = action
+        .strip_prefix("screencast-stop:")
+        .or_else(|| action.strip_prefix("screencast-stop "))
+    {
+        return id
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map(Action::ScreencastStop);
     }
     match action {
         "move-workspace-to-monitor-left" => Some(Action::MoveWorkspaceToMonitor(Direction::Left)),

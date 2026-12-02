@@ -21,6 +21,7 @@ fn parameterless_requests_parse_to_their_variants() {
         (r#"{"request":"depth"}"#, "Depth"),
         (r#"{"request":"perf"}"#, "Perf"),
         (r#"{"request":"ebb-stats"}"#, "EbbStats"),
+        (r#"{"request":"screencasts"}"#, "Screencasts"),
     ];
     for (input, expected) in cases {
         let parsed = request(input);
@@ -185,11 +186,14 @@ fn subscribe_parses_empty_explicit_and_duplicate_filters() {
         } => assert!(events.is_empty()),
         other => panic!("expected Subscribe with an empty filter, got {other:?}"),
     }
-    match request(r#"{"request":"subscribe","events":["window","ebb"]}"#) {
+    match request(r#"{"request":"subscribe","events":["window","ebb","screencast"]}"#) {
         Request::Subscribe {
             events: Some(events),
         } => {
-            assert_eq!(events, vec![EventKind::Window, EventKind::Ebb]);
+            assert_eq!(
+                events,
+                vec![EventKind::Window, EventKind::Ebb, EventKind::Screencast]
+            );
         }
         other => panic!("expected Subscribe with a filter, got {other:?}"),
     }

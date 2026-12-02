@@ -29,6 +29,7 @@ QUERIES:
     binds               every active keybind (mode, combo and action)
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
+    screencasts         list live screencast sessions (requires the screencast feature)
 
 DEPTH (live overrides; edit depth {} in config.wave to persist):
     tidectl depth set --enabled on --after-ms 300000 --wake click|hover
@@ -41,7 +42,7 @@ STREAMING:
                         ({"event": "...", "data": ...}) until TideWM exits.
                         Channel names: window, workspace, focus, urgent,
                         depth, config, layout, device, output, mode, engine,
-                        scroll, ebb, bell. No names subscribes to all. Use
+                        scroll, ebb, bell, screencast. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
 DIAGNOSTICS:
@@ -102,6 +103,7 @@ ACTIONS:
         tidectl move-workspace-to-index <n>  swap the active workspace with workspace n
         tidectl spawn <cmd...>             same as "spawn:<cmd...>"
         tidectl mode <name>                same as "mode:<name>"
+        tidectl screencast stop <ID>       same as "screencast-stop:<ID>"
         tidectl action <string>            explicit passthrough
         tidectl reload                     same as "reload-config"
         tidectl batch <action>...          validate then execute up to 128 actions
@@ -156,7 +158,7 @@ mod tests {
     fn help_lists_every_subscribe_channel() {
         let help = help_text();
         assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
-        assert!(help.contains("scroll, ebb, bell. No names subscribes to all."));
+        assert!(help.contains("scroll, ebb, bell, screencast. No names subscribes to all."));
         assert!(!help.contains("Event names:"));
         let listed = help
             .split("Channel names:")
@@ -178,6 +180,7 @@ mod tests {
             "scroll",
             "ebb",
             "bell",
+            "screencast",
         ] {
             assert!(listed.contains(name), "{name}");
         }

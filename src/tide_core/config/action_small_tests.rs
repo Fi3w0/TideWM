@@ -51,3 +51,25 @@ fn focus_window_previous_parses_only_without_arguments() {
     assert!(parse_action("focus-window-previous:1").is_none());
     assert!(parse_action("focus-window-previous:").is_none());
 }
+
+#[test]
+fn screencast_stop_parses_positive_ids_with_colon_or_space() {
+    assert!(matches!(
+        parse_action("screencast-stop:4"),
+        Some(Action::ScreencastStop(4))
+    ));
+    assert!(matches!(
+        parse_action("screencast-stop 12"),
+        Some(Action::ScreencastStop(12))
+    ));
+    for bad in [
+        "screencast-stop",
+        "screencast-stop:",
+        "screencast-stop:0",
+        "screencast-stop:-1",
+        "screencast-stop:abc",
+        "screencast-stop 0",
+    ] {
+        assert!(parse_action(bad).is_none(), "{bad}");
+    }
+}

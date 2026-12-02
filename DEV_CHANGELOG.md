@@ -138,6 +138,39 @@ Every TideWM release in full technical detail, newest first. For a short summary
   tracked udev seat, or returns two name-and-type entries under winit.
   Additions emit after configuration and mapping. Removals carry the final
   device snapshot and emit after the device leaves the list.
+- Screencast session IPC (`src/screencast/ipc.rs`, `portal_session.rs`,
+  `dbus_session.rs`, `tide_core/ipc.rs`, `config/actions.rs`,
+  `bin/tidectl_screencast/mod.rs`):
+  - Added a thread-safe `ScreencastRegistry` shared between the DBus/PipeWire
+    threads and the compositor main thread, plus `ExitSlot` wired into
+    `pipewire_thread::start`'s `MarkStopped` drop hook with `SeqCst` liveness
+    coordination so streams unregister cleanly on client close, D-Bus
+    disconnect, PipeWire exit or IPC stop without double-emitting events.
+  - Added the `screencasts` IPC query (`Request::Screencasts`,
+    `tidectl screencasts [--json]`) returning `id`, `kind`, `target` (output
+    name or `window_id` + live `app_id`), `client` (`pid`, `app`),
+    `started_at`, `size`, `fps`, `cursor_mode` and `node_id`. Default builds
+    without `--features screencast` compile cleanly and answer
+    `screencast support not built`.
+  - Added `Action::ScreencastStop(u64)` (`screencast-stop:<id>` /
+    `screencast-stop <id>`, `tidectl screencast stop <id>`), shared by
+    keybinds and IPC. IPC returns `unknown screencast id: <id>` for missing
+    ids and tears down active streams asynchronously through
+    `close_portal_session` (emitting `org.freedesktop.impl.portal.Session.Closed`
+    and removing the D-Bus object) or `stop_mutter_stream` (emitting
+    `Stream.Closed` and closing empty sessions).
+  - Added `EventKind::Screencast` (`screencast` subscribe channel) with
+    `IpcEvent::ScreencastStarted` (`screencast-started`) and
+    `IpcEvent::ScreencastStopped` (`screencast-stopped`), plus `tidectl`
+    completions and unit tests covering fake sessions, IPC query/stop/events,
+    action/CLI parsing and default-feature behavior.
+  - Kept the ratcheted files from growing: the Mutter `Stream` object and
+    disconnect cleanup moved to `screencast/dbus_session.rs`, the portal
+    `Session` object and cleanup to `screencast/portal_session.rs`,
+    `parse_create_virtual_output` to `config/virtual_output_action.rs`, and the
+    inline tests of `ipc.rs`, `screencast/mod.rs`, `dbus.rs`, `portal.rs` and
+    `pipewire_thread.rs` to `*_tests.rs` files. No behavior changed in the
+    moved code.
 
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 

@@ -32,6 +32,7 @@ mod tidectl_help;
 mod tidectl_input;
 #[cfg(test)]
 mod tidectl_parse_tests;
+mod tidectl_screencast;
 
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -896,6 +897,7 @@ const QUERIES: &[&str] = &[
     "version",
     "binds",
     "depth",
+    "screencasts",
     "eval",
     "pick-window",
     "resolve-window",
@@ -1033,6 +1035,9 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "version" => Err("usage: tidectl version [--json]".into()),
         "binds" if rest.is_empty() => Ok(json!({ "request": "binds" })),
         "binds" => Err("usage: tidectl binds [--json]".into()),
+        "screencasts" if rest.is_empty() => Ok(json!({ "request": "screencasts" })),
+        "screencasts" => Err("usage: tidectl screencasts [--json]".into()),
+        "screencast" => tidectl_screencast::build_screencast_request(rest),
         "eval" if !rest.is_empty() => Ok(json!({
             "request": "eval",
             "expression": rest.join(" ")
@@ -1321,6 +1326,7 @@ fn print_response(command: &str, data: &Value) {
         }
         "layers" => print_layers(data),
         "binds" => print_binds(data),
+        "screencasts" => tidectl_screencast::print_screencasts(data),
         "cursor-position" => println!("{}", format_cursor_position(data)),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
         "devices" => print_devices(data),
