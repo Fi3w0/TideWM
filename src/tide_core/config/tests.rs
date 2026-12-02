@@ -4916,3 +4916,26 @@ fn xwayland_pins_the_x11_scale_unless_turned_off() {
     );
     assert!(!xwayland.pin_x11_scale);
 }
+
+#[test]
+fn all_digit_colors_keep_their_leading_zeros() {
+    let dir = TestDir::new("all-digit-colors");
+    let main = dir.write(
+        "config.wave",
+        "gaps = 08\nshadow {\n    color = 00000000\n    inactive_color = 00112233\n    urgent_color = 10203040\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert_eq!(config.gaps, 8);
+    assert_eq!(Some(config.shadow.color), parse_rgba_color("00000000"));
+    assert_eq!(
+        Some(config.shadow.inactive_color),
+        parse_rgba_color("00112233")
+    );
+    assert_eq!(
+        Some(config.shadow.urgent_color),
+        parse_rgba_color("10203040")
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+

@@ -4,6 +4,15 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- All-digit color tokens keep their text (#27). The Wave rewriter checked
+  `is_number` before anything else, so a bare `00000000` lowered to the Lua
+  number `0` and serialized back as `"0"`; `00112233` came back as
+  `112233` and parsed as an opaque color. A bare token of two or more
+  ASCII digits that starts with `0` (`is_zero_padded`) now lowers as a
+  quoted string in all three classifiers (`rewrite_value` single tokens,
+  `Rewriter::classify_word` in expressions and lists, `classify_literal`
+  for variables). Number keys parse the text the same way, so `gaps = 08`
+  is still 8; `10203040` and `0` stay numbers.
 - Ripples follow their window's drawn position. `spawn_ripple` stored the
   center in output-local screen space once, but placements move under it:
   the Scroll vertical workspace camera and swim previews add a
