@@ -3905,7 +3905,10 @@ fn workspace_transition_defaults_match_generated_config() {
 #[test]
 fn depth_artwork_paths_are_watched_and_relative_to_main_config() {
     let dir = TestDir::new("depth-artwork");
-    let main = dir.write("config.wave", "depth {\n background = \"art with spaces.gif\"\n background_fit = contain\n show_title = false\n}\n");
+    let main = dir.write(
+        "config.wave",
+        "depth {\n background = \"art with spaces.gif\"\n background_fit = contain\n}\n",
+    );
     let (_, config, warnings) =
         Config::reload_staged_from(&main, &wave::TideInfo::default()).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -4915,4 +4918,86 @@ fn xwayland_pins_the_x11_scale_unless_turned_off() {
         &[waves::Entry::Assign("pin_x11_scale".into(), "maybe".into())],
     );
     assert!(!xwayland.pin_x11_scale);
+}
+
+#[test]
+fn all_digit_colors_keep_their_leading_zeros() {
+    let dir = TestDir::new("all-digit-colors");
+    let main = dir.write(
+        "config.wave",
+        "gaps = 08\nshadow {\n    color = 00000000\n    inactive_color = 00112233\n    urgent_color = 10203040\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert_eq!(config.gaps, 8);
+    assert_eq!(Some(config.shadow.color), parse_rgba_color("00000000"));
+    assert_eq!(
+        Some(config.shadow.inactive_color),
+        parse_rgba_color("00112233")
+    );
+    assert_eq!(
+        Some(config.shadow.urgent_color),
+        parse_rgba_color("10203040")
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn logged_config_warnings_reach_the_warning_list() {
+    let dir = TestDir::new("logged-config-warnings");
+    let main = dir.write(
+        "config.wave",
+        "shadow {\n    color = not-a-color\n}\ndepth {\n    max_tier = 3\n}\n",
+    );
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("Expected a shadow RGBA color") && w.contains("not-a-color")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("max_tier")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn shipped_default_config_loads_without_logged_warnings() {
+    // Through the full reload path, so warnings the section parsers only
+    // log are counted too: a first boot must not open the warning panel.
+    let dir = TestDir::new(&format!(
+        "default-config-logged-{:?}",
+        std::thread::current().id()
+    ));
+    dir.write("keybinds.wave", DEFAULT_KEYBINDS_WAVE);
+    dir.write("ebb.wave", DEFAULT_EBB_WAVE);
+    let main = dir.write("config.wave", DEFAULT_CONFIG_WAVE);
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("default loads");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn unknown_gesture_and_switch_actions_reach_the_warning_list() {
+    let dir = TestDir::new("unknown-device-actions");
+    let main = dir.write(
+        "config.wave",
+        "input {\n    touchpad {\n        swipe_left = not-an-action\n    }\n}\nswitch_events {\n    lid_close = also-not-an-action\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert!(config.switch_events.lid_close.is_none());
+    for (key, action) in [
+        ("swipe_left", "not-an-action"),
+        ("lid_close", "also-not-an-action"),
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("Unknown action") && w.contains(key) && w.contains(action)),
+            "{key}: {warnings:?}"
+        );
+    }
 }

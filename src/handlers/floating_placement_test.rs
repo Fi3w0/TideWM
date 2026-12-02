@@ -200,7 +200,9 @@ fn first_map_floats_follow_focus_or_parent_and_keep_visible_geometry() {
 welcome_hint = false
 water_effects = false
 gaps = 12
-focus_follows_mouse = true
+input {
+ focus_follows_mouse = true
+}
 animations {
  enabled = false
 }
