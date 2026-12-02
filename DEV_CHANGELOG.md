@@ -65,6 +65,11 @@ Every TideWM release in full technical detail, newest first. For a short summary
   unchanged; an Ocean zoom mid-ripple moves only the center. Tests:
   `ripple_position_test` (Scroll slide, cursor anchor, hidden workspace,
   Ocean pan, map ripple in each engine).
+- DOCUMENTATION.md now lists every IPC error string and the request, connection, timeout and pick limits; `src/tide_core/ipc_doc_tests.rs` reads the request and event names from `ipc.rs` and fails when the IPC section of the documentation does not name one of them.
+- DOCUMENTATION.md now tables every IPC event with its channel and `data` payload, lists the twelve `subscribe` channel names, and says the same events feed Wave `on` handlers.
+- DOCUMENTATION.md now tables every `diagnostics` and `perf` key, including `memory_tier` selection, the split between `perf`'s top-level and per-output tables, byte-valued fields and the `tide_texture_estimate` / `custom_shaders` parts.
+- DOCUMENTATION.md now tables the complete `windows` entry: floating, pinned, pseudo-tiled, fullscreen, urgent, maximized, focused, pid, geometry, the Scroll position object and the Ocean `entry_output`, with an example.
+- DOCUMENTATION.md now tables the exact `outputs`, `workspaces` and `layers` IPC replies, and says that `native_render` belongs to `perf`'s output entries rather than the `outputs` query.
 - `visible_stack_at` checks opacity across the whole drawn surface tree of
   each window and layer (`surface_tree_opaque_at`): the root, its
   subsurfaces at their `SurfaceView` offsets, and its popups (with their
