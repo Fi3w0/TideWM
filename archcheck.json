@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "max_lines": 400,
+  "sources": [
+    "**/*.rs"
+  ],
+  "size_exempt": [
+    "**/tests.rs",
+    "**/*_test.rs",
+    "**/*_tests.rs",
+    "tests/**",
+    "benches/**"
+  ],
+  "ratchet": {
+    "src/accessibility/mod.rs": 658,
+    "src/backend/udev.rs": 2491,
+    "src/backend/winit.rs": 684,
+    "src/bin/tidectl.rs": 1574,
+    "src/bin/tidectl_diagnostics/mod.rs": 1180,
+    "src/capture.rs": 1489,
+    "src/grabs/resize_grab.rs": 500,
+    "src/handlers/ext_workspace.rs": 469,
+    "src/handlers/mod.rs": 855,
+    "src/handlers/wlr_foreign_toplevel.rs": 471,
+    "src/handlers/wlr_gamma_control.rs": 414,
+    "src/handlers/wlr_output_management.rs": 714,
+    "src/handlers/xdg_shell.rs": 2580,
+    "src/main.rs": 1555,
+    "src/screencast/dbus.rs": 777,
+    "src/screencast/mod.rs": 463,
+    "src/screencast/pipewire_thread.rs": 641,
+    "src/screencast/portal.rs": 599,
+    "src/tide_core/config/actions.rs": 917,
+    "src/tide_core/config/animation.rs": 1796,
+    "src/tide_core/config/decoration.rs": 1540,
+    "src/tide_core/config/devices.rs": 764,
+    "src/tide_core/config/mod.rs": 1670,
+    "src/tide_core/config/rules.rs": 1055,
+    "src/tide_core/config/shaders.rs": 422,
+    "src/tide_core/config/spatial.rs": 1965,
+    "src/tide_core/ebb.rs": 604,
+    "src/tide_core/input.rs": 4169,
+    "src/tide_core/ipc.rs": 2444,
+    "src/tide_core/layout.rs": 2810,
+    "src/tide_core/layout_scroll.rs": 1785,
+    "src/tide_core/ocean.rs": 2823,
+    "src/tide_core/scroll.rs": 1068,
+    "src/tide_core/state/config_reload.rs": 696,
+    "src/tide_core/state/ebb.rs": 522,
+    "src/tide_core/state/effects.rs": 1577,
+    "src/tide_core/state/focus.rs": 2105,
+    "src/tide_core/state/groups_depth.rs": 1694,
+    "src/tide_core/state/init.rs": 582,
+    "src/tide_core/state/ipc.rs": 410,
+    "src/tide_core/state/mod.rs": 2024,
+    "src/tide_core/state/ocean.rs": 1186,
+    "src/tide_core/state/output_lifecycle.rs": 404,
+    "src/tide_core/state/physics.rs": 1565,
+    "src/tide_core/state/render.rs": 1452,
+    "src/tide_core/state/scroll.rs": 1196,
+    "src/tide_core/state/session.rs": 881,
+    "src/tide_core/state/spatial.rs": 3395,
+    "src/tide_core/state/workspace.rs": 1895,
+    "src/tide_core/wave.rs": 3272,
+    "src/visual/caustics.rs": 595,
+    "src/visual/compass.rs": 795,
+    "src/visual/decoration.rs": 953,
+    "src/visual/depth.rs": 558,
+    "src/visual/depth_background.rs": 831,
+    "src/visual/float_physics.rs": 560,
+    "src/visual/frost_glass.rs": 638,
+    "src/visual/minimap.rs": 1226,
+    "src/visual/ripple.rs": 711,
+    "src/visual/shader_effect.rs": 2372,
+    "src/visual/source_picker.rs": 826,
+    "src/visual/swim.rs": 423,
+    "src/visual/tab_strip.rs": 613,
+    "src/visual/toast.rs": 1423,
+    "src/visual/water_glass.rs": 422,
+    "src/visual/welcome.rs": 421,
+    "src/visual/window_animation.rs": 706,
+    "src/visual/workspace_transition.rs": 818,
+    "src/x11_overlay.rs": 1178
+  },
+  "boundaries": [
+    {
+      "name": "effects only decorate: visual/ reads config but never changes windows, layouts or engines",
+      "paths": [
+        "src/visual/**/*.rs"
+      ],
+      "forbid": [
+        "\\b(crate|super)::(tide_core::)?(state|layout|ocean|scroll)\\b"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]",
+      "legacy": [
+        "src/visual/source_picker.rs"
+      ]
+    },
+    {
+      "name": "core works without effects: tide_core/ never calls into visual/",
+      "paths": [
+        "src/tide_core/**/*.rs"
+      ],
+      "forbid": [
+        "\\b(crate|super)::visual\\b"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]",
+      "legacy": [
+        "src/tide_core/config/animation.rs"
+      ]
+    }
+  ],
+  "forbid": [
+    {
+      "name": "no machine-specific paths",
+      "paths": [
+        "**/*.rs",
+        "**/*.toml",
+        "**/*.lua",
+        "**/*.scor"
+      ],
+      "except": [
+        "tests/**",
+        "**/tests.rs"
+      ],
+      "patterns": [
+        "/home/fiw\\b",
+        "/Users/fiw\\b"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]"
+    },
+    {
+      "name": "no hardcoded output names",
+      "paths": [
+        "src/**/*.rs"
+      ],
+      "except": [
+        "**/tests.rs",
+        "**/*_test.rs",
+        "**/*_tests.rs"
+      ],
+      "patterns": [
+        "\"(DP|HDMI-A|HDMI|eDP|DVI-D|VGA)-[0-9]+\""
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]"
+    }
+  ]
+}
