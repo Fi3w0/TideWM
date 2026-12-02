@@ -666,7 +666,7 @@ impl WindowRule {
     /// app-id changes, so its value must not be normalised. A window that
     /// never set a tag is `None` and never matches a rule that names one.
     pub(crate) fn matches_toplevel_tag(&self, tag: Option<&str>) -> bool {
-        self.toplevel_tag.as_deref() == tag
+        self.toplevel_tag.is_some() && self.toplevel_tag.as_deref() == tag
     }
 }
 
@@ -776,22 +776,35 @@ pub struct WorkspaceRule {
     pub on_created_empty: Option<String>,
 }
 
-/// The patterns a negative regex key names: a Wave list or one string.
-/// Empty/blank values produce no patterns and a warning, like the string
-/// exclusion matchers.
-fn negative_regex_items(key: &str, value: &str) -> Vec<String> {
-    match parse_list_value(value) {
-        Some(items) => items,
-        None if value.trim().starts_with('[') => {
-            tracing::warn!(key, "Expected a non-empty rule regex list, ignoring");
-            Vec::new()
-        }
-        None if !value.trim().is_empty() => vec![value.trim().to_string()],
-        None => {
-            tracing::warn!(key, "Expected a non-empty rule regex, ignoring");
-            Vec::new()
-        }
+/// The items a list-or-scalar matcher key names (`app_id_not`,
+/// `title_not`, `app_id_regex_not`, `title_regex_not`).
+///
+/// Wave serializes a list as `["a", "b"]` with every item quoted, and a
+/// single string as its bare text. So only a value that opens with `["`
+/// and closes with `"]` is a list; a lone `[Pp]rivate`, `[0-9]` or
+/// `[1] Inbox` is one item that happens to start with a bracket, and
+/// `[]` is the empty list. A blank value or an empty list produces no
+/// items and a warning. A scalar keeps its text as written (a title
+/// substring may carry spaces), unless `trim` is set.
+fn matcher_items(key: &str, value: &str, trim: bool) -> Vec<String> {
+    let text = value.trim();
+    let items = if text.starts_with("[\"") && text.ends_with("\"]") {
+        parse_list_value(text).unwrap_or_default()
+    } else if text == "[]" {
+        Vec::new()
+    } else if trim {
+        vec![text.to_string()]
+    } else {
+        vec![value.to_string()]
+    };
+    let items: Vec<String> = items
+        .into_iter()
+        .filter(|item| !item.trim().is_empty())
+        .collect();
+    if items.is_empty() {
+        tracing::warn!(key, "Expected a non-empty rule matcher value, ignoring");
     }
+    items
 }
 
 pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
@@ -803,26 +816,12 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                 "title" => rule.title = Some(value.clone()),
                 // List-shaped like `tag`: one line with a Wave list, or
                 // repeated lines, both accumulate.
-                "app_id_not" => match parse_list_value(value) {
-                    Some(items) => rule.app_id_not.extend(items),
-                    None if value.trim().starts_with('[') => {
-                        tracing::warn!("Expected a non-empty rule app_id_not list, ignoring")
-                    }
-                    None if !value.trim().is_empty() => {
-                        rule.app_id_not.push(value.trim().to_string())
-                    }
-                    None => tracing::warn!("Expected a non-empty rule app_id_not, ignoring"),
-                },
-                "title_not" => match parse_list_value(value) {
-                    Some(items) => rule.title_not.extend(items),
-                    None if value.trim().starts_with('[') => {
-                        tracing::warn!("Expected a non-empty rule title_not list, ignoring")
-                    }
-                    None if !value.trim().is_empty() => {
-                        rule.title_not.push(value.trim().to_string())
-                    }
-                    None => tracing::warn!("Expected a non-empty rule title_not, ignoring"),
-                },
+                "app_id_not" => rule
+                    .app_id_not
+                    .extend(matcher_items("app_id_not", value, true)),
+                "title_not" => rule
+                    .title_not
+                    .extend(matcher_items("title_not", value, false)),
                 "app_id_regex" => match regex::Regex::new(value) {
                     Ok(pattern) => rule.app_id_regex = Some(pattern),
                     Err(err) => tracing::warn!(value, %err, "Invalid app_id_regex, ignoring"),
@@ -834,7 +833,7 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                 // List or single string, like `app_id_not`. Every valid
                 // pattern is kept; an invalid one is dropped on its own.
                 "app_id_regex_not" => {
-                    for item in negative_regex_items("app_id_regex_not", value) {
+                    for item in matcher_items("app_id_regex_not", value, false) {
                         match regex::Regex::new(&item) {
                             Ok(pattern) => rule.app_id_regex_not.push(pattern),
                             Err(err) => {
@@ -844,7 +843,7 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                     }
                 }
                 "title_regex_not" => {
-                    for item in negative_regex_items("title_regex_not", value) {
+                    for item in matcher_items("title_regex_not", value, false) {
                         match regex::Regex::new(&item) {
                             Ok(pattern) => rule.title_regex_not.push(pattern),
                             Err(err) => {

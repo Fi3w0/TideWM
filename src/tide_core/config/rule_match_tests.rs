@@ -177,3 +177,84 @@ fn window_rule_toplevel_tag_matches_exactly_and_never_without_one() {
     // A window that never set a tag has no tag to compare.
     assert!(!rule.applies(&WindowMatchFacts::default()));
 }
+
+fn assign(key: &str, value: &str) -> waves::Entry {
+    waves::Entry::Assign(key.into(), value.into())
+}
+
+#[test]
+fn bracketed_single_titles_stay_one_literal_item() {
+    // Wave writes a lone string bare, so a title that opens with `[` must
+    // not be read as a list or dropped.
+    let inbox = lower_window_rule_block(&[assign("title_not", "[1] Inbox")]);
+    assert_eq!(inbox.title_not, ["[1] Inbox"]);
+    assert!(!inbox.matches(None, Some("[1] Inbox - Mail"), None, false, false));
+    assert!(inbox.matches(None, Some("Inbox"), None, false, false));
+
+    // `[Private]` is the text "[Private]", not a list holding "Private".
+    let private = lower_window_rule_block(&[assign("title_not", "[Private]")]);
+    assert_eq!(private.title_not, ["[Private]"]);
+    assert!(private.matches(None, Some("Private notes"), None, false, false));
+    assert!(!private.matches(None, Some("[Private] notes"), None, false, false));
+}
+
+#[test]
+fn repeated_exclusion_keys_accumulate() {
+    let rule = lower_window_rule_block(&[
+        assign("app_id_not", "kitty"),
+        assign("app_id_not", "[\"mpv\", \"foot\"]"),
+        assign("title_not", "[1] Inbox"),
+        assign("title_not", "[\"splash\"]"),
+    ]);
+    assert_eq!(rule.app_id_not, ["kitty", "mpv", "foot"]);
+    assert_eq!(rule.title_not, ["[1] Inbox", "splash"]);
+}
+
+#[test]
+fn empty_exclusion_list_leaves_the_rule_blank() {
+    let rule = lower_window_rule_block(&[
+        assign("app_id_not", "[]"),
+        assign("title_not", "[]"),
+        assign("app_id_regex_not", "[]"),
+        assign("title_regex_not", "[]"),
+        assign("float", "true"),
+    ]);
+    assert!(rule.app_id_not.is_empty() && rule.title_not.is_empty());
+    assert!(rule.app_id_regex_not.is_empty() && rule.title_regex_not.is_empty());
+    assert!(!rule.has_live_criteria());
+}
+
+#[test]
+fn single_regexes_starting_with_a_bracket_compile_as_regexes() {
+    let class = lower_window_rule_block(&[assign("title_regex_not", "[Pp]rivate")]);
+    assert_eq!(class.title_regex_not.len(), 1);
+    assert!(!class.matches(None, Some("my private tab"), None, false, false));
+    assert!(!class.matches(None, Some("Private"), None, false, false));
+    assert!(class.matches(None, Some("Public"), None, false, false));
+
+    // A character class, not the literal text "0-9".
+    let digits = lower_window_rule_block(&[assign("app_id_regex_not", "[0-9]")]);
+    assert!(!digits.matches(Some("app7"), None, None, false, false));
+    assert!(digits.matches(Some("plain"), None, None, false, false));
+
+    // Two classes joined by a comma stay one regex: a letter, a comma, a digit.
+    let pair = lower_window_rule_block(&[assign("app_id_regex_not", "[a-z],[0-9]")]);
+    assert_eq!(pair.app_id_regex_not.len(), 1);
+    assert!(pair.app_id_regex_not[0].is_match("x,1"));
+    assert!(!pair.app_id_regex_not[0].is_match("x1"));
+}
+
+#[test]
+fn regex_list_may_hold_bracketed_regexes() {
+    let rule = lower_window_rule_block(&[assign("app_id_regex_not", "[\"[0-9]+\", \"^foo\"]")]);
+    assert_eq!(rule.app_id_regex_not.len(), 2);
+    assert!(!rule.matches(Some("app42"), None, None, false, false));
+    assert!(!rule.matches(Some("foobar"), None, None, false, false));
+    assert!(rule.matches(Some("mpv"), None, None, false, false));
+}
+
+#[test]
+fn toplevel_tag_matcher_needs_a_configured_tag() {
+    assert!(!WindowRule::default().matches_toplevel_tag(None));
+    assert!(!WindowRule::default().matches_toplevel_tag(Some("x")));
+}

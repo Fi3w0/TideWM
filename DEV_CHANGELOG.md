@@ -41,6 +41,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
   of `matches`'s blank guard and `has_live_criteria`, so a negative-only rule
   applies to every window except the excluded ones while a blank rule still
   matches nothing.
+- The four exclusion keys share `rules.rs::matcher_items`. Wave serializes a
+  list with every item quoted and a lone string bare, so only a value that
+  opens with `["` and closes with `"]` is a list and `[]` is the empty list;
+  anything else is one item. A lone `[Pp]rivate`, `[0-9]` or `[1] Inbox` is
+  kept literally instead of being dropped or stripped to `0-9`. A scalar
+  keeps its text unless it is an app id. `matches_toplevel_tag` now also
+  requires a configured tag, like `matches_on_workspace`.
 
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).

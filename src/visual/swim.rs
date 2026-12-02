@@ -270,6 +270,7 @@ mod tests {
         let mut cam = SwimCamera::default();
         cam.drag(0.4);
         cam.release(Duration::ZERO);
+        assert!(cam.spring.is_none());
         assert!(!cam.settling());
         assert_eq!(cam.current_offset(), 0.0);
         assert!(cam.current_offset().is_finite());
