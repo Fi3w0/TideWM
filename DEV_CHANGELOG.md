@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Removed the duplicate keysym helper and dangling comment in `keybind_parse_tests.rs`.
 - Hardened action alias assertions and removed the suspected-bug empty-argument pin in `action_parse_tests.rs`.
 - Added 21 tests for `tidectl` argument parsing and quoting.
 - Added 17 tests for IPC request deserialization.

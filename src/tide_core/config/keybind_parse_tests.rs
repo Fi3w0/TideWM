@@ -51,10 +51,10 @@ fn parse_keybind_accepts_every_modifier_name() {
 
 #[test]
 fn parse_keybind_has_no_mod1_spelling() {
-    // `parse_modifiers` accepts `mod1`, but `parse_keybind` has no arm for
-    // it. The last ordinary part (`Tab`) becomes the trigger key, so
-    // `mod1` is treated as an ordinary helper key and skipped. Pinned as
-    // the current contract; see the batch report for the inconsistency.
+    // `parse_modifiers` and `parse_simple_chord` accept `mod1` as Alt,
+    // while `parse_keybind` currently has no `mod1` arm. The last ordinary
+    // part (`Tab`) becomes the trigger key, so `mod1` is treated as an
+    // unknown helper key and rejected.
     let (bind, warnings) = parse("Mod1+Tab", "close-window");
     assert!(bind.is_none());
     assert!(
@@ -185,24 +185,24 @@ fn parse_modifiers_rejects_empty_keys_and_unknown_names() {
 
 #[test]
 fn parse_simple_chord_accepts_modifiers_plus_one_key() {
-    let (parsed_mods, keysym) =
+    let (parsed_mods, parsed_keysym) =
         parse_simple_chord("Super+M").unwrap_or_else(|| panic!("parse_simple_chord(\"Super+M\")"));
     assert_eq!(parsed_mods, mods(false, false, false, true));
-    assert_eq!(keysym, keysym_from("m"));
+    assert_eq!(parsed_keysym, keysym("m"));
 
-    let (parsed_mods, keysym) = parse_simple_chord("Super+Shift+M")
+    let (parsed_mods, parsed_keysym) = parse_simple_chord("Super+Shift+M")
         .unwrap_or_else(|| panic!("parse_simple_chord(\"Super+Shift+M\")"));
     assert_eq!(parsed_mods, mods(false, false, true, true));
-    assert_eq!(keysym, keysym_from("m"));
+    assert_eq!(parsed_keysym, keysym("m"));
 }
 
 #[test]
 fn parse_simple_chord_allows_a_bare_key() {
     // A bare key is a valid hold chord: no modifiers, just the trigger.
-    let (parsed_mods, keysym) =
+    let (parsed_mods, parsed_keysym) =
         parse_simple_chord("M").unwrap_or_else(|| panic!("parse_simple_chord(\"M\")"));
     assert_eq!(parsed_mods, Mods::default());
-    assert_eq!(keysym, keysym_from("m"));
+    assert_eq!(parsed_keysym, keysym("m"));
 }
 
 #[test]
@@ -214,10 +214,6 @@ fn parse_simple_chord_rejects_two_ordinary_keys_and_empty_input() {
             "parse_simple_chord({input:?})"
         );
     }
-}
-
-fn keysym_from(name: &str) -> Keysym {
-    xkb::keysym_from_name(name, xkb::KEYSYM_CASE_INSENSITIVE)
 }
 
 #[test]
