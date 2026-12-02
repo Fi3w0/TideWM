@@ -2679,6 +2679,10 @@ Native DRM sessions advertise `linux-drm-syncobj-v1` when the selected device su
 | `wp-fractional-scale-v1` | Non-integer output scaling | Done |
 | `wp-viewporter` | Surface scaling/cropping (needed by `xwayland-satellite`) | Done |
 | `wp-presentation-time` | Frame timing feedback to clients | Done |
+| `wp-alpha-modifier-v1` | Per-surface opacity multiplier | Done. The multiplier takes effect on surface commit. |
+| `wp-fifo-v1` | Pace commits against display refreshes | Done. Native uses page-flip completion or an estimated vblank for unchanged frames. Winit uses the nested frame tick. Hidden and unpowered surfaces can continue committing. |
+| `wp-commit-timing-v1` | Set a target time for a surface commit | Done. Commits wait until the target in the monotonic presentation clock. A target more than one second ahead is ignored. |
+| `wp-pointer-warp-v1` | Move the pointer within the focused surface | Done. Requests need the current pointer-enter serial and must land on the focused surface. Active pointer constraints take precedence. |
 | `wp-single-pixel-buffer-v1` | Solid-color buffers without a real allocation | Done |
 | `wl_fixes` | Explicit `wl_registry` teardown for newer GTK and Mesa clients | Done |
 | `wp-tearing-control-v1` | Client hint that a surface's content may tear (games, drawing tablets) | Protocol done (global, per-surface double-buffered hint, verified live including the `tearing_control_exists` error path) — no DRM-level effect yet, no config surface. Honoring it means an async/immediate KMS page flip, and the pinned Smithay revision's `AtomicDrmSurface`/`DrmCompositor` hardcode their own atomic-commit flags with no caller override point, confirmed by reading the source. See AGENT.md for the full reasoning |

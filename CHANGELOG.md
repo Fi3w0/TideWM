@@ -2,6 +2,13 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- Apps can use the Wayland alpha modifier to set surface opacity.
+- Focused apps can request pointer warps within their own surface.
+- Wayland clients can schedule when a surface commit takes effect.
+- Wayland games can pace FIFO updates against display refreshes.
+
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 
 - Showing a scratchpad now moves keyboard focus to its window, and hiding

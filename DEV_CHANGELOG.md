@@ -2,6 +2,25 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- Register `wp_alpha_modifier_v1` for every client. Smithay applies the
+  committed multiplier to each surface render element. Route cursors with
+  changed opacity through composition so the DRM cursor-plane cache cannot
+  reuse pixels from before a multiplier-only commit.
+- Register `wp_pointer_warp_v1` for every client (it only acts on the client's own focused surface). Check the pointer
+  resource, current focus, enter serial, surface bounds and destination hit
+  before dispatching motion. Active pointer constraints take precedence.
+- Register `wp_commit_timing_manager_v1` for every client. Reject
+  malformed timestamps in the pre-commit hook (the pinned Smithay stores the
+  raw fields), ignore targets more than one second ahead so a commit can
+  never be parked, and hold the rest with bounded monotonic calloop timers. Timer expiry wakes the Smithay client transaction
+  queue even when no output is painting, on both backends.
+- Register `wp_fifo_manager_v1` for every client, as Flatpak games need it. Match applied barriers
+  to visible native frames and signal on DRM VBlank or estimated VBlank for
+  an unchanged frame. Winit signals after the nested frame tick. Hidden and
+  unpowered surfaces progress through the backend callback fallback.
+
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 
 - `state/focus.rs`: `refocus_after_hide` now skips windows whose owning
