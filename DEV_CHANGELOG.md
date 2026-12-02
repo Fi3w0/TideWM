@@ -136,6 +136,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
 - Added 11 tests for shared floating size limits in `src/tide_core/window_size.rs`: size-configure decisions, every anchor pair for grow and shrink, saturation, zero sizes, and client/rule limit intersection.
 - Added 19 tests for Classic snap zones in `src/tide_core/snap.rs`: zone parsing, edge and corner detection, the fullscreen band, gap and size-constrained target rects, and fractional-scale preview rounding.
 - Added 20 tests for Classic layout helpers in `src/tide_core/layout.rs`: gap insets, centered scaling, split-ratio clamping, cascade scoring, and exact master/cascade tiling.
+- Added char-boundary-splitting non-ASCII hex regression cases to `parse_helper_tests.rs`.
+- Removed the duplicate keysym helper and dangling comment in `keybind_parse_tests.rs`.
+- Hardened action alias assertions and removed the suspected-bug empty-argument pin in `action_parse_tests.rs`.
+- Added 21 tests for `tidectl` argument parsing and quoting.
+- Added 17 tests for IPC request deserialization.
+- Added 15 tests for the small config value parsers.
+- Added 17 tests for the config keybind parser.
+- Added 14 tests for the config action parser.
 - `visible_stack_at` checks opacity across the whole drawn surface tree of
   each window and layer (`surface_tree_opaque_at`): the root, its
   subsurfaces at their `SurfaceView` offsets, and its popups (with their

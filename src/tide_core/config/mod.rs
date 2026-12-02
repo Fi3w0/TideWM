@@ -1827,6 +1827,13 @@ mod rule_match_tests;
 mod zero_duration_tests;
 
 #[cfg(test)]
+mod action_parse_tests;
+#[cfg(test)]
+mod keybind_parse_tests;
+#[cfg(test)]
+mod parse_helper_tests;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

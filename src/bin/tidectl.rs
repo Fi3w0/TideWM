@@ -28,6 +28,8 @@
 mod tidectl_completions;
 mod tidectl_diagnostics;
 mod tidectl_ebb;
+#[cfg(test)]
+mod tidectl_parse_tests;
 
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
