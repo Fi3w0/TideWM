@@ -63,4 +63,6 @@ All three engines share the compositor core, window registry, Wayland protocols,
 
 Each engine hands the renderer the same list of placed windows (`src/tide_core/placement.rs`): which window goes where on screen, its zoom, and whether it is tiled, floating or fullscreen. That's why every effect works the same everywhere.
 
+Windowed fullscreen is a client-facing state only and owns no placement: the window keeps its tile or floating rect in whichever engine it is in.
+
 Keybinds always come from your config. Picking an engine or enabling the Depth Deck never adds hidden shortcuts. `Ctrl+Alt+Escape` stays reserved as an emergency way out of a config that locked you out.

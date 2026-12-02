@@ -1383,9 +1383,17 @@ impl Tide {
                 .collect();
             for window in floating_maximized {
                 if let Some(toplevel) = window.toplevel() {
+                    // Windowed fullscreen keeps the client-facing Fullscreen
+                    // state; only the size follows the maximize area.
+                    let windowed = self.windowed_fullscreen.contains(toplevel.wl_surface());
                     toplevel.with_pending_state(|state| {
-                        state.states.set(xdg_toplevel::State::Maximized);
-                        state.states.unset(xdg_toplevel::State::Fullscreen);
+                        if windowed {
+                            state.states.set(xdg_toplevel::State::Fullscreen);
+                            state.states.unset(xdg_toplevel::State::Maximized);
+                        } else {
+                            state.states.set(xdg_toplevel::State::Maximized);
+                            state.states.unset(xdg_toplevel::State::Fullscreen);
+                        }
                         state.states.unset(xdg_toplevel::State::Resizing);
                         state.size = Some(maximized_rect.size);
                     });
@@ -2097,9 +2105,15 @@ impl Tide {
                     .mapped_toplevel_window(&surface)
                     .and_then(|window| window.toplevel().cloned())
                 {
+                    let windowed = self.windowed_fullscreen.contains(&surface);
                     toplevel.with_pending_state(|state| {
-                        state.states.set(xdg_toplevel::State::Maximized);
-                        state.states.unset(xdg_toplevel::State::Fullscreen);
+                        if windowed {
+                            state.states.set(xdg_toplevel::State::Fullscreen);
+                            state.states.unset(xdg_toplevel::State::Maximized);
+                        } else {
+                            state.states.set(xdg_toplevel::State::Maximized);
+                            state.states.unset(xdg_toplevel::State::Fullscreen);
+                        }
                         state.states.unset(xdg_toplevel::State::Resizing);
                         state.size = Some(rect.size);
                     });

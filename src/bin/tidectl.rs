@@ -1535,7 +1535,7 @@ SHELL:
 ACTIONS:
     Any action a `bind` accepts in config.wave works here too, e.g.:
         spawn:<command>, spawn-terminal,
-        close-window, toggle-floating, toggle-fullscreen, toggle-pin,
+        close-window, toggle-floating, toggle-fullscreen, toggle-windowed-fullscreen, toggle-pin,
         toggle-scratchpad, move-to-scratchpad, toggle-pseudo-tile,
         toggle-float-ambient, toggle-float-anchor,
         raise-window, lower-window, focus-urgent, focus-floating, focus-tiling, switch-focus-between-floating-and-tiling, reload-config, load-config-file:<path> (or `tidectl load-config <file>`), toggle-keyboard-shortcuts-inhibit, toggle-touchpad, toggle-dpms, power-off-monitors, power-on-monitors,

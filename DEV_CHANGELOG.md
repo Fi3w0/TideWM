@@ -355,6 +355,51 @@ Every TideWM release in full technical detail, newest first. For a short summary
   Served through `tidectl subscribe bell` and Wave `on "system-bell"`
   handlers through the existing `emit_ipc_event` path. The `ring` handler and
   the `SystemBell` window payload are covered by tests.
+- Per-window XKB layout tracking (niri's `track-layout "window"`): new
+  `InputConfig.track_layout: TrackLayout` (`global|window`, default
+  `global`) parsed in `devices.rs`'s `apply_input_block` (unknown values
+  warn and stay `Global`). `state/focus.rs`'s `reconcile_keyboard_focus`
+  runs a `window_layout_transition` inside the `old_window != new_window`
+  block: the active group is stored on the losing window's surface data
+  map (`SavedLayout(Cell<u32>)` newtype, niri's `Cell<KeyboardLayout>`
+  shape), the gaining window's saved group (default 0, the first layout)
+  is restored through the pure `layout_to_apply(saved, current,
+  num_layouts)` helper. Going to a layer surface or to no focus keeps the
+  current layout (`window_layout_transition` returns `None` without a
+  gaining window); a single-layout keymap is a no-op, and a saved group
+  beyond the keymap's layouts (a reload shrank `xkb_layout`) falls back to
+  the first layout. The switch happens with
+  keyboard focus cleared first and before the final `keyboard.set_focus`
+  (niri's ordering), so the leaving client never gets a modifiers event
+  for the new group; `notify_keyboard_layout_changed` then emits
+  `layout-changed` for focus-driven switches too. Tests:
+  `tide_core::config::track_layout_tests`,
+  `tide_core::state::focus::tests::layout_to_apply_switches_only_when_the_saved_group_differs`,
+  and the two-window isolated state test
+  `handlers::xdg_shell::track_layout_state_test`.
+- Windowed (fake) fullscreen (niri's `windowed fullscreen`): new
+  `Action::ToggleWindowedFullscreen` (`toggle-windowed-fullscreen`) and
+  `Tide.windowed_fullscreen: HashSet<WlSurface>` in `state/mod.rs`. The
+  toggle drives the same client-facing toplevel state niri's
+  `request_windowed_fullscreen` does: set `Fullscreen`, unset `Maximized`,
+  reconfigure, and nothing else. No `FullscreenEntry`, size, pin, placement
+  or render-path change, so all three engines keep the window in its tile
+  or float. Real fullscreen pre-empts it: `do_fullscreen_request` drops the
+  membership on entry, and `do_unfullscreen` gained an early return that
+  exits windowed mode for a client's own `unset_fullscreen` too (shared
+  `leave_windowed_fullscreen` helper restores `Maximized` iff `self.maximized`
+  still holds an entry). `detach_mapped_toplevel` forgets the membership on
+  unmap/destroy. `ipc.rs`'s `window_json` reports `windowed_fullscreen`
+  while `fullscreen` stays false. Wlr-foreign-toplevel state is unchanged:
+  it mirrors `self.fullscreen` only. Tests:
+  `tide_core::config::windowed_fullscreen_tests` and
+  `handlers::windowed_fullscreen_test` (classic round trip plus scroll and
+  ocean tile checks, `run_isolated` fixtures). `sizing_state` carries the
+  windowed flag so a client's own `unset_fullscreen` emits `window-changed`;
+  `retile`, `move_output_contents` and `do_maximize_request` keep
+  `Fullscreen` (and `Maximized` unset) for a maximized floating window in
+  windowed mode; `do_fullscreen_request` drops the membership only after its
+  early returns.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

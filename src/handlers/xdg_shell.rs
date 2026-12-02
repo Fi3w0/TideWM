@@ -469,6 +469,13 @@ impl Tide {
             return;
         }
 
+        // Real fullscreen takes over from windowed (fake) fullscreen: the
+        // protocol state is already set, so the path below only adds the
+        // entry and sizing. Leaving real fullscreen later returns to the
+        // normal tile or float, never back into windowed mode. Dropped only
+        // here, after every early return above, so a request that bails out
+        // leaves membership and the protocol state in step.
+        self.windowed_fullscreen.remove(&wl_surface);
         self.preempt_fullscreen_owner(&wl_surface, &output);
 
         // Only a floating window needs its rect remembered -- a tiled one
@@ -639,9 +646,18 @@ impl Tide {
         // protocol states and their competing geometries must never be active
         // simultaneously.
         if !self.fullscreen.contains_key(wl_surface) {
+            // Windowed fullscreen keeps the client-facing Fullscreen state
+            // (Maximized stays suppressed until it ends); the maximize
+            // geometry still applies underneath.
+            let windowed = self.windowed_fullscreen.contains(wl_surface);
             surface.with_pending_state(|state| {
-                state.states.set(xdg_toplevel::State::Maximized);
-                state.states.unset(xdg_toplevel::State::Fullscreen);
+                if windowed {
+                    state.states.set(xdg_toplevel::State::Fullscreen);
+                    state.states.unset(xdg_toplevel::State::Maximized);
+                } else {
+                    state.states.set(xdg_toplevel::State::Maximized);
+                    state.states.unset(xdg_toplevel::State::Fullscreen);
+                }
                 state.states.unset(xdg_toplevel::State::Resizing);
                 state.size = Some(rect.size);
             });
@@ -1812,6 +1828,7 @@ impl Tide {
         self.spatial.workspaces.layout.remove(surface);
         self.spatial.ocean.remove(surface);
         self.fullscreen.remove(surface);
+        self.windowed_fullscreen.remove(surface);
         self.maximized.remove(surface);
         self.spatial.workspaces.floating_workspace.remove(surface);
         self.spatial.workspaces.pinned.remove(surface);
@@ -2004,17 +2021,18 @@ impl Tide {
             })
     }
 
-    /// (fullscreen, maximized) as IPC reports them.
-    pub(crate) fn sizing_state(&self, surface: &WlSurface) -> (bool, bool) {
+    /// (fullscreen, maximized, windowed fullscreen) as IPC reports them.
+    pub(crate) fn sizing_state(&self, surface: &WlSurface) -> (bool, bool, bool) {
         (
             self.fullscreen.contains_key(surface),
             self.maximized.contains_key(surface),
+            self.windowed_fullscreen.contains(surface),
         )
     }
 
     /// A client asking for fullscreen or maximize itself (every game does)
     /// is a window change shells must hear about, exactly like the keybind.
-    pub(crate) fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool)) {
+    pub(crate) fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool, bool)) {
         if surface.is_alive() && self.sizing_state(surface) != before {
             self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged {
                 surface: surface.clone(),
@@ -2163,6 +2181,19 @@ impl Tide {
     pub(crate) fn do_unfullscreen(&mut self, surface: &ToplevelSurface) {
         let wl_surface = surface.wl_surface();
         let cancelled_intent = self.pending_fullscreen.remove(wl_surface).is_some();
+        // A windowed (fake) fullscreen window never entered the real map.
+        // Its exit is client-facing only: drop the state, reconfigure, done
+        // -- nothing below (restore rect, retile, pin, focus reveal) applies
+        // to a window that never left its tile or float. This also serves a
+        // client's own `unset_fullscreen` request, so the client can leave
+        // windowed mode itself.
+        if !self.fullscreen.contains_key(wl_surface)
+            && self.windowed_fullscreen.contains(wl_surface)
+        {
+            self.leave_windowed_fullscreen(surface);
+            Self::send_forced_configure(surface);
+            return;
+        }
         let entry = self.fullscreen.remove(wl_surface);
         self.spatial
             .workspaces
@@ -2363,6 +2394,79 @@ impl Tide {
             self.fullscreen_request(toplevel, None);
         }
         self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
+    }
+
+    /// `toggle-windowed-fullscreen`: makes the focused client believe it is
+    /// fullscreen (its toplevel state carries `Fullscreen`, so toolkits hide
+    /// toolbars and enter presentation mode) while TideWM keeps it in its
+    /// tile or floating rect and keeps every other window visible, niri's
+    /// "windowed fullscreen". The presentation use case: share a fullscreen
+    /// slide deck without taking the monitor.
+    ///
+    /// Client-facing state only: no `FullscreenEntry`, no size, no pin, no
+    /// placement and no render-path change, so it behaves the same in all
+    /// three engines. Real fullscreen always wins: a really fullscreen
+    /// window first leaves real fullscreen here, and a window that later
+    /// goes really fullscreen (by action or its own request) drops windowed
+    /// mode on the way in. A maximize request while windowed keeps the
+    /// maximize geometry but leaves the protocol state at Fullscreen (the
+    /// Maximized state returns when windowed fullscreen ends).
+    pub(crate) fn toggle_windowed_fullscreen(&mut self) {
+        // Don't let a keybind escape an exclusive-interactivity layer (e.g.
+        // a lock screen) while it's still mapped, same guard `toggle_fullscreen`
+        // already uses.
+        if self.exclusive_layer().is_some() {
+            return;
+        }
+        let Some(surface) = self.focused_window_surface() else {
+            return;
+        };
+        let window = self
+            .space
+            .elements()
+            .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == &surface))
+            .cloned();
+        let Some(window) = window else { return };
+        let Some(toplevel) = window.toplevel().cloned() else {
+            return;
+        };
+
+        // A really fullscreen window first leaves real fullscreen (niri does
+        // the same), so the toggle always lands in windowed mode either way.
+        if self.fullscreen.contains_key(&surface) {
+            self.do_unfullscreen(&toplevel);
+        }
+        if self.windowed_fullscreen.contains(&surface) {
+            self.leave_windowed_fullscreen(&toplevel);
+        } else {
+            self.windowed_fullscreen.insert(surface.clone());
+            toplevel.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+                state.states.unset(xdg_toplevel::State::Maximized);
+            });
+        }
+        Self::send_forced_configure(&toplevel);
+        self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
+    }
+
+    /// Drops the windowed (fake) fullscreen membership from `toplevel`'s
+    /// surface and unsets the client-facing `Fullscreen` state, restoring
+    /// `Maximized` iff TideWM still holds a maximize entry for it (the state
+    /// was suppressed on windowed entry, same restore rule `do_unfullscreen`
+    /// applies leaving real fullscreen). No configure is sent here; the
+    /// callers reconfigure. Shared by `toggle_windowed_fullscreen`'s leave
+    /// branch and `do_unfullscreen`'s windowed early return, so a client's
+    /// own `unset_fullscreen` exits windowed mode exactly like the keybind.
+    fn leave_windowed_fullscreen(&mut self, toplevel: &ToplevelSurface) {
+        let wl_surface = toplevel.wl_surface();
+        self.windowed_fullscreen.remove(wl_surface);
+        let maximized = self.maximized.contains_key(wl_surface);
+        toplevel.with_pending_state(|state| {
+            state.states.unset(xdg_toplevel::State::Fullscreen);
+            if maximized {
+                state.states.set(xdg_toplevel::State::Maximized);
+            }
+        });
     }
 
     /// Keybind path to the same maximize/restore geometry a client's own
@@ -2813,3 +2917,7 @@ mod dialog_float_test;
 #[cfg(test)]
 #[path = "ripple_position_test.rs"]
 mod ripple_position_test;
+
+#[cfg(test)]
+#[path = "track_layout_state_test.rs"]
+mod track_layout_state_test;

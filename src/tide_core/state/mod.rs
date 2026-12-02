@@ -665,6 +665,14 @@ pub struct Tide {
     /// own `FullscreenSurface` marker rather than relying on it).
     pub fullscreen: HashMap<WlSurface, FullscreenEntry>,
 
+    /// Windows in windowed (fake) fullscreen: the client's toplevel carries
+    /// the `Fullscreen` protocol state while TideWM keeps the window in its
+    /// tile or floating rect. Client-facing state only -- it owns no
+    /// placement, so `retile()` and every engine ignore it (see
+    /// `toggle_windowed_fullscreen`). Real fullscreen always takes over: both
+    /// entry paths drop this membership first.
+    pub windowed_fullscreen: HashSet<WlSurface>,
+
     /// Pre-map `xdg_toplevel.set_fullscreen` intent: records the output name
     /// chosen before first map so an unmapped surface cannot pre-empt a live
     /// fullscreen owner or enter `fullscreen` before mapping. Consumed in

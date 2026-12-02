@@ -123,6 +123,15 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Terminals and other apps can ring the system bell: TideWM reports it as a
   `system-bell` event (channel `bell`) so a shell can flash or play a sound,
   and rapid rings are throttled.
+- New `input { track_layout = window }` option: each window remembers its
+  own keyboard layout, so switching focus between a Russian and an English
+  window no longer needs a manual layout switch. The default `global` keeps
+  today's behaviour.
+- New `toggle-windowed-fullscreen` action (and `tidectl` action): the
+  focused window believes it is fullscreen, so presentations hide their
+  toolbars, while TideWM keeps it in its tile or floating rect and keeps
+  every other window visible. The `windows` query reports it as
+  `windowed_fullscreen`.
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

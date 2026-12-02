@@ -3333,6 +3333,9 @@ impl Tide {
             Action::ToggleFullscreen => {
                 self.toggle_fullscreen();
             }
+            Action::ToggleWindowedFullscreen => {
+                self.toggle_windowed_fullscreen();
+            }
             Action::ToggleBorderFullscreen => {
                 self.toggle_maximize();
             }
