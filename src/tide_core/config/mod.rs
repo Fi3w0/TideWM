@@ -91,8 +91,7 @@ use devices::{
 };
 pub use devices::{
     parse_mode_str, AdaptiveSync, GpuConfig, GpuSelector, GpuVendor, InputConfig,
-    InputDeviceConfig, MouseConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig,
-    TrackLayout,
+    InputDeviceConfig, MouseConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig, TrackLayout,
     VirtualOutputConfig, XwaylandConfig,
 };
 
@@ -1816,9 +1815,9 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
 #[cfg(test)]
 mod action_small_tests;
 #[cfg(test)]
-mod input_tests;
-#[cfg(test)]
 mod diagnostic_tests;
+#[cfg(test)]
+mod input_tests;
 #[cfg(test)]
 mod output_match_tests;
 #[cfg(test)]

@@ -14,6 +14,7 @@ pub const COMMANDS: &[&str] = &[
     "focused-output",
     "pointer-output",
     "cursor-position",
+    "window-rules",
     "layers",
     "active-mode",
     "keyboard-layouts",
