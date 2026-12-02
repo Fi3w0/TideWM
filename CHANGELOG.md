@@ -85,6 +85,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - The docs now name the Depth Deck block `depth_deck`, say that Classic and
   Scroll share it, say that `corners { }` is only a rule alias, and no longer
   offer the removed `rgb(...)` color form for `snap.preview_color`.
+- The docs now cover the `physics { }` block and the per-app `float_physics`
+  rule key, the caustics idle frame-rate decay (`idle_fps`, `idle_after`),
+  and the Wave examples that did not load now do.
 
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone

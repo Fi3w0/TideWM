@@ -252,6 +252,13 @@ Every TideWM release in full technical detail, newest first. For a short summary
   the parser accepts since 13a8b15), the rounding section limits
   `corners { }` to `rule`/`workspace_rule` aliases, and `snap.preview_color`
   documents hex colors only, since the `rgb(...)` value function is gone.
+- Docs: `DOCUMENTATION.md` gains a `physics { }` section (tiers, keys,
+  `toggle-float-ambient`, `max_offset`/`radius`/`falloff` limits) and the
+  `float_physics` rule row. The caustics section documents the `idle_fps` and
+  `idle_after` decay tiers. `WAVE.md` examples use real border keys with a
+  preceding `theme` block, a hardware conditional that overrides
+  `allow_tearing`, `@mod` where `$mod` is used, `$mod+$i` workspace binds, and a
+  literal combo in raw `script { }` binds.
 
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
