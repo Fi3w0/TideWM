@@ -247,6 +247,7 @@ fn replace_key_grabs(
     client.modifiers = modifiers
         .into_iter()
         .map(smithay::input::keyboard::Keysym::new)
+        .filter(|keysym| !vt_switch_modifier(*keysym))
         .collect();
     client.keystrokes = keystrokes
         .into_iter()
@@ -255,6 +256,17 @@ fn replace_key_grabs(
     data.rebuild_grabbed_mods();
     data.prune_client_if_empty(&sender);
     Ok(())
+}
+
+/// Control and Alt are never grabbed as bare modifiers. A grabbed
+/// modifier's first press skips XKB, which would leave Ctrl+Alt+F<N>
+/// without its modifiers and break VT switching.
+fn vt_switch_modifier(keysym: smithay::input::keyboard::Keysym) -> bool {
+    use smithay::input::keyboard::Keysym;
+    matches!(
+        keysym,
+        Keysym::Control_L | Keysym::Control_R | Keysym::Alt_L | Keysym::Alt_R
+    )
 }
 
 fn sender_of(hdr: &Header<'_>) -> fdo::Result<OwnedUniqueName> {
@@ -330,5 +342,29 @@ mod tests {
 
         assert!(!data.clients.contains_key(&empty_after_clear));
         assert!(data.clients.contains_key(&still_watched));
+    }
+
+    #[test]
+    fn control_and_alt_are_never_grabbed_as_bare_modifiers() {
+        use smithay::input::keyboard::Keysym;
+        let mut data = KeyboardGrabs::default();
+        let modifiers = [
+            Keysym::Control_L,
+            Keysym::Control_R,
+            Keysym::Alt_L,
+            Keysym::Alt_R,
+            Keysym::Insert,
+        ];
+        replace_key_grabs(
+            &mut data,
+            name(0),
+            modifiers.iter().map(|keysym| keysym.raw()).collect(),
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            data.grabbed_mods,
+            std::collections::HashSet::from([Keysym::Insert])
+        );
     }
 }
