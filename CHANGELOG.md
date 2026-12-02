@@ -2,6 +2,13 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- Closing a laptop lid with an external display enabled moves windows and
+  workspaces off the built-in panel. Opening the lid brings the panel back.
+- Keyboard, pointer, or touch input wakes monitors put to sleep by a TideWM
+  power action. The waking key press is consumed.
+
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 
 - Showing a scratchpad now moves keyboard focus to its window, and hiding

@@ -2,6 +2,18 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- udev identifies internal panels from DRM connector types (eDP, LVDS and
+  DSI). Lid policy reuses the output-management disable path and restores
+  only panels it disabled, using the current Wave output block for mode
+  selection. It also checks for a usable panel after hotplug, config reload
+  and VT resume.
+- DPMS tracks the origin of each power-off. Input wakes outputs powered off
+  by `power-off-monitors` or `toggle-dpms`, preserving the session lock.
+  The waking key and its release are consumed before XKB. Pointer and
+  touch events continue through normal dispatch.
+
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 
 - `state/focus.rs`: `refocus_after_hide` now skips windows whose owning
