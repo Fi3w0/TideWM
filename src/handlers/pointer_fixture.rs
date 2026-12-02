@@ -497,7 +497,7 @@ pub(super) fn count(events: &[(u32, u16, Vec<u8>)], object: u32, opcode: u16) ->
 /// Run `name` in a child process with its own config directory, because the
 /// compositor reads its config from `XDG_CONFIG_HOME` once at startup.
 /// Returns `true` in the parent (the child already ran the test body).
-pub(super) fn run_isolated(child_var: &str, name: &str, config: &str) -> bool {
+pub(crate) fn run_isolated(child_var: &str, name: &str, config: &str) -> bool {
     if std::env::var_os(child_var).is_some() {
         return false;
     }
