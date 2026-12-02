@@ -252,6 +252,7 @@ impl Tide {
                 on_demand_layer_focus: None,
                 keyboard_focus: KeyboardFocusTarget::None,
                 focus_history: Vec::new(),
+                focus_recent: Vec::new(),
                 cycling_focus: false,
                 popup_grab: None,
                 active_mode: None,

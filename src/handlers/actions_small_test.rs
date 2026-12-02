@@ -3,9 +3,42 @@
 
 use super::pointer_fixture::{run_isolated, Fixture, NEXT_ID, SURFACE};
 use crate::config::{Action, Direction};
-use smithay::reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource};
+use smithay::{
+    output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
+    reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
+};
+use std::{cell::RefCell, rc::Rc};
 
 const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\n";
+
+const SCROLL_CONFIG: &str = "engine = scroll\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\n";
+
+/// A second output to the right of the fixture's `pointer-output`.
+fn add_second_output(fixture: &mut Fixture) -> Output {
+    let second = Output::new(
+        "second-output".into(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: "test".into(),
+            model: "test".into(),
+            serial_number: "second-output".into(),
+        },
+    );
+    second.change_current_state(
+        Some(Mode {
+            size: (1100, 700).into(),
+            refresh: 60_000,
+        }),
+        None,
+        Some(Scale::Integer(1)),
+        Some((1000, 0).into()),
+    );
+    fixture.state.connect_output(&second, (1000, 0).into());
+    fixture.state.retile();
+    fixture.dispatch();
+    second
+}
 
 /// Shrinks the fixture's only toplevel so centering has room to move it.
 fn shrink_to_400x300(fixture: &mut Fixture) {
@@ -58,13 +91,91 @@ fn center_window_centers_the_focused_floater_and_leaves_a_tile_alone() {
         "{centered:?} should be centered in {area:?}"
     );
 
+    // Centering again finds the window already in place and must not map
+    // it again: mapping raises the window and would repaint for nothing.
+    fixture.state.take_redraw_requests();
+    fixture.state.run_action(Action::CenterWindow);
+    assert_eq!(
+        fixture.state.space.element_geometry(&window),
+        Some(centered)
+    );
+    let requests = fixture.state.take_redraw_requests();
+    assert!(
+        !requests.is_global() && !requests.includes(&output),
+        "an already centered floater must not repaint"
+    );
+
     // A tiled window has no free position to center: the action must leave
-    // its placement untouched.
+    // its placement untouched and request no frame. (`retile` would put a
+    // lone tile back, so the redraw request is what shows the guard worked.)
     let (mut fixture, _) = Fixture::with_window();
+    let output = fixture.state.space.outputs().next().cloned().unwrap();
     let window = fixture.state.space.elements().next().cloned().unwrap();
     let before = fixture.state.space.element_geometry(&window).unwrap();
+    fixture.state.take_redraw_requests();
     fixture.state.run_action(Action::CenterWindow);
     assert_eq!(fixture.state.space.element_geometry(&window), Some(before));
+    let requests = fixture.state.take_redraw_requests();
+    assert!(
+        !requests.is_global() && !requests.includes(&output),
+        "a tiled window must not be touched"
+    );
+}
+
+#[test]
+fn center_window_uses_the_owning_output_of_a_scroll_floater() {
+    if run_isolated(
+        "TIDEWM_ACTIONS_SMALL_CENTER_SCROLL_CHILD",
+        concat!(
+            module_path!(),
+            "::center_window_uses_the_owning_output_of_a_scroll_floater"
+        ),
+        SCROLL_CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    shrink_to_400x300(&mut fixture);
+    let first = fixture.state.space.outputs().next().cloned().unwrap();
+    let second = add_second_output(&mut fixture);
+    let window = fixture.state.space.elements().next().cloned().unwrap();
+    fixture.state.run_action(Action::ToggleFloating);
+
+    // Park the floater mostly over the neighbor while it still belongs to
+    // the first output, as a strip-anchored floater can after a scroll.
+    fixture
+        .state
+        .space
+        .map_element(window.clone(), (900, 100), false);
+    let surface = window.toplevel().unwrap().wl_surface().clone();
+    let tag = fixture
+        .state
+        .spatial
+        .workspaces
+        .floating_workspace
+        .get_mut(&surface)
+        .expect("a floated Scroll window carries a floating tag");
+    assert_eq!(tag.output, first.name());
+    tag.rect.loc = (900, 100).into();
+    assert_eq!(
+        fixture.state.output_for_window(&window),
+        Some(second.clone()),
+        "the geometry lookup alone would pick the neighbor"
+    );
+
+    fixture.state.run_action(Action::CenterWindow);
+    let area = fixture.state.output_tiling_area(&first).unwrap();
+    let centered = fixture.state.space.element_geometry(&window).unwrap();
+    assert_eq!(centered.size, (400, 300).into());
+    assert!(
+        ((centered.loc.x + centered.size.w / 2) - (area.loc.x + area.size.w / 2)).abs() <= 1,
+        "{centered:?} should be centered in the owner's {area:?}"
+    );
+    assert!(
+        ((centered.loc.y + centered.size.h / 2) - (area.loc.y + area.size.h / 2)).abs() <= 1,
+        "{centered:?} should be centered in the owner's {area:?}"
+    );
 }
 
 #[test]
@@ -110,6 +221,48 @@ fn power_actions_set_every_output_without_toggling() {
 }
 
 #[test]
+fn power_actions_touch_only_outputs_that_need_a_transition() {
+    if run_isolated(
+        "TIDEWM_ACTIONS_SMALL_POWER_HOOK_CHILD",
+        concat!(
+            module_path!(),
+            "::power_actions_touch_only_outputs_that_need_a_transition"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let first = fixture.state.space.outputs().next().cloned().unwrap();
+    let second = add_second_output(&mut fixture);
+    // Mixed start: the first output is on, the second already off.
+    fixture
+        .state
+        .wlr_output_power_management_state
+        .set(&second, false);
+    let calls: Rc<RefCell<Vec<(String, bool)>>> = Rc::default();
+    let log = calls.clone();
+    fixture.state.set_output_power = Some(Box::new(move |output, on| {
+        log.borrow_mut().push((output.name(), on));
+        true
+    }));
+    let take = || std::mem::take(&mut *calls.borrow_mut());
+
+    fixture.state.run_action(Action::PowerOffMonitors);
+    assert_eq!(take(), vec![(first.name(), false)]);
+    fixture.state.run_action(Action::PowerOffMonitors);
+    assert_eq!(take(), vec![], "a repeat must not reach the backend");
+
+    fixture.state.run_action(Action::PowerOnMonitors);
+    let mut on = take();
+    on.sort();
+    assert_eq!(on, vec![(first.name(), true), (second.name(), true)]);
+    fixture.state.run_action(Action::PowerOnMonitors);
+    assert_eq!(take(), vec![], "a repeat must not reach the backend");
+}
+
+#[test]
 fn focus_workspace_previous_alternates_between_the_last_two_workspaces() {
     if run_isolated(
         "TIDEWM_ACTIONS_SMALL_WORKSPACE_CHILD",
@@ -150,9 +303,88 @@ fn focus_workspace_previous_alternates_between_the_last_two_workspaces() {
     assert_eq!(active(&fixture), 5);
 }
 
-/// Maps a second toplevel on the fixture's client and returns its surface.
-fn add_window(fixture: &mut Fixture) -> WlSurface {
-    let surface = NEXT_ID;
+#[test]
+fn focus_workspace_previous_without_history_leaves_the_step_output_alone() {
+    if run_isolated(
+        "TIDEWM_ACTIONS_SMALL_WORKSPACE_OUTPUT_CHILD",
+        concat!(
+            module_path!(),
+            "::focus_workspace_previous_without_history_leaves_the_step_output_alone"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let second = add_second_output(&mut fixture);
+    fixture.state.spatial.workspaces.workspace_step_output = Some(second.name());
+
+    // Nothing to go back to: the press must not retarget later steps at the
+    // focused window's output.
+    fixture.state.run_action(Action::FocusWorkspacePrevious);
+    assert_eq!(
+        fixture.state.spatial.workspaces.workspace_step_output,
+        Some(second.name())
+    );
+}
+
+#[test]
+fn focus_workspace_previous_twice_before_the_switch_runs_cancels_it() {
+    if run_isolated(
+        "TIDEWM_ACTIONS_SMALL_WORKSPACE_PENDING_CHILD",
+        concat!(
+            module_path!(),
+            "::focus_workspace_previous_twice_before_the_switch_runs_cancels_it"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let output = fixture.state.space.outputs().next().cloned().unwrap();
+    let name = output.name();
+    fixture.state.switch_workspace_immediate(&output, 3);
+    fixture.state.switch_workspace_immediate(&output, 5);
+    // A deferred switch, as the workspace animation does on a real session.
+    fixture.state.config.animations.enabled = true;
+    fixture.state.config.animations.workspace.enabled = true;
+
+    fixture.state.run_action(Action::FocusWorkspacePrevious);
+    assert_eq!(
+        fixture
+            .state
+            .render
+            .motion
+            .pending_workspace_transitions
+            .get(&name),
+        Some(&3)
+    );
+    // The second press asks for the way back before a frame ran: it must
+    // cancel the pending switch, not queue the same target again.
+    fixture.state.run_action(Action::FocusWorkspacePrevious);
+    assert!(!fixture
+        .state
+        .render
+        .motion
+        .pending_workspace_transitions
+        .contains_key(&name));
+    assert_eq!(
+        fixture
+            .state
+            .spatial
+            .workspaces
+            .layout
+            .active_workspace(&name),
+        5
+    );
+}
+
+/// Maps another toplevel on the fixture's client and returns its surface.
+/// `index` is the nth window added: each takes five client object ids.
+fn add_window(fixture: &mut Fixture, index: u32) -> WlSurface {
+    let surface = NEXT_ID + 5 * index;
     fixture.request(3, 0, &[surface], &[]); // wl_compositor.create_surface
     fixture.request(4, 2, &[surface + 1, surface], &[]); // get_xdg_surface
     fixture.request(surface + 1, 1, &[surface + 2], &[]); // get_toplevel
@@ -207,18 +439,109 @@ fn focus_window_previous_returns_to_the_last_focused_window() {
         .and_then(|window| window.toplevel())
         .map(|toplevel| toplevel.wl_surface().clone())
         .unwrap();
-    let b = add_window(&mut fixture);
+    let b = add_window(&mut fixture, 0);
 
     // Focus `a` with `b` one step back in the history.
-    fixture.state.input.focus_history = vec![b.clone(), a.clone()];
+    fixture.state.activate_toplevel(&b);
     fixture.state.activate_toplevel(&a);
     assert_eq!(fixture.state.focused_window_surface(), Some(a.clone()));
-    assert_eq!(fixture.state.input.focus_history.first(), Some(&a));
 
     fixture.state.run_action(Action::FocusWindowPrevious);
     assert_eq!(fixture.state.focused_window_surface(), Some(b.clone()));
     // Activation moved `b` to the front, so the next press alternates.
     fixture.state.run_action(Action::FocusWindowPrevious);
+    assert_eq!(fixture.state.focused_window_surface(), Some(a));
+}
+
+#[test]
+fn focus_window_previous_follows_cycle_focus_handoffs() {
+    if run_isolated(
+        "TIDEWM_ACTIONS_SMALL_WINDOW_CYCLE_CHILD",
+        concat!(
+            module_path!(),
+            "::focus_window_previous_follows_cycle_focus_handoffs"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let a = fixture
+        .state
+        .space
+        .elements()
+        .next()
+        .and_then(|window| window.toplevel())
+        .map(|toplevel| toplevel.wl_surface().clone())
+        .unwrap();
+    let b = add_window(&mut fixture, 0);
+    let c = add_window(&mut fixture, 1);
+    for surface in [&a, &b, &c] {
+        fixture.state.activate_toplevel(surface);
+    }
+    // `cycle-focus` walks the frozen history C -> B -> A.
+    fixture.state.run_action(Action::CycleFocus);
+    assert_eq!(fixture.state.focused_window_surface(), Some(b.clone()));
+    fixture.state.run_action(Action::CycleFocus);
+    assert_eq!(fixture.state.focused_window_surface(), Some(a.clone()));
+
+    // Focus came to `a` from `b`, not from the front of the frozen history.
+    fixture.state.run_action(Action::FocusWindowPrevious);
+    assert_eq!(fixture.state.focused_window_surface(), Some(b));
+    fixture.state.run_action(Action::FocusWindowPrevious);
+    assert_eq!(fixture.state.focused_window_surface(), Some(a));
+}
+
+#[test]
+fn focus_window_previous_reveals_a_window_on_a_hidden_workspace() {
+    if run_isolated(
+        "TIDEWM_ACTIONS_SMALL_WINDOW_HIDDEN_CHILD",
+        concat!(
+            module_path!(),
+            "::focus_window_previous_reveals_a_window_on_a_hidden_workspace"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let output = fixture.state.space.outputs().next().cloned().unwrap();
+    let name = output.name();
+    let a = fixture
+        .state
+        .space
+        .elements()
+        .next()
+        .and_then(|window| window.toplevel())
+        .map(|toplevel| toplevel.wl_surface().clone())
+        .unwrap();
+    // `b` opens on workspace 2 while `a` stays behind on workspace 1.
+    fixture.state.switch_workspace_immediate(&output, 2);
+    let b = add_window(&mut fixture, 0);
+    fixture.state.activate_toplevel(&b);
+    assert_eq!(
+        fixture
+            .state
+            .spatial
+            .workspaces
+            .layout
+            .active_workspace(&name),
+        2
+    );
+    assert_eq!(fixture.state.focused_window_surface(), Some(b));
+
+    fixture.state.run_action(Action::FocusWindowPrevious);
+    assert_eq!(
+        fixture
+            .state
+            .spatial
+            .workspaces
+            .layout
+            .active_workspace(&name),
+        1
+    );
     assert_eq!(fixture.state.focused_window_surface(), Some(a));
 }
 

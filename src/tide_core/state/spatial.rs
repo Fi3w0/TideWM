@@ -3465,7 +3465,21 @@ impl Tide {
         let Some(window) = self.mapped_toplevel_window(&surface) else {
             return;
         };
-        let Some(output) = self.output_for_window(&window) else {
+        // A Scroll floater can overlap a neighboring monitor while still
+        // belonging to its own, which is the one that clips it when
+        // rendering. Center against the owner, not whichever output the
+        // rect overlaps most.
+        let owner = (self.spatial.engine.projection()
+            == Some(crate::config::WorkspaceProjection::Scroll))
+        .then(|| {
+            self.spatial
+                .workspaces
+                .floating_workspace
+                .get(&surface)
+                .and_then(|tag| self.output_by_name(&tag.output))
+        })
+        .flatten();
+        let Some(output) = owner.or_else(|| self.output_for_window(&window)) else {
             return;
         };
         let Some(area) = self.output_tiling_area(&output) else {
@@ -3476,8 +3490,17 @@ impl Tide {
         };
         // A window larger than the usable area cannot be centered: pin its
         // top-left corner to the area instead of pushing it off the edge.
-        rect.loc.x = area.loc.x + (area.size.w - rect.size.w).max(0) / 2;
-        rect.loc.y = area.loc.y + (area.size.h - rect.size.h).max(0) / 2;
+        let loc = (
+            area.loc.x + (area.size.w - rect.size.w).max(0) / 2,
+            area.loc.y + (area.size.h - rect.size.h).max(0) / 2,
+        )
+            .into();
+        // `map_element` raises the window even without activating it, so an
+        // already centered floater must not reach it.
+        if loc == rect.loc {
+            return;
+        }
+        rect.loc = loc;
         self.space.map_element(window, rect.loc, false);
         if let Some(tag) = self.spatial.workspaces.floating_workspace.get_mut(&surface) {
             tag.rect = rect;

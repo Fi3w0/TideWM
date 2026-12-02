@@ -61,7 +61,7 @@ pub struct WorkspaceState {
     /// Used only while no visible window holds focus (an empty workspace):
     /// `primary_output` then falls back to the pointer, which may be on the
     /// other monitor and would step the wrong screen on the way back.
-    pub(super) workspace_step_output: Option<String>,
+    pub(crate) workspace_step_output: Option<String>,
     /// (output, workspace) pairs that have already fired their
     /// `workspace_rule { on_created_empty }` command (see
     /// `apply_workspace_switch`). TideWM's numbered workspaces always
@@ -719,7 +719,6 @@ impl Tide {
             return;
         };
         let output_name = output.name();
-        self.spatial.workspaces.workspace_step_output = Some(output_name.clone());
         let current = self
             .spatial
             .workspaces
@@ -737,10 +736,26 @@ impl Tide {
         else {
             return;
         };
-        if previous == current {
+        if previous == current || self.exclusive_layer().is_some() {
             return;
         }
-        self.switch_workspace(&output, previous);
+        // Only a press that switches may steer later steps to this output.
+        self.spatial.workspaces.workspace_step_output = Some(output_name.clone());
+        // A second press before the first one's switch ran asks for the
+        // workspace that is already pending. Selecting the still-visible
+        // one cancels the pending switch, which is the way back.
+        let target = if self
+            .render
+            .motion
+            .pending_workspace_transitions
+            .get(&output_name)
+            == Some(&previous)
+        {
+            current
+        } else {
+            previous
+        };
+        self.switch_workspace(&output, target);
     }
 
     pub fn switch_workspace(&mut self, output: &Output, workspace: u32) {

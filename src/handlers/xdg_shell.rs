@@ -1829,6 +1829,7 @@ impl Tide {
         self.expected_tiled_size.remove(surface);
         self.tiled_size_refusals.remove(surface);
         self.input.focus_history.retain(|s| s != surface);
+        self.input.focus_recent.retain(|s| s != surface);
         // Closing the foreign-toplevel handle here (rather than only on
         // role destruction) means an xdg unmap also retires it; a later
         // remap announces a fresh handle from `map_toplevel`, which is what

@@ -93,6 +93,11 @@ pub(crate) struct InputState {
     /// (freshly mapped but never focused) falls back to `Space`'s own
     /// order, appended after every known entry.
     pub(crate) focus_history: Vec<WlSurface>,
+    /// Actual order in which windows took keyboard focus, most recent
+    /// first. Unlike `focus_history` it also records the handoffs of
+    /// `cycle_focus` and `toggle_tag`, so `focus-window-previous` returns
+    /// to the window focus really came from. Pruned with `focus_history`.
+    pub(crate) focus_recent: Vec<WlSurface>,
     /// Set for the duration of `cycle_focus`'s own `focus_window` call, so
     /// `reconcile_keyboard_focus` skips its normal `focus_history` reorder.
     /// Without this, cycling itself would move whatever it just focused to
@@ -747,6 +752,8 @@ impl Tide {
                         urgent: false,
                     });
                 }
+                self.input.focus_recent.retain(|s| s != &surface);
+                self.input.focus_recent.insert(0, surface.clone());
                 if !self.input.cycling_focus {
                     self.input.focus_history.retain(|s| s != &surface);
                     self.input.focus_history.insert(0, surface);
@@ -1965,17 +1972,18 @@ impl Tide {
     }
 
     /// `focus-window-previous`: focus the window that had focus before the
-    /// current one, in MRU order, even when it lives on another workspace.
-    /// `activate_toplevel` reveals a hidden workspace and moves the target
-    /// to the front of the history, so pressing it again goes back.
+    /// current one, even when it lives on another workspace and even when
+    /// focus got here by `cycle-focus`. `activate_toplevel` reveals a hidden
+    /// workspace, and the focus change puts the target at the front of
+    /// `focus_recent`, so pressing it again goes back.
     pub(crate) fn focus_previous_window(&mut self) {
         if self.activation_blocked() {
             return;
         }
-        let history = self.input.focus_history.clone();
+        let recent = self.input.focus_recent.clone();
         let focused = self.focused_window_surface();
-        let previous = previous_in_history(&history, focused.as_ref(), |surface| {
-            self.mapped_toplevel_window(surface).is_some()
+        let previous = previous_in_history(&recent, focused.as_ref(), |surface| {
+            surface.is_alive() && self.mapped_toplevel_window(surface).is_some()
         });
         let Some(surface) = previous else {
             return;
