@@ -153,3 +153,76 @@ fn windowed_fullscreen_keeps_the_tile_in_ocean() {
     let (mut fixture, _) = Fixture::with_window();
     enter_windowed_fullscreen(&mut fixture);
 }
+
+#[test]
+fn client_unset_fullscreen_leaves_windowed_mode_and_announces_it() {
+    if run_isolated(
+        "TIDEWM_WINDOWED_FS_UNSET_CHILD",
+        concat!(
+            module_path!(),
+            "::client_unset_fullscreen_leaves_windowed_mode_and_announces_it"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    use smithay::wayland::shell::xdg::XdgShellHandler;
+    let (mut fixture, _) = Fixture::with_window();
+    enter_windowed_fullscreen(&mut fixture);
+    let window = fixture_window(&fixture);
+    let toplevel = window.toplevel().unwrap().clone();
+    let surface = toplevel.wl_surface().clone();
+
+    // The client-facing sizing state changes, which is what makes the
+    // handler broadcast a window change to IPC subscribers.
+    let before = fixture.state.sizing_state(&surface);
+    fixture.state.unfullscreen_request(toplevel.clone());
+    assert_ne!(
+        fixture.state.sizing_state(&surface),
+        before,
+        "leaving windowed fullscreen must count as a sizing change"
+    );
+    assert!(!fixture.state.windowed_fullscreen.contains(&surface));
+    assert!(!toplevel
+        .with_pending_state(|state| state.states.contains(xdg_toplevel::State::Fullscreen)));
+}
+
+#[test]
+fn maximized_floating_window_keeps_fullscreen_state_through_retile() {
+    if run_isolated(
+        "TIDEWM_WINDOWED_FS_MAXIMIZED_CHILD",
+        concat!(
+            module_path!(),
+            "::maximized_floating_window_keeps_fullscreen_state_through_retile"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    fixture.state.run_action(Action::ToggleFloating);
+    fixture.dispatch();
+    fixture.state.run_action(Action::ToggleBorderFullscreen);
+    fixture.dispatch();
+    let window = fixture_window(&fixture);
+    let toplevel = window.toplevel().unwrap().clone();
+    let surface = toplevel.wl_surface().clone();
+    assert!(
+        fixture.state.maximized.contains_key(&surface),
+        "the floating window must be maximized for this test"
+    );
+
+    fixture.state.run_action(Action::ToggleWindowedFullscreen);
+    fixture.dispatch();
+    fixture.state.retile();
+    let (fullscreen, maximized) = toplevel.with_pending_state(|state| {
+        (
+            state.states.contains(xdg_toplevel::State::Fullscreen),
+            state.states.contains(xdg_toplevel::State::Maximized),
+        )
+    });
+    assert!(
+        fullscreen && !maximized,
+        "retile must not swap the windowed Fullscreen state for Maximized"
+    );
+}

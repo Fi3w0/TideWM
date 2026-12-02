@@ -12,9 +12,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
   block: the active group is stored on the losing window's surface data
   map (`SavedLayout(Cell<u32>)` newtype, niri's `Cell<KeyboardLayout>`
   shape), the gaining window's saved group (default 0, the first layout)
-  is restored through the pure `layout_to_apply(saved, current)` helper.
-  Going to a layer surface or to no focus keeps the current layout; a
-  single-layout keymap is a natural no-op. The switch happens with
+  is restored through the pure `layout_to_apply(saved, current,
+  num_layouts)` helper. Going to a layer surface or to no focus keeps the
+  current layout (`window_layout_transition` returns `None` without a
+  gaining window); a single-layout keymap is a no-op, and a saved group
+  beyond the keymap's layouts (a reload shrank `xkb_layout`) falls back to
+  the first layout. The switch happens with
   keyboard focus cleared first and before the final `keyboard.set_focus`
   (niri's ordering), so the leaving client never gets a modifiers event
   for the new group; `notify_keyboard_layout_changed` then emits
@@ -40,7 +43,12 @@ Every TideWM release in full technical detail, newest first. For a short summary
   it mirrors `self.fullscreen` only. Tests:
   `tide_core::config::windowed_fullscreen_tests` and
   `handlers::windowed_fullscreen_test` (classic round trip plus scroll and
-  ocean tile checks, `run_isolated` fixtures).
+  ocean tile checks, `run_isolated` fixtures). `sizing_state` carries the
+  windowed flag so a client's own `unset_fullscreen` emits `window-changed`;
+  `retile`, `move_output_contents` and `do_maximize_request` keep
+  `Fullscreen` (and `Maximized` unset) for a maximized floating window in
+  windowed mode; `do_fullscreen_request` drops the membership only after its
+  early returns.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

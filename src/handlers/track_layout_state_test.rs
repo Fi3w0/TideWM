@@ -96,3 +96,41 @@ fn focus_changes_store_and_restore_each_windows_layout() {
         .is_some_and(|(group, _)| *group == 1));
     println!("track layout restored");
 }
+
+#[test]
+fn focus_moving_to_no_window_keeps_the_active_layout() {
+    if run_isolated_in(
+        module_path!(),
+        "focus_moving_to_no_window_keeps_the_active_layout",
+        CONFIG,
+        "track layout kept without a window",
+    ) {
+        return;
+    }
+    let mut fixture = super::engine_transition_test::two_output_fixture();
+    let a = fixture.window("a", None, (400, 300));
+    let b = fixture.window("b", None, (400, 300));
+    let surface_a = fixture.surface(a);
+    let surface_b = fixture.surface(b);
+
+    // Russian in B, then focus leaves every window (a launcher layer, the
+    // lock screen or empty focus all resolve to this): the layout stays.
+    set_layout(&mut fixture, 1);
+    fixture.state.forget_window_focus(&surface_b);
+    fixture
+        .state
+        .reconcile_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
+    assert_eq!(fixture.state.focused_window_surface(), None);
+    assert_eq!(
+        active_layout(&mut fixture),
+        1,
+        "moving focus to no window must keep the current layout"
+    );
+
+    // The next window still gets its own layout, and B's was remembered.
+    fixture.state.activate_toplevel(&surface_a);
+    assert_eq!(active_layout(&mut fixture), 0);
+    fixture.state.activate_toplevel(&surface_b);
+    assert_eq!(active_layout(&mut fixture), 1);
+    println!("track layout kept without a window");
+}

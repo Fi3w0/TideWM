@@ -384,11 +384,6 @@ impl Tide {
         wl_output: Option<wl_output::WlOutput>,
     ) {
         let wl_surface = surface.wl_surface().clone();
-        // Real fullscreen takes over from windowed (fake) fullscreen: the
-        // protocol state is already set, so the normal path below only adds
-        // the entry and sizing. Leaving real fullscreen later returns to the
-        // normal tile or float, never back into windowed mode.
-        self.windowed_fullscreen.remove(&wl_surface);
         let Some(window) = self.toplevel_window(&wl_surface) else {
             Self::send_forced_configure(&surface);
             return;
@@ -474,6 +469,13 @@ impl Tide {
             return;
         }
 
+        // Real fullscreen takes over from windowed (fake) fullscreen: the
+        // protocol state is already set, so the path below only adds the
+        // entry and sizing. Leaving real fullscreen later returns to the
+        // normal tile or float, never back into windowed mode. Dropped only
+        // here, after every early return above, so a request that bails out
+        // leaves membership and the protocol state in step.
+        self.windowed_fullscreen.remove(&wl_surface);
         self.preempt_fullscreen_owner(&wl_surface, &output);
 
         // Only a floating window needs its rect remembered -- a tiled one
@@ -644,9 +646,18 @@ impl Tide {
         // protocol states and their competing geometries must never be active
         // simultaneously.
         if !self.fullscreen.contains_key(wl_surface) {
+            // Windowed fullscreen keeps the client-facing Fullscreen state
+            // (Maximized stays suppressed until it ends); the maximize
+            // geometry still applies underneath.
+            let windowed = self.windowed_fullscreen.contains(wl_surface);
             surface.with_pending_state(|state| {
-                state.states.set(xdg_toplevel::State::Maximized);
-                state.states.unset(xdg_toplevel::State::Fullscreen);
+                if windowed {
+                    state.states.set(xdg_toplevel::State::Fullscreen);
+                    state.states.unset(xdg_toplevel::State::Maximized);
+                } else {
+                    state.states.set(xdg_toplevel::State::Maximized);
+                    state.states.unset(xdg_toplevel::State::Fullscreen);
+                }
                 state.states.unset(xdg_toplevel::State::Resizing);
                 state.size = Some(rect.size);
             });
@@ -1990,17 +2001,18 @@ impl Tide {
             })
     }
 
-    /// (fullscreen, maximized) as IPC reports them.
-    fn sizing_state(&self, surface: &WlSurface) -> (bool, bool) {
+    /// (fullscreen, maximized, windowed fullscreen) as IPC reports them.
+    pub(super) fn sizing_state(&self, surface: &WlSurface) -> (bool, bool, bool) {
         (
             self.fullscreen.contains_key(surface),
             self.maximized.contains_key(surface),
+            self.windowed_fullscreen.contains(surface),
         )
     }
 
     /// A client asking for fullscreen or maximize itself (every game does)
     /// is a window change shells must hear about, exactly like the keybind.
-    fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool)) {
+    fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool, bool)) {
         if surface.is_alive() && self.sizing_state(surface) != before {
             self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged {
                 surface: surface.clone(),
@@ -2367,9 +2379,9 @@ impl Tide {
     /// three engines. Real fullscreen always wins: a really fullscreen
     /// window first leaves real fullscreen here, and a window that later
     /// goes really fullscreen (by action or its own request) drops windowed
-    /// mode on the way in. A maximize toggle while windowed is left as is --
-    /// `do_maximize_request` may set the protocol Maximized state again and
-    /// the two then simply coexist.
+    /// mode on the way in. A maximize request while windowed keeps the
+    /// maximize geometry but leaves the protocol state at Fullscreen (the
+    /// Maximized state returns when windowed fullscreen ends).
     pub(crate) fn toggle_windowed_fullscreen(&mut self) {
         // Don't let a keybind escape an exclusive-interactivity layer (e.g.
         // a lock screen) while it's still mapped, same guard `toggle_fullscreen`

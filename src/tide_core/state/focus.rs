@@ -808,8 +808,9 @@ impl Tide {
         new_window: Option<&WlSurface>,
     ) -> Option<u32> {
         let keyboard = self.seat.get_keyboard()?;
-        let current = keyboard.with_xkb_state(self, |context| {
-            context.xkb().lock().unwrap().active_layout().0
+        let (current, num_layouts) = keyboard.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            (xkb.active_layout().0, xkb.layouts().count() as u32)
         });
         if let Some(surface) = old_window {
             with_states(surface, |data| {
@@ -819,12 +820,13 @@ impl Tide {
                 cell.0.set(current);
             });
         }
-        let saved = new_window.and_then(|surface| {
-            with_states(surface, |data| {
-                data.data_map.get::<SavedLayout>().map(|cell| cell.0.get())
-            })
+        // No window gaining focus (a layer surface, the lock screen or empty
+        // focus): keep whatever layout is active.
+        let new_window = new_window?;
+        let saved = with_states(new_window, |data| {
+            data.data_map.get::<SavedLayout>().map(|cell| cell.0.get())
         });
-        layout_to_apply(saved, current)
+        layout_to_apply(saved, current, num_layouts)
     }
 
     /// Ends a popup grab when logical focus moves away from its root. The
@@ -2462,9 +2464,14 @@ struct SavedLayout(std::cell::Cell<u32>);
 /// The layout group to apply on a focus change under
 /// `input { track_layout = window }`: the newly focused window's saved
 /// group, or the first layout when it never saved one, and `None` when
-/// that group is already active.
-fn layout_to_apply(saved: Option<u32>, current: u32) -> Option<u32> {
-    let target = saved.unwrap_or(0);
+/// that group is already active. A keymap with one layout has nothing to
+/// switch, and a saved group beyond the keymap's layouts (a config reload
+/// shrank `xkb_layout`) falls back to the first layout.
+fn layout_to_apply(saved: Option<u32>, current: u32, num_layouts: u32) -> Option<u32> {
+    if num_layouts <= 1 {
+        return None;
+    }
+    let target = saved.filter(|&group| group < num_layouts).unwrap_or(0);
     (target != current).then_some(target)
 }
 
@@ -2475,11 +2482,21 @@ mod tests {
     #[test]
     fn layout_to_apply_switches_only_when_the_saved_group_differs() {
         // No saved group yet: a first focus starts at the first layout.
-        assert_eq!(layout_to_apply(None, 0), None);
-        assert_eq!(layout_to_apply(None, 2), Some(0));
+        assert_eq!(layout_to_apply(None, 0, 4), None);
+        assert_eq!(layout_to_apply(None, 2, 4), Some(0));
         // A saved group applies only when it differs from the active one.
-        assert_eq!(layout_to_apply(Some(1), 1), None);
-        assert_eq!(layout_to_apply(Some(1), 0), Some(1));
-        assert_eq!(layout_to_apply(Some(3), 2), Some(3));
+        assert_eq!(layout_to_apply(Some(1), 1, 4), None);
+        assert_eq!(layout_to_apply(Some(1), 0, 4), Some(1));
+        assert_eq!(layout_to_apply(Some(3), 2, 4), Some(3));
+    }
+
+    #[test]
+    fn layout_to_apply_ignores_single_layout_and_stale_saved_groups() {
+        // One layout: nothing to switch, even with a stale saved group.
+        assert_eq!(layout_to_apply(Some(1), 0, 1), None);
+        assert_eq!(layout_to_apply(None, 0, 0), None);
+        // Saved group past a shrunken keymap falls back to the first layout.
+        assert_eq!(layout_to_apply(Some(2), 1, 2), Some(0));
+        assert_eq!(layout_to_apply(Some(2), 0, 2), None);
     }
 }
