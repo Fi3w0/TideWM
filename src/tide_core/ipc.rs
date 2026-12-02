@@ -1389,8 +1389,8 @@ impl DroppedClientWarning {
 /// `workspace_names` entry, an Ocean bookmark that does not exist, or a mode
 /// with no `mode { }` block. Keybinds keep logging and ignoring these; IPC
 /// callers get an error instead of a false `ok`. Checked when the action
-/// runs, so earlier actions in a batch have already taken effect. The new
-/// workspace rename and reorder actions are refused under Ocean here too.
+/// runs, so earlier actions in a batch have already taken effect.
+/// The workspace rename and reorder actions are refused under Ocean here too.
 fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<String> {
     use config::{Action, WorkspaceRef};
     if let Some(err) = state.validate_workspace_ipc_action(action) {

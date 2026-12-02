@@ -23,10 +23,10 @@ const WORKSPACE_RULE_KEYS: &[&str] = &[
 /// lifecycle to hang Hyprland's `default_name` on (`workspace_name`
 /// already covers naming a workspace, unconditionally, so it isn't
 /// duplicated here), which leaves the remaining pieces this covers:
-/// appearance overrides, a default layout algorithm,
-/// `on_created_empty`, and an optional `output` binding. Applies to the workspace number on any output --
+/// appearance overrides, a default layout algorithm, and
+/// `on_created_empty`. Applies to the workspace number on any output --
 /// same convention `workspace_gaps` already established, not a second
-/// addressing scheme.
+/// addressing scheme. `output` additionally binds the workspace to a monitor.
 #[derive(Debug, Clone, Default)]
 pub struct WorkspaceRule {
     pub workspace: Option<u32>,

@@ -11,13 +11,14 @@ pub struct DesiredWorkspace {
 
 impl ExtWorkspaceState {
     /// Diffs tracked groups/workspaces against `desired` -- one entry per
-    /// live output, each carrying its workspace numbers, names and which one
-    /// is active -- and pushes exactly the changes to every bound manager,
+    /// live output, each carrying its workspace numbers and which one is
+    /// active -- and pushes exactly the changes to every bound manager,
     /// finishing with one `done()` per manager if anything changed at all.
     /// Mirrors `WlrOutputManagementState::refresh`'s per-output diff shape,
     /// generalized one level for workspaces-within-a-group. Called from
-    /// output add/remove, workspace switch, rename, reorder, and config
-    /// reload (see `Tide::refresh_ext_workspaces`).
+    /// output add/remove, workspace switch, and config reload (see
+    /// `Tide::refresh_ext_workspaces` below). Each entry also carries the
+    /// workspace name, so a rename or reorder is pushed as a `name` update.
     pub fn refresh(&mut self, dh: &DisplayHandle, desired: &[(String, Vec<DesiredWorkspace>)]) {
         let mut changed = false;
 

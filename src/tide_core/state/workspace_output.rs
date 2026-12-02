@@ -65,10 +65,11 @@ impl Tide {
         let Some(workspace) = self.resolve_workspace_ref(&target) else {
             return;
         };
-        // Without a `workspace_rule { output }` binding: always the
-        // currently-focused/pointer output -- same resolution order
-        // `primary_output` uses everywhere else -- so the keybind acts on
-        // whichever monitor you're actually looking at, not some fixed one.
+        // A `workspace_rule { output }` binding wins below. Otherwise:
+        // Always the currently-focused/pointer output -- same
+        // resolution order `primary_output` uses everywhere else --
+        // so the keybind acts on whichever monitor you're actually
+        // looking at, not some fixed one.
         let focused = self.primary_output();
         if let Some(bound) = self.workspace_rule_output(workspace) {
             let switching_monitors = focused.as_ref() != Some(&bound);
