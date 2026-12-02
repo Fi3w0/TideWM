@@ -4,6 +4,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `visual/depth_background.rs`: the artwork decoder is one lazily started,
+  long-lived `depth-artwork` thread instead of a thread per asset, so its
+  malloc arena (which glibc cannot trim) is reused across reselections and
+  reloads. A single pending-request slot coalesces rapid reselections; a reset
+  drops the result receiver and sends `Cancel`, which frees GIF state. The
+  per-asset decode gate and cancel flag are gone because one thread already
+  serialises decodes. Stills no longer round-trip their encoded bytes through
+  an `Arc<[u8]>` copy (only GIFs keep them to loop) and the source is dropped
+  as soon as its frame is produced. Frames are still decoded at full source
+  size: a display-size downscale was left out because it cannot be airtight
+  (windows spanning outputs, Ocean zoom, later mode or scale changes) and
+  would change how the artwork is sampled.
 - `state/depth_sleep.rs`: `depth_busy_windows` now also returns
   `depth_focus_chain`, the focused window and every `dialog_parent` above
   it (`xdg_toplevel.set_parent` or an xdg-foreign import; xwayland-satellite
