@@ -282,6 +282,8 @@ pub struct Tide {
 
     // Smithay State
     pub compositor_state: CompositorState,
+    pub(crate) commit_timing: crate::handlers::commit_timing::CommitTiming,
+    pub(crate) fifo: crate::handlers::fifo::Fifo,
     /// `wl_fixes`: lets a client explicitly destroy a `wl_registry` object,
     /// which newer GTK and Mesa use instead of leaking it until disconnect.
     /// No handler logic; Smithay does the object teardown.

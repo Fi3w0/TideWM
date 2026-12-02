@@ -629,6 +629,7 @@ pub fn init_winit(
                     &render_result.states,
                 );
             }
+            state.nested_fifo_tick();
             // Virtual outputs have no window of their own; drain their
             // captures every tick, whether or not the host window redrew.
             if let Some(entry) = outputs.first_mut() {

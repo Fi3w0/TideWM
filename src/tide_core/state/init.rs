@@ -120,6 +120,10 @@ impl Tide {
         let dh = display.handle();
 
         let compositor_state = CompositorState::new::<Self>(&dh);
+        crate::handlers::alpha_modifier::register(&dh);
+        crate::handlers::commit_timing::register(&dh);
+        crate::handlers::fifo::register(&dh);
+        crate::handlers::pointer_warp::register(&dh);
         let fixes_state = FixesState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
@@ -461,6 +465,8 @@ impl Tide {
             socket_name,
 
             compositor_state,
+            commit_timing: Default::default(),
+            fifo: Default::default(),
             fixes_state,
             drm_syncobj_state: None,
             dmabuf_blocker_sources: HashMap::new(),

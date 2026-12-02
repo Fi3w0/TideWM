@@ -32,7 +32,7 @@ fn dmabuf_blocker_admitted(per_client: usize, total: usize) -> bool {
     per_client < MAX_PENDING_DMABUF_BLOCKERS_PER_CLIENT && total < MAX_PENDING_DMABUF_BLOCKERS_TOTAL
 }
 
-fn reject_buffer_commit(state: &Tide, surface: &WlSurface, message: &str) {
+pub(super) fn reject_commit(state: &Tide, surface: &WlSurface, message: &str) {
     if let Some(client) = surface.client() {
         client.kill(
             &state.display_handle,
@@ -60,7 +60,7 @@ where
         .get(&client_id)
         .map_or(0, Vec::len);
     if !dmabuf_blocker_admitted(per_client, state.dmabuf_blocker_source_count) {
-        reject_buffer_commit(state, surface, "too many pending buffer readiness fences");
+        reject_commit(state, surface, "too many pending buffer readiness fences");
         return;
     }
     let token_slot = Rc::new(Cell::new(None));
@@ -83,7 +83,7 @@ where
             state.track_dmabuf_blocker_source(client_id, surface.clone(), token);
             add_blocker(surface, blocker);
         }
-        Err(_) => reject_buffer_commit(state, surface, "failed to register buffer readiness fence"),
+        Err(_) => reject_commit(state, surface, "failed to register buffer readiness fence"),
     }
 }
 
@@ -102,6 +102,7 @@ impl CompositorHandler for Tide {
         // regular `commit` callback is too late because the transaction has
         // already been applied by then.
         add_pre_commit_hook::<Tide, _>(surface, |state, _dh, surface| {
+            state.schedule_commit_timestamp(surface);
             let (maybe_dmabuf, acquire_point) = with_states(surface, |surface_data| {
                 let acquire = surface_data
                     .cached_state
@@ -129,11 +130,7 @@ impl CompositorHandler for Tide {
                     surface,
                     MAX_PENDING_DMABUF_BLOCKERS_PER_CLIENT,
                 ) {
-                    reject_buffer_commit(
-                        state,
-                        surface,
-                        "too many pending explicit buffer releases",
-                    );
+                    reject_commit(state, surface, "too many pending explicit buffer releases");
                     return;
                 }
                 // Explicit timelines replace implicit DMA-BUF readiness.
@@ -144,7 +141,7 @@ impl CompositorHandler for Tide {
                     }
                     Err(error) => {
                         tracing::warn!(%error, "Failed to create explicit acquire fence blocker");
-                        reject_buffer_commit(
+                        reject_commit(
                             state,
                             surface,
                             "failed to create explicit acquire fence blocker",
@@ -168,6 +165,7 @@ impl CompositorHandler for Tide {
         } else {
             on_commit_buffer_handler::<Self>(surface);
         }
+        self.track_fifo_barrier(surface);
         if let Some(gpu) = &self.udev_gpu {
             // `early_import` alone leaves a `MultiTexture` in Smithay's
             // multi-renderer cache. The udev bridge also exposes the copied
@@ -228,6 +226,8 @@ impl CompositorHandler for Tide {
 
     fn destroyed(&mut self, surface: &WlSurface) {
         super::explicit_sync::release_cancelled(surface);
+        self.forget_fifo_barrier(surface);
+        self.cancel_commit_timestamps(surface);
         self.remove_surface_buffer_blockers(surface);
         if self.input.classic_tile_drag.as_ref() == Some(surface) {
             self.input.classic_tile_drag = None;

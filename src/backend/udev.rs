@@ -39,7 +39,9 @@ use smithay::{
             element::{
                 memory::MemoryRenderBufferRenderElement,
                 solid::SolidColorRenderElement,
-                surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
+                surface::{
+                    render_elements_from_surface_tree, KindEvaluation, WaylandSurfaceRenderElement,
+                },
                 texture::TextureRenderElement,
                 Kind,
             },
@@ -896,6 +898,9 @@ pub fn init_udev(
                             }
                         }
                     }
+                    if surface.pending {
+                        state.finish_fifo_frame(&surface.output);
+                    }
                     surface.pending = false;
                     // Defensive: `clear()` cancels any in-flight frame, so
                     // a VBlank shouldn't fire for a powered-off surface in
@@ -1252,6 +1257,17 @@ pub fn init_udev(
             state.refresh_popup_grab();
             state.cleanup_capture();
 
+            state.native_fifo_tick(|output| {
+                let device = device_for_timer.borrow();
+                if !device.drm.is_active() {
+                    return None;
+                }
+                device
+                    .surfaces
+                    .values()
+                    .find(|surface| &surface.output == output && !surface.powered_off)
+                    .map(|surface| output_refresh_period(&surface.output))
+            });
             let mut pacing = Vec::new();
             for surface in device_for_timer
                 .borrow()
@@ -2099,6 +2115,9 @@ fn schedule_empty_frame_retry<'l>(
                 }
 
                 surface.empty_frame_retry_pending = None;
+                if !surface.powered_off {
+                    state.finish_fifo_frame(&surface.output);
+                }
                 // Powered off via wlr-output-power-management-v1 since this
                 // retry was armed (`compositor.clear()`, see
                 // `Tide::set_output_power`, does not itself cancel an
@@ -2131,7 +2150,7 @@ fn schedule_empty_frame_retry<'l>(
                         None
                     }
                 };
-                retry.filter(|_| surface.dirty)
+                retry.filter(|_| surface.dirty || state.fifo_frame_pending(&surface.output))
             };
 
             if let Some(delay) = retry {
@@ -2377,7 +2396,7 @@ fn render_surface(
                     local.to_i32_round(),
                     scale,
                     1.0,
-                    Kind::Cursor,
+                    KindEvaluation::from_fn(crate::handlers::alpha_modifier::cursor_kind),
                 );
             (elements, None)
         }
@@ -2700,12 +2719,15 @@ fn render_surface(
                             .entry(output.clone())
                             .or_default()
                             .record(sample);
-                        return surface.dirty.then(|| output_refresh_period(output));
+                        let fifo_queued = state.queue_fifo_frame(output, &render_states);
+                        return (surface.dirty || fifo_queued)
+                            .then(|| output_refresh_period(output));
                     }
                     super::async_flip::AsyncFlipOutcome::Submitted {
                         cursor_plane,
                         render_states,
                     } => {
+                        state.queue_fifo_frame(output, &render_states);
                         sample.queue = Some(queue_start.elapsed());
                         sample.submitted = true;
                         sample.primary_scanout = true;
@@ -2931,6 +2953,7 @@ fn render_surface(
             let queue_start = Instant::now();
             let retry = match surface.compositor.queue_frame(Some(feedback)) {
                 Ok(()) => {
+                    state.queue_fifo_frame(output, &render_result.states);
                     surface.async_state.note_sync_scanout_queued(pending_arm);
                     surface.vrr_commit.frame_queued();
                     sample.submitted = true;
@@ -2945,6 +2968,7 @@ fn render_surface(
                     None
                 }
                 Err(FrameError::EmptyFrame) => {
+                    state.queue_fifo_frame(output, &render_result.states);
                     surface.async_state.clear_pending_arm();
                     sample.empty = true;
                     // `DrmCompositor` saw nothing to change, but KMS may still

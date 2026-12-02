@@ -353,6 +353,47 @@ impl Fixture {
         events
     }
 
+    pub fn bind_test_global(&mut self, interface: &str) -> u32 {
+        let globals = self.registry_globals(NEXT_ID);
+        self.bind_global(NEXT_ID, &globals, interface, NEXT_ID + 1, 1);
+        NEXT_ID + 1
+    }
+
+    pub(super) fn registry_globals(&mut self, registry: u32) -> Vec<(String, u32)> {
+        self.request(1, 1, &[registry], &[]);
+        self.dispatch()
+            .into_iter()
+            .filter(|(object, opcode, _)| (*object, *opcode) == (registry, 0))
+            .map(|(_, _, body)| {
+                let name = u32::from_ne_bytes(body[..4].try_into().unwrap());
+                let length = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
+                (
+                    String::from_utf8(body[8..8 + length - 1].to_vec()).unwrap(),
+                    name,
+                )
+            })
+            .collect()
+    }
+
+    fn bind_global(
+        &mut self,
+        registry: u32,
+        globals: &[(String, u32)],
+        interface: &str,
+        id: u32,
+        version: u32,
+    ) {
+        let name = globals
+            .iter()
+            .find(|(candidate, _)| candidate == interface)
+            .unwrap_or_else(|| panic!("{interface} not advertised"))
+            .1;
+        let mut tail = string(interface);
+        tail.extend_from_slice(&version.to_ne_bytes());
+        tail.extend_from_slice(&id.to_ne_bytes());
+        self.request(registry, 0, &[name], &tail);
+    }
+
     /// A compositor with one 1000x600 output and one client whose single
     /// toplevel (`SURFACE`) fills it. The client holds `wl_pointer`
     /// (`WL_POINTER`) with a relative pointer (`RELATIVE_POINTER`), like
@@ -406,22 +447,7 @@ impl Fixture {
         );
         fixture.state.space.map_output(&output, (0, 0));
 
-        fixture.request(1, 1, &[2], &[]);
-        let globals: Vec<_> = fixture
-            .dispatch()
-            .into_iter()
-            .filter_map(|(object, opcode, body)| {
-                if object != 2 || opcode != 0 {
-                    return None;
-                }
-                let name = u32::from_ne_bytes(body[..4].try_into().unwrap());
-                let length = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
-                Some((
-                    String::from_utf8(body[8..8 + length - 1].to_vec()).unwrap(),
-                    name,
-                ))
-            })
-            .collect();
+        let globals = fixture.registry_globals(2);
         for (interface, id, version) in [
             ("wl_compositor", 3_u32, 4_u32),
             ("xdg_wm_base", 4, xdg_version),
@@ -431,15 +457,7 @@ impl Fixture {
             ("zwp_pointer_constraints_v1", POINTER_CONSTRAINTS, 1),
             ("zwp_relative_pointer_manager_v1", 9, 1),
         ] {
-            let name = globals
-                .iter()
-                .find(|(candidate, _)| candidate == interface)
-                .unwrap_or_else(|| panic!("{interface} not advertised"))
-                .1;
-            let mut tail = string(interface);
-            tail.extend_from_slice(&version.to_ne_bytes());
-            tail.extend_from_slice(&id.to_ne_bytes());
-            fixture.request(2, 0, &[name], &tail);
+            fixture.bind_global(2, &globals, interface, id, version);
         }
         fixture.request(7, 0, &[WL_POINTER], &[]); // wl_seat.get_pointer
         fixture.request(9, 1, &[RELATIVE_POINTER, WL_POINTER], &[]); // get_relative_pointer

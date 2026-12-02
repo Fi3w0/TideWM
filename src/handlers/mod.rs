@@ -1,9 +1,13 @@
+pub(crate) mod alpha_modifier;
 mod capture;
+pub(crate) mod commit_timing;
 mod compositor;
 mod explicit_sync;
 pub(crate) mod ext_workspace;
+pub(crate) mod fifo;
 mod hyprland_toplevel_export;
 mod layer_shell;
+pub(crate) mod pointer_warp;
 mod screencopy;
 pub(crate) mod tearing_control;
 pub(crate) mod virtual_keyboard;
