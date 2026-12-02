@@ -163,6 +163,19 @@ script {
 
 Same function, same semantics, one registry. A raw `script { }` body is not expanded, so `bind` there takes a resolved combo string (`SUPER+Q`), not `$mod`; Lua can build that string itself. The node form is sugar, not a second mechanism, the same way TideWM's IPC socket is the keybind mechanism reachable over a socket, not a second dispatch.
 
+### Display power settings
+
+```wave
+lid_close_disables_panel = true
+dpms_wake_on_input = true
+```
+
+Both settings are top-level booleans and default to `true`. On the native
+backend, closing a lid with an external display enabled disables the built-in
+panel, and opening it restores the configured mode. Keyboard, pointer or
+touch input wakes monitors blanked by a TideWM power action. The waking
+key press is consumed. See the [display power documentation](DOCUMENTATION.md#display-power).
+
 ## The rules that keep it clean
 
 1. A line is a node opener, a leaf, or a statement. Nothing else exists.

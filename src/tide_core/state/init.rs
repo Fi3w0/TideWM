@@ -160,8 +160,7 @@ impl Tide {
         let fractional_scale_manager_state = FractionalScaleManagerState::new::<Self>(&dh);
         let foreign_toplevel_list_state =
             ForeignToplevelListState::new_with_filter::<Self>(&dh, trusted_client);
-        // The older wlr-foreign-toplevel-management-v1 protocol (hand-rolled,
-        // no Smithay module). See `handlers/wlr_foreign_toplevel.rs`.
+        // TideWM implements the older wlr-foreign-toplevel-management-v1.
         let wlr_foreign_toplevel_state =
             crate::handlers::wlr_foreign_toplevel::WlrForeignToplevelState::new(&dh);
         let wlr_output_management_state =
@@ -285,6 +284,7 @@ impl Tide {
                 active_mode: None,
                 rescue_keybinds_active: false,
                 helper_keys_down: HashSet::new(),
+                dpms_wake_keys: Default::default(),
                 keyboard_layout_state: None,
                 virtual_keyboard_keymap: None,
                 configured_keymap: None,

@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Closing a laptop lid with an external display enabled moves windows and
+  workspaces off the built-in panel. Opening the lid brings the panel back.
+- Keyboard, pointer, or touch input wakes monitors put to sleep by a TideWM
+  power action. The waking key press is consumed.
 - The Depth artwork decoder reuses one thread when you change the image
   instead of starting a new one each time, so it leaves less memory behind.
 - Apps can use the Wayland alpha modifier to set surface opacity.

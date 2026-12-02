@@ -876,64 +876,6 @@ impl Tide {
         }
     }
 
-    /// Runs the udev backend's real DRM power hook (if any -- `None` under
-    /// winit, logical-only there) for `output`, then updates
-    /// `wlr_output_power_management_state`'s own tracking/broadcast on
-    /// success. The one place that does both together, shared by the
-    /// protocol's own `SetMode` handler and `toggle_dpms` below.
-    fn set_output_power_state(&mut self, output: &Output, on: bool) -> bool {
-        let applied = if self.is_virtual_output(output) {
-            true
-        } else {
-            match &mut self.set_output_power {
-                Some(hook) => hook(output, on),
-                None => true,
-            }
-        };
-        if applied {
-            if !on {
-                let output_name = output.name();
-                self.remove_workspace_transition_output(&output_name);
-                self.remove_backdrop_output(&output_name);
-            }
-            self.wlr_output_power_management_state.set(output, on);
-        }
-        applied
-    }
-
-    /// `toggle-dpms` (Phase N tier 2): both niri (`power-off-monitors`) and
-    /// Hyprland (`dpms`) treat this as an ordinary bindable WM action, not
-    /// external-tool-only, even though `wlr-output-power-management-v1`
-    /// already exposes the same control to a client like `wlopm`. Toggles
-    /// every output together rather than just one -- if any output is
-    /// currently on, this turns all of them off, otherwise turns all back
-    /// on, so a multi-monitor setup doesn't end up in a mixed on/off state
-    /// from one bind press.
-    pub fn toggle_dpms(&mut self) {
-        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-        let any_on = outputs
-            .iter()
-            .any(|output| self.wlr_output_power_management_state.is_on(output));
-        self.set_all_outputs_power(!any_on);
-    }
-
-    /// Sets every output's power to the same explicit target, backing both
-    /// `power-on-monitors` and `power-off-monitors`. Unlike `toggle_dpms`
-    /// this is idempotent, so an idle daemon or script can say what it wants
-    /// instead of inspecting the current state first. An output already at
-    /// the target is skipped, so a repeat reaches neither the backend hook
-    /// nor the protocol broadcast; a failed transition leaves the tracked
-    /// state alone and is retried by the next request.
-    pub fn set_all_outputs_power(&mut self, on: bool) {
-        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-        for output in &outputs {
-            if self.wlr_output_power_management_state.is_on(output) == on {
-                continue;
-            }
-            self.set_output_power_state(output, on);
-        }
-    }
-
     pub(crate) fn activation_blocked(&self) -> bool {
         self.exclusive_layer().is_some() || !matches!(self.session_lock, SessionLock::Unlocked)
     }

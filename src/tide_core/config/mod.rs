@@ -348,29 +348,19 @@ pub struct Config {
     pub input: InputConfig,
     pub xwayland: XwaylandConfig,
     pub spawn: Vec<String>,
-    /// Global adaptive-sync default; a `output { }`'s own `adaptive_sync`
-    /// beats it, same override shape `gaps`/`scale`/etc. already use. See
-    /// `AdaptiveSync`'s own doc for what actually happens with this today.
+    /// Global adaptive-sync default, overridable per output.
     pub adaptive_sync: AdaptiveSync,
-    /// Global opt-in for fullscreen direct-scanout async page flips (tearing).
-    /// Off by default; per-output `output { allow_tearing = ... }` and per-app
-    /// `rule { allow_tearing = true|false|force }` can refine it.
+    /// Fullscreen direct-scanout tearing, overridable per output and app.
     pub allow_tearing: bool,
-    /// While tearing, move a hardware cursor that only changed position with
-    /// the legacy DRM cursor ioctl instead of leaving async flips for a
-    /// synchronous frame. On by default; a switch for drivers that misbehave.
     pub async_cursor_move: bool,
+    pub lid_close_disables_panel: bool,
+    pub dpms_wake_on_input: bool,
     pub outputs: Vec<OutputConfig>,
-    /// `virtual_output` blocks: compositor-only outputs created at startup
-    /// and reconciled on reload.
+    /// Compositor-only outputs created at startup and reconciled on reload.
     pub virtual_outputs: Vec<VirtualOutputConfig>,
-    /// Startup-only DRM GPU ownership and render-node policy. The nested
-    /// backend is initialized before config hot reload can replace hardware,
-    /// so changes take effect on the next TideWM start.
+    /// Startup-only DRM GPU ownership and render-node policy.
     pub gpu: GpuConfig,
-    /// Laptop lid / tablet-mode switch bindings, udev backend only. winit
-    /// has no host-independent access to libinput's switch capability, so
-    /// on a nested session these just sit unused.
+    /// Laptop lid and tablet-mode bindings, available under udev.
     pub switch_events: SwitchEventsConfig,
     /// Per-app placement applied when a window first maps (`for_window`/
     /// `windowrule`'s own idea). See `WindowRule::matches`.
@@ -806,6 +796,8 @@ impl Config {
             adaptive_sync,
             allow_tearing: raw.allow_tearing,
             async_cursor_move: raw.async_cursor_move,
+            lid_close_disables_panel: raw.lid_close_disables_panel,
+            dpms_wake_on_input: raw.dpms_wake_on_input,
             master_orientation,
             bsp_split_bias,
             pseudo_tile_scale: raw.pseudo_tile_scale.clamp(0.05, 1.0),
@@ -1292,6 +1284,8 @@ struct RawConfig {
     adaptive_sync: String,
     allow_tearing: bool,
     async_cursor_move: bool,
+    lid_close_disables_panel: bool,
+    dpms_wake_on_input: bool,
     /// `"left"`/`"right"`/`"top"`/`"bottom"`, resolved via
     /// `parse_master_orientation` -- same raw-string-then-resolve shape as
     /// `default_layout` just above, for the same reason.
@@ -1462,6 +1456,8 @@ impl Default for RawConfig {
             adaptive_sync: String::new(),
             allow_tearing: false,
             async_cursor_move: true,
+            lid_close_disables_panel: true,
+            dpms_wake_on_input: true,
             master_orientation: String::new(),
             bsp_split_bias: String::new(),
             workspace_names: Vec::new(),
@@ -1546,6 +1542,8 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "variable_refresh_rate",
     "allow_tearing",
     "async_cursor_move",
+    "lid_close_disables_panel",
+    "dpms_wake_on_input",
     "master_side",
     "split_bias",
     "pseudo_tile_scale",
@@ -1655,6 +1653,8 @@ fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
         "adaptive_sync" | "vrr" | "variable_refresh_rate" => raw.adaptive_sync = value.to_string(),
         "allow_tearing" => set_bool(&mut raw.allow_tearing, key, value),
         "async_cursor_move" => set_bool(&mut raw.async_cursor_move, key, value),
+        "lid_close_disables_panel" => set_bool(&mut raw.lid_close_disables_panel, key, value),
+        "dpms_wake_on_input" => set_bool(&mut raw.dpms_wake_on_input, key, value),
         "master_side" => raw.master_orientation = value.to_string(),
         "split_bias" => raw.bsp_split_bias = value.to_string(),
         "workspace_name" => raw.workspace_names.push(value.to_string()),

@@ -131,6 +131,8 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 | `adaptive_sync` (aliases `vrr`, `variable_refresh_rate`) | `off` \| `on` \| `on-demand` | `off` | Global adaptive-sync (VRR) preference; a `[[output]]`'s own `adaptive_sync` beats it. The udev backend applies the resolved value through DRM; `on-demand` enables VRR only while an unlocked fullscreen window owns the output. The nested winit backend has no DRM surface, so this setting is inert there. |
 | `allow_tearing` | bool | `false` | Global opt-in for asynchronous (tearing) page flips on fullscreen direct-scanout windows on native DRM atomic outputs when the client requests async presentation via `wp_tearing_control_v1`. Per-output `output { allow_tearing = true\|false }` overrides it (setting `false` on an output also blocks tearing rules on that monitor), and `rule { allow_tearing = true\|false\|force }` overrides it per app. VRR stays as configured; if DRM rejects an async flip, TideWM falls back to vsync cleanly. Inert on nested winit. |
 | `async_cursor_move` | bool | `true` | While a fullscreen window tears, a hardware cursor that only moved (same image) is moved with the legacy DRM cursor ioctl so the game keeps tearing. A cursor image change still takes one vsync frame. Applies to outputs with `transform = normal` and a single cursor plane; other outputs keep the vsync frame. Set `false` if the cursor stutters, lags or jumps on your GPU while tearing. Inert unless tearing is active. |
+| `lid_close_disables_panel` | bool | `true` | Native udev backend only: closing the laptop lid while another output is connected and enabled disables the built-in panel (eDP, LVDS or DSI) and migrates its windows and workspaces; opening the lid restores it with its configured mode. See [Display power](#display-power). |
+| `dpms_wake_on_input` | bool | `true` | Wakes monitors powered off by `power-off-monitors` or `toggle-dpms` on key press, pointer motion, pointer button press, or touch press/motion. Consumes the waking key press and its release; delivers pointer and touch input normally. See [Display power](#display-power). |
 | `spawn` | list | none | Commands launched once at startup, as a real list: `spawn = [waybar, "swaybg -i ~/wallpaper.png -m fill"]`. Args split on whitespace, with quoting for arguments that contain spaces: `'...'` is literal, `"..."` honors `\"` and `\\`, and `\` escapes the next character outside quotes. No shell is involved, so `$VARS`, globs and pipes stay literal; use `sh -c '...'` when you need those, e.g. `spawn = ["kitty sh -c 'fastfetch; exec fish'"]`. An unterminated quote falls back to a plain whitespace split. |
 
 ### Classic edge and corner snap
@@ -1735,6 +1737,18 @@ X11 override-redirect windows that satellite exposes as ordinary toplevels (such
 
 This is a first-map compatibility path: satellite does not expose the X11 window ID or an overlay role to TideWM. Size alone never identifies a window, conflicting identities and equally ranked records are refused, and a missing or late record leaves ordinary placement in effect. When the X server supports RECORD, TideWM also follows position changes requested by the owning X11 client after mapping. Requests from satellite are ignored to prevent a placement feedback loop. This observes ConfigureWindow requests only, never input events. The existing observer child uses an additional X11 connection and reader thread; without RECORD only first-map placement is available. Updates stay on the overlay's original output; cross-output transfers and Ocean/strip anchoring remain follow-ups.
 
+### Display power
+
+These are top-level Wave settings. Both default to `true`.
+
+| Key | Behavior |
+| --- | --- |
+| `lid_close_disables_panel` | On the native DRM backend, closing the lid with an external display enabled disables the built-in eDP, LVDS or DSI panel and migrates its windows and workspaces. Opening the lid restores the panel using its configured mode. With no external display enabled, the panel stays available to the session manager's lid policy, and unplugging the last external display while the lid is closed brings the panel back. A panel disabled in the `output` block stays off. |
+| `dpms_wake_on_input` | A key press, pointer motion, pointer button press or touch press/motion wakes outputs turned off by `power-off-monitors` or `toggle-dpms`. TideWM consumes the waking key and its release. Pointer and touch events still reach normal input dispatch. A locked session wakes to its lock screen. Input injected by a client (virtual keyboard or pointer) never wakes. Outputs powered off through wlr-output-power-management do not wake on input. |
+
+Set either option to `false` to turn off that behavior. To change which
+outputs are enabled, use the `output` block or an output-management client.
+
 ### `output <name> { }`
 
 Per-connector overrides, **udev backend only** — winit's single simulated output has no real mode list or transform-as-monitor-orientation meaning. Purely opt-in: an output with no matching block auto-configures (native size at its highest refresh rate, auto-positioned to the right of whatever's already mapped, a scale from its physical size, no rotation; see the `mode` and `scale` rows). One block per connector; repeat the block (in the same or another included file) for a second monitor. A block may also address the monitor by its `make model serial` description (the three values the `outputs` query reports, joined with single spaces, a missing one reading `Unknown`), so the same block follows the monitor to whichever connector it is plugged into; quote a header containing spaces, `output "Dell Inc. DELL U2720Q 8YJ0Q13" { }`, the same way `input { device "ELAN Touchscreen" { } }` works. The first matching block in config order wins, so put the connector block before the description block if you want it to take precedence. Position validation uses the selected output's live logical size after mode, transform, and scale: TideWM does not assume a resolution, refresh rate, or maximum monitor count. A configured position whose rectangle or complete desktop span cannot be represented warns and uses automatic placement instead.
@@ -2251,7 +2265,7 @@ rewriting a line removes or changes it completely.
 
 **Outputs**
 - `toggle-dpms` — toggle every output's power together (all on, or all off)
-- `power-off-monitors` / `power-on-monitors` — set every output's power to an explicit target; unlike `toggle-dpms`, repeating the same action changes nothing, and an output already in that state is not touched
+- `power-off-monitors` / `power-on-monitors` — set every output's power to an explicit target. Repeating the same action skips outputs already in that state. See [Display power](#display-power) for input wake.
 
 **Keyboard**
 - `switch-layout:next` / `switch-layout:prev` — cycle the XKB layout group, wrapping at the ends. Bare `switch-layout` is `next`. This is the action a bar's layout widget uses; the same toggle a `grp:` xkb option performs can be driven from here instead of a key.

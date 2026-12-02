@@ -34,14 +34,17 @@ use crate::Tide;
 /// disconnected output alive.
 struct ControlData(Option<WeakOutput>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PowerOffReason {
+    Protocol,
+    MonitorAction,
+}
+
 pub struct WlrOutputPowerManagementState {
     #[allow(dead_code)]
     global: GlobalId,
-    /// Logical on/off per output, independent of whether the udev hook
-    /// actually confirmed a real CRTC change -- read back on a fresh
-    /// `get_output_power` bind so a second client sees the state the first
-    /// one set, and defaults to "on" for an output never touched.
-    power: HashMap<Output, bool>,
+    /// Only powered-off outputs need an entry. The reason controls input wake.
+    powered_off: HashMap<Output, PowerOffReason>,
     /// Live per-(output, client) control resources, so a mode change from
     /// any source broadcasts to everyone watching that output, not just
     /// whichever client issued `set_mode` -- matches the protocol's own
@@ -55,23 +58,35 @@ impl WlrOutputPowerManagementState {
         let global = dh.create_global::<Tide, ZwlrOutputPowerManagerV1, ()>(1, ());
         Self {
             global,
-            power: HashMap::new(),
+            powered_off: HashMap::new(),
             controls: Vec::new(),
         }
     }
 
     pub fn is_on(&self, output: &Output) -> bool {
-        self.power.get(output).copied().unwrap_or(true)
+        !self.powered_off.contains_key(output)
     }
 
-    /// Records `output`'s tracked power state and broadcasts it to every
-    /// client watching that output -- the two steps `SetMode` below and
-    /// `Tide::toggle_dpms` (the bindable `toggle-dpms` action, Phase N
-    /// tier 2) both need, factored out so there's one place that does them
-    /// together rather than two copies drifting apart.
     pub fn set(&mut self, output: &Output, on: bool) {
-        self.power.insert(output.clone(), on);
+        if on {
+            self.powered_off.remove(output);
+        } else {
+            self.powered_off
+                .insert(output.clone(), PowerOffReason::Protocol);
+        }
         self.broadcast(output, on);
+    }
+
+    pub(crate) fn set_action_off(&mut self, output: &Output) {
+        self.powered_off
+            .insert(output.clone(), PowerOffReason::MonitorAction);
+        self.broadcast(output, false);
+    }
+
+    pub(crate) fn action_powered_off_outputs(&self) -> impl Iterator<Item = &Output> {
+        self.powered_off.iter().filter_map(|(output, reason)| {
+            (*reason == PowerOffReason::MonitorAction).then_some(output)
+        })
     }
 
     fn broadcast(&self, output: &Output, on: bool) {
@@ -90,10 +105,9 @@ impl WlrOutputPowerManagementState {
     /// wakes every CRTC, see `backend/udev.rs`'s `ActivateSession`
     /// handler). A no-op if `output` was already tracked as on.
     pub fn force_on(&mut self, output: &Output) {
-        if self.power.insert(output.clone(), true) != Some(false) {
-            return;
+        if self.powered_off.remove(output).is_some() {
+            self.broadcast(output, true);
         }
-        self.broadcast(output, true);
     }
 
     /// Drops tracked state for a disconnected output. A reconnected
@@ -104,7 +118,7 @@ impl WlrOutputPowerManagementState {
     /// (defaulting back to "on", the same as any output seen for the
     /// first time).
     pub fn output_removed(&mut self, output: &Output) {
-        self.power.remove(output);
+        self.powered_off.remove(output);
         self.controls.retain(|(o, control)| {
             if o == output {
                 control.failed();

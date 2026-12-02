@@ -2,6 +2,7 @@
 
 mod config_reload;
 mod depth_sleep;
+mod dpms;
 mod ebb;
 mod ebb_trim;
 mod effects;
@@ -17,6 +18,7 @@ pub(crate) use client::trusted_client;
 pub use client::ClientState;
 mod init;
 mod ipc;
+mod lid;
 mod ocean;
 mod output_config;
 pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
@@ -525,9 +527,7 @@ pub struct Tide {
     /// and enables or disables monitors, and the connected monitors that
     /// are currently disabled. See `state/output_heads.rs`.
     pub(crate) output_heads: output_heads::OutputHeads,
-    /// `wlr-output-power-management-unstable-v1`: on/off per output
-    /// (wlogout-style tools, a QuickShell power widget). See
-    /// `handlers/wlr_output_power_management.rs`.
+    /// `wlr-output-power-management-unstable-v1`: power state per output.
     pub wlr_output_power_management_state:
         crate::handlers::wlr_output_power_management::WlrOutputPowerManagementState,
     /// Backend hook for the above: `Some` only under the udev backend
