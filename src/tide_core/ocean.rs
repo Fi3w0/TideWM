@@ -254,6 +254,7 @@ fn grown_reef_edge(current: i32, deficit: i32, ceiling: i32) -> i32 {
         .saturating_add(deficit)
         .min(ceiling)
         .min(MAX_REEF_GROWTH_EDGE)
+        .max(current)
 }
 
 impl OceanSpace {
@@ -1428,8 +1429,14 @@ impl OceanSpace {
                     .toplevel()
                     .and_then(|t| self.entry_output(t.wl_surface()))
             });
-        let mut max_w = i32::MAX;
-        let mut max_h = i32::MAX;
+        // All edge and distance arithmetic runs in i64: two reefs at opposite
+        // accepted coordinate limits are further apart than an i32 can hold.
+        // The growth also stops where the reef's own far edge would pass
+        // `i32::MAX`.
+        let (x0, y0) = (i64::from(rect.loc.x), i64::from(rect.loc.y));
+        let (x1, y1) = (x0 + i64::from(rect.size.w), y0 + i64::from(rect.size.h));
+        let mut max_w = i64::from(i32::MAX) - x0;
+        let mut max_h = i64::from(i32::MAX) - y0;
         for (other_index, other) in self.reefs.iter().enumerate() {
             if other_index == index {
                 continue;
@@ -1437,18 +1444,24 @@ impl OceanSpace {
             if owner.is_some_and(|owner| !self.reef_accepts_output(other, owner)) {
                 continue;
             }
-            let y_overlap = rect.loc.y < other.rect.loc.y + other.rect.size.h
-                && other.rect.loc.y < rect.loc.y + rect.size.h;
-            if y_overlap && other.rect.loc.x >= rect.loc.x + rect.size.w {
-                max_w = max_w.min(other.rect.loc.x - rect.loc.x);
+            let (ox0, oy0) = (i64::from(other.rect.loc.x), i64::from(other.rect.loc.y));
+            let (ox1, oy1) = (
+                ox0 + i64::from(other.rect.size.w),
+                oy0 + i64::from(other.rect.size.h),
+            );
+            let y_overlap = y0 < oy1 && oy0 < y1;
+            if y_overlap && ox0 >= x1 {
+                max_w = max_w.min(ox0 - x0);
             }
-            let x_overlap = rect.loc.x < other.rect.loc.x + other.rect.size.w
-                && other.rect.loc.x < rect.loc.x + rect.size.w;
-            if x_overlap && other.rect.loc.y >= rect.loc.y + rect.size.h {
-                max_h = max_h.min(other.rect.loc.y - rect.loc.y);
+            let x_overlap = x0 < ox1 && ox0 < x1;
+            if x_overlap && oy0 >= y1 {
+                max_h = max_h.min(oy0 - y0);
             }
         }
-        (max_w.max(rect.size.w), max_h.max(rect.size.h))
+        let clamp = |ceiling: i64, current: i32| {
+            i32::try_from(ceiling.max(i64::from(current))).unwrap_or(i32::MAX)
+        };
+        (clamp(max_w, rect.size.w), clamp(max_h, rect.size.h))
     }
 
     pub fn tiled_target_at_view(
@@ -2051,8 +2064,85 @@ mod tests {
         assert_eq!(grown_reef_edge(1920, 100, 1950), 1950);
         assert_eq!(
             grown_reef_edge(i32::MAX - 1, 10, i32::MAX),
-            MAX_REEF_GROWTH_EDGE
+            i32::MAX - 1,
+            "an edge already past the cap never shrinks"
         );
+    }
+
+    fn reef_at(name: &str, x: i32, y: i32, w: i32, h: i32) -> OceanReef {
+        OceanReef::new(
+            name.to_string(),
+            Rectangle::new((x, y).into(), (w, h).into()),
+            true,
+            true,
+            false,
+        )
+    }
+
+    #[test]
+    fn growth_ceiling_survives_reefs_at_opposite_coordinate_limits() {
+        let ocean = OceanSpace {
+            reefs: vec![
+                reef_at("left", -1_073_741_824, 0, 100, 100),
+                reef_at("right", 1_073_741_824, 0, 100, 100),
+                reef_at("below", -1_073_741_824, 1_073_741_824, 100, 100),
+            ],
+            ..Default::default()
+        };
+        // The two reefs are 2147483648 apart on x, which does not fit an i32.
+        let (max_w, max_h) = ocean.growth_ceiling(0);
+        assert_eq!(max_w, i32::MAX);
+        assert_eq!(max_h, 1_073_741_824);
+        let (max_w, _) = ocean.growth_ceiling(1);
+        assert_eq!(max_w, i32::MAX - 1_073_741_824);
+    }
+
+    #[test]
+    fn growth_ceiling_stops_where_the_far_edge_would_pass_i32_max() {
+        let ocean = OceanSpace {
+            reefs: vec![reef_at("edge", i32::MAX - 1000, i32::MAX - 500, 640, 360)],
+            ..Default::default()
+        };
+        assert_eq!(ocean.growth_ceiling(0), (1000, 500));
+    }
+
+    #[test]
+    fn reattaching_a_huge_floating_window_near_the_coordinate_edge_does_not_overflow() {
+        let mut protocol = ProtocolFixture::new();
+        let window = protocol.window();
+        let surface = window.toplevel().unwrap().wl_surface().clone();
+        let mut ocean = OceanSpace::default();
+        let home = i32::MAX - 1000;
+        ocean.bookmarks.insert(
+            "home".to_string(),
+            OceanPoint {
+                x: f64::from(home),
+                y: 0.0,
+            },
+        );
+        ocean.push_migrated_floating(
+            surface.clone(),
+            window,
+            Rectangle::new((0, 0).into(), (1 << 30, 1 << 30).into()),
+            "out",
+        );
+        assert!(ocean.make_tiled_with_size(
+            &surface,
+            "out",
+            (640, 360).into(),
+            None,
+            true,
+            8,
+            SplitBias::Auto,
+        ));
+        for reef in &ocean.reefs {
+            assert!(
+                reef.rect.loc.x.checked_add(reef.rect.size.w).is_some(),
+                "reef {:?} overflows i32 on x",
+                reef.rect
+            );
+            assert!(reef.rect.loc.y.checked_add(reef.rect.size.h).is_some());
+        }
     }
 
     #[test]
