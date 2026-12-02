@@ -135,3 +135,44 @@ fn bell_throttle_accepts_the_first_ring_and_rejects_a_flood() {
         now + Duration::from_millis(60)
     ));
 }
+
+#[test]
+fn ringing_the_bell_is_throttled_and_names_the_window() {
+    if run_isolated(
+        "TIDEWM_TEST_SYSTEM_BELL_RING",
+        concat!(
+            module_path!(),
+            "::ringing_the_bell_is_throttled_and_names_the_window"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    use smithay::wayland::xdg_system_bell::XdgSystemBellHandler;
+    let (mut fixture, _) = Fixture::with_window();
+    let surface = fixture
+        .state
+        .space
+        .elements()
+        .next()
+        .and_then(|window| window.toplevel())
+        .map(|toplevel| toplevel.wl_surface().clone())
+        .expect("the fixture maps one window");
+
+    // The first ring is accepted and recorded; an immediate repeat is
+    // dropped and leaves the recorded time untouched.
+    assert!(fixture.state.last_bell.is_none());
+    fixture.state.ring(Some(surface.clone()));
+    let first = fixture.state.last_bell.expect("the first ring is recorded");
+    fixture.state.ring(Some(surface.clone()));
+    assert_eq!(fixture.state.last_bell, Some(first));
+
+    // The event for a mapped window carries that window's snapshot.
+    let line = IpcEvent::SystemBell {
+        surface: Some(surface),
+    }
+    .to_json_line(&fixture.state);
+    let wire: serde_json::Value = serde_json::from_slice(&line).unwrap();
+    assert_eq!(wire["event"], "system-bell", "{wire}");
+    assert!(wire["data"]["window_id"].is_number(), "{wire}");
+}

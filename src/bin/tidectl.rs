@@ -596,7 +596,7 @@ fn fail(msg: &str) -> ! {
 /// `tidectl subscribe [event...]`: opens the long-lived subscribe mode and
 /// prints one JSON line per matching event until the compositor closes the
 /// connection. Event names are the IPC `events` array entries (`window`,
-/// `workspace`, `focus`, `urgent`, `depth`, `config`); with no arguments
+/// `workspace`, `focus`, `urgent`, `depth`, `config`, `bell`); with no arguments
 /// every kind is subscribed. A stale socket file (TideWM gone without a
 /// clean drop) is removed and auto-discovery runs again, same as the
 /// one-shot path. An explicit `--socket` is never removed or replaced.

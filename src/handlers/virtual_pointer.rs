@@ -2,16 +2,18 @@
 //!
 //! A virtual pointer (wayvnc, a remote-input tool) is handled like a real
 //! mouse: its motion, buttons and scroll go through `process_input_event`,
-//! so binds, grabs, pointer locks, idle activity and the session lock see
-//! exactly the same events. It differs from one in a few ways:
+//! so binds, idle activity and the session lock see the same events. It
+//! differs from one in a few ways:
 //!
 //! - Smithay buffers axis requests until the client's `frame`, so one scroll
 //!   reaches the shared input path as a single `PointerAxis` event.
-//! - Absolute motion is mapped onto the output the client attached to its
-//!   pointer when it named one and that output still exists, via
-//!   `MappedInputDevice::configured_output` in `tide_core/input.rs`; without
-//!   one it falls back to the same first-output placement as an unconfigured
-//!   device.
+//! - `MappedInputDevice::configured_output` in `tide_core/input.rs` returns
+//!   the output the client attached to its pointer. Absolute motion is
+//!   mapped onto it when it still exists, else onto the first physical
+//!   output like an unconfigured device; relative motion is clamped to it,
+//!   or to the whole layout when none is attached.
+//! - Like any absolute device, absolute motion does not check pointer
+//!   constraints (locks and confinement), which relative motion does.
 //! - Buttons the client left held are released when the pointer object is
 //!   destroyed, the way libinput releases an unplugged mouse.
 
