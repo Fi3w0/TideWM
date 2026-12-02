@@ -19,7 +19,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::Deserialize;
@@ -697,6 +697,7 @@ pub fn init(event_loop: &mut EventLoop<Tide>) -> std::io::Result<SocketGuard> {
     let accept_handle = loop_handle.clone();
     let active_connections = Arc::new(AtomicUsize::new(0));
     let accept_connections = active_connections.clone();
+    let mut limit_warning = DroppedClientWarning::default();
     loop_handle
         .insert_source(
             Generic::new(listener, Interest::READ, Mode::Level),
@@ -707,7 +708,13 @@ pub fn init(event_loop: &mut EventLoop<Tide>) -> std::io::Result<SocketGuard> {
                 match listener.accept() {
                     Ok((stream, _addr)) => {
                         if accept_connections.load(Ordering::Acquire) >= MAX_CONNECTIONS {
-                            tracing::warn!(limit = MAX_CONNECTIONS, "IPC connection limit reached; dropping client");
+                            if let Some(dropped) = limit_warning.note(Instant::now()) {
+                                tracing::warn!(
+                                    limit = MAX_CONNECTIONS,
+                                    dropped,
+                                    "IPC connection limit reached; dropping clients"
+                                );
+                            }
                             return Ok(PostAction::Continue);
                         }
                         if let Err(err) = stream.set_nonblocking(true) {
@@ -1117,6 +1124,13 @@ fn response_payload(line: &[u8], state: &mut Tide) -> Vec<u8> {
     payload
 }
 
+/// One request line answered exactly as a socket client would see it, for
+/// state-level tests that have no socket.
+#[cfg(test)]
+pub(crate) fn test_response(state: &mut Tide, line: &str) -> serde_json::Value {
+    serde_json::from_slice(&response_payload(line.as_bytes(), state)).unwrap()
+}
+
 fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
     match request {
         Request::Outputs => json!({ "ok": true, "data": outputs_json(state) }),
@@ -1257,6 +1271,9 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
 /// registered by the connection callback can reach the client before the
 /// loop stops. Other actions remain synchronous, preserving batch order.
 fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String> {
+    if let Some(err) = unresolved_action_target(state, &action) {
+        return Err(err);
+    }
     if let config::Action::SetEngine(target) = action {
         return state
             .migrate_spatial_engine(target)
@@ -1281,6 +1298,67 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
     } else {
         state.run_action(action);
         Ok(())
+    }
+}
+
+/// Throttles the connection-limit warning so a flood of clients writes one
+/// log line per interval, carrying how many were dropped, instead of one
+/// line per client.
+#[derive(Default)]
+struct DroppedClientWarning {
+    last: Option<Instant>,
+    dropped: u64,
+}
+
+impl DroppedClientWarning {
+    const INTERVAL: Duration = Duration::from_secs(10);
+
+    /// Counts one dropped client; returns the count to report when a warning
+    /// is due, then starts counting again.
+    fn note(&mut self, now: Instant) -> Option<u64> {
+        self.dropped += 1;
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < Self::INTERVAL)
+        {
+            return None;
+        }
+        self.last = Some(now);
+        Some(std::mem::take(&mut self.dropped))
+    }
+}
+
+/// A named target the action would silently ignore: a workspace name with no
+/// `workspace_names` entry, an Ocean bookmark that does not exist, or a mode
+/// with no `mode { }` block. Keybinds keep logging and ignoring these; IPC
+/// callers get an error instead of a false `ok`. Checked when the action
+/// runs, so earlier actions in a batch have already taken effect.
+fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<String> {
+    use config::{Action, WorkspaceRef};
+    let ocean = state.spatial.engine.ownership() == config::SpatialOwnership::Ocean;
+    let workspace_name = match action {
+        Action::SwitchWorkspace(WorkspaceRef::Name(name)) if ocean => {
+            return (!state.spatial.ocean.has_bookmark(name))
+                .then(|| format!("unknown Ocean bookmark: {name}"));
+        }
+        // Outside the switch, Ocean gives workspace targets no meaning and
+        // the engine reports that itself.
+        _ if ocean => None,
+        Action::SwitchWorkspace(WorkspaceRef::Name(name))
+        | Action::SwitchWorkspaceOn(_, WorkspaceRef::Name(name))
+        | Action::MoveToWorkspace(WorkspaceRef::Name(name))
+        | Action::MoveColumnToWorkspace(WorkspaceRef::Name(name)) => Some(name),
+        _ => None,
+    };
+    if let Some(name) = workspace_name {
+        return (!state.config.workspace_names.contains_key(name))
+            .then(|| format!("unknown workspace name: {name}"));
+    }
+    match action {
+        Action::EnterMode(name) if !state.config.modes.contains_key(name) => {
+            Some(format!("unknown mode: {name}"))
+        }
+        _ => None,
     }
 }
 
@@ -2218,6 +2296,22 @@ pub(crate) fn focus_rank_regression(state: &mut Tide, windows: &[smithay::deskto
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_limit_warning_logs_once_per_interval_with_a_count() {
+        let start = Instant::now();
+        let mut warning = DroppedClientWarning::default();
+        assert_eq!(warning.note(start), Some(1), "the first drop warns at once");
+        for _ in 0..238 {
+            assert_eq!(warning.note(start + Duration::from_secs(1)), None);
+        }
+        assert_eq!(
+            warning.note(start + DroppedClientWarning::INTERVAL),
+            Some(239),
+            "the next warning reports every client dropped since the last"
+        );
+        assert_eq!(warning.note(start + DroppedClientWarning::INTERVAL), None);
+    }
 
     #[test]
     fn depth_updates_are_atomic_and_validate_types_ranges_and_path_expansion() {

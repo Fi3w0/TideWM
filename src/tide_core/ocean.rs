@@ -542,6 +542,11 @@ impl OceanSpace {
         true
     }
 
+    /// Whether a bookmark called `name` exists (configured or set at runtime).
+    pub fn has_bookmark(&self, name: &str) -> bool {
+        self.bookmarks.contains_key(name)
+    }
+
     pub fn animate_to_bookmark(
         &mut self,
         output: &str,

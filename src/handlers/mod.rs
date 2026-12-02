@@ -545,6 +545,10 @@ mod output_pacing_test;
 mod actions_small_test;
 
 #[cfg(test)]
+#[path = "ipc_action_errors_test.rs"]
+mod ipc_action_errors_test;
+
+#[cfg(test)]
 #[path = "pointer_fixture.rs"]
 mod pointer_fixture;
 
