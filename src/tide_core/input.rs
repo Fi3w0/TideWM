@@ -602,10 +602,7 @@ impl Tide {
         let device_config = self.config.input.resolve_device(device.name().as_ref());
         apply_device_calibration(&device_config, device, false);
         apply_device_overrides(&device_config, device);
-        if !self.input.known_input_devices.contains(device) {
-            self.input.known_input_devices.push(device.clone());
-        }
-        self.refresh_input_device_outputs();
+        self.track_input_device(device);
     }
 
     /// Disables or re-enables every touchpad (`toggle-touchpad`). The choice
@@ -623,10 +620,7 @@ impl Tide {
     }
 
     pub(crate) fn unregister_input_device(&mut self, device: &InputDevice) {
-        self.input
-            .known_input_devices
-            .retain(|known| known != device);
-        self.input.input_device_outputs.remove(device);
+        self.untrack_input_device(device);
     }
 
     pub(crate) fn reapply_input_device_config(&mut self, previous_rules: &[InputDeviceConfig]) {
@@ -1072,9 +1066,9 @@ impl Tide {
             )
         });
 
-        let repeat_delay = Duration::from_millis(self.config.input.repeat_delay.max(0) as u64);
-        self.accessibility.as_ref().unwrap().process_key(
-            repeat_delay,
+        self.accessibility.as_ref().unwrap().process_key_gated(
+            &self.session_lock,
+            Duration::from_millis(self.config.input.repeat_delay.max(0) as u64),
             time,
             key_state == KeyState::Released,
             mods,
@@ -1099,6 +1093,7 @@ impl Tide {
     /// released. Backend-agnostic on purpose -- a udev VT switch that
     /// eats a release mid-chord is the same shape of problem.
     pub(crate) fn release_stuck_keys(&mut self) {
+        self.clear_dpms_wake_keys();
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
@@ -1159,14 +1154,16 @@ impl Tide {
     where
         I::Device: MappedInputDevice,
     {
-        // Device topology changes aren't user activity; every other variant
-        // reaching this function is a real keyboard/pointer/touch event.
+        // Device topology changes don't count as user activity.
         if !matches!(
             event,
             InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
         ) {
             self.idle_notifier_state.notify_activity(&self.seat);
             self.input.last_activity = std::time::Instant::now();
+        }
+        if self.handle_dpms_input(&event) {
+            return;
         }
 
         match event {
@@ -2927,18 +2924,7 @@ impl Tide {
                 pointer.frame(self);
             }
             InputEvent::SwitchToggle { event, .. } => {
-                // libinput's switch capability (laptop lid, tablet-mode
-                // hinge) -- udev backend only, winit can't surface it. The
-                // `notify_activity` call above already ran for this event,
-                // which is correct for lid-open (user came back) and a
-                // harmless no-op for lid-close: on a system running
-                // systemd-logind, its own `HandleLidSwitch=` policy decides
-                // suspend/lock/ignore independently, so we're not racing it
-                // either way -- and on a system without logind, nothing else
-                // is racing this either. A
-                // `switch()` of `None` would mean libinput introduced a
-                // switch type Smithay doesn't name -- log and ignore
-                // rather than panic on a future enum extension.
+                // libinput reports lid and tablet-mode switches under udev.
                 let Some(switch) = event.switch() else {
                     tracing::debug!("Switch toggle for an unknown switch type, ignoring");
                     return;
@@ -2955,6 +2941,7 @@ impl Tide {
                             return;
                         }
                         tracing::info!(closed, "Lid {}", if closed { "closed" } else { "opened" });
+                        self.refresh_lid_outputs();
                         let action = if closed {
                             self.config.switch_events.lid_close.clone()
                         } else {

@@ -7,6 +7,32 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Config warnings show the source file and line when available. Misspelled
   settings and blocks suggest the closest valid name in the warning panel,
   `tidectl diagnostics`, and `TideWM --validate`.
+- Closing a laptop lid with an external display enabled moves windows and
+  workspaces off the built-in panel. Opening the lid brings the panel back.
+- Keyboard, pointer, or touch input wakes monitors put to sleep by a TideWM
+  power action. The waking key press is consumed.
+- The Depth artwork decoder reuses one thread when you change the image
+  instead of starting a new one each time, so it leaves less memory behind.
+- Apps can use the Wayland alpha modifier to set surface opacity.
+- Focused apps can request pointer warps within their own surface.
+- Wayland clients can schedule when a surface commit takes effect.
+- Wayland games can pace FIFO updates against display refreshes.
+- With Depth on, a window whose dialog has focus (a Save dialog, a file
+  picker) no longer falls asleep behind it.
+- In Ocean, bars that use ext-workspace (waybar's `ext/workspaces`) show no
+  workspaces, since Ocean has none, and clicking a stale one does nothing.
+  Bars can no longer switch workspaces while the screen is locked.
+- Taskbars can no longer close, maximize or fullscreen windows while the
+  screen is locked.
+- Wave config scripts are capped at 64 MiB of Lua memory, so a runaway
+  script fails with an error instead of eating the compositor's memory.
+- On a real session the Wayland seat now carries the system seat's name
+  (`seat0`) instead of `winit`.
+- With the `accessibility` feature, a screen reader no longer hears keys
+  typed on the lock screen, and it can no longer hold Ctrl or Alt back
+  from Ctrl+Alt+F<N> VT switching.
+- List input devices with `tidectl devices` and watch for additions and
+  removals with `tidectl subscribe device`.
 
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 

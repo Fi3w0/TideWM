@@ -102,6 +102,7 @@ impl CompositorHandler for Tide {
         // regular `commit` callback is too late because the transaction has
         // already been applied by then.
         add_pre_commit_hook::<Tide, _>(surface, |state, _dh, surface| {
+            state.schedule_commit_timestamp(surface);
             let (maybe_dmabuf, acquire_point) = with_states(surface, |surface_data| {
                 let acquire = surface_data
                     .cached_state
@@ -168,6 +169,7 @@ impl CompositorHandler for Tide {
         } else {
             on_commit_buffer_handler::<Self>(surface);
         }
+        self.track_fifo_barrier(surface);
         if let Some(gpu) = &self.udev_gpu {
             // `early_import` alone leaves a `MultiTexture` in Smithay's
             // multi-renderer cache. The udev bridge also exposes the copied
@@ -228,6 +230,8 @@ impl CompositorHandler for Tide {
 
     fn destroyed(&mut self, surface: &WlSurface) {
         super::explicit_sync::release_cancelled(surface);
+        self.forget_fifo_barrier(surface);
+        self.cancel_commit_timestamps(surface);
         self.remove_surface_buffer_blockers(surface);
         if self.input.classic_tile_drag.as_ref() == Some(surface) {
             self.input.classic_tile_drag = None;

@@ -18,11 +18,11 @@ use smithay::{
 };
 use std::{
     collections::HashMap,
-    io::{Read, Write},
+    io::Write,
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::PathBuf,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub(super) const BTN_LEFT: u32 = 0x110;
@@ -324,31 +324,9 @@ impl Fixture {
     }
 
     pub fn dispatch(&mut self) -> Vec<(u32, u16, Vec<u8>)> {
-        self.event_loop
-            .dispatch(Some(Duration::ZERO), &mut self.state)
-            .unwrap();
-        self.state.display_handle.flush_clients().unwrap();
-        let mut bytes = Vec::new();
-        let mut buffer = [0; 4096];
-        loop {
-            match self.peer.read(&mut buffer) {
-                Ok(n) if n > 0 => bytes.extend_from_slice(&buffer[..n]),
-                Ok(0) if !bytes.is_empty() => break,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                other => panic!("unexpected Wayland read: {other:?}"),
-            }
-        }
-        let mut events = Vec::new();
-        let mut offset = 0;
-        while offset < bytes.len() {
-            let object = u32::from_ne_bytes(bytes[offset..offset + 4].try_into().unwrap());
-            let header = u32::from_ne_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
-            let size = (header >> 16) as usize;
-            assert!(size >= 8 && offset + size <= bytes.len());
-            let body = bytes[offset + 8..offset + size].to_vec();
-            assert_ne!((object, header as u16), (1, 0), "protocol error: {body:?}");
-            events.push((object, header as u16, body));
-            offset += size;
+        let events = self.dispatch_raw();
+        for (object, opcode, body) in &events {
+            assert_ne!((*object, *opcode), (1, 0), "protocol error: {body:?}");
         }
         events
     }
@@ -365,7 +343,7 @@ impl Fixture {
     /// for tests of states newer than version 1 (`suspended` needs 6).
     pub fn with_window_xdg(xdg_version: u32) -> (Self, Point<i32, Logical>) {
         let mut event_loop = EventLoop::try_new().unwrap();
-        let state = Tide::new(&mut event_loop, Display::new().unwrap());
+        let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
         let (server, peer) = UnixStream::pair().unwrap();
         state
             .display_handle
@@ -406,22 +384,7 @@ impl Fixture {
         );
         fixture.state.space.map_output(&output, (0, 0));
 
-        fixture.request(1, 1, &[2], &[]);
-        let globals: Vec<_> = fixture
-            .dispatch()
-            .into_iter()
-            .filter_map(|(object, opcode, body)| {
-                if object != 2 || opcode != 0 {
-                    return None;
-                }
-                let name = u32::from_ne_bytes(body[..4].try_into().unwrap());
-                let length = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
-                Some((
-                    String::from_utf8(body[8..8 + length - 1].to_vec()).unwrap(),
-                    name,
-                ))
-            })
-            .collect();
+        let globals = fixture.registry_globals(2);
         for (interface, id, version) in [
             ("wl_compositor", 3_u32, 4_u32),
             ("xdg_wm_base", 4, xdg_version),
@@ -431,15 +394,7 @@ impl Fixture {
             ("zwp_pointer_constraints_v1", POINTER_CONSTRAINTS, 1),
             ("zwp_relative_pointer_manager_v1", 9, 1),
         ] {
-            let name = globals
-                .iter()
-                .find(|(candidate, _)| candidate == interface)
-                .unwrap_or_else(|| panic!("{interface} not advertised"))
-                .1;
-            let mut tail = string(interface);
-            tail.extend_from_slice(&version.to_ne_bytes());
-            tail.extend_from_slice(&id.to_ne_bytes());
-            fixture.request(2, 0, &[name], &tail);
+            fixture.bind_global(2, &globals, interface, id, version);
         }
         fixture.request(7, 0, &[WL_POINTER], &[]); // wl_seat.get_pointer
         fixture.request(9, 1, &[RELATIVE_POINTER, WL_POINTER], &[]); // get_relative_pointer
@@ -497,7 +452,7 @@ pub(super) fn count(events: &[(u32, u16, Vec<u8>)], object: u32, opcode: u16) ->
 /// Run `name` in a child process with its own config directory, because the
 /// compositor reads its config from `XDG_CONFIG_HOME` once at startup.
 /// Returns `true` in the parent (the child already ran the test body).
-pub(super) fn run_isolated(child_var: &str, name: &str, config: &str) -> bool {
+pub(crate) fn run_isolated(child_var: &str, name: &str, config: &str) -> bool {
     if std::env::var_os(child_var).is_some() {
         return false;
     }

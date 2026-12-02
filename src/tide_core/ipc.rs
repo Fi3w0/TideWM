@@ -37,6 +37,10 @@ use smithay::{
     wayland::content_type::ContentTypeSurfaceCachedState,
 };
 
+use super::{
+    ipc_devices::InputDeviceInfo,
+    ipc_snapshots::{cursor_position_json, layers_json},
+};
 use crate::{config, state::Tide};
 
 /// A client that never completes a request line within this many bytes
@@ -153,6 +157,7 @@ enum Request {
     /// `current_idx` is a zero-based index into `names`; `codes` is
     /// TideWM's own addition, the configured `xkb_layout` split on commas.
     KeyboardLayouts,
+    Devices,
     /// Compositor-side facts for `tidectl doctor`/`report`: version, build
     /// profile, commit, backend, uptime, engine, config path and warnings,
     /// and counts that a bug report wants without guessing from the host.
@@ -295,6 +300,8 @@ pub(crate) enum EventKind {
     Config,
     /// `layout-changed`.
     Layout,
+    /// `device-added`, `device-removed`.
+    Device,
     /// `output-changed`: a monitor appeared, disappeared, or changed mode,
     /// scale, position or transform.
     Output,
@@ -310,7 +317,7 @@ pub(crate) enum EventKind {
 }
 
 impl EventKind {
-    const ALL: [EventKind; 13] = [
+    const ALL: [EventKind; 14] = [
         EventKind::Window,
         EventKind::Workspace,
         EventKind::Focus,
@@ -318,6 +325,7 @@ impl EventKind {
         EventKind::Depth,
         EventKind::Config,
         EventKind::Layout,
+        EventKind::Device,
         EventKind::Output,
         EventKind::Mode,
         EventKind::Engine,
@@ -339,6 +347,7 @@ impl EventKind {
             EventKind::Depth => "depth",
             EventKind::Config => "config",
             EventKind::Layout => "layout",
+            EventKind::Device => "device",
             EventKind::Output => "output",
             EventKind::Mode => "mode",
             EventKind::Engine => "engine",
@@ -422,6 +431,12 @@ pub(crate) enum IpcEvent {
         names: Vec<String>,
         codes: Vec<String>,
     },
+    DeviceAdded {
+        info: InputDeviceInfo,
+    },
+    DeviceRemoved {
+        info: InputDeviceInfo,
+    },
     /// `change` is `added`, `removed` or `changed`.
     OutputChanged {
         output: String,
@@ -463,6 +478,7 @@ impl IpcEvent {
             IpcEvent::EbbWarning { .. } | IpcEvent::EbbPressure { .. } => EventKind::Ebb,
             IpcEvent::ConfigReloaded => EventKind::Config,
             IpcEvent::LayoutChanged { .. } => EventKind::Layout,
+            IpcEvent::DeviceAdded { .. } | IpcEvent::DeviceRemoved { .. } => EventKind::Device,
             IpcEvent::OutputChanged { .. } => EventKind::Output,
             IpcEvent::ModeChanged { .. } => EventKind::Mode,
             IpcEvent::EngineChanged { .. } => EventKind::Engine,
@@ -490,6 +506,8 @@ impl IpcEvent {
             IpcEvent::EbbPressure { .. } => "ebb-pressure",
             IpcEvent::ConfigReloaded => "config-reloaded",
             IpcEvent::LayoutChanged { .. } => "layout-changed",
+            IpcEvent::DeviceAdded { .. } => "device-added",
+            IpcEvent::DeviceRemoved { .. } => "device-removed",
             IpcEvent::OutputChanged { .. } => "output-changed",
             IpcEvent::ModeChanged { .. } => "mode-changed",
             IpcEvent::EngineChanged { .. } => "engine-changed",
@@ -554,6 +572,7 @@ impl IpcEvent {
                 "names": names,
                 "codes": codes,
             }),
+            IpcEvent::DeviceAdded { info } | IpcEvent::DeviceRemoved { info } => json!(info),
             IpcEvent::OutputChanged { output, change } => json!({
                 "output": output,
                 "change": change,
@@ -602,7 +621,7 @@ pub(crate) struct IpcSubscriber {
     /// Keeps this long-lived connection included in `MAX_CONNECTIONS`.
     /// The request-side lease is transferred here when a subscribe request
     /// is converted, then released automatically when the subscriber drops.
-    _connection_lease: ConnectionLease,
+    pub(crate) _connection_lease: ConnectionLease,
     /// Write handle. Distinct FD from `read_source`'s owned stream (both
     /// are `dup()`s of the original socket), so a write here doesn't
     /// disturb calloop's read-side readiness tracking.
@@ -1171,6 +1190,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
         }
         Request::CursorPosition => cursor_position_json(state),
         Request::Layers => json!({ "ok": true, "data": layers_json(state) }),
+        Request::Devices => json!({ "ok": true, "data": state.input_devices() }),
         Request::KeyboardLayouts => match state.keyboard_layouts() {
             Some((group, names)) => json!({ "ok": true, "data": {
                 "current_idx": group,
@@ -1267,9 +1287,9 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
     }
 }
 
-/// `quit` needs one event-loop turn of grace so the tiny success response
-/// registered by the connection callback can reach the client before the
-/// loop stops. Other actions remain synchronous, preserving batch order.
+/// `quit` waits one event-loop turn so its success response reaches the
+/// client first; other actions run synchronously in batch order. Not
+/// lock-gated on purpose: the 0600 socket means the session owner, as in niri.
 fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String> {
     if let Some(err) = unresolved_action_target(state, &action) {
         return Err(err);
@@ -1534,41 +1554,6 @@ fn scroll_json(state: &Tide, output: &str) -> serde_json::Value {
         "offset": state.spatial.workspaces.layout.scroll.offset(output, state.spatial.workspaces.layout.scroll_key(workspace)),
         "columns": columns,
     })
-}
-
-/// The pointer location in global logical coordinates and the output under
-/// it, sharing `pointer_output`'s one rule for every engine. A locked
-/// pointer reports its frozen location, which is where it is drawn.
-fn cursor_position_json(state: &Tide) -> serde_json::Value {
-    let Some(pointer) = state.seat.get_pointer() else {
-        return json!({ "ok": false, "error": "no pointer on the seat" });
-    };
-    let location = pointer.current_location();
-    json!({ "ok": true, "data": {
-        "x": location.x,
-        "y": location.y,
-        "output": state.pointer_output().map(|output| output.name()),
-    } })
-}
-
-fn layers_json(state: &Tide) -> serde_json::Value {
-    let mut layers = Vec::new();
-    for output in state.space.outputs() {
-        let map = smithay::desktop::layer_map_for_output(output);
-        for layer in map.layers() {
-            let geometry = map.layer_geometry(layer);
-            layers.push(json!({
-                "namespace": layer.namespace(),
-                "layer": format!("{:?}", layer.layer()).to_ascii_lowercase(),
-                "output": output.name(),
-                "geometry": geometry.map(|g| json!({
-                    "x": g.loc.x, "y": g.loc.y, "width": g.size.w, "height": g.size.h,
-                })),
-                "pid": state.client_pid(layer.wl_surface()),
-            }));
-        }
-    }
-    json!(layers)
 }
 
 fn workspaces_json(state: &Tide) -> serde_json::Value {
@@ -2512,7 +2497,7 @@ mod tests {
 
     #[test]
     fn event_kind_all_lists_every_channel_once() {
-        assert_eq!(EventKind::ALL.len(), 13);
+        assert_eq!(EventKind::ALL.len(), 14);
         assert!(EventKind::ALL.contains(&EventKind::Bell));
         // A duplicate or missing entry would make the subscribe ack lie
         // about the channel set.
@@ -2837,6 +2822,7 @@ mod tests {
         assert_eq!(EventKind::Urgent.wire_name(), "urgent");
         assert_eq!(EventKind::Depth.wire_name(), "depth");
         assert_eq!(EventKind::Config.wire_name(), "config");
+        assert_eq!(EventKind::Device.wire_name(), "device");
         assert_eq!(EventKind::Output.wire_name(), "output");
         assert_eq!(EventKind::Mode.wire_name(), "mode");
         assert_eq!(EventKind::Engine.wire_name(), "engine");

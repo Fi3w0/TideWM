@@ -12,6 +12,123 @@ Every TideWM release in full technical detail, newest first. For a short summary
   reported warnings. Keys and block names get section-specific edit-distance
   suggestions. The warning collector retains distinct diagnostics beyond
   the former 64-entry limit.
+- udev identifies internal panels from DRM connector types (eDP, LVDS and
+  DSI). Lid policy reuses the output-management disable path and restores
+  only panels it disabled, using the current Wave output block for mode
+  selection. It also checks for a usable panel after hotplug, config reload
+  and VT resume.
+- DPMS tracks the origin of each power-off. Input wakes outputs powered off
+  by `power-off-monitors` or `toggle-dpms`, preserving the session lock.
+  Virtual keyboard and pointer events (matched by backend type) never wake.
+  The waking key and its release are consumed before XKB. Pointer and
+  touch events continue through normal dispatch.
+- `visual/depth_background.rs`: the artwork decoder is one lazily started,
+  long-lived `depth-artwork` thread instead of a thread per asset, so its
+  malloc arena (which glibc cannot trim) is reused across reselections and
+  reloads. A single pending-request slot coalesces rapid reselections; a reset
+  drops the result receiver and sends `Cancel`, which frees GIF state. The
+  per-asset decode gate and cancel flag are gone because one thread already
+  serialises decodes. Stills no longer round-trip their encoded bytes through
+  an `Arc<[u8]>` copy (only GIFs keep them to loop) and the source is dropped
+  as soon as its frame is produced. Frames are still decoded at full source
+  size: a display-size downscale was left out because it cannot be airtight
+  (windows spanning outputs, Ocean zoom, later mode or scale changes) and
+  would change how the artwork is sampled.
+- Register `wp_alpha_modifier_v1` for every client. Smithay applies the
+  committed multiplier to each surface render element. Route cursors with
+  changed opacity through composition so the DRM cursor-plane cache cannot
+  reuse pixels from before a multiplier-only commit.
+- Register `wp_pointer_warp_v1` for every client, since it only acts on the
+  client's own focused surface. Check the pointer resource, current focus,
+  enter serial, surface bounds and destination hit before dispatching
+  motion. Active pointer constraints take precedence.
+- Register `wp_commit_timing_manager_v1` for every client. The pinned
+  Smithay stores the raw timestamp fields, so the pre-commit hook ignores
+  malformed ones and over-budget ones (256 per client, 2048 total). It also
+  ignores targets more than one second ahead, so a commit is never parked.
+  The rest wait on monotonic calloop timers, whose expiry wakes the Smithay
+  client transaction queue even when no output is painting, on both
+  backends. Dropping the client from inside a commit hook is avoided.
+- Register `wp_fifo_manager_v1` for every client, since Flatpak games need
+  it. Match applied barriers to visible native frames and signal on DRM
+  VBlank or estimated VBlank for an unchanged frame. Winit signals after
+  the nested frame tick. Hidden, unpowered and disconnected surfaces
+  progress through the backend tick fallback.
+- Move `ClientState` and `trusted_client` to `state/client.rs`, the Wayland
+  socket setup to `state/wayland_socket.rs`, the security-context handler
+  to `handlers/security_context.rs` and the fullscreen scanout label to
+  `backend/udev_scanout_label.rs`, to keep the ratcheted files from growing.
+- `state/depth_sleep.rs`: `depth_busy_windows` now also returns
+  `depth_focus_chain`, the focused window and every `dialog_parent` above
+  it (`xdg_toplevel.set_parent` or an xdg-foreign import; xwayland-satellite
+  maps X11 `WM_TRANSIENT_FOR` onto `set_parent`, so X11 dialogs are
+  covered). A repeated surface ends the walk, so a parent cycle cannot
+  loop. Before, Depth slept an editor while its modal Save dialog held
+  focus. Test: `handlers/depth_sleep_test.rs`
+  `depth_keeps_the_parent_of_a_focused_dialog_awake`.
+- `handlers/ext_workspace.rs`: Ocean has no workspaces, so
+  `refresh_ext_workspaces` advertises none while Ocean owns the layout
+  (the IPC `workspaces` query already answered `[]` there), and
+  `migrate_spatial_engine` already re-advertises on every engine switch.
+  The check sits in the ext-workspace refresh, not in
+  `advertised_workspaces`, because `state/workspace.rs` is on the
+  archcheck size ratchet and IPC gates Ocean itself.
+  `apply_ext_workspace_activation` returns early under Ocean (a client can
+  still hold a handle from before the switch) and while
+  `activation_blocked()` (session locking or locked, or an exclusive
+  layer), then runs `Action::SwitchWorkspaceOn(output, Number(n))` through
+  `run_action`, the entry keybinds and IPC use, instead of calling
+  `switch_workspace` directly. The inline tests moved to
+  `handlers/ext_workspace_tests.rs`, with two new ones: an Ocean switch
+  empties every group and a stale activation leaves the active workspace
+  alone, and a locked session ignores an activation that works once
+  unlocked. Audit finding 4 (gemini-code-audit-2026-11-30).
+- `handlers/wlr_foreign_toplevel_lock.rs` (new): `close`,
+  `set_maximized`/`unset_maximized` and `set_fullscreen`/`unset_fullscreen`
+  are dropped while `session_lock` is not `Unlocked`. `activate` was
+  already refused by `activate_toplevel`; minimize is a no-op. IPC
+  `action` stays allowed while locked on purpose: the socket is `0600`, so
+  a caller is the session owner, the same trust niri gives its socket; the
+  doc comment on `ipc::run_ipc_action` says so. Inline tests moved to
+  `handlers/wlr_foreign_toplevel_tests.rs`, plus a raw-protocol test that
+  binds the manager, locks, and checks that no `xdg_toplevel.close`,
+  maximize or fullscreen reaches the window.
+- `tide_core/wave_lua.rs` (new, split out of `wave.rs` with the text-only
+  loaders): `new_lua` calls `Lua::set_memory_limit(LUA_MEMORY_LIMIT)`,
+  64 MiB, an internal constant with no config key. It covers the session
+  VM, staged reloads, `tidectl eval`, `on` handlers and the test
+  `evaluate`, which all come from `new_lua`. The instruction budget never
+  counted allocation, so `string.rep("x", 2^31)` was one instruction and
+  2 GiB. Measured on a copy of a large real config (17 KiB of Wave over
+  five files): 19 KiB for the empty state, 117 KiB after loading, 48 KiB
+  after a full GC, so the cap is over 500 times the real need. Test:
+  `config_lua_memory_is_capped` (a 512 MiB `string.rep` fails, the state
+  stays usable). Audit finding 2c.
+- `backend/seat.rs` (new): the `wl_seat` is named after libseat's
+  `session.seat()` on the native backend and `winit` only when nested, as
+  niri does. `main.rs` opens the libseat session before `Tide::new` so
+  the seat is created with the right name; `Tide::new` takes the seat
+  name, and `udev::init_udev` takes the already opened session. The
+  smallvil comments around the seat creation went with it. Audit D3.
+- `accessibility/lock_gate.rs` (new): `process_key_gated` skips the
+  KeyboardMonitor while the session is not `Unlocked`: no `KeyEvent` is
+  queued and the key passes (fail open, like the DBus backpressure path),
+  so a lock-screen password never streams to a watcher. A release behind
+  the lock drops the suppressed-key and recipient records, so a key
+  grabbed before locking is not treated as held after unlocking. This
+  also stops Orca shortcuts on the lock screen, the trade-off the audit
+  named. `accessibility/dbus.rs`: `SetKeyGrabs` drops `Control_L/R` and
+  `Alt_L/R` from the bare-modifier list, because a grabbed modifier's
+  first press skips XKB and would break Ctrl+Alt+F<N>. A client that
+  grabs a full keystroke or the whole keyboard can still swallow the VT
+  key itself. Inline tests moved to `accessibility/tests.rs`, with tests
+  for both. Audit finding 1.
+- `devices` query and `device` subscription channel (`device-added`,
+  `device-removed`); the IPC revision stays 1 because both are additive. The
+  query reads live libinput settings and resolved output mappings from the
+  tracked udev seat, or returns two name-and-type entries under winit.
+  Additions emit after configuration and mapping. Removals carry the final
+  device snapshot and emit after the device leaves the list.
 
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 

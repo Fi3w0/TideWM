@@ -629,15 +629,14 @@ pub fn init_winit(
                     &render_result.states,
                 );
             }
+            state.nested_fifo_tick();
             // Virtual outputs have no window of their own; drain their
             // captures every tick, whether or not the host window redrew.
             if let Some(entry) = outputs.first_mut() {
                 state.render_virtual_outputs(entry.backend.renderer(), false);
             }
 
-            state.popups.cleanup();
-            state.refresh_popup_grab();
-            state.cleanup_capture();
+            state.upkeep_popups_and_capture();
 
             // Use a rational frame grid shared with the screencast producer.
             // Include all work above when skipping past missed deadlines.

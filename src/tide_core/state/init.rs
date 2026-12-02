@@ -1,7 +1,5 @@
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsString,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -10,7 +8,7 @@ use smithay::{
     input::{pointer::CursorImageStatus, Seat, SeatState},
     utils::{Clock, Monotonic},
     wayland::{
-        compositor::{CompositorClientState, CompositorState},
+        compositor::CompositorState,
         content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         dmabuf::DmabufState,
@@ -69,16 +67,12 @@ use super::{
     render::{RenderGpuState, RenderMotionState, RenderState, RenderWindowsState},
     trusted_client,
     workspace::WorkspaceState,
-    ClientState, KeyboardFocusTarget, SessionLock, SpatialState, Tide,
+    KeyboardFocusTarget, SessionLock, SpatialState, Tide,
 };
 
 use smithay::{
     input::keyboard::{KeyboardHandle, XkbConfig},
-    reexports::{
-        calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction},
-        wayland_server::Display,
-    },
-    wayland::socket::ListeningSocketSource,
+    reexports::{calloop::EventLoop, wayland_server::Display},
 };
 
 /// Turns Num Lock on from the first frame when `input { numlock = true }`.
@@ -93,7 +87,11 @@ fn apply_startup_numlock(keyboard: &KeyboardHandle<Tide>, enabled: bool) {
 }
 
 impl Tide {
-    pub fn new(event_loop: &mut EventLoop<'static, Tide>, display: Display<Self>) -> Self {
+    pub fn new(
+        event_loop: &mut EventLoop<'static, Tide>,
+        display: Display<Self>,
+        seat_name: &str,
+    ) -> Self {
         let start_time = std::time::Instant::now();
         let config_lua =
             crate::wave::new_lua().expect("creating the config Lua state must not fail");
@@ -120,6 +118,10 @@ impl Tide {
         let dh = display.handle();
 
         let compositor_state = CompositorState::new::<Self>(&dh);
+        crate::handlers::alpha_modifier::register(&dh);
+        crate::handlers::commit_timing::register(&dh);
+        crate::handlers::fifo::register(&dh);
+        crate::handlers::pointer_warp::register(&dh);
         let fixes_state = FixesState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
@@ -158,8 +160,7 @@ impl Tide {
         let fractional_scale_manager_state = FractionalScaleManagerState::new::<Self>(&dh);
         let foreign_toplevel_list_state =
             ForeignToplevelListState::new_with_filter::<Self>(&dh, trusted_client);
-        // The older wlr-foreign-toplevel-management-v1 protocol (hand-rolled,
-        // no Smithay module). See `handlers/wlr_foreign_toplevel.rs`.
+        // TideWM implements the older wlr-foreign-toplevel-management-v1.
         let wlr_foreign_toplevel_state =
             crate::handlers::wlr_foreign_toplevel::WlrForeignToplevelState::new(&dh);
         let wlr_output_management_state =
@@ -199,13 +200,9 @@ impl Tide {
             (),
         >(2, ());
 
-        // A seat is a group of keyboards, pointer and touch devices.
-        // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
-        let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "winit");
+        // Named by the backend: libseat's seat natively, `winit` nested.
+        let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, seat_name);
 
-        // Notify clients that we have a keyboard, for the sake of the example we assume that keyboard is always present.
-        // You may want to track keyboard hot-plug in real compositor.
-        //
         // A bad `xkb_layout`/`xkb_variant`/`xkb_options` in the user's
         // config must not take the whole compositor down with it -- fall
         // back to the default keymap (which always compiles) and log it,
@@ -287,6 +284,7 @@ impl Tide {
                 active_mode: None,
                 rescue_keybinds_active: false,
                 helper_keys_down: HashSet::new(),
+                dpms_wake_keys: Default::default(),
                 keyboard_layout_state: None,
                 virtual_keyboard_keymap: None,
                 configured_keymap: None,
@@ -461,6 +459,8 @@ impl Tide {
             socket_name,
 
             compositor_state,
+            commit_timing: Default::default(),
+            fifo: Default::default(),
             fixes_state,
             drm_syncobj_state: None,
             dmabuf_blocker_sources: HashMap::new(),
@@ -567,63 +567,5 @@ impl Tide {
             #[cfg(feature = "accessibility")]
             accessibility_sync_timer_armed: false,
         }
-    }
-
-    fn init_wayland_listener(display: Display<Tide>, event_loop: &mut EventLoop<Tide>) -> OsString {
-        // Creates a new listening socket, automatically choosing the next available `wayland` socket name.
-        let listening_socket = ListeningSocketSource::new_auto().unwrap();
-
-        // Get the name of the listening socket.
-        // Clients will connect to this socket.
-        let socket_name = listening_socket.socket_name().to_os_string();
-
-        let loop_handle = event_loop.handle();
-
-        let (disconnect_sender, disconnect_source) =
-            smithay::reexports::calloop::channel::channel();
-        loop_handle
-            .insert_source(disconnect_source, |event, _, state: &mut Tide| {
-                if let smithay::reexports::calloop::channel::Event::Msg(client_id) = event {
-                    state.handle_client_disconnect(client_id);
-                }
-            })
-            .expect("Failed to init the client-disconnect event source.");
-
-        let sender_for_clients = disconnect_sender.clone();
-        loop_handle
-            .insert_source(listening_socket, move |client_stream, _, state| {
-                // Inside the callback, you should insert the client into the display.
-                //
-                // You may also associate some data with the client when inserting the client.
-                if let Err(err) = state.display_handle.insert_client(
-                    client_stream,
-                    Arc::new(ClientState {
-                        compositor_state: CompositorClientState::default(),
-                        security_context: None,
-                        disconnect_sender: Some(sender_for_clients.clone()),
-                    }),
-                ) {
-                    tracing::warn!(%err, "Failed to register incoming Wayland client");
-                }
-            })
-            .expect("Failed to init the wayland event source.");
-
-        // You also need to add the display itself to the event loop, so that client events will be processed by wayland-server.
-        loop_handle
-            .insert_source(
-                Generic::new(display, Interest::READ, Mode::Level),
-                |_, display, state| {
-                    // Safety: we don't drop the display
-                    if let Err(err) = unsafe { display.get_mut().dispatch_clients(state) } {
-                        tracing::error!(%err, "Wayland display dispatch failed; stopping cleanly");
-                        state.loop_signal.stop();
-                        return Ok(PostAction::Remove);
-                    }
-                    Ok(PostAction::Continue)
-                },
-            )
-            .unwrap();
-
-        socket_name
     }
 }

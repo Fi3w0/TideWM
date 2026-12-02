@@ -127,6 +127,8 @@ pub(crate) struct InputState {
     /// tracked here so their press/release never leaks into clients.
     pub(crate) rescue_keybinds_active: bool,
     pub(crate) helper_keys_down: HashSet<Keysym>,
+    /// Device and keycode pairs whose press was consumed before XKB.
+    pub(super) dpms_wake_keys: HashSet<(String, smithay::input::keyboard::Keycode)>,
     /// Last XKB layout group + layout names announced over IPC, so
     /// `layout-changed` fires only on an actual change (the `grp:` xkb
     /// option changes the group inside `keyboard.input`, where no action
@@ -221,10 +223,7 @@ pub(crate) struct InputState {
     /// matches what we already have is a no-op -- libinput sometimes
     /// re-emits the current state after a suspend/resume cycle, and
     /// without this dedup that would re-fire the action every wake.
-    /// Defaults to `false` (open); libinput does not report initial switch
-    /// state at seat-assign time, so a lid already closed when TideWM
-    /// starts won't be reflected here until the first real toggle. Same
-    /// shape as `is_tablet_mode` below.
+    /// Starts open until libinput reports a lid event.
     pub is_lid_closed: bool,
     /// Device is in tablet mode right now, per libinput's
     /// `Switch::TabletMode` (`SwitchState::On` = tablet mode). Same

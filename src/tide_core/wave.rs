@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mlua::{FromLua, Function, HookTriggers, Lua, StdLib, Value, Variadic, VmState};
+use mlua::{FromLua, Function, HookTriggers, Lua, Value, Variadic, VmState};
 
 use super::wave_fmt::{strip_block_comments, strip_line_comment};
 
@@ -108,41 +108,7 @@ pub(crate) fn set_handler_active(lua: &Lua, active: bool) -> mlua::Result<()> {
     lua.set_named_registry_value(HANDLER_ACTIVE_REGISTRY_KEY, active)
 }
 
-/// Lua 5.4 runs precompiled bytecode without verifying it, so a crafted
-/// chunk can corrupt the compositor's memory. Every loader accepts source
-/// text only, and `string.dump` (the usual way to obtain bytecode) is gone.
-/// The wrappers keep each function's arity, because `load` treats an
-/// explicit `nil` environment differently from a missing one.
-const TEXT_ONLY_LOADERS: &str = r##"
-local raw_load, raw_loadfile = load, loadfile
-load = function(chunk, name, _, ...)
-    if select("#", ...) > 0 then return raw_load(chunk, name, "t", ...) end
-    return raw_load(chunk, name, "t")
-end
-loadfile = function(path, _, ...)
-    if select("#", ...) > 0 then return raw_loadfile(path, "t", ...) end
-    return raw_loadfile(path, "t")
-end
-dofile = function(path)
-    local chunk, err = raw_loadfile(path, "t")
-    if not chunk then error(err, 2) end
-    return chunk()
-end
-string.dump = nil
-"##;
-
-pub(crate) fn new_lua() -> Result<Lua, String> {
-    let lua = Lua::new_with(
-        StdLib::MATH | StdLib::STRING | StdLib::TABLE,
-        mlua::LuaOptions::default(),
-    )
-    .map_err(|e| format!("failed to create config Lua state: {e}"))?;
-    lua.load(TEXT_ONLY_LOADERS)
-        .set_name("tidewm-loaders")
-        .exec()
-        .map_err(|e| format!("failed to restrict config Lua loaders: {e}"))?;
-    Ok(lua)
-}
+pub(crate) use super::wave_lua::new_lua;
 
 // ---------------------------------------------------------------------------
 // Compile: surface syntax -> Lua source
@@ -2919,34 +2885,6 @@ mod tests {
     }
 
     #[test]
-    fn config_lua_loads_source_text_only() {
-        let lua = new_lua().unwrap();
-        assert!(lua
-            .load("return string.dump == nil")
-            .eval::<bool>()
-            .unwrap());
-        // Binary chunks are refused even when asked for explicitly.
-        let refused: bool = lua
-            .load(r#"return load("\27Lua", nil, "b") == nil"#)
-            .eval()
-            .unwrap();
-        assert!(refused);
-        // Source text still loads, with and without an environment.
-        assert_eq!(
-            lua.load(r#"return load("return 7")()"#)
-                .eval::<i64>()
-                .unwrap(),
-            7
-        );
-        assert_eq!(
-            lua.load(r#"return load("return x", "c", "t", { x = 9 })()"#)
-                .eval::<i64>()
-                .unwrap(),
-            9
-        );
-    }
-
-    #[test]
     fn script_raw_passthrough() {
         let lua = compile_str("script {\n    local n = 1\n    while n <= 3 do\n        bind(\"$mod+F\" .. n, \"spawn:app\" .. n)\n        n = n + 1\n    end\n}\n");
         assert!(lua.contains("local n = 1"));
@@ -3112,7 +3050,7 @@ mod tests {
     #[test]
     fn on_handler_registers_and_queues_actions() {
         let lua = Lua::new_with(
-            StdLib::MATH | StdLib::STRING | StdLib::TABLE,
+            mlua::StdLib::MATH | mlua::StdLib::STRING | mlua::StdLib::TABLE,
             mlua::LuaOptions::default(),
         )
         .unwrap();
