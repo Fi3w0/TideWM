@@ -163,7 +163,7 @@ zone.
 | `distance` | integer, `0`–`512` | `24` | Pointer activation distance from the full logical output edge. |
 | `gap` | integer, `0`–`256`, or `workspace` | `workspace` | Insets the chosen target, `fullscreen` included. `workspace` inherits the resolved destination workspace/output gap. |
 | `preview` | bool | `true` | Shows or hides the drop rectangle without changing drop behavior. |
-| `preview_color` | color | `#2EC7FF` | Solid preview color (`#RRGGBB` or `RRGGBB`). |
+| `preview_color` | color | `#2EC7FF` | Solid preview color: `#RRGGBB` or `#RRGGBBAA` (the alpha byte is ignored; use `preview_opacity`). Write `#`-less hex in quotes (`"2EC7FF"`), because an unquoted all-digit value such as `000000` is read as a number and loses its leading zeros. |
 | `preview_opacity` | float, `0`–`1` | `0.22` | Preview alpha. `0` makes it invisible without disabling snapping. |
 | `fullscreen` | bool | `true` | Whether the top-center drop zone is active. Independent of `preset`; an explicit `zones` list still overrides it either way. |
 
@@ -847,9 +847,9 @@ minimap {
 
 ### `depth_deck { }`
 
-Enables the Classic spatial engine's per-workspace Depth Deck. The block is
-named `depth_deck`; it is separate from `depth { }`. This is
-structural parking, apart from the automatic visual cooling in `depth { }`,
+Enables the per-workspace Depth Deck, which the Classic and Scroll engines
+share. The block is named `depth_deck`; it is separate from `depth { }`. This
+is structural parking, apart from the automatic visual cooling in `depth { }`,
 and defaults off. `depth-down`/`depth-up` are the main workspace-like path:
 they rotate the focused tile forward/backward through that workspace's deck
 without opening a modal UI. The first Down on an empty deck parks the focused
@@ -891,10 +891,14 @@ depth_deck {
 }
 
 # No keys are added for you; bind the actions yourself, for example:
-bind $mod+D       { depth-down }
-bind $mod+Shift+D { depth-up }
-bind $mod+Ctrl+D  { dive }
+bind Super+D       { depth-down }
+bind Super+Shift+D { depth-up }
+bind Super+Ctrl+D  { dive }
 ```
+
+Under Ocean the same `depth-down`, `depth-up` and `sink-window` actions do
+something else (see Ocean camera actions) and follow `ocean.depth_enabled`,
+not this block.
 
 ### `depth { }`
 
@@ -2076,7 +2080,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `swap-workspaces:<output-name>` — swap this output's and the named output's active-workspace content
 - `workspace:<name>` / `move-to-workspace:<name>` — same two actions, addressed by a `workspace_name` alias instead of a number (see below) — a workspace's real identity is always its number, this is just another way to spell it
 
-**Ocean camera** (removed from keyboard matching while Classic is selected). `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
+**Ocean camera** (removed from keyboard matching while Classic is selected). `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean (when `ocean.depth_enabled` is true) and the Depth Deck section's behavior under Classic and Scroll (when `depth_deck.enabled` is true) — see that section below, not two separately named actions.
 - `ocean-pan-left` / `ocean-pan-right` / `ocean-pan-up` / `ocean-pan-down` — glide only the current output camera by `ocean.camera_step` screen pixels
 - `ocean-zoom-in` / `ocean-zoom-out` / `ocean-zoom-reset` — scale the continuous world around the output center
 - `ocean-center-focused` — center the camera on the focused window without moving that window in world space
@@ -2099,7 +2103,7 @@ rewriting a line removes or changes it completely.
 - `exit-mode` — leave the active mode
 - `toggle-overview` — schematic grid of every workspace on the current output (see README's Features list; not live thumbnails)
 
-**Classic Depth Deck** (all no-op while `depth_deck.enabled = false`)
+**Depth Deck** (Classic and Scroll; all no-op while `depth_deck.enabled = false`)
 - `depth-down` / `depth-up` — rotate the focused tile through its workspace's deck directly; Down on an empty deck parks the focused window first
 - `sink-window` — park the focused ordinary tiled window in this workspace's deck
 - `dive` — toggle the current workspace's deck overlay

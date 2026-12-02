@@ -12,10 +12,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   blocks, the ripple example uses a real list, and the depth example uses
   `app_id_regex` in a multi-line rule, so all of them parse as written.
 
-- The docs now name the Classic Depth Deck block `depth_deck` (the old
-  `classic_depth` spelling silently does nothing), say that `corners { }`
-  is only a rule alias, and no longer offer the removed `rgb(...)` color
-  form for `snap.preview_color`.
+- The docs now name the Depth Deck block `depth_deck`, say that Classic and
+  Scroll share it, say that `corners { }` is only a rule alias, and no longer
+  offer the removed `rgb(...)` color form for `snap.preview_color`.
 
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
