@@ -1,9 +1,13 @@
 //! State-level coverage for the small bindable actions added together in
 //! this batch, on the real-protocol pointer fixture.
 
-use super::pointer_fixture::{run_isolated, Fixture, NEXT_ID, SURFACE};
+use super::pointer_fixture::{
+    run_isolated, Fixture, TestButton, TestKey, TestMotion, TestMouse, TestTouchDown, TestTouchUp,
+    NEXT_ID, SURFACE,
+};
 use crate::config::{Action, Direction};
 use smithay::{
+    backend::input::{ButtonState, InputEvent, KeyState},
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
 };
@@ -260,6 +264,114 @@ fn power_actions_touch_only_outputs_that_need_a_transition() {
     assert_eq!(on, vec![(first.name(), true), (second.name(), true)]);
     fixture.state.run_action(Action::PowerOnMonitors);
     assert_eq!(take(), vec![], "a repeat must not reach the backend");
+}
+
+#[test]
+fn dpms_input_wakes_action_blanks_and_consumes_the_wake_key() {
+    if run_isolated(
+        "TIDEWM_DPMS_WAKE_INPUT_CHILD",
+        concat!(
+            module_path!(),
+            "::dpms_input_wakes_action_blanks_and_consumes_the_wake_key"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let first = fixture.state.space.outputs().next().cloned().unwrap();
+    let second = add_second_output(&mut fixture);
+    fixture
+        .state
+        .wlr_output_power_management_state
+        .set(&second, false);
+    fixture.state.run_action(Action::PowerOffMonitors);
+
+    let keyboard = fixture.state.seat.get_keyboard().unwrap();
+    let send_key = |fixture: &mut Fixture, state| {
+        fixture
+            .state
+            .process_input_event(InputEvent::<TestMouse>::Keyboard {
+                event: TestKey(29, state), // Left Ctrl
+            });
+    };
+    send_key(&mut fixture, KeyState::Pressed);
+    assert!(keyboard.pressed_keys().is_empty());
+    let power = &fixture.state.wlr_output_power_management_state;
+    assert!(power.is_on(&first));
+    assert!(!power.is_on(&second));
+    send_key(&mut fixture, KeyState::Released);
+    send_key(&mut fixture, KeyState::Pressed);
+    assert_eq!(keyboard.pressed_keys().len(), 1);
+    send_key(&mut fixture, KeyState::Released);
+
+    fixture.state.run_action(Action::ToggleDpms);
+    let pointer = fixture.state.seat.get_pointer().unwrap();
+    let before = pointer.current_location();
+    // Releases from whatever triggered DPMS off must not immediately wake.
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerButton {
+            event: TestButton(0x110, ButtonState::Released),
+        });
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::TouchUp { event: TestTouchUp });
+    assert!(!fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerMotion {
+            event: TestMotion(5.0, 0.0),
+        });
+    assert_ne!(pointer.current_location(), before);
+    assert!(fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+
+    // Button press and touch down wake and continue normal dispatch.
+    fixture.state.run_action(Action::PowerOffMonitors);
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerButton {
+            event: TestButton(0x110, ButtonState::Pressed),
+        });
+    assert!(fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerButton {
+            event: TestButton(0x110, ButtonState::Released),
+        });
+
+    fixture.state.run_action(Action::PowerOffMonitors);
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::TouchDown {
+            event: TestTouchDown(10.0, 10.0),
+        });
+    assert!(fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+
+    // Disabling `dpms_wake_on_input` keeps monitors off and delivers the key.
+    fixture.state.config.dpms_wake_on_input = false;
+    fixture.state.run_action(Action::PowerOffMonitors);
+    send_key(&mut fixture, KeyState::Pressed);
+    assert!(!fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+    assert_eq!(keyboard.pressed_keys().len(), 1);
+    send_key(&mut fixture, KeyState::Released);
 }
 
 #[test]

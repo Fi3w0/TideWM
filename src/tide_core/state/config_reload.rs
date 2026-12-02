@@ -433,13 +433,13 @@ impl Tide {
                 }
                 self.tab_style_generation = self.tab_style_generation.wrapping_add(1);
                 self.reconcile_config_virtual_outputs();
-                // A changed `xkb_layout` gives a new layout list, not just a
-                // new group; subscribers need to hear about it.
+                // Publish any change to the list of XKB layouts.
                 self.notify_keyboard_layout_changed();
                 self.sync_config_watch_paths();
                 if outputs_changed {
                     warnings.extend(self.apply_output_blocks_live());
                 }
+                self.refresh_lid_outputs();
                 warnings.extend(
                     self.render
                         .gpu

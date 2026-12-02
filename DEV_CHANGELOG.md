@@ -9,6 +9,27 @@ Every TideWM release in full technical detail, newest first. For a short summary
 - `layout_swap.rs`, `scroll/strips.rs`, `state/workspace_reorder.rs`: added same-output workspace swap (`Layouts::swap_workspaces_on_output`, `ScrollState::swap_strips`, `Tide::move_workspace_step`, `Tide::move_workspace_to_index`) moving tiled trees, floating tags, parked Depth Deck entries, tab groups, swallowed windows, `on_created_empty` flags, previous-workspace history, workspace names, layout algorithms/master ratios/cascade state, and independent Scroll strip views together, then emitting `workspace-changed`/`window-changed` and refreshing `ext-workspace-v1`.
 - `state/workspace_output.rs`, `handlers/xdg_shell.rs`, `input.rs`: wired `workspace_rule { output = "<name or description>" }` through `Tide::output_matching_selector` and `Tide::workspace_rule_output` for `workspace:<ref>`, `move-to-workspace:<ref>` (including cross-output single-window transfer), and new windows matching `rule { workspace = N }`, falling back to the focused output when the target output is disconnected.
 - Tests: `tide_core/config/workspace_action_tests.rs` and `handlers/workspace_actions_test.rs`.
+- Wave maps Lua registrations back to their original file and line, including
+  nested and included entries. Include merging preserves the position of the
+  surviving value, and reload diffs compare config values independently of
+  their positions.
+- Config lowering attaches those positions to collected and directly
+  reported warnings. Keys and block names get section-specific edit-distance
+  suggestions through `closest_match` (distance up to 2 or a third of the
+  name length, and a wrong-case name now suggests the right case). The
+  warning collector keeps up to 512 distinct diagnostics instead of 64.
+  Lowering code moved into `config/lower.rs`, `config/workspace_settings.rs`
+  and `config/shaders/lowering.rs` to keep the size ratchet.
+- udev identifies internal panels from DRM connector types (eDP, LVDS and
+  DSI). Lid policy reuses the output-management disable path and restores
+  only panels it disabled, using the current Wave output block for mode
+  selection. It also checks for a usable panel after hotplug, config reload
+  and VT resume.
+- DPMS tracks the origin of each power-off. Input wakes outputs powered off
+  by `power-off-monitors` or `toggle-dpms`, preserving the session lock.
+  Virtual keyboard and pointer events (matched by backend type) never wake.
+  The waking key and its release are consumed before XKB. Pointer and
+  touch events continue through normal dispatch.
 - `visual/depth_background.rs`: the artwork decoder is one lazily started,
   long-lived `depth-artwork` thread instead of a thread per asset, so its
   malloc arena (which glibc cannot trim) is reused across reselections and

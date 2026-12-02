@@ -905,7 +905,7 @@ pub(super) fn lower_window_rule_block_with(
     warnings: &mut Vec<String>,
 ) -> WindowRule {
     let mut rule = WindowRule::default();
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         match entry {
             waves::Entry::Assign(key, value) => match key.as_str() {
                 "app_id" => rule.app_id = Some(value.clone()),
@@ -1297,9 +1297,7 @@ pub(super) fn lower_window_rule_block_with(
                     ),
                 },
                 other => {
-                    let hint = closest_match(other, RULE_KEYS)
-                        .map(|guess| format!(" (did you mean \"{guess}\"?)"))
-                        .unwrap_or_default();
+                    let hint = warnings::suggestion(other, RULE_KEYS);
                     rule_warn(
                         warnings,
                         "rule",
@@ -1337,7 +1335,11 @@ pub(super) fn lower_window_rule_block_with(
                 apply_border_override_block(&mut overrides, border_body);
                 rule.border = Some(overrides);
             }
-            _ => rule_warn(warnings, "rule", "unexpected entry; ignored".into()),
+            _ => warnings::unexpected_entry(
+                entry,
+                "rule",
+                &["ripple", "frost", "shadow", "rounding", "corners", "border"],
+            ),
         }
     }
     rule
@@ -1355,7 +1357,7 @@ pub(super) fn lower_workspace_rule_block_with(
     warnings: &mut Vec<String>,
 ) -> WorkspaceRule {
     let mut rule = WorkspaceRule::default();
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         match entry {
             waves::Entry::Assign(key, value) => match key.as_str() {
                 "workspace" => match value.parse() {
@@ -1443,9 +1445,7 @@ pub(super) fn lower_workspace_rule_block_with(
                     ),
                 },
                 other => {
-                    let hint = closest_match(other, WORKSPACE_RULE_KEYS)
-                        .map(|guess| format!(" (did you mean \"{guess}\"?)"))
-                        .unwrap_or_default();
+                    let hint = warnings::suggestion(other, WORKSPACE_RULE_KEYS);
                     rule_warn(
                         warnings,
                         "workspace_rule",
@@ -1470,10 +1470,10 @@ pub(super) fn lower_workspace_rule_block_with(
                 apply_border_override_block(&mut overrides, border_body);
                 rule.border = Some(overrides);
             }
-            _ => rule_warn(
-                warnings,
+            _ => warnings::unexpected_entry(
+                entry,
                 "workspace_rule",
-                "unexpected entry; ignored".into(),
+                &["shadow", "rounding", "corners", "border"],
             ),
         }
     }
@@ -1492,7 +1492,7 @@ pub(super) fn lower_layer_rule_block_with(
     warnings: &mut Vec<String>,
 ) -> LayerRule {
     let mut rule = LayerRule::default();
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
             rule_warn(warnings, "layer_rule", "unexpected entry; ignored".into());
             continue;
@@ -1538,9 +1538,7 @@ pub(super) fn lower_layer_rule_block_with(
                 ),
             },
             other => {
-                let hint = closest_match(other, LAYER_RULE_KEYS)
-                    .map(|guess| format!(" (did you mean \"{guess}\"?)"))
-                    .unwrap_or_default();
+                let hint = warnings::suggestion(other, LAYER_RULE_KEYS);
                 rule_warn(
                     warnings,
                     "layer_rule",

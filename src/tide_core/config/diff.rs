@@ -141,7 +141,7 @@ pub(crate) fn diff_entries(old: &[waves::Entry], new: &[waves::Entry]) -> Config
 fn collect_assigns(entries: &[waves::Entry]) -> std::collections::BTreeMap<String, String> {
     let mut map = std::collections::BTreeMap::new();
     for entry in entries {
-        if let waves::Entry::Assign(key, value) = entry {
+        if let waves::Entry::Assign(key, value) = entry.kind() {
             map.insert(key.clone(), value.clone()); // last write wins, as in lowering
         }
     }
@@ -152,7 +152,7 @@ fn collect_binds(entries: &[waves::Entry]) -> std::collections::BTreeMap<String,
     let mut map: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
     for entry in entries {
-        if let waves::Entry::Bind(combo, action) = entry {
+        if let waves::Entry::Bind(combo, action) = entry.kind() {
             map.entry(combo.clone()).or_default().push(action.clone());
         }
     }
@@ -165,7 +165,7 @@ fn collect_blocks(
     let mut map: std::collections::BTreeMap<(String, String), Vec<waves::Entry>> =
         std::collections::BTreeMap::new();
     for entry in entries {
-        if let waves::Entry::Block(keyword, header, body) = entry {
+        if let waves::Entry::Block(keyword, header, body) = entry.kind() {
             map.entry((keyword.clone(), header.clone()))
                 .or_default()
                 .push(waves::Entry::Block(

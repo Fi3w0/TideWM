@@ -7,6 +7,13 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - Classic and Scroll workspaces can now be renamed at runtime (`set-workspace-name`, `unset-workspace-name`, optionally targeting `--workspace <ref>`) for the current session; configured `workspace_name` entries stay the defaults and return on config reload.
 - Classic and Scroll workspaces can now be reordered on the same monitor with `move-workspace-up`, `move-workspace-down` and `move-workspace-to-index <n>`, moving windows, names, layouts, Depth Deck entries and Scroll offsets together while updating IPC and `ext-workspace-v1`. In Ocean, all workspace rename and reorder actions return an IPC error (`Ocean has no workspaces`).
 - `workspace_rule { }` now accepts `output = "<name or description>"` (matching connector names or `make model serial` monitor descriptions like `output { }` blocks): the workspace opens on that output when connected and falls back to the focused output otherwise.
+- Config warnings show the source file and line when available. Misspelled
+  settings and blocks suggest the closest valid name in the warning panel,
+  `tidectl diagnostics`, and `TideWM --validate`.
+- Closing a laptop lid with an external display enabled moves windows and
+  workspaces off the built-in panel. Opening the lid brings the panel back.
+- Keyboard, pointer, or touch input wakes monitors put to sleep by a TideWM
+  power action. The waking key press is consumed.
 - The Depth artwork decoder reuses one thread when you change the image
   instead of starting a new one each time, so it leaves less memory behind.
 - Apps can use the Wayland alpha modifier to set surface opacity.
