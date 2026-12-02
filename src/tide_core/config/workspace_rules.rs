@@ -26,7 +26,8 @@ const WORKSPACE_RULE_KEYS: &[&str] = &[
 /// appearance overrides, a default layout algorithm, and
 /// `on_created_empty`. Applies to the workspace number on any output --
 /// same convention `workspace_gaps` already established, not a second
-/// addressing scheme. `output` additionally binds the workspace to a monitor.
+/// addressing scheme.
+/// `output` additionally binds the workspace to a monitor.
 #[derive(Debug, Clone, Default)]
 pub struct WorkspaceRule {
     pub workspace: Option<u32>,

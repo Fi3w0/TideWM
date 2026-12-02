@@ -17,8 +17,9 @@ impl ExtWorkspaceState {
     /// Mirrors `WlrOutputManagementState::refresh`'s per-output diff shape,
     /// generalized one level for workspaces-within-a-group. Called from
     /// output add/remove, workspace switch, and config reload (see
-    /// `Tide::refresh_ext_workspaces` below). Each entry also carries the
-    /// workspace name, so a rename or reorder is pushed as a `name` update.
+    /// `Tide::refresh_ext_workspaces` below).
+    /// Each entry also carries the workspace name, so a rename or reorder
+    /// is pushed as a `name` update.
     pub fn refresh(&mut self, dh: &DisplayHandle, desired: &[(String, Vec<DesiredWorkspace>)]) {
         let mut changed = false;
 
@@ -134,7 +135,8 @@ impl ExtWorkspaceState {
                 self.groups[group_idx].workspaces.push(tracked);
             }
 
-            // Update name and active state on survivors whose metadata changed.
+            // Update the active bit on survivors whose state changed.
+            // A changed name is pushed the same way.
             for ws in workspaces {
                 let Some(tracked) = self.groups[group_idx]
                     .workspaces

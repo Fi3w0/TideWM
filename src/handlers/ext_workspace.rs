@@ -174,11 +174,11 @@ impl Tide {
     /// Rebuilds the desired-state snapshot from live compositor state and
     /// hands it to `ExtWorkspaceState::refresh`. Called from output
     /// add/remove (both backends, next to the existing
-    /// `refresh_output_heads` calls), `apply_workspace_switch`, workspace
-    /// rename and reorder, and `reload_config` (a live `workspace_count`
-    /// change should show up immediately, same as everything else
-    /// hot-reloadable). Ocean has no workspaces, so it advertises none; the
-    /// engine switch calls this too.
+    /// `refresh_output_heads` calls), `apply_workspace_switch`,
+    /// and `reload_config` (a live `workspace_count` change should show up
+    /// immediately, same as everything else hot-reloadable). Ocean has no
+    /// workspaces, so it advertises none; the engine switch calls this too.
+    /// Workspace rename and reorder call it as well.
     pub(crate) fn refresh_ext_workspaces(&mut self) {
         let ocean = self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean;
         let desired: Vec<(String, Vec<sync::DesiredWorkspace>)> = self
