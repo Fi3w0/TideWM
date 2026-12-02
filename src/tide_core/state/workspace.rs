@@ -1259,10 +1259,7 @@ impl Tide {
         if let Some(&gaps) = self.config.workspace_gaps.get(&workspace) {
             return gaps;
         }
-        self.config
-            .outputs
-            .iter()
-            .find(|o| o.name == output_name)
+        self.output_config_for(output_name)
             .and_then(|o| o.gaps)
             .unwrap_or(self.config.gaps)
     }
@@ -1272,10 +1269,7 @@ impl Tide {
     /// default. The udev render path consumes this resolution and applies it
     /// through Smithay's DRM compositor.
     pub(crate) fn adaptive_sync_for(&self, output_name: &str) -> crate::config::AdaptiveSync {
-        self.config
-            .outputs
-            .iter()
-            .find(|o| o.name == output_name)
+        self.output_config_for(output_name)
             .and_then(|o| o.adaptive_sync)
             .unwrap_or(self.config.adaptive_sync)
     }
@@ -1297,10 +1291,7 @@ impl Tide {
         surface: &WlSurface,
     ) -> bool {
         let output_override = self
-            .config
-            .outputs
-            .iter()
-            .find(|o| o.name == output_name)
+            .output_config_for(output_name)
             .and_then(|o| o.allow_tearing);
         let rule_policy = self.resolve_window_rules_for(surface).allow_tearing;
         let client_requests_async =

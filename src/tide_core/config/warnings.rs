@@ -22,6 +22,19 @@ use tracing::{span, Dispatch, Event, Level, Metadata};
 /// thousands of times still gets a readable panel.
 const MAX_CAPTURED: usize = 64;
 
+/// Log target for warnings a lowering step both logs and lists itself with
+/// [`report`]. It sits beside the `config` modules, not inside them, so
+/// [`capture`] does not list the same message a second time.
+const REPORTED_TARGET: &str = "TideWM::config_report";
+
+/// Logs `message` at WARN and adds it to `list`, the lowering's own
+/// worded diagnostics for the panel. Unlike a plain `tracing::warn!` in a
+/// `config` module this is never captured again.
+pub(super) fn report(list: &mut Vec<String>, message: String) {
+    tracing::warn!(target: REPORTED_TARGET, "{message}");
+    list.push(message);
+}
+
 /// Runs `f` and returns what it produced plus the config warnings it
 /// logged, in order, without duplicates.
 pub(super) fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
@@ -213,6 +226,16 @@ mod tests {
         assert!(!is_config_target(&format!("{config}::actions")));
         assert!(!is_config_target(&format!("{config}uration")));
         assert!(!is_config_target(config.trim_end_matches("::config")));
+    }
+
+    #[test]
+    fn reported_messages_are_listed_once() {
+        let mut own = Vec::new();
+        let ((), captured) = capture(|| report(&mut own, "Unknown config key \"x\"".into()));
+        assert_eq!(own, ["Unknown config key \"x\""]);
+        assert!(captured.is_empty());
+        assert!(!is_config_target(REPORTED_TARGET));
+        assert!(REPORTED_TARGET.starts_with(config_target().split("::").next().unwrap()));
     }
 
     #[test]

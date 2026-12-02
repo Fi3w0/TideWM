@@ -73,7 +73,11 @@ pub use decoration::{
 
 mod rules;
 pub(crate) use rules::WindowMatchFacts;
+#[cfg(test)]
 use rules::{lower_layer_rule_block, lower_window_rule_block, lower_workspace_rule_block};
+use rules::{
+    lower_layer_rule_block_with, lower_window_rule_block_with, lower_workspace_rule_block_with,
+};
 pub use rules::{GlassMode, LayerRule, TearingPolicy, WindowOpacity, WindowRule, WorkspaceRule};
 
 mod devices;
@@ -108,7 +112,7 @@ mod values;
 mod warnings;
 pub(crate) use values::validate_env_entry;
 use values::{
-    decode_hex_rgb, list_items, parse_bool, parse_duration_list, parse_duration_ms,
+    closest_match, decode_hex_rgb, list_items, parse_bool, parse_duration_list, parse_duration_ms,
     parse_duration_ms_including_zero, parse_f32_clamped, parse_list_value, parse_rgba_color,
     parse_u32_list, set_bool, set_f64, set_i32, set_opt_bool,
 };
@@ -731,6 +735,7 @@ impl Config {
             .collect();
         warnings.append(&mut raw.shader_warnings);
         warnings.append(&mut raw.ebb_warnings);
+        warnings.append(&mut raw.lowering_warnings);
         let env = raw
             .env
             .into_iter()
@@ -1242,6 +1247,11 @@ struct RawConfig {
     scroll: crate::scroll::ScrollConfig,
     ebb: EbbConfig,
     ebb_warnings: Vec<String>,
+    /// Unknown top-level keys and blocks found while lowering, including
+    /// "did you mean" hints. Pushed during `lower_entries` and appended to
+    /// `from_raw`'s diagnostics, so they reach the compositor error panel
+    /// and `tidectl diagnostics` rather than only the log.
+    lowering_warnings: Vec<String>,
     /// `super`, `alt`, `ctrl`, `shift`, or a `+`-joined combination.
     /// Resolved after Waves variable substitution in `Config::from_raw`.
     pointer_modifier: String,
@@ -1425,6 +1435,7 @@ impl Default for RawConfig {
             scroll: crate::scroll::ScrollConfig::default(),
             ebb: EbbConfig::default(),
             ebb_warnings: Vec::new(),
+            lowering_warnings: Vec::new(),
             pointer_modifier: "super".to_string(),
             backdrop_capture_scale: 1,
             // Deliberately false, not true: a real config.wave always ships
@@ -1497,6 +1508,10 @@ impl Default for RawConfig {
     }
 }
 
+/// Lowers a fully-merged Waves entry list into a `RawConfig`, starting
+/// from its defaults and overwriting whatever was actually present.
+/// Unknown keys/blocks warn and are ignored rather than failing the whole
+/// config (a typo shouldn't take down a working session).
 fn lower_entries(entries: &[waves::Entry]) -> RawConfig {
     let mut raw = RawConfig::default();
     // A parsed Waves file is authoritative. Defaults belong in the
@@ -1528,39 +1543,98 @@ fn lower_entries(entries: &[waves::Entry]) -> RawConfig {
     raw
 }
 
+/// Every key `apply_top_level_assign` accepts, aliases included. One list
+/// so `is_known_top_level_key` and the unknown-key diagnostic's
+/// "did you mean" hint can never drift apart.
+const TOP_LEVEL_KEYS: &[&str] = &[
+    "terminal",
+    "engine",
+    "drag_modifier",
+    "welcome_hint",
+    "reload_toast",
+    "water_effects",
+    "builtin_wallpaper",
+    "viscosity",
+    "backdrop_capture_scale",
+    "cursor_always_visible",
+    "hardware_cursor",
+    "cursor_hide_after",
+    "auto_back_and_forth",
+    "workspace_count",
+    "workspace_name",
+    "gaps",
+    "workspace_gaps",
+    "layout",
+    "adaptive_sync",
+    "vrr",
+    "variable_refresh_rate",
+    "allow_tearing",
+    "async_cursor_move",
+    "master_side",
+    "split_bias",
+    "pseudo_tile_scale",
+    "spawn",
+];
+
+/// Every block keyword `apply_top_level_block` dispatches on, aliases
+/// like `tab_bar`/`groupbar` included. Feeds the unknown-block
+/// "did you mean" hint.
+const TOP_LEVEL_BLOCKS: &[&str] = &[
+    "ebb",
+    "ebb_advanced",
+    "input",
+    "xwayland",
+    "transition",
+    "snap",
+    "shaders",
+    "shader",
+    "vessels",
+    "sway",
+    "physics",
+    "currents",
+    "buoyancy",
+    "swim",
+    "compass",
+    "minimap",
+    "ocean",
+    "scroll",
+    "animations",
+    "cascade",
+    "depth",
+    "depth_deck",
+    "frost",
+    "glass",
+    "caustics",
+    "shadow",
+    "rounding",
+    "border",
+    "tabs",
+    "tab_bar",
+    "groupbar",
+    "popup",
+    "ripple",
+    "ripple_preset",
+    "output",
+    "virtual_output",
+    "gpu",
+    "rule",
+    "layer_rule",
+    "workspace_rule",
+    "mode",
+    "env",
+    "switch_events",
+];
+
+/// Blocks that moved to a new name: a stale config is told the
+/// replacement instead of a generic unknown-block warning.
+const RENAMED_BLOCKS: &[(&str, &str)] = &[("classic_depth", "depth_deck"), ("corners", "rounding")];
+
 /// Is `key` a recognized top-level config key (see
 /// `apply_top_level_assign`)? Used to tell a computation block like
 /// `theme { }` (whose keys are unknown on purpose) apart from a typo'd
 /// real block.
 fn is_known_top_level_key(key: &str) -> bool {
-    matches!(
-        key,
-        "terminal"
-            | "engine"
-            | "drag_modifier"
-            | "welcome_hint"
-            | "reload_toast"
-            | "water_effects"
-            | "builtin_wallpaper"
-            | "viscosity"
-            | "backdrop_capture_scale"
-            | "cursor_always_visible"
-            | "hardware_cursor"
-            | "cursor_hide_after"
-            | "auto_back_and_forth"
-            | "workspace_count"
-            | "workspace_name"
-            | "gaps"
-            | "workspace_gaps"
-            | "layout"
-            | "adaptive_sync"
-            | "allow_tearing"
-            | "async_cursor_move"
-            | "master_side"
-            | "split_bias"
-            | "pseudo_tile_scale"
-            | "spawn"
-    )
+    TOP_LEVEL_KEYS.contains(&key)
 }
 
 fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
@@ -1617,7 +1691,15 @@ fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
             Some(items) => raw.spawn.extend(items),
             None => raw.spawn.push(value.to_string()),
         },
-        other => tracing::warn!(key = %other, value, "Unknown config key, ignoring"),
+        other => {
+            let hint = closest_match(other, TOP_LEVEL_KEYS)
+                .map(|guess| format!(" (did you mean \"{guess}\"?)"))
+                .unwrap_or_default();
+            warnings::report(
+                &mut raw.lowering_warnings,
+                format!("Unknown config key \"{other}\"{hint}; ignored"),
+            );
+        }
     }
 }
 
@@ -1676,9 +1758,18 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
             }
         }
         "gpu" => apply_gpu_block(&mut raw.gpu, body),
-        "rule" => raw.window_rules.push(lower_window_rule_block(body)),
-        "layer_rule" => raw.layer_rules.push(lower_layer_rule_block(body)),
-        "workspace_rule" => raw.workspace_rules.push(lower_workspace_rule_block(body)),
+        "rule" => raw.window_rules.push(lower_window_rule_block_with(
+            body,
+            &mut raw.lowering_warnings,
+        )),
+        "layer_rule" => raw.layer_rules.push(lower_layer_rule_block_with(
+            body,
+            &mut raw.lowering_warnings,
+        )),
+        "workspace_rule" => raw.workspace_rules.push(lower_workspace_rule_block_with(
+            body,
+            &mut raw.lowering_warnings,
+        )),
         "mode" => {
             let name = header.trim();
             if name.is_empty() {
@@ -1713,13 +1804,33 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
             // A computation block (the Wave palette's `theme { }`) has no
             // config meaning: its values feed expressions through section
             // globals, so it is silently ignored. A block that tries to
-            // set known keys is a real typo and still warns.
+            // set known keys is a real typo and still warns. A name close
+            // to a real block, or one that was renamed, warns even with a
+            // computation-looking body: near misses are far more likely a
+            // typo than a palette section.
             let computation_only = body.iter().all(|entry| {
                 matches!(entry, waves::Entry::Assign(key, _) if !is_known_top_level_key(key))
                     || matches!(entry, waves::Entry::Block(k, _, _) if k == other)
             });
-            if !computation_only {
-                tracing::warn!(keyword = %other, "Unknown config block, ignoring");
+            if let Some((old, new)) = RENAMED_BLOCKS.iter().find(|(old, _)| *old == other) {
+                warnings::report(
+                    &mut raw.lowering_warnings,
+                    format!(
+                        "Config block \"{old}\" is not accepted at the top level; use \"{new}\""
+                    ),
+                );
+            } else if let Some(guess) = closest_match(other, TOP_LEVEL_BLOCKS) {
+                warnings::report(
+                    &mut raw.lowering_warnings,
+                    format!(
+                        "Unknown config block \"{other}\" (did you mean \"{guess}\"?); ignored"
+                    ),
+                );
+            } else if !computation_only {
+                warnings::report(
+                    &mut raw.lowering_warnings,
+                    format!("Unknown config block \"{other}\"; ignored"),
+                );
             }
         }
     }
@@ -1729,6 +1840,10 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
 mod action_small_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod diagnostic_tests;
+#[cfg(test)]
+mod output_match_tests;
 
 #[cfg(test)]
 mod tests;

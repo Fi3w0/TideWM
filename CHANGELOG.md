@@ -4,6 +4,17 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- An `output` block can now address a monitor by its `make model serial`
+  description (as `tidectl outputs` prints them) as well as by connector
+  name, so the same block follows the monitor to whichever port it is
+  plugged into.
+- Misspelled keys and unusable values inside `rule { }`, `layer_rule { }`
+  and `workspace_rule { }` blocks now show up in the error panel and
+  `tidectl diagnostics`, with a "did you mean" suggestion when the key
+  name is close to a real one.
+- Unknown top-level config keys and blocks now show up in the error panel
+  and `tidectl diagnostics` with a "did you mean" suggestion, and blocks
+  that moved to a new name (like `corners`) are told the replacement.
 - Colors written without letters or with an `E`, like `00000000` (fully
   transparent), `00112233` or `1E0000`, now work in the config. Before,
   they were read as numbers: `00000000` was rejected, `00112233` quietly

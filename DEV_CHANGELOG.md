@@ -4,6 +4,52 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `OutputConfig::matches(connector, make, model, serial)` in
+  `config/devices.rs`: exact connector name, or the whole
+  `make model serial` string ASCII case-insensitively with `Unknown` for
+  a missing serial (niri's `OutputName::matches` shape, whole-string
+  only, never tokenised). Used by `backend/udev.rs`'s `create_surface`
+  (identity read moved ahead of the lookup) and `disabled_in_config`
+  (both callers now read the connector identity; a connector that goes
+  on to create its surface reads the EDID twice, once per hotplug), and
+  by `resolve_output_configuration`'s `configured` lookup, which takes
+  facts from the live output's `physical_properties()`/`output_serial`
+  or from the published disabled head. First match in config order wins
+  (`OutputConfig::find`, also used by `disabled_in_config`, which
+  previously used `any` so a later disabled description block beat an
+  earlier enabled connector block); `output_lifecycle`'s virtual-output
+  lookup stays name-only. `Tide::output_config_for(name)` resolves the
+  block for a mapped output (name-only for virtual ones) and now backs
+  `gaps_for`, `adaptive_sync_for` and `tearing_enabled_for_surface`;
+  `apply_output_blocks_live` matches heads by description (a disabled
+  head uses its published facts), and the startup VRR log line in
+  `create_surface_in_mode` reads the block `create_surface` found.
+- `config/rules.rs`: the three rule-block lowerings are now
+  `lower_{window,workspace,layer}_rule_block_with(body, warnings)` and
+  log through `rule_warn`, which also records the diagnostic for the
+  error panel (via `warnings::report`: logged under the
+  `TideWM::config_report` target, outside `config`, so the #28 capture
+  does not list it a second time; the unknown key and block pushes in
+  `config/mod.rs` use the same helper); `#[cfg(test)]` wrappers keep the old one-argument names
+  for the direct-call tests. Every warning names the offending key and
+  value; the three catch-all arms hint via `closest_match` against
+  `RULE_KEYS`/`WORKSPACE_RULE_KEYS`/`LAYER_RULE_KEYS` (RULE_KEYS adds
+  `shadow`/`rounding`/`border`, which the batch list missed).
+  `rule { ripple = ... }` moved from a `"none"`-guarded arm to a nested
+  match so a bad value warns about the value instead of "unknown key";
+  `set_bool`/`set_opt_bool` value warnings stay log-only (no warnings
+  access, unchanged).
+- `config/values.rs` gained `closest_match` (case-insensitive Levenshtein,
+  accepted at distance at most 2 and below the input's length; an exact
+  case-insensitive match is not a typo). `RawConfig` carries
+  `lowering_warnings`, appended to `from_raw`'s diagnostics after the
+  shader and Ebb warnings, so lowering-time findings reach
+  `config_warnings` (the error panel and `tidectl diagnostics`) instead of
+  only the log. Fed today by unknown top-level keys, near-miss and
+  renamed blocks (`classic_depth` to `depth_deck`, `corners` to
+  `rounding`): `TOP_LEVEL_KEYS` (one list behind
+  `is_known_top_level_key`) and `TOP_LEVEL_BLOCKS` also drive the "did
+  you mean" hints. Computation blocks (`theme { }`) stay silent.
 - Number-shaped color tokens keep their text (#27). The Wave rewriter
   checked `is_number` before anything else, so a bare `00000000` lowered
   to the Lua number `0` and serialized back as `"0"`; `00112233` came back

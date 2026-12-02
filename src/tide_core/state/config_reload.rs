@@ -209,7 +209,7 @@ impl Tide {
     /// state. A mode the monitor does not offer keeps the current one with
     /// a notice; a transaction that cannot apply leaves every output as it
     /// was and says why.
-    fn apply_output_blocks_live(&mut self) -> Vec<String> {
+    pub(crate) fn apply_output_blocks_live(&mut self) -> Vec<String> {
         use super::output_heads::{default_head_mode, match_mode};
         use super::{EnableRequest, HeadRequest, ModeRequest};
         let mut notices = Vec::new();
@@ -218,15 +218,23 @@ impl Tide {
             .output_head_states()
             .into_iter()
             .filter_map(|head| {
-                let cfg = self
-                    .config
-                    .outputs
-                    .iter()
-                    .find(|cfg| cfg.name == head.name)?;
                 let name = head.name.clone();
                 let is_virtual = self
                     .output_by_name(&name)
                     .is_some_and(|output| self.is_virtual_output(&output));
+                // A disabled head has no live output yet, so the head's own
+                // description facts stand in for it.
+                let cfg = if is_virtual {
+                    self.config.outputs.iter().find(|cfg| cfg.name == name)
+                } else {
+                    crate::config::OutputConfig::find(
+                        &self.config.outputs,
+                        &name,
+                        &head.make,
+                        &head.model,
+                        head.serial_number.as_deref(),
+                    )
+                }?;
                 if !cfg.enabled {
                     if can_disable && !is_virtual {
                         return Some(HeadRequest { name, enable: None });
