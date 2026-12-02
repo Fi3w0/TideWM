@@ -2959,5 +2959,9 @@ mod dialog_float_test;
 mod ripple_position_test;
 
 #[cfg(test)]
+#[path = "scratchpad_focus_test.rs"]
+mod scratchpad_focus_test;
+
+#[cfg(test)]
 #[path = "track_layout_state_test.rs"]
 mod track_layout_state_test;

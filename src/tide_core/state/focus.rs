@@ -1624,9 +1624,14 @@ impl Tide {
         // an extra time (it no-ops unless something actually changed).
         self.refresh_space();
 
+        // Scroll leaves the outgoing workspace's windows mapped, so a window
+        // can be in `Space` on this output and still be hidden.
         let on_output = |w: &Window| {
             self.output_for_window(w)
                 .is_some_and(|o| o.name() == output_name)
+                && !w
+                    .toplevel()
+                    .is_some_and(|t| self.on_hidden_workspace(t.wl_surface()))
         };
         // The last window the user focused here wins. Stacking order is only
         // a fallback: Scroll re-maps columns in strip order, so the topmost
@@ -1848,6 +1853,46 @@ impl Tide {
             })
     }
 
+    /// The output and workspace that own `surface` under workspace
+    /// ownership (Classic and Scroll); `None` in Ocean or for an unowned
+    /// surface. A parked group member isn't in any tree under its own
+    /// surface, so the group's slot answers for it.
+    fn workspace_owner(&self, surface: &WlSurface) -> Option<(String, u32)> {
+        if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Workspaces {
+            return None;
+        }
+        self.group_of(surface)
+            .map(|idx| (self.groups[idx].output.clone(), self.groups[idx].workspace))
+            .or_else(|| {
+                let name = self.spatial.workspaces.layout.output_of(surface)?;
+                let workspace = self.spatial.workspaces.layout.workspace_of(surface)?;
+                Some((name.to_string(), workspace))
+            })
+            .or_else(|| {
+                self.spatial
+                    .workspaces
+                    .floating_workspace
+                    .get(surface)
+                    .map(|tag| (tag.output.clone(), tag.workspace))
+            })
+    }
+
+    /// Whether `surface` belongs to a workspace its output is not showing.
+    /// Pinned windows follow the view and are never hidden. Scroll keeps
+    /// windows of other workspaces mapped in `Space`, so being mapped does
+    /// not mean being visible.
+    fn on_hidden_workspace(&self, surface: &WlSurface) -> bool {
+        self.workspace_owner(surface)
+            .is_some_and(|(output_name, workspace)| {
+                self.spatial
+                    .workspaces
+                    .layout
+                    .active_workspace(&output_name)
+                    != workspace
+            })
+            && !self.spatial.workspaces.pinned.contains(surface)
+    }
+
     /// Grants an xdg-activation request for `surface`: focus its window,
     /// switching to its workspace first if that workspace is hidden,
     /// promoting it to its group's active tab if it's a parked member, and
@@ -1873,37 +1918,8 @@ impl Tide {
             self.retile();
         }
 
-        // Where does the window live? A parked group member isn't in any
-        // tree under its own surface -- the group owns its slot.
-        let ownership = (self.spatial.engine.ownership()
-            == crate::config::SpatialOwnership::Workspaces)
-            .then(|| {
-                self.group_of(surface)
-                    .map(|idx| (self.groups[idx].output.clone(), self.groups[idx].workspace))
-                    .or_else(|| {
-                        let name = self.spatial.workspaces.layout.output_of(surface)?;
-                        let workspace = self.spatial.workspaces.layout.workspace_of(surface)?;
-                        Some((name.to_string(), workspace))
-                    })
-                    .or_else(|| {
-                        self.spatial
-                            .workspaces
-                            .floating_workspace
-                            .get(surface)
-                            .map(|tag| (tag.output.clone(), tag.workspace))
-                    })
-            })
-            .flatten();
-
-        if let Some((output_name, workspace)) = ownership {
-            let hidden = self
-                .spatial
-                .workspaces
-                .layout
-                .active_workspace(&output_name)
-                != workspace
-                && !self.spatial.workspaces.pinned.contains(surface);
-            if hidden {
+        if let Some((output_name, workspace)) = self.workspace_owner(surface) {
+            if self.on_hidden_workspace(surface) {
                 if let Some(output) = self.output_by_name(&output_name) {
                     self.switch_workspace_immediate(&output, workspace);
                 }
