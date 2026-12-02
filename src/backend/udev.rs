@@ -48,7 +48,7 @@ use smithay::{
             utils::import_surface_tree,
             ImportDma,
         },
-        session::{libseat::LibSeatSession, Event as SessionEvent, Session},
+        session::{Event as SessionEvent, Session},
         udev::{self, UdevBackend, UdevEvent},
     },
     desktop::{space::SpaceRenderElements, utils::OutputPresentationFeedback},
@@ -343,14 +343,13 @@ struct RenderOnlyDevice {
 pub fn init_udev(
     event_loop: &mut EventLoop<Tide>,
     state: &mut Tide,
+    (mut session, session_notifier): super::seat::NativeSession,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let display_handle = state.display_handle.clone();
 
     // Udev owns the display, so spawned clients can use this socket immediately.
     std::env::set_var("WAYLAND_DISPLAY", &state.socket_name);
 
-    let (mut session, session_notifier) = LibSeatSession::new()
-        .map_err(|e| format!("Failed to create a session (are you running from a TTY?): {e}"))?;
     let seat_name = session.seat();
     tracing::info!(seat_name, "Session created");
     // So input.rs's VT-switch keybind detection has something to call

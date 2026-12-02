@@ -9,8 +9,10 @@ pub(crate) mod config;
 pub(crate) mod ebb;
 pub(crate) mod input;
 pub(crate) mod ipc;
+pub(crate) mod ipc_devices;
 #[cfg(test)]
 mod ipc_doc_tests;
+mod ipc_snapshots;
 pub(crate) mod layout;
 pub(crate) mod media_activity;
 pub(crate) mod ocean;
@@ -24,6 +26,7 @@ pub(crate) mod state;
 pub(crate) mod tools;
 pub(crate) mod wave;
 pub(crate) mod wave_fmt;
+pub(crate) mod wave_lua;
 pub(crate) mod waves;
 pub(crate) mod window_size;
 pub(crate) mod window_space;

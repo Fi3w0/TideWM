@@ -28,6 +28,7 @@
 mod tidectl_completions;
 mod tidectl_diagnostics;
 mod tidectl_ebb;
+mod tidectl_input;
 #[cfg(test)]
 mod tidectl_parse_tests;
 
@@ -38,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use tidectl_input::{print_devices, print_keyboard_layouts};
 
 /// Request/response IPC is local and normally completes in one event-loop
 /// turn. Keep a stalled peer from holding a command or script forever while
@@ -888,6 +890,7 @@ const QUERIES: &[&str] = &[
     "active-mode",
     "keyboard-layouts",
     "layout",
+    "devices",
     "diagnostics",
     "version",
     "binds",
@@ -1021,6 +1024,8 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "cursor-position" => Err("usage: tidectl cursor-position [--json]".into()),
         "layers" => Ok(json!({ "request": "layers" })),
         "keyboard-layouts" | "layout" => Ok(json!({ "request": "keyboard-layouts" })),
+        "devices" if rest.is_empty() => Ok(json!({ "request": "devices" })),
+        "devices" => Err("usage: tidectl devices [--json]".into()),
         "diagnostics" if rest.is_empty() => Ok(json!({ "request": "diagnostics" })),
         "diagnostics" => Err("usage: tidectl diagnostics [--json]".into()),
         "version" if rest.is_empty() => Ok(json!({ "request": "version" })),
@@ -1317,6 +1322,7 @@ fn print_response(command: &str, data: &Value) {
         "binds" => print_binds(data),
         "cursor-position" => println!("{}", format_cursor_position(data)),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
+        "devices" => print_devices(data),
         "ebb" => print_ebb_stats(data),
         "version" => {
             let version = data["version"].as_str().unwrap_or("?");
@@ -1332,30 +1338,6 @@ fn print_response(command: &str, data: &Value) {
         }
         _ => println!("ok"),
     }
-}
-
-fn print_keyboard_layouts(data: &Value) {
-    let current = data.get("current_idx").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let names = data.get("names").and_then(Value::as_array);
-    let codes = data.get("codes").and_then(Value::as_array);
-    let count = names.map(|n| n.len()).unwrap_or(0);
-    let pick = |list: Option<&Vec<Value>>| {
-        list.and_then(|values| values.get(current))
-            .and_then(Value::as_str)
-            .unwrap_or("?")
-            .to_string()
-    };
-    let code = match codes {
-        Some(_) => pick(codes),
-        None => pick(names),
-    };
-    println!(
-        "{}/{} {} ({})",
-        current + 1,
-        count.max(1),
-        code,
-        pick(names)
-    );
 }
 
 fn print_layers(data: &Value) {
@@ -1559,6 +1541,7 @@ QUERIES:
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
     keyboard-layouts     current XKB layout (alias: layout; `--json`: current_idx, names, codes)
+    devices              list input devices (`--json` includes capabilities and touchpad settings)
     eval <expression>   evaluate a Wave expression on the running session (tidectl eval "tide.workspace")
     version             TideWM version, commit and IPC revision
     binds               every active keybind (mode, combo and action)
@@ -1575,7 +1558,7 @@ STREAMING:
     subscribe [event...]   long-lived: print one JSON line per event
                         ({"event": "...", "data": ...}) until TideWM exits.
                         Channel names: window, workspace, focus, urgent,
-                        depth, config, layout, output, mode, engine,
+                        depth, config, layout, device, output, mode, engine,
                         scroll, ebb, bell. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
@@ -2080,6 +2063,7 @@ mod tests {
             "depth",
             "config",
             "layout",
+            "device",
             "output",
             "mode",
             "engine",

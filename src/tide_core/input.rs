@@ -602,10 +602,7 @@ impl Tide {
         let device_config = self.config.input.resolve_device(device.name().as_ref());
         apply_device_calibration(&device_config, device, false);
         apply_device_overrides(&device_config, device);
-        if !self.input.known_input_devices.contains(device) {
-            self.input.known_input_devices.push(device.clone());
-        }
-        self.refresh_input_device_outputs();
+        self.track_input_device(device);
     }
 
     /// Disables or re-enables every touchpad (`toggle-touchpad`). The choice
@@ -623,10 +620,7 @@ impl Tide {
     }
 
     pub(crate) fn unregister_input_device(&mut self, device: &InputDevice) {
-        self.input
-            .known_input_devices
-            .retain(|known| known != device);
-        self.input.input_device_outputs.remove(device);
+        self.untrack_input_device(device);
     }
 
     pub(crate) fn reapply_input_device_config(&mut self, previous_rules: &[InputDeviceConfig]) {
@@ -1072,9 +1066,9 @@ impl Tide {
             )
         });
 
-        let repeat_delay = Duration::from_millis(self.config.input.repeat_delay.max(0) as u64);
-        self.accessibility.as_ref().unwrap().process_key(
-            repeat_delay,
+        self.accessibility.as_ref().unwrap().process_key_gated(
+            &self.session_lock,
+            Duration::from_millis(self.config.input.repeat_delay.max(0) as u64),
             time,
             key_state == KeyState::Released,
             mods,

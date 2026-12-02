@@ -365,7 +365,7 @@ impl Fixture {
     /// for tests of states newer than version 1 (`suspended` needs 6).
     pub fn with_window_xdg(xdg_version: u32) -> (Self, Point<i32, Logical>) {
         let mut event_loop = EventLoop::try_new().unwrap();
-        let state = Tide::new(&mut event_loop, Display::new().unwrap());
+        let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
         let (server, peer) = UnixStream::pair().unwrap();
         state
             .display_handle
@@ -497,7 +497,7 @@ pub(super) fn count(events: &[(u32, u16, Vec<u8>)], object: u32, opcode: u16) ->
 /// Run `name` in a child process with its own config directory, because the
 /// compositor reads its config from `XDG_CONFIG_HOME` once at startup.
 /// Returns `true` in the parent (the child already ran the test body).
-pub(super) fn run_isolated(child_var: &str, name: &str, config: &str) -> bool {
+pub(crate) fn run_isolated(child_var: &str, name: &str, config: &str) -> bool {
     if std::env::var_os(child_var).is_some() {
         return false;
     }
