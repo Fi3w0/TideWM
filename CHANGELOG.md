@@ -8,6 +8,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   `00112233`, now work in the config. Before, the leading zeros were lost:
   `00000000` was rejected and `00112233` quietly became a different,
   opaque color. Abyssal's transparent shadow theme hit this. (#27)
+- Every config warning now shows up in `tidectl diagnostics`,
+  `tidectl doctor`, `TideWM --validate` and the on-screen warning panel,
+  not just in the session log. Before, only shader and Ebb warnings did.
+  (#28)
 - A window's water ripple now stays on its window when the view moves: a
   workspace slide or switch, a Scroll camera move or an Ocean canvas pan no
   longer leaves the ripple behind above or below the window. A window on a

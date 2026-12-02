@@ -13,6 +13,18 @@ Every TideWM release in full technical detail, newest first. For a short summary
   `Rewriter::classify_word` in expressions and lists, `classify_literal`
   for variables). Number keys parse the text the same way, so `gaps = 08`
   is still 8; `10203040` and `0` stay numbers.
+- Config warnings logged during lowering reach `config_warnings` (#28).
+  Only `shader_warnings`, `ebb_warnings` and the keybind/env pushes fed
+  the list; the few hundred `tracing::warn!` sites in `config/` only hit
+  the log, so IPC diagnostics, `tidectl doctor` and the warning panel said
+  the config was clean. New `config/warnings.rs`: `capture` runs
+  `load_raw_config_in` and `Config::from_raw` under a scoped `Tee`
+  dispatcher that forwards every span and event to the active subscriber
+  unchanged and keeps WARN/ERROR events whose target is in `config`, as
+  `message (field=value, ...)`, deduplicated and capped at 64.
+  `config::actions` is skipped because keybind parsing already pushes its
+  own worded warnings. Used by the startup load, `reload_in` and
+  `reload_staged_from`; `--validate` prints them through the same list.
 - Ripples follow their window's drawn position. `spawn_ripple` stored the
   center in output-local screen space once, but placements move under it:
   the Scroll vertical workspace camera and swim previews add a

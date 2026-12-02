@@ -1,0 +1,212 @@
+//! Collects the warnings config lowering logs, so `config_warnings` (IPC,
+//! `tidectl doctor`, the warning panel) sees every one of them and not
+//! only the session log.
+//!
+//! The section parsers report bad values with `tracing::warn!` at a few
+//! hundred call sites. Instead of threading a list through all of them,
+//! [`capture`] runs the lowering under a scoped dispatcher that forwards
+//! every span and event to the active subscriber unchanged (the log looks
+//! the same) and also keeps a copy of each WARN or ERROR event whose target
+//! is inside `config`. Keybind parsing already pushes its own worded
+//! warnings, so `config::actions` is left out to avoid listing them twice.
+
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
+
+use tracing::field::{Field, Visit};
+use tracing::level_filters::LevelFilter;
+use tracing::subscriber::{Interest, Subscriber};
+use tracing::{span, Dispatch, Event, Level, Metadata};
+
+/// Most messages one load keeps. A config that repeats the same mistake
+/// thousands of times still gets a readable panel.
+const MAX_CAPTURED: usize = 64;
+
+/// Runs `f` and returns what it produced plus the config warnings it
+/// logged, in order, without duplicates.
+pub(super) fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    let inner = tracing::dispatcher::get_default(Dispatch::clone);
+    let sink = Arc::new(Mutex::new(Vec::new()));
+    let tee = Dispatch::new(Tee {
+        inner,
+        sink: Arc::clone(&sink),
+    });
+    let value = tracing::dispatcher::with_default(&tee, f);
+    drop(tee);
+    let warnings = std::mem::take(&mut *sink.lock().unwrap_or_else(|e| e.into_inner()));
+    (value, warnings)
+}
+
+/// The target prefix of this module's parent: `<crate>::tide_core::config`.
+fn config_target() -> &'static str {
+    module_path!()
+        .rsplit_once("::")
+        .map_or(module_path!(), |(parent, _)| parent)
+}
+
+fn is_config_warning(meta: &Metadata<'_>) -> bool {
+    meta.is_event() && *meta.level() <= Level::WARN && is_config_target(meta.target())
+}
+
+fn is_config_target(target: &str) -> bool {
+    let Some(rest) = target.strip_prefix(config_target()) else {
+        return false;
+    };
+    (rest.is_empty() || rest.starts_with("::")) && rest != "::actions"
+}
+
+struct Tee {
+    inner: Dispatch,
+    sink: Arc<Mutex<Vec<String>>>,
+}
+
+impl Subscriber for Tee {
+    fn register_callsite(&self, meta: &'static Metadata<'static>) -> Interest {
+        let inner = self.inner.register_callsite(meta);
+        if is_config_warning(meta) {
+            Interest::always()
+        } else {
+            inner
+        }
+    }
+
+    fn max_level_hint(&self) -> Option<LevelFilter> {
+        // `Dispatch` keeps its hint private; the global maximum already
+        // includes the subscriber this tee wraps.
+        Some(LevelFilter::current().max(LevelFilter::WARN))
+    }
+
+    fn enabled(&self, meta: &Metadata<'_>) -> bool {
+        is_config_warning(meta) || self.inner.enabled(meta)
+    }
+
+    fn event(&self, event: &Event<'_>) {
+        if is_config_warning(event.metadata()) {
+            let mut line = Line::default();
+            event.record(&mut line);
+            let text = line.finish();
+            let mut sink = self.sink.lock().unwrap_or_else(|e| e.into_inner());
+            if sink.len() < MAX_CAPTURED && !sink.contains(&text) {
+                sink.push(text);
+            }
+        }
+        if self.inner.enabled(event.metadata()) {
+            self.inner.event(event);
+        }
+    }
+
+    fn new_span(&self, attrs: &span::Attributes<'_>) -> span::Id {
+        self.inner.new_span(attrs)
+    }
+
+    fn record(&self, span: &span::Id, values: &span::Record<'_>) {
+        self.inner.record(span, values);
+    }
+
+    fn record_follows_from(&self, span: &span::Id, follows: &span::Id) {
+        self.inner.record_follows_from(span, follows);
+    }
+
+    fn enter(&self, span: &span::Id) {
+        self.inner.enter(span);
+    }
+
+    fn exit(&self, span: &span::Id) {
+        self.inner.exit(span);
+    }
+
+    fn clone_span(&self, id: &span::Id) -> span::Id {
+        self.inner.clone_span(id)
+    }
+
+    fn try_close(&self, id: span::Id) -> bool {
+        self.inner.try_close(id)
+    }
+}
+
+/// `message (key=value, ...)`, the event's own wording first.
+#[derive(Default)]
+struct Line {
+    message: String,
+    fields: String,
+}
+
+impl Line {
+    fn finish(self) -> String {
+        if self.fields.is_empty() {
+            self.message
+        } else {
+            format!("{} ({})", self.message, self.fields)
+        }
+    }
+}
+
+impl Visit for Line {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.message = value.to_string();
+        } else {
+            self.push_field(field, format_args!("{value}"));
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.message = format!("{value:?}");
+        } else {
+            self.push_field(field, format_args!("{value:?}"));
+        }
+    }
+}
+
+impl Line {
+    fn push_field(&mut self, field: &Field, value: std::fmt::Arguments<'_>) {
+        if !self.fields.is_empty() {
+            self.fields.push_str(", ");
+        }
+        let _ = write!(self.fields, "{}={value}", field.name());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_config_warnings_with_their_fields() {
+        let ((), warnings) = capture(|| {
+            tracing::warn!(value = "0", "Expected a shadow RGBA color, ignoring");
+            tracing::warn!(value = "0", "Expected a shadow RGBA color, ignoring");
+            tracing::error!(keys = "max_tier", "old keys ignored");
+            tracing::info!("not a warning");
+        });
+        assert_eq!(
+            warnings,
+            [
+                "Expected a shadow RGBA color, ignoring (value=0)",
+                "old keys ignored (keys=max_tier)",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_config_modules_count() {
+        let config = config_target();
+        assert!(config.ends_with("::tide_core::config"));
+        assert!(is_config_target(config));
+        assert!(is_config_target(&format!("{config}::decoration")));
+        assert!(!is_config_target(&format!("{config}::actions")));
+        assert!(!is_config_target(&format!("{config}uration")));
+        assert!(!is_config_target(config.trim_end_matches("::config")));
+    }
+
+    #[test]
+    fn caps_the_list() {
+        let ((), warnings) = capture(|| {
+            for i in 0..MAX_CAPTURED + 10 {
+                tracing::warn!(i, "bad value");
+            }
+        });
+        assert_eq!(warnings.len(), MAX_CAPTURED);
+    }
+}

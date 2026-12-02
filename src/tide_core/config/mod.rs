@@ -104,6 +104,7 @@ pub(crate) use actions::{is_ocean_action, parse_action, valid_scratchpad_name};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
 
 mod values;
+mod warnings;
 pub(crate) use values::validate_env_entry;
 use values::{
     decode_hex_rgb, list_items, parse_bool, parse_duration_list, parse_duration_ms,
@@ -424,8 +425,11 @@ impl Config {
     ) -> (Self, Option<String>, Vec<String>) {
         let path = config_path();
 
+        let logged;
         let (raw, error, include_warnings, entries, source_paths) = if path.exists() {
-            match load_raw_config_in(lua, tide, &path) {
+            let (loaded, warned) = warnings::capture(|| load_raw_config_in(lua, tide, &path));
+            logged = warned;
+            match loaded {
                 Ok((raw, include_warnings, entries, source_paths)) => {
                     (raw, None, include_warnings, entries, source_paths)
                 }
@@ -482,20 +486,23 @@ impl Config {
             // parse of the constant) so `include "keybinds.wave"` above
             // actually resolves on this very first boot, not just on the
             // next reload.
-            let (default, include_warnings, entries, source_paths) =
-                load_raw_config_in(lua, tide, &path).unwrap_or_else(|err| {
-                    tracing::error!(%err, "Built-in default Waves config failed to parse");
-                    (
-                        RawConfig::default(),
-                        Vec::new(),
-                        Vec::new(),
-                        vec![path.clone()],
-                    )
-                });
+            let (loaded, warned) = warnings::capture(|| load_raw_config_in(lua, tide, &path));
+            logged = warned;
+            let (default, include_warnings, entries, source_paths) = loaded.unwrap_or_else(|err| {
+                tracing::error!(%err, "Built-in default Waves config failed to parse");
+                (
+                    RawConfig::default(),
+                    Vec::new(),
+                    Vec::new(),
+                    vec![path.clone()],
+                )
+            });
             (default, None, include_warnings, entries, source_paths)
         };
 
-        let (mut config, mut warnings) = Self::from_raw(raw);
+        let ((mut config, mut warnings), lowered) = warnings::capture(|| Self::from_raw(raw));
+        warnings.extend(logged);
+        warnings.extend(lowered);
         warnings.extend(include_warnings);
         config.loaded_entries = entries;
         config.source_paths = source_paths;
@@ -520,8 +527,11 @@ impl Config {
         tide: &wave::TideInfo,
     ) -> Result<(Self, Vec<String>), String> {
         let path = config_path();
-        let (raw, include_warnings, entries, source_paths) = load_raw_config_in(lua, tide, &path)?;
-        let (mut config, mut warnings) = Self::from_raw(raw);
+        let (loaded, logged) = warnings::capture(|| load_raw_config_in(lua, tide, &path));
+        let (raw, include_warnings, entries, source_paths) = loaded?;
+        let ((mut config, mut warnings), lowered) = warnings::capture(|| Self::from_raw(raw));
+        warnings.extend(logged);
+        warnings.extend(lowered);
         warnings.extend(include_warnings);
         config.loaded_entries = entries;
         config.source_paths = source_paths;
@@ -544,8 +554,11 @@ impl Config {
         tide: &wave::TideInfo,
     ) -> Result<(mlua::Lua, Self, Vec<String>), String> {
         let lua = wave::new_lua()?;
-        let (raw, include_warnings, entries, source_paths) = load_raw_config_in(&lua, tide, path)?;
-        let (mut config, mut warnings) = Self::from_raw(raw);
+        let (loaded, logged) = warnings::capture(|| load_raw_config_in(&lua, tide, path));
+        let (raw, include_warnings, entries, source_paths) = loaded?;
+        let ((mut config, mut warnings), lowered) = warnings::capture(|| Self::from_raw(raw));
+        warnings.extend(logged);
+        warnings.extend(lowered);
         warnings.extend(include_warnings);
         config.loaded_entries = entries;
         config.source_paths = source_paths;

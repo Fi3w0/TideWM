@@ -3905,7 +3905,10 @@ fn workspace_transition_defaults_match_generated_config() {
 #[test]
 fn depth_artwork_paths_are_watched_and_relative_to_main_config() {
     let dir = TestDir::new("depth-artwork");
-    let main = dir.write("config.wave", "depth {\n background = \"art with spaces.gif\"\n background_fit = contain\n show_title = false\n}\n");
+    let main = dir.write(
+        "config.wave",
+        "depth {\n background = \"art with spaces.gif\"\n background_fit = contain\n}\n",
+    );
     let (_, config, warnings) =
         Config::reload_staged_from(&main, &wave::TideInfo::default()).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -4939,3 +4942,23 @@ fn all_digit_colors_keep_their_leading_zeros() {
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
+#[test]
+fn logged_config_warnings_reach_the_warning_list() {
+    let dir = TestDir::new("logged-config-warnings");
+    let main = dir.write(
+        "config.wave",
+        "shadow {\n    color = not-a-color\n}\ndepth {\n    max_tier = 3\n}\n",
+    );
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("Expected a shadow RGBA color") && w.contains("not-a-color")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("max_tier")),
+        "{warnings:?}"
+    );
+}
