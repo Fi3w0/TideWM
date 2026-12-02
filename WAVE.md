@@ -176,7 +176,7 @@ Same function, same semantics, one registry. A raw `script { }` body is not expa
 - **Hardware conditionals.** One config for every machine, via the `tide` query table: `tide.backend`, `tide.gpu.vendor`, `tide.outputs`.
 - **One palette.** Colors are values: `primary.darken(0.35)` and `primary.lighten(0.15)` derive a whole theme from one line.
 - **Loops and macros.** Nine workspace binds in three lines. Your own bind groups as `fn`.
-- **Reactive config.** `on "workspace-changed" { }` handlers, fed by the same event pipeline TideWM's IPC subscribe uses.
+- **Reactive config.** Wave runs handlers such as `on "workspace-changed" { }` from the same events as IPC subscriptions. The udev backend also fires `device-added` and `device-removed`. Use `tidectl devices --json` to inspect current input devices.
 - **Live everything.** Hot reload with a diff: the new file evaluates, only the changed sections apply, and a broken edit shows the error while the old config keeps running. `tidectl eval "tide.workspace"` evaluates an expression against the live session.
 
 ## Rough edges (honest notes)

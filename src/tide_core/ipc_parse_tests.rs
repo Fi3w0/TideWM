@@ -16,6 +16,7 @@ fn parameterless_requests_parse_to_their_variants() {
         (r#"{"request":"layers"}"#, "Layers"),
         (r#"{"request":"active-mode"}"#, "ActiveMode"),
         (r#"{"request":"keyboard-layouts"}"#, "KeyboardLayouts"),
+        (r#"{"request":"devices"}"#, "Devices"),
         (r#"{"request":"diagnostics"}"#, "Diagnostics"),
         (r#"{"request":"depth"}"#, "Depth"),
         (r#"{"request":"perf"}"#, "Perf"),

@@ -9,8 +9,10 @@ pub(crate) mod config;
 pub(crate) mod ebb;
 pub(crate) mod input;
 pub(crate) mod ipc;
+pub(crate) mod ipc_devices;
 #[cfg(test)]
 mod ipc_doc_tests;
+mod ipc_snapshots;
 pub(crate) mod layout;
 pub(crate) mod media_activity;
 pub(crate) mod ocean;
