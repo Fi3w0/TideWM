@@ -209,7 +209,7 @@ impl Tide {
     /// state. A mode the monitor does not offer keeps the current one with
     /// a notice; a transaction that cannot apply leaves every output as it
     /// was and says why.
-    fn apply_output_blocks_live(&mut self) -> Vec<String> {
+    pub(crate) fn apply_output_blocks_live(&mut self) -> Vec<String> {
         use super::output_heads::{default_head_mode, match_mode};
         use super::{EnableRequest, HeadRequest, ModeRequest};
         let mut notices = Vec::new();
@@ -218,15 +218,23 @@ impl Tide {
             .output_head_states()
             .into_iter()
             .filter_map(|head| {
-                let cfg = self
-                    .config
-                    .outputs
-                    .iter()
-                    .find(|cfg| cfg.name == head.name)?;
                 let name = head.name.clone();
                 let is_virtual = self
                     .output_by_name(&name)
                     .is_some_and(|output| self.is_virtual_output(&output));
+                // A disabled head has no live output yet, so the head's own
+                // description facts stand in for it.
+                let cfg = if is_virtual {
+                    self.config.outputs.iter().find(|cfg| cfg.name == name)
+                } else {
+                    crate::config::OutputConfig::find(
+                        &self.config.outputs,
+                        &name,
+                        &head.make,
+                        &head.model,
+                        head.serial_number.as_deref(),
+                    )
+                }?;
                 if !cfg.enabled {
                     if can_disable && !is_virtual {
                         return Some(HeadRequest { name, enable: None });
@@ -375,6 +383,9 @@ impl Tide {
                     // the startup path in `Tide::new`: on failure this
                     // just logs and leaves the previously-loaded keymap in
                     // place, it doesn't touch `inner.keyboard` at all.
+                    // A new xkb state starts with every lock off, so the
+                    // current Num Lock, Caps Lock and layout are put back.
+                    let keyboard_before = self.current_keyboard_state();
                     if let Err(e) = keyboard.set_xkb_config(self, new_config.input.xkb_config()) {
                         tracing::error!(
                             error = ?e,
@@ -382,9 +393,13 @@ impl Tide {
                             "Reloaded XKB keymap failed to compile, keeping the previous one"
                         );
                     } else {
-                        self.configured_keymap_replaced();
+                        self.configured_keymap_replaced(keyboard_before);
                     }
                 }
+                // Drop any cached font lookups (including negative results for
+                // missing files) once per reload so newly-installed font files
+                // take effect without restarting the compositor.
+                crate::text::clear_font_cache();
                 // Rebuilt on every reload: the card shows live binds and the
                 // config path, either of which the reload may have changed.
                 self.welcome_hint = new_config
@@ -392,6 +407,7 @@ impl Tide {
                     .then(|| crate::welcome::WelcomeHint::build(&new_config));
                 let outputs_changed =
                     format!("{:?}", self.config.outputs) != format!("{:?}", new_config.outputs);
+                let depth_changed = self.config.depth != new_config.depth;
                 // `env { }` is live: children spawned from now on get the new
                 // values, the session manager is told, and TideWM's own
                 // cursor follows XCURSOR_THEME/XCURSOR_SIZE immediately.
@@ -449,7 +465,10 @@ impl Tide {
                 if !self.config.classic_depth.enabled {
                     self.restore_all_depth_deck_windows();
                 }
-                if !self.config.classic_depth.enabled || !self.config.classic_depth.animation {
+                if !self.config.classic_depth.enabled
+                    || !self.config.classic_depth.animation
+                    || self.config.classic_depth.animation_duration_ms == 0
+                {
                     self.render.motion.depth_transitions.clear();
                 }
                 if !self.config.animations.enabled || !self.config.animations.open.enabled {
@@ -602,6 +621,9 @@ impl Tide {
                     // window geometry instead of briefly showing stale content.
                     self.render.gpu.backdrop_textures.clear();
                     self.render.gpu.layer_alpha_masks.clear();
+                }
+                if depth_changed {
+                    self.refresh_depth_after_settings();
                 }
                 // A reload that dropped or renamed the currently-active
                 // mode would otherwise leave every key silently

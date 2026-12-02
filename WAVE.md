@@ -29,9 +29,15 @@ border {
 The inside is Lua. Every value is an expression, and statements are first-class: conditionals, loops, functions, and a `script { }` block when you want the full language.
 
 ```wave
+theme {
+    primary = #8EDDFF
+    deep    = primary.darken(0.35)
+}
+
 border {
-    width    = 2
-    gradient = [theme.primary, theme.deep]
+    width       = 2
+    active_from = theme.primary
+    active_to   = theme.deep
 }
 ```
 
@@ -104,8 +110,10 @@ A statically known definition (`@mod = SUPER`) substitutes its literal text into
 Variables live in one shared environment, so a variable defined in an included file is visible to the includer and back. Loop variables and `fn` parameters are referenced the same way in strings: `$i`, `$key`, `$app`.
 
 ```wave
+@mod = SUPER
+
 for i = 1, 9 do
-    bind $mod+Num$i { workspace:$i }
+    bind $mod+$i { workspace:$i }
 end
 
 fn media(key, app) {
@@ -117,12 +125,15 @@ media(comma, spotify)
 ### Lua statements
 
 ```wave
+@mod = SUPER
+
+allow_tearing = true
 if tide.gpu.vendor == "nvidia" then
-    udev { disable_overlay_planes = true }
+    allow_tearing = false
 end
 
 for i = 1, 9 do
-    bind $mod+Num$i { workspace:$i }
+    bind $mod+$i { workspace:$i }
 end
 
 fn media(key, app) {
@@ -138,6 +149,7 @@ media(comma, spotify)
 Keybinds are the example that ties it together. The node form:
 
 ```wave
+@mod = SUPER
 bind $mod+Q { close-window }
 ```
 
@@ -145,11 +157,11 @@ desugars to the same registration the function form uses:
 
 ```wave
 script {
-    bind("$mod+Q", "close-window")
+    bind("SUPER+Q", "close-window")
 }
 ```
 
-Same function, same semantics, one registry. The node form is sugar, not a second mechanism, the same way TideWM's IPC socket is the keybind mechanism reachable over a socket, not a second dispatch.
+Same function, same semantics, one registry. A raw `script { }` body is not expanded, so `bind` there takes a resolved combo string (`SUPER+Q`), not `$mod`; Lua can build that string itself. The node form is sugar, not a second mechanism, the same way TideWM's IPC socket is the keybind mechanism reachable over a socket, not a second dispatch.
 
 ## The rules that keep it clean
 
@@ -165,7 +177,7 @@ Same function, same semantics, one registry. The node form is sugar, not a secon
 - **One palette.** Colors are values: `primary.darken(0.35)` and `primary.lighten(0.15)` derive a whole theme from one line.
 - **Loops and macros.** Nine workspace binds in three lines. Your own bind groups as `fn`.
 - **Reactive config.** `on "workspace-changed" { }` handlers, fed by the same event pipeline TideWM's IPC subscribe uses.
-- **Live everything.** Hot reload with a diff: the new file evaluates, only the changed sections apply, and a broken edit shows the error while the old config keeps running. `tidectl eval "theme.primary"` evaluates an expression against the live session.
+- **Live everything.** Hot reload with a diff: the new file evaluates, only the changed sections apply, and a broken edit shows the error while the old config keeps running. `tidectl eval "tide.workspace"` evaluates an expression against the live session.
 
 ## Rough edges (honest notes)
 
@@ -178,7 +190,7 @@ Same function, same semantics, one registry. The node form is sugar, not a secon
 - **Execution and output are bounded.** Each config chunk, event handler, and `tidectl eval` runs with its own instruction and wall-clock budget on the compositor thread. Includes are bounded by nesting depth, file count, aggregate source bytes, and generated entries. A handler can queue at most 256 actions, and `spawn()`/`action()` are unavailable outside an active handler. Eval results reject table cycles and stop at 64 levels, 10,000 values, or a 1 MiB JSON response instead of exhausting the compositor's stack or memory.
 - **A bare duration number is milliseconds.** `duration = 600` and `duration = 600ms` are the same value; the unit suffix is optional on a leaf assignment (it just isn't inferred inside an expression — see "Durations are values" below).
 - **Loops use `$i`.** A loop variable references through the same `$` in strings. It looks like a config variable and is not one, which is exactly why it uses the same marker.
-- **An unrecognized top-level key warns and is dropped, not applied.** A misspelled key gets a one-line "unknown config key" warning and its value never takes effect, so that field keeps its default. An unrecognized *block* whose body only sets keys that aren't valid at the top level is different: it's indistinguishable from a Lua computation block like `theme { }`, so it's dropped with no warning at all.
+- **An unrecognized top-level key warns and is dropped, not applied.** A misspelled key gets a one-line "unknown config key" warning and its value never takes effect, so that field keeps its default. An unrecognized *block* whose body only sets keys that aren't valid at the top level is usually a Lua computation block like `theme { }`, so it stays silent; but a block whose name is close to a real one (`sway2` for `sway`) or was renamed (`corners`) warns with the correction, in the config panel and `tidectl diagnostics`.
 
 ## The desugaring contract (for implementers)
 
@@ -228,10 +240,11 @@ Single token: a number, `true`/`false`, a color (`#RRGGBB` or `#RRGGBBAA`, seria
 
 **Durations are values.** `600ms * 2` is `1200ms`, `1.5s * 2` is `3s`, `90m / 2` is `45m`, `1s + 500ms` keeps the first operand's unit. A bare `600` still parses as milliseconds.
 
-**Section globals.** A `name { }` block exposes its body as a Lua table under `name`, so `theme.primary` reads as an expression outside the block, and sibling fields resolve inside the block: `deep = primary.darken(0.35)` reads the `primary` leaf defined above it. A block never clobbers an existing global (the `math` library, the registration functions).
+**Section globals.** A `name { }` block exposes its body as a Lua table under `name`, so `theme.primary` reads as an expression outside the block, and sibling fields resolve inside the block: `deep = primary.darken(0.35)` reads the `primary` leaf defined above it. A block never clobbers an existing non-section global (the `math` library, the registration functions). When the same header-less section is defined more than once (for example by two includes), the later block's fields update the section table: later fields win and fields only an earlier block set stay, so `border.active_from` reads what the compositor applies.
 
 Expression: tokenized on whitespace and the operator/separator characters `( ) [ ] { } , + - * / % .. == ~= < > <= >= =`. Dots are part of word tokens, so `theme.primary` is one token. Tokens are then classified:
 
+- a six- or eight-character hex color that Lua would read as a different number (a leading zero like `00000000`, or an `E` like `1E0000`): a quoted string, so the color keeps every digit. Other numbers, `08` included, stay numbers
 - numbers and quoted strings: as-is
 - `true` / `false` / `nil`: as-is
 - Lua keywords (`and`, `or`, `not`, `then`, ...): as-is

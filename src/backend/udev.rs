@@ -90,13 +90,24 @@ use crate::{
     output_defaults::{auto_scale, ModeCandidate},
     output_layout::{logical_output_size, resolve_output_position},
     state::{
-        output_heads::{head_modes, set_output_modes, DisabledHead, HeadMode, OutputSetup},
+        output_heads::{
+            head_modes, mark_serial_unknown, set_output_modes, DisabledHead, HeadMode, OutputSetup,
+        },
         LockRenderElement, SessionLock, Tide,
     },
 };
 
+use super::animation_pacing;
+
+#[path = "udev_async_release.rs"]
+mod async_release;
 #[path = "udev_output_control.rs"]
 mod output_control;
+
+use super::{
+    connector_identity::ConnectorIdentity,
+    native_mode::{native_mode_index, NativeTiming},
+};
 
 const SUPPORTED_COLOR_FORMATS: &[smithay::backend::allocator::Fourcc] = &[
     smithay::backend::allocator::Fourcc::Argb8888,
@@ -206,6 +217,8 @@ struct SurfaceData {
     /// another render opportunity without turning the regular poll into a
     /// busy retry loop.
     empty_frame_retry_pending: Option<u64>,
+    /// Consecutive frames that failed to render or queue; paces their retry.
+    failed_frames: u32,
     /// DPMS-off state. Rendering is skipped until power-on marks it dirty;
     /// the next ordinary queue re-enables scanout after `clear()`.
     powered_off: bool,
@@ -213,8 +226,13 @@ struct SurfaceData {
     /// property change is not retried every rendered frame; a policy change
     /// (including entering/leaving fullscreen for on-demand mode) retries.
     vrr_target: Option<bool>,
+    /// A VRR change accepted by `use_vrr` that no queued frame carried yet.
+    vrr_commit: super::vrr_commit::VrrCommit,
     /// Raw drm-rs atomic async page-flip fast-path state beside `DrmCompositor`.
     async_state: super::async_flip::AsyncFlipState,
+    /// Generation of the check that gives the arming client buffer back,
+    /// while one is waiting (`udev_async_release.rs`).
+    async_release_check_pending: Option<u64>,
 }
 
 struct DeviceData {
@@ -233,6 +251,9 @@ struct DeviceData {
     /// than `SurfaceData` so disconnecting and recreating a surface on the
     /// same CRTC cannot let an old timer match the new surface by accident.
     next_empty_frame_retry_generation: u64,
+    /// Source of `SurfaceData::async_release_check_pending` generations, so
+    /// a timer left from a replaced surface on the same CRTC does nothing.
+    next_async_release_generation: u64,
 }
 
 #[derive(Clone)]
@@ -611,7 +632,8 @@ pub fn init_udev(
         } = event
         {
             let name = connector_type_name(&connector);
-            if disabled_in_config(state, &name) {
+            let identity = ConnectorIdentity::read(&drm, &connector, &name);
+            if disabled_in_config(state, &identity, &name) {
                 tracing::info!(
                     name,
                     "Output disabled in config; listing it as a disabled head"
@@ -684,6 +706,7 @@ pub fn init_udev(
         render_formats,
         scanner: drm_scanner,
         next_empty_frame_retry_generation: 0,
+        next_async_release_generation: 0,
     }));
 
     // Damage propagation is event-driven on DRM. `request_redraw()` writes
@@ -698,11 +721,7 @@ pub fn init_udev(
     event_loop
         .handle()
         .insert_source(redraw_source, move |(), _, state: &mut Tide| {
-            state.update_window_depths();
-            state.update_urgent_pulses();
-            state.update_float_physics_full();
-            state.update_currents();
-            state.update_buoyancy();
+            animation_pacing::advance_frame_clocks(state);
             let retries = render_requested_surfaces(state, &device_for_redraw);
             for (crtc, delay) in retries {
                 schedule_empty_frame_retry(
@@ -825,6 +844,10 @@ pub fn init_udev(
     event_loop
         .handle()
         .insert_source(drm_notifier, move |event, _meta, state: &mut Tide| {
+            let vblank_crtc = match &event {
+                DrmEvent::VBlank(crtc) => Some(*crtc),
+                DrmEvent::Error(_) => None,
+            };
             let retry = match event {
                 DrmEvent::VBlank(crtc) => {
                     let mut dev = device_for_drm.borrow_mut();
@@ -832,12 +855,8 @@ pub fn init_udev(
                     let Some(surface) = dev.surfaces.get_mut(&crtc) else {
                         return;
                     };
-                    let refresh = surface
-                        .output
-                        .current_mode()
-                        .map(|mode| {
-                            Refresh::fixed(Duration::from_secs_f64(1_000f64 / mode.refresh as f64))
-                        })
+                    let refresh = live_output_refresh_period(&surface.output)
+                        .map(Refresh::fixed)
                         .unwrap_or(Refresh::Unknown);
                     if let Some(mut feedback) = surface.async_state.on_async_vblank() {
                         feedback.presented(
@@ -856,9 +875,13 @@ pub fn init_udev(
                             // so the clock read and seq 0 are as precise as it
                             // gets -- HwClock/HwCompletion flags are
                             // deliberately not claimed.
-                            Ok(user_data) => {
+                            // `Ok(None)`: no `DrmCompositor` frame was pending,
+                            // so this VBlank replaced nothing the async path
+                            // holds on screen.
+                            Ok(None) => {}
+                            Ok(Some(user_data)) => {
                                 surface.async_state.on_compositor_vblank();
-                                if let Some(mut feedback) = user_data.flatten() {
+                                if let Some(mut feedback) = user_data {
                                     feedback.presented(
                                         state.clock.now(),
                                         refresh,
@@ -880,11 +903,7 @@ pub fn init_udev(
                     // frame is exactly the kind of timing this guard is
                     // cheap insurance against.
                     if surface.dirty && !surface.powered_off {
-                        state.update_window_depths();
-                        state.update_urgent_pulses();
-                        state.update_float_physics_full();
-                        state.update_currents();
-                        state.update_buoyancy();
+                        animation_pacing::advance_frame_clocks(state);
                         let mut manager = gpu.manager.borrow_mut();
                         match manager.single_renderer(&gpu.primary_render_node) {
                             Ok(mut renderer) => render_surface(state, surface, renderer.as_mut())
@@ -910,6 +929,13 @@ pub fn init_udev(
                     Rc::clone(&device_for_drm),
                     crtc,
                     delay,
+                );
+            }
+            if let Some(crtc) = vblank_crtc {
+                async_release::schedule_release_check(
+                    &loop_handle_for_drm,
+                    Rc::clone(&device_for_drm),
+                    crtc,
                 );
             }
         })?;
@@ -1194,8 +1220,8 @@ pub fn init_udev(
     // Slow maintenance fallback for clocks which can become actionable with
     // no external event (urgent repeats, automatic depth, cleanup). Rendering
     // itself is driven by the redraw eventfd above and each CRTC's VBlank.
-    // Continuous animation derives its wake period from the fastest live mode;
-    // scheduled caustics uses its configured deadline directly.
+    // An output that animates re-arms its own frames, so only animation no
+    // output shows and scheduled caustics shorten the wake period.
     let device_for_timer = Rc::clone(&device);
     let mut last_texture_cleanup = Instant::now();
     event_loop
@@ -1218,27 +1244,7 @@ pub fn init_udev(
             };
             state.ebb_tick(screens_off);
             state.ebb_maintain(screens_off);
-            state.update_window_depths();
-            state.update_urgent_pulses();
-            state.update_float_physics_full();
-            state.update_currents();
-            state.update_buoyancy();
-            let mut caustics_delay = None;
-            for surface in device_for_timer
-                .borrow()
-                .surfaces
-                .values()
-                .filter(|surface| !surface.powered_off)
-            {
-                if let Some(delay) = state.caustics_redraw_delay_for_output(&surface.output) {
-                    caustics_delay = Some(
-                        caustics_delay.map_or(delay, |previous: Duration| previous.min(delay)),
-                    );
-                    if delay.is_zero() {
-                        state.request_output_redraw(&surface.output);
-                    }
-                }
-            }
+            animation_pacing::advance_frame_clocks(state);
             let active = state.has_active_animation();
 
             state.refresh_space();
@@ -1246,19 +1252,36 @@ pub fn init_udev(
             state.refresh_popup_grab();
             state.cleanup_capture();
 
-            let next = if active {
-                device_for_timer
-                    .borrow()
-                    .surfaces
-                    .values()
-                    .filter(|surface| !surface.powered_off)
-                    .map(|surface| output_refresh_period(&surface.output))
-                    .min()
-                    .unwrap_or_else(|| Duration::from_secs(1))
-            } else {
-                caustics_delay.unwrap_or_else(|| Duration::from_secs(1))
-            };
-            TimeoutAction::ToDuration(next)
+            let mut pacing = Vec::new();
+            for surface in device_for_timer
+                .borrow()
+                .surfaces
+                .values()
+                .filter(|surface| !surface.powered_off)
+            {
+                let output = &surface.output;
+                let sample = animation_pacing::OutputPacing::sample(
+                    state,
+                    output,
+                    output_refresh_period(output),
+                    active,
+                );
+                // A due caustics frame, or an animation whose frame chain
+                // stopped (a failed queue leaves no VBlank or retry), needs
+                // one wake; the output re-arms itself from there.
+                let chain_idle = !surface.pending && surface.empty_frame_retry_pending.is_none();
+                if sample.caustics.is_some_and(|delay| delay.is_zero())
+                    || (sample.animating && chain_idle)
+                {
+                    state.request_output_redraw(output);
+                }
+                pacing.push(sample);
+            }
+            state.render.motion.native_maintenance.record_tick(
+                active,
+                pacing.iter().filter(|output| output.animating).count(),
+            );
+            TimeoutAction::ToDuration(animation_pacing::maintenance_delay(active, &pacing))
         })?;
 
     Ok(())
@@ -1276,6 +1299,13 @@ fn render_requested_surfaces(
     for surface in dev.surfaces.values_mut() {
         if redraw.includes(&surface.output) {
             surface.dirty = true;
+            state
+                .render
+                .motion
+                .native_render_stats
+                .entry(surface.output.clone())
+                .or_default()
+                .record_redraw_request();
         }
     }
 
@@ -1414,21 +1444,12 @@ fn connector_type_name(connector: &connector::Info) -> String {
     )
 }
 
-/// The connector's own preferred mode (its EDID native mode). Clients see
-/// this flagged as preferred even when TideWM drives another mode.
-fn connector_preferred_mode(modes: &[DrmMode]) -> Option<DrmMode> {
-    modes
-        .iter()
-        .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
-        .copied()
-}
-
-/// The mode a connector comes up in when the config names none: the native
-/// size at its highest refresh rate, by KWin's rule in
-/// `output_defaults::pick_default_mode`.
-fn pick_default_mode(connector: &connector::Info) -> Option<DrmMode> {
-    let modes = connector.modes();
-    let candidates: Vec<ModeCandidate> = modes
+/// `connector`'s modes as [`ModeCandidate`]s. When the kernel flags no mode
+/// preferred, the one matching the EDID's preferred timing stands in
+/// (`native_mode::native_mode_index`).
+fn mode_candidates(connector: &connector::Info, edid: Option<NativeTiming>) -> Vec<ModeCandidate> {
+    let mut candidates: Vec<ModeCandidate> = connector
+        .modes()
         .iter()
         .map(|mode| ModeCandidate {
             width: i32::from(mode.size().0),
@@ -1440,8 +1461,40 @@ fn pick_default_mode(connector: &connector::Info) -> Option<DrmMode> {
             generated: false,
         })
         .collect();
+    if let Some(native) = native_mode_index(&candidates, edid) {
+        candidates[native].preferred = true;
+    }
+    candidates
+}
+
+/// The display's native mode: the kernel's preferred mode, else the EDID's
+/// preferred timing.
+fn connector_preferred_mode(
+    connector: &connector::Info,
+    edid: Option<NativeTiming>,
+) -> Option<DrmMode> {
+    let index = native_mode_index(&mode_candidates(connector, edid), None)?;
+    connector.modes().get(index).copied()
+}
+
+/// The mode clients see flagged as preferred, even when TideWM drives
+/// another one: the native mode, else the automatic mode, so a connector
+/// that reports no preferred mode still advertises one.
+fn advertised_preferred_mode(
+    connector: &connector::Info,
+    edid: Option<NativeTiming>,
+) -> Option<DrmMode> {
+    connector_preferred_mode(connector, edid).or_else(|| pick_default_mode(connector, edid))
+}
+
+/// The mode a connector comes up in when the config names none: the native
+/// size at its highest refresh rate, by KWin's rule in
+/// `output_defaults::pick_default_mode`.
+fn pick_default_mode(connector: &connector::Info, edid: Option<NativeTiming>) -> Option<DrmMode> {
+    let candidates = mode_candidates(connector, edid);
     let is_vga = connector.interface() == connector::Interface::VGA;
-    crate::output_defaults::pick_default_mode(&candidates, is_vga).map(|index| modes[index])
+    crate::output_defaults::pick_default_mode(&candidates, is_vga)
+        .and_then(|index| connector.modes().get(index).copied())
 }
 
 /// Config-driven mode selection: `requested` (an `OutputConfig::mode` string
@@ -1450,7 +1503,11 @@ fn pick_default_mode(connector: &connector::Info) -> Option<DrmMode> {
 /// preserving whole-Hz config compatibility while distinguishing fractional
 /// modes such as 59.94 and 60. Falls back to [`pick_default_mode`] if
 /// `requested` is `None` or matches nothing.
-fn pick_mode(connector: &connector::Info, requested: Option<&str>) -> Option<DrmMode> {
+fn pick_mode(
+    connector: &connector::Info,
+    edid: Option<NativeTiming>,
+    requested: Option<&str>,
+) -> Option<DrmMode> {
     let modes = connector.modes();
     if let Some(requested) = requested {
         if let Some((w, h, refresh)) = crate::config::parse_mode_str(requested) {
@@ -1482,15 +1539,19 @@ fn pick_mode(connector: &connector::Info, requested: Option<&str>) -> Option<Drm
             );
         }
     }
-    pick_default_mode(connector)
+    pick_default_mode(connector, edid)
 }
 
 /// Modes to try, in order, when bringing up `connector` without an output
 /// transaction: the configured or automatic mode, then the connector's
 /// preferred mode in case the faster automatic one fails to light up.
-fn startup_modes(connector: &connector::Info, requested: Option<&str>) -> Vec<DrmMode> {
-    let mut modes: Vec<DrmMode> = pick_mode(connector, requested).into_iter().collect();
-    if let Some(preferred) = connector_preferred_mode(connector.modes()) {
+fn startup_modes(
+    connector: &connector::Info,
+    edid: Option<NativeTiming>,
+    requested: Option<&str>,
+) -> Vec<DrmMode> {
+    let mut modes: Vec<DrmMode> = pick_mode(connector, edid, requested).into_iter().collect();
+    if let Some(preferred) = connector_preferred_mode(connector, edid) {
         if !modes.contains(&preferred) {
             modes.push(preferred);
         }
@@ -1499,23 +1560,29 @@ fn startup_modes(connector: &connector::Info, requested: Option<&str>) -> Vec<Dr
 }
 
 /// Every mode `connector` reports, in the kernel's order, for
-/// wlr-output-management.
-fn connector_head_modes(connector: &connector::Info) -> Vec<HeadMode> {
-    head_modes(connector.modes().iter().map(|mode| {
-        (
-            Mode::from(*mode),
-            mode.mode_type().contains(ModeTypeFlags::PREFERRED),
-        )
-    }))
+/// wlr-output-management, with [`advertised_preferred_mode`] flagged.
+fn connector_head_modes(connector: &connector::Info, edid: Option<NativeTiming>) -> Vec<HeadMode> {
+    let preferred = advertised_preferred_mode(connector, edid);
+    head_modes(
+        connector
+            .modes()
+            .iter()
+            .map(|mode| (Mode::from(*mode), Some(*mode) == preferred)),
+    )
 }
 
 /// Whether the config turns this connector off with `enabled = false`.
-fn disabled_in_config(state: &Tide, connector_name: &str) -> bool {
-    state
-        .config
-        .outputs
-        .iter()
-        .any(|config| config.name == connector_name && !config.enabled)
+/// The block may address the monitor by connector name or by its
+/// `make model serial` description, like every other output lookup.
+fn disabled_in_config(state: &Tide, identity: &ConnectorIdentity, connector_name: &str) -> bool {
+    crate::config::OutputConfig::find(
+        &state.config.outputs,
+        connector_name,
+        &identity.make,
+        &identity.model,
+        identity.serial_number.as_deref(),
+    )
+    .is_some_and(|config| !config.enabled)
 }
 
 /// Lists connected connectors that have no scanout surface as disabled
@@ -1529,17 +1596,18 @@ fn publish_disabled_heads(dev: &DeviceData, state: &mut Tide) {
         })
         .map(|(connector, _)| {
             let name = connector_type_name(connector);
+            let identity = ConnectorIdentity::read(&dev.drm, connector, &name);
             let (width, height) = connector.size().unwrap_or((0, 0));
             DisabledHead {
-                name: name.clone(),
-                make: "Unknown".into(),
-                model: name,
-                serial_number: "Unknown".into(),
+                name,
+                make: identity.make,
+                model: identity.model,
+                serial_number: identity.serial_number,
                 physical_size: (
                     i32::try_from(width).unwrap_or(0),
                     i32::try_from(height).unwrap_or(0),
                 ),
-                modes: connector_head_modes(connector),
+                modes: connector_head_modes(connector, identity.preferred_timing),
             }
         })
         .collect();
@@ -1563,12 +1631,15 @@ fn create_surface(
     setup: Option<OutputSetup>,
 ) -> Option<SurfaceData> {
     let connector_name = connector_type_name(connector);
-    let output_config = state
-        .config
-        .outputs
-        .iter()
-        .find(|o| o.name == connector_name)
-        .cloned();
+    let identity = ConnectorIdentity::read(drm, connector, &connector_name);
+    let output_config = crate::config::OutputConfig::find(
+        &state.config.outputs,
+        &connector_name,
+        &identity.make,
+        &identity.model,
+        identity.serial_number.as_deref(),
+    )
+    .cloned();
 
     let modes = match setup {
         Some(setup) => vec![connector
@@ -1578,6 +1649,7 @@ fn create_surface(
             .copied()?],
         None => startup_modes(
             connector,
+            identity.preferred_timing,
             output_config.as_ref().and_then(|c| c.mode.as_deref()),
         ),
     };
@@ -1601,6 +1673,7 @@ fn create_surface(
             state,
             setup,
             output_config.as_ref(),
+            &identity,
             mode,
         );
         if surface.is_some() || attempt + 1 == attempts {
@@ -1623,6 +1696,7 @@ fn create_surface_in_mode(
     state: &mut Tide,
     setup: Option<OutputSetup>,
     output_config: Option<&crate::config::OutputConfig>,
+    identity: &ConnectorIdentity,
     mode: DrmMode,
 ) -> Option<SurfaceData> {
     let connector_name = connector_type_name(connector);
@@ -1646,7 +1720,10 @@ fn create_surface_in_mode(
     match drm_surface.vrr_supported(connector.handle()) {
         Ok(support) => tracing::info!(
             connector_name,
-            configured = ?state.adaptive_sync_for(&connector_name),
+            configured = ?output_config
+                .as_ref()
+                .and_then(|config| config.adaptive_sync)
+                .unwrap_or(state.config.adaptive_sync),
             hardware_support = ?support,
             "Adaptive-sync (VRR) capability"
         ),
@@ -1659,15 +1736,21 @@ fn create_surface_in_mode(
         PhysicalProperties {
             size: (phys_w as i32, phys_h as i32).into(),
             subpixel: Subpixel::Unknown,
-            make: "Unknown".into(),
-            model: connector_name.clone(),
-            serial_number: "Unknown".into(),
+            make: identity.make.clone(),
+            model: identity.model.clone(),
+            serial_number: identity.physical_serial(),
         },
     );
+    if identity.serial_number.is_none() {
+        mark_serial_unknown(&output);
+    }
     // Smithay derives millihertz from pixel clock, horizontal/vertical totals,
     // and scan flags; DRM's integer vrefresh field loses fractional rates.
     let output_mode = Mode::from(mode);
-    set_output_modes(&output, connector_head_modes(connector));
+    set_output_modes(
+        &output,
+        connector_head_modes(connector, identity.preferred_timing),
+    );
     // An `output` block's scale wins; otherwise the scale follows the
     // panel's physical size and this mode.
     let scale = Scale::Fractional(match setup {
@@ -1744,7 +1827,7 @@ fn create_surface_in_mode(
     // Clients see the connector's own preferred mode flagged as preferred,
     // which may differ from the faster mode TideWM picked.
     output.set_preferred(
-        connector_preferred_mode(connector.modes())
+        advertised_preferred_mode(connector, identity.preferred_timing)
             .map(Mode::from)
             .unwrap_or(output_mode),
     );
@@ -1810,9 +1893,12 @@ fn create_surface_in_mode(
         pending: false,
         dirty: true,
         empty_frame_retry_pending: None,
+        failed_frames: 0,
         powered_off: false,
         vrr_target: None,
+        vrr_commit: super::vrr_commit::VrrCommit::default(),
         async_state,
+        async_release_check_pending: None,
     })
 }
 
@@ -1840,7 +1926,8 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
                     continue;
                 }
                 let name = connector_type_name(&connector);
-                if disabled_in_config(state, &name) {
+                let identity = ConnectorIdentity::read(&dev.drm, &connector, &name);
+                if disabled_in_config(state, &identity, &name) {
                     tracing::info!(
                         name,
                         "Output disabled in config; listing it as a disabled head"
@@ -1886,8 +1973,20 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
                 crtc: Some(crtc),
             } => {
                 if let Some(surface) = dev.surfaces.get(&crtc) {
-                    set_output_modes(&surface.output, connector_head_modes(&connector));
-                    if let Some(preferred) = connector_preferred_mode(connector.modes()) {
+                    // Only the modes and the EDID's preferred timing are
+                    // refreshed here. Make, model and serial stay as the
+                    // output was created with: Smithay fixes an `Output`'s
+                    // `PhysicalProperties` (and the description built from
+                    // them) at `Output::new`, and wlr-output-management
+                    // treats them as constant per head. A monitor swapped
+                    // without a disconnect (some KVMs and docks) keeps the
+                    // old identity until it is unplugged or disabled and
+                    // enabled again; disabled heads re-read it every time.
+                    let name = connector_type_name(&connector);
+                    let edid =
+                        ConnectorIdentity::read(&dev.drm, &connector, &name).preferred_timing;
+                    set_output_modes(&surface.output, connector_head_modes(&connector, edid));
+                    if let Some(preferred) = advertised_preferred_mode(&connector, edid) {
                         surface.output.set_preferred(Mode::from(preferred));
                     }
                 }
@@ -2021,6 +2120,9 @@ fn schedule_empty_frame_retry<'l>(
                     }
                     return TimeoutAction::Drop;
                 }
+                // The maintenance timer no longer ticks at an animating
+                // output's rate, so this chain advances its own physics.
+                animation_pacing::advance_frame_clocks(state);
                 let mut manager = gpu.manager.borrow_mut();
                 let retry = match manager.single_renderer(&gpu.primary_render_node) {
                     Ok(mut renderer) => render_surface(state, surface, renderer.as_mut()),
@@ -2150,11 +2252,14 @@ fn render_surface(
     {
         surface.vrr_target = Some(vrr_requested);
         match surface.compositor.use_vrr(vrr_requested) {
-            Ok(()) => tracing::info!(
-                output = output.name(),
-                enabled = vrr_requested,
-                "Adaptive-sync (VRR) state changed"
-            ),
+            Ok(()) => {
+                surface.vrr_commit.changed();
+                tracing::info!(
+                    output = output.name(),
+                    enabled = vrr_requested,
+                    "Adaptive-sync (VRR) state changed"
+                )
+            }
             Err(error) => tracing::warn!(
                 %error,
                 output = output.name(),
@@ -2395,7 +2500,7 @@ fn render_surface(
     let ripple_layers = if locked {
         Default::default()
     } else {
-        state.ripple_frame_elements(renderer, output)
+        state.ripple_frame_elements(renderer, output, placements)
     };
     let ocean_canvas = (!locked)
         .then(|| state.ocean_canvas_frame_element(renderer, output))
@@ -2531,12 +2636,15 @@ fn render_surface(
         && fullscreen_surface
             .as_ref()
             .is_some_and(|surface| state.tearing_enabled_for_surface(&output.name(), surface));
-    let cursor_snapshot = super::async_flip::snapshot_cursor(
-        &elements,
-        output_scale_f64,
-        has_software_cursor,
-        cursor_surface_count,
-    );
+    let cursor_snapshot = output_phys.and_then(|output_phys| {
+        super::async_flip::snapshot_cursor(
+            &elements,
+            output_scale_f64,
+            has_software_cursor,
+            cursor_surface_count,
+            output_phys,
+        )
+    });
 
     if surface.async_state.is_armed() {
         use super::async_flip::AsyncExitReason;
@@ -2558,6 +2666,7 @@ fn render_surface(
                     cursor_snap,
                     state.config.async_cursor_move,
                     output.current_transform(),
+                    async_release::release_window(output),
                     |states| state.take_presentation_feedback(output, states, &scene),
                 );
                 if let Some(report) = surface.async_state.take_cursor_move_report() {
@@ -2566,17 +2675,21 @@ fn render_surface(
                     sample.cursor_move_ioctl = report.ioctl;
                 }
                 match outcome {
-                    super::async_flip::AsyncFlipOutcome::CursorOnly { render_states } => {
-                        // Only the cursor moved and the client has nothing
-                        // new, so no flip and no VBlank: handle it like an
+                    super::async_flip::AsyncFlipOutcome::Skipped {
+                        cursor_plane,
+                        render_states,
+                    } => {
+                        // The client has nothing new (at most the cursor
+                        // moved), so no flip and no VBlank: handle it like an
                         // empty frame and stay armed.
                         sample.empty = true;
-                        sample.cursor_plane = true;
+                        sample.cursor_plane = cursor_plane;
                         state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
                         state.send_window_frames(output, state.start_time.elapsed(), placements);
                         state.has_active_animation();
                         if state.output_has_active_animation(output, placements) {
                             surface.dirty = true;
+                            sample.animation_rearm = true;
                         }
                         sample.total = frame_start.elapsed();
                         state.ebb.watch.frame(true);
@@ -2615,6 +2728,7 @@ fn render_surface(
                         state.has_active_animation();
                         if state.output_has_active_animation(output, placements) {
                             surface.dirty = true;
+                            sample.animation_rearm = true;
                         }
                         sample.total = frame_start.elapsed();
                         state.ebb.watch.frame(false);
@@ -2638,11 +2752,7 @@ fn render_surface(
         };
     }
 
-    if surface.async_state.prepare_for_compositor_frame() {
-        if let Err(e) = surface.compositor.reset_state() {
-            tracing::warn!(%e, "Failed to reset DRM compositor state after async flip");
-        }
-    }
+    surface.async_state.prepare_for_compositor_frame();
 
     let render_result = surface.compositor.render_frame::<_, OutputRenderElements>(
         renderer,
@@ -2822,6 +2932,7 @@ fn render_surface(
             let retry = match surface.compositor.queue_frame(Some(feedback)) {
                 Ok(()) => {
                     surface.async_state.note_sync_scanout_queued(pending_arm);
+                    surface.vrr_commit.frame_queued();
                     sample.submitted = true;
                     surface.pending = true;
                     // A previously armed timer may still fire, but it will
@@ -2836,6 +2947,20 @@ fn render_surface(
                 Err(FrameError::EmptyFrame) => {
                     surface.async_state.clear_pending_arm();
                     sample.empty = true;
+                    // `DrmCompositor` saw nothing to change, but KMS may still
+                    // show a client buffer or cursor position the async path
+                    // set. Reset it so the retry commits every plane. This is
+                    // the only async exit that needs `reset_state`, which
+                    // leaks a mode blob on this Smithay revision.
+                    // A VRR change with nothing else to draw needs the same
+                    // full commit, or KMS keeps the old setting until damage.
+                    let diverged = surface.async_state.take_compositor_divergence();
+                    if diverged || surface.vrr_commit.needs_forced_commit() {
+                        if let Err(e) = surface.compositor.reset_state() {
+                            tracing::warn!(%e, "Failed to reset DRM compositor state after async flip");
+                        }
+                        surface.dirty = true;
+                    }
                     Some(output_refresh_period(output))
                 }
                 Err(e) => {
@@ -2878,7 +3003,21 @@ fn render_surface(
     state.has_active_animation();
     if state.output_has_active_animation(output, placements) {
         surface.dirty = true;
+        sample.animation_rearm = true;
     }
+
+    // A failed frame leaves no VBlank and no retry timer; retry it on the
+    // estimated-VBlank timer instead of waiting for another wake.
+    let empty_frame_retry = if sample.failed {
+        surface.failed_frames = surface.failed_frames.saturating_add(1);
+        Some(animation_pacing::failed_frame_retry(
+            output_refresh_period(output),
+            surface.failed_frames,
+        ))
+    } else {
+        surface.failed_frames = 0;
+        empty_frame_retry
+    };
 
     sample.total = frame_start.elapsed();
     state.ebb.watch.frame(sample.empty);
@@ -2925,6 +3064,18 @@ mod tests {
                 output_refresh_period(&output),
                 Duration::from_nanos(1_000_000_000_000 / refresh as u64)
             );
+        }
+        for invalid in [0, -1] {
+            output.change_current_state(
+                Some(Mode {
+                    size: (37, 23).into(),
+                    refresh: invalid,
+                }),
+                None,
+                None,
+                None,
+            );
+            assert_eq!(live_output_refresh_period(&output), None);
         }
     }
 

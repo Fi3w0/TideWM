@@ -4,12 +4,13 @@ use std::{
 };
 
 use smithay::{
+    backend::input::TouchSlot,
     desktop::{
         self, layer_map_for_output, utils::under_from_surface_tree, PopupUngrabStrategy, Window,
         WindowSurfaceType,
     },
     input::{
-        keyboard::Keysym,
+        keyboard::{Keysym, Layout},
         pointer::{CursorImageStatus, MotionEvent, PointerHandle},
         Seat,
     },
@@ -21,14 +22,14 @@ use smithay::{
     },
     utils::{Logical, Point, Rectangle, Size, SERIAL_COUNTER},
     wayland::{
-        compositor::get_parent,
+        compositor::{get_parent, with_states},
         fractional_scale::with_fractional_scale,
         pointer_constraints::with_pointer_constraint,
         shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer},
     },
 };
 
-use crate::config::Direction;
+use crate::config::{Direction, TrackLayout};
 
 use super::{
     client_scale_for_view_scale, directional_score, is_window, surface_origin,
@@ -62,6 +63,9 @@ pub(crate) struct PointerContents {
 /// Size, fullscreen and maximized of the window under the pointer.
 type PointerToplevel = (Size<i32, Logical>, bool, bool);
 
+/// The origin and scale a window is drawn at, for mapping a point into it.
+type ViewTransform = (Point<f64, Logical>, f64);
+
 /// Marks an xwayland-satellite surface that bound `wp_fractional_scale`.
 /// Smithay keeps that private, and placement pre-fills a preferred scale on
 /// every window, so without the mark the first scale satellite hears looks
@@ -90,6 +94,11 @@ pub(crate) struct InputState {
     /// (freshly mapped but never focused) falls back to `Space`'s own
     /// order, appended after every known entry.
     pub(crate) focus_history: Vec<WlSurface>,
+    /// Actual order in which windows took keyboard focus, most recent
+    /// first. Unlike `focus_history` it also records the handoffs of
+    /// `cycle_focus` and `toggle_tag`, so `focus-window-previous` returns
+    /// to the window focus really came from. Pruned with `focus_history`.
+    pub(crate) focus_recent: Vec<WlSurface>,
     /// Set for the duration of `cycle_focus`'s own `focus_window` call, so
     /// `reconcile_keyboard_focus` skips its normal `focus_history` reorder.
     /// Without this, cycling itself would move whatever it just focused to
@@ -142,6 +151,11 @@ pub(crate) struct InputState {
     /// specific assumptions; a fresh press clears a stale entry if a
     /// release was lost across a backend/session transition.
     pub(crate) suppressed_pointer_buttons: HashSet<u32>,
+    /// Touch slots currently down, with their last location. Smithay keeps
+    /// each slot bound to the surface it went down on and its own cancel
+    /// only reaches slots with unframed events, so ending every sequence
+    /// on lock or modal entry needs to know which slots are live.
+    pub(crate) touch_slots: HashMap<TouchSlot, Point<f64, Logical>>,
     pub(crate) classic_tile_drag: Option<WlSurface>,
     /// Floating move grabs currently under direct manipulation. Kept
     /// separately from viscosity because viscosity may be disabled or may
@@ -357,11 +371,15 @@ impl Tide {
             })
     }
 
-    fn surface_under_placement(
+    /// Where `pos` lands on `placement`'s window, in its root surface's
+    /// coordinates, with the origin and scale the window is drawn at
+    /// (`None` while a Scroll resize stretches it). `None` when `pos` misses
+    /// the window and its popups.
+    pub(super) fn placement_local_point(
         &self,
         placement: &crate::placement::PlacedWindow,
         pos: Point<f64, Logical>,
-    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+    ) -> Option<(Point<f64, Logical>, Option<ViewTransform>)> {
         let rect = self.placement_input_rect(placement);
         let scrolling =
             self.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll);
@@ -403,7 +421,15 @@ impl Tide {
         {
             return None;
         }
+        Some((local, view_scale))
+    }
 
+    fn surface_under_placement(
+        &self,
+        placement: &crate::placement::PlacedWindow,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let (local, view_scale) = self.placement_local_point(placement, pos)?;
         let fallback_origin = view_scale.map(|(origin, _)| origin).unwrap_or(pos - local);
         placement
             .window
@@ -711,6 +737,27 @@ impl Tide {
             // Capture the focus target for the IPC event before the
             // `if let Some(surface) = new_window` block below moves it.
             let new_window_for_event = new_window.clone();
+            // Per-window keyboard layout (`input { track_layout = window }`):
+            // the window losing focus remembers the active layout group and
+            // the window gaining focus restores its own (the first layout
+            // when it never saved one). Applied with keyboard focus cleared
+            // and before the `keyboard.set_focus` below -- the ordering niri
+            // uses -- so the leaving client never receives a modifiers event
+            // for the new group, and the entering one gets Enter with
+            // modifiers already matching its restored layout.
+            if self.config.input.track_layout == TrackLayout::Window {
+                if let Some(target) =
+                    self.window_layout_transition(&old_window, new_window.as_ref())
+                {
+                    if let Some(keyboard) = self.seat.get_keyboard() {
+                        keyboard.set_focus(self, None, serial);
+                        keyboard.with_xkb_state(self, |mut context| {
+                            context.set_layout(Layout(target));
+                        });
+                        self.notify_keyboard_layout_changed();
+                    }
+                }
+            }
             if let Some(surface) = old_window {
                 activation_changed |= self.set_window_activated(&surface, false);
                 self.refresh_wlr_toplevel_state(&surface);
@@ -732,6 +779,8 @@ impl Tide {
                         urgent: false,
                     });
                 }
+                self.input.focus_recent.retain(|s| s != &surface);
+                self.input.focus_recent.insert(0, surface.clone());
                 if !self.input.cycling_focus {
                     self.input.focus_history.retain(|s| s != &surface);
                     self.input.focus_history.insert(0, surface);
@@ -756,6 +805,41 @@ impl Tide {
         if focus_changed || activation_changed {
             self.request_redraw();
         }
+    }
+
+    /// Reads and updates the per-window saved layouts for one focus
+    /// transition under `input { track_layout = window }`: stores the
+    /// active group for `old_window` (whenever a window loses focus, to a
+    /// window, a layer surface or empty focus alike), then returns the
+    /// group to restore for `new_window`. `None` when there is nothing to
+    /// apply: no window is gaining focus (going to a layer or to nothing
+    /// keeps the current layout), or the new window's group -- saved, or
+    /// the first layout for a first focus -- is already active.
+    fn window_layout_transition(
+        &mut self,
+        old_window: &Option<WlSurface>,
+        new_window: Option<&WlSurface>,
+    ) -> Option<u32> {
+        let keyboard = self.seat.get_keyboard()?;
+        let (current, num_layouts) = keyboard.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            (xkb.active_layout().0, xkb.layouts().count() as u32)
+        });
+        if let Some(surface) = old_window {
+            with_states(surface, |data| {
+                let cell = data
+                    .data_map
+                    .get_or_insert::<SavedLayout, _>(Default::default);
+                cell.0.set(current);
+            });
+        }
+        // No window gaining focus (a layer surface, the lock screen or empty
+        // focus): keep whatever layout is active.
+        let new_window = new_window?;
+        let saved = with_states(new_window, |data| {
+            data.data_map.get::<SavedLayout>().map(|cell| cell.0.get())
+        });
+        layout_to_apply(saved, current, num_layouts)
     }
 
     /// Ends a popup grab when logical focus moves away from its root. The
@@ -798,7 +882,9 @@ impl Tide {
             let owns_grab = pointer.has_grab(grab_serial)
                 || previous_serial.is_some_and(|serial| pointer.has_grab(serial));
             if owns_grab {
-                pointer.unset_grab(state, serial, time);
+                state.dispatch_ending_pointer_grab(&pointer, |state| {
+                    pointer.unset_grab(state, serial, time);
+                });
             }
         });
     }
@@ -866,7 +952,9 @@ impl Tide {
             let owns_grab = pointer.has_grab(grab_serial)
                 || previous_serial.is_some_and(|candidate| pointer.has_grab(candidate));
             if owns_grab {
-                pointer.unset_grab(self, serial, time);
+                self.dispatch_ending_pointer_grab(&pointer, |state| {
+                    pointer.unset_grab(state, serial, time);
+                });
             }
         }
         self.reconcile_keyboard_focus(serial);
@@ -1030,8 +1118,12 @@ impl Tide {
         // next scroll step after each device switch. Smithay's focus must
         // still be that surface: a grab that sent the client a leave, or a
         // click grab that kept another surface, has changed what it knows.
+        // A clamped position must still reach Smithay, even when the client
+        // would hear the same surface-local position (the window moved by
+        // the same offset).
         if let Some(hit) = under.as_ref() {
-            if pointer.current_focus().as_ref() == Some(&hit.0)
+            if pos == pointer.current_location()
+                && pointer.current_focus().as_ref() == Some(&hit.0)
                 && self.input.pointer_contents
                     == Some(self.pointer_contents(pos, hit, pointer.last_enter()))
             {
@@ -1192,6 +1284,63 @@ impl Tide {
         let enter = pointer.last_enter();
         self.input.pointer_contents =
             record.map(|hit| self.pointer_contents(location, &hit, enter));
+    }
+
+    /// Runs `dispatch`, which may end a pointer grab. Smithay then restores
+    /// the pointer focus and sends that surface the pointer position itself,
+    /// outside `send_pointer_motion`, so Ocean's camera scale is applied
+    /// around the dispatch in the same way. If the client last heard this
+    /// position (nothing moved during the grab), the restore told it the
+    /// same thing again and the record stays true under the new enter
+    /// serial. Otherwise the record is dropped and the next refresh resends.
+    pub(crate) fn dispatch_ending_pointer_grab<R>(
+        &mut self,
+        pointer: &PointerHandle<Self>,
+        dispatch: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !pointer.is_grabbed() {
+            return dispatch(self);
+        }
+        let recorded = self
+            .input
+            .pointer_contents
+            .as_ref()
+            .and_then(|contents| contents.surface.upgrade().ok());
+        // Smithay restores the focus of the last motion: the recorded
+        // surface when nothing moved, otherwise whatever is under the
+        // pointer now.
+        let target = recorded.clone().or_else(|| {
+            self.surface_under(pointer.current_location())
+                .filter(|(surface, _)| !self.depth_blocks_pointer(surface))
+                .map(|(surface, _)| surface)
+        });
+        let previous = target
+            .as_ref()
+            .and_then(|surface| self.apply_pointer_client_scale(surface));
+        let result = dispatch(self);
+        if let (Some(surface), Some(previous)) = (target.as_ref(), previous) {
+            self.restore_pointer_client_scale(surface, previous);
+        }
+        if !pointer.is_grabbed() {
+            let still_true = recorded.as_ref().is_some_and(|surface| {
+                pointer.current_focus().as_ref() == Some(surface)
+                    && self
+                        .input
+                        .pointer_contents
+                        .as_ref()
+                        .is_some_and(|contents| {
+                            contents.view_scale == self.pointer_view_scale_for_surface(surface)
+                        })
+            });
+            if still_true {
+                if let Some(contents) = self.input.pointer_contents.as_mut() {
+                    contents.enter = pointer.last_enter();
+                }
+            } else {
+                self.input.pointer_contents = None;
+            }
+        }
+        result
     }
 
     /// The retained visible window underneath any layer focus. Used only for
@@ -1475,9 +1624,14 @@ impl Tide {
         // an extra time (it no-ops unless something actually changed).
         self.refresh_space();
 
+        // Scroll leaves the outgoing workspace's windows mapped, so a window
+        // can be in `Space` on this output and still be hidden.
         let on_output = |w: &Window| {
             self.output_for_window(w)
                 .is_some_and(|o| o.name() == output_name)
+                && !w
+                    .toplevel()
+                    .is_some_and(|t| self.on_hidden_workspace(t.wl_surface()))
         };
         // The last window the user focused here wins. Stacking order is only
         // a fallback: Scroll re-maps columns in strip order, so the topmost
@@ -1699,6 +1853,46 @@ impl Tide {
             })
     }
 
+    /// The output and workspace that own `surface` under workspace
+    /// ownership (Classic and Scroll); `None` in Ocean or for an unowned
+    /// surface. A parked group member isn't in any tree under its own
+    /// surface, so the group's slot answers for it.
+    fn workspace_owner(&self, surface: &WlSurface) -> Option<(String, u32)> {
+        if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Workspaces {
+            return None;
+        }
+        self.group_of(surface)
+            .map(|idx| (self.groups[idx].output.clone(), self.groups[idx].workspace))
+            .or_else(|| {
+                let name = self.spatial.workspaces.layout.output_of(surface)?;
+                let workspace = self.spatial.workspaces.layout.workspace_of(surface)?;
+                Some((name.to_string(), workspace))
+            })
+            .or_else(|| {
+                self.spatial
+                    .workspaces
+                    .floating_workspace
+                    .get(surface)
+                    .map(|tag| (tag.output.clone(), tag.workspace))
+            })
+    }
+
+    /// Whether `surface` belongs to a workspace its output is not showing.
+    /// Pinned windows follow the view and are never hidden. Scroll keeps
+    /// windows of other workspaces mapped in `Space`, so being mapped does
+    /// not mean being visible.
+    fn on_hidden_workspace(&self, surface: &WlSurface) -> bool {
+        self.workspace_owner(surface)
+            .is_some_and(|(output_name, workspace)| {
+                self.spatial
+                    .workspaces
+                    .layout
+                    .active_workspace(&output_name)
+                    != workspace
+            })
+            && !self.spatial.workspaces.pinned.contains(surface)
+    }
+
     /// Grants an xdg-activation request for `surface`: focus its window,
     /// switching to its workspace first if that workspace is hidden,
     /// promoting it to its group's active tab if it's a parked member, and
@@ -1724,37 +1918,8 @@ impl Tide {
             self.retile();
         }
 
-        // Where does the window live? A parked group member isn't in any
-        // tree under its own surface -- the group owns its slot.
-        let ownership = (self.spatial.engine.ownership()
-            == crate::config::SpatialOwnership::Workspaces)
-            .then(|| {
-                self.group_of(surface)
-                    .map(|idx| (self.groups[idx].output.clone(), self.groups[idx].workspace))
-                    .or_else(|| {
-                        let name = self.spatial.workspaces.layout.output_of(surface)?;
-                        let workspace = self.spatial.workspaces.layout.workspace_of(surface)?;
-                        Some((name.to_string(), workspace))
-                    })
-                    .or_else(|| {
-                        self.spatial
-                            .workspaces
-                            .floating_workspace
-                            .get(surface)
-                            .map(|tag| (tag.output.clone(), tag.workspace))
-                    })
-            })
-            .flatten();
-
-        if let Some((output_name, workspace)) = ownership {
-            let hidden = self
-                .spatial
-                .workspaces
-                .layout
-                .active_workspace(&output_name)
-                != workspace
-                && !self.spatial.workspaces.pinned.contains(surface);
-            if hidden {
+        if let Some((output_name, workspace)) = self.workspace_owner(surface) {
+            if self.on_hidden_workspace(surface) {
                 if let Some(output) = self.output_by_name(&output_name) {
                     self.switch_workspace_immediate(&output, workspace);
                 }
@@ -1833,6 +1998,9 @@ impl Tide {
     /// contact (even with focus-follows-mouse off), and `wake = click`
     /// keeps hover focus off sleeping windows so only a click wakes them.
     pub fn focus_follows_mouse(&mut self, pos: Point<f64, Logical>, under: Option<&WlSurface>) {
+        if !matches!(self.session_lock, SessionLock::Unlocked) {
+            return;
+        }
         let follows = self.config.input.focus_follows_mouse;
         let hover_wake =
             self.depth_active() && self.config.depth.wake == crate::config::DepthWake::Hover;
@@ -1879,6 +2047,26 @@ impl Tide {
             return;
         }
         self.focus_window_from_pointer(Some(surface), SERIAL_COUNTER.next_serial());
+    }
+
+    /// `focus-window-previous`: focus the window that had focus before the
+    /// current one, even when it lives on another workspace and even when
+    /// focus got here by `cycle-focus`. `activate_toplevel` reveals a hidden
+    /// workspace, and the focus change puts the target at the front of
+    /// `focus_recent`, so pressing it again goes back.
+    pub(crate) fn focus_previous_window(&mut self) {
+        if self.activation_blocked() {
+            return;
+        }
+        let recent = self.input.focus_recent.clone();
+        let focused = self.focused_window_surface();
+        let previous = previous_in_history(&recent, focused.as_ref(), |surface| {
+            surface.is_alive() && self.mapped_toplevel_window(surface).is_some()
+        });
+        let Some(surface) = previous else {
+            return;
+        };
+        self.activate_toplevel(&surface);
     }
 
     /// Cycles keyboard focus to the next mapped window (tiled or floating)
@@ -2312,5 +2500,64 @@ impl Tide {
             })
             .min_by(|(_, a), (_, b)| a.total_cmp(b))
             .map(|(w, _)| w)
+    }
+}
+
+/// Picks the first still-alive entry in `history` after the focused one.
+/// Index 0 is skipped only when it is the current focus: when focus already
+/// sits further back, the front is the window focus came from.
+pub(crate) fn previous_in_history<T: PartialEq + Clone>(
+    history: &[T],
+    focused: Option<&T>,
+    alive: impl Fn(&T) -> bool,
+) -> Option<T> {
+    let skip = usize::from(history.first().is_some_and(|first| focused == Some(first)));
+    history[skip..].iter().find(|entry| alive(entry)).cloned()
+}
+
+/// Per-surface saved XKB layout group for `input { track_layout = window }`.
+/// A newtype around `Cell<u32>` rather than a bare `Cell<u32>` so it cannot
+/// collide with another `Cell<u32>` user of a surface's data map (niri
+/// stores a `Cell<KeyboardLayout>` the same way).
+#[derive(Default)]
+struct SavedLayout(std::cell::Cell<u32>);
+
+/// The layout group to apply on a focus change under
+/// `input { track_layout = window }`: the newly focused window's saved
+/// group, or the first layout when it never saved one, and `None` when
+/// that group is already active. A keymap with one layout has nothing to
+/// switch, and a saved group beyond the keymap's layouts (a config reload
+/// shrank `xkb_layout`) falls back to the first layout.
+fn layout_to_apply(saved: Option<u32>, current: u32, num_layouts: u32) -> Option<u32> {
+    if num_layouts <= 1 {
+        return None;
+    }
+    let target = saved.filter(|&group| group < num_layouts).unwrap_or(0);
+    (target != current).then_some(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layout_to_apply;
+
+    #[test]
+    fn layout_to_apply_switches_only_when_the_saved_group_differs() {
+        // No saved group yet: a first focus starts at the first layout.
+        assert_eq!(layout_to_apply(None, 0, 4), None);
+        assert_eq!(layout_to_apply(None, 2, 4), Some(0));
+        // A saved group applies only when it differs from the active one.
+        assert_eq!(layout_to_apply(Some(1), 1, 4), None);
+        assert_eq!(layout_to_apply(Some(1), 0, 4), Some(1));
+        assert_eq!(layout_to_apply(Some(3), 2, 4), Some(3));
+    }
+
+    #[test]
+    fn layout_to_apply_ignores_single_layout_and_stale_saved_groups() {
+        // One layout: nothing to switch, even with a stale saved group.
+        assert_eq!(layout_to_apply(Some(1), 0, 1), None);
+        assert_eq!(layout_to_apply(None, 0, 0), None);
+        // Saved group past a shrunken keymap falls back to the first layout.
+        assert_eq!(layout_to_apply(Some(2), 1, 2), Some(0));
+        assert_eq!(layout_to_apply(Some(2), 0, 2), None);
     }
 }

@@ -353,5 +353,142 @@ fn depth_light_vs_deep_looks_gate_suspended() {
     dim_throttles_without_suspending_and_last_frame_suspends();
 }
 
+fn unmap_and_remap_clears_suspended_state() {
+    let (mut f, _) = Fixture::with_window_xdg(6);
+    let surface = window_surface(&f);
+
+    unfocus(&mut f);
+    tick(&mut f);
+    assert!(f.state.depth_asleep(&surface));
+    let states = configured_states(&f.dispatch());
+    assert!(
+        states.last().is_some_and(|s| s.contains(&SUSPENDED)),
+        "expected suspended before unmap: {states:?}"
+    );
+
+    // Null-buffer commit unmaps the toplevel.
+    f.request(SURFACE, 1, &[0, 0, 0], &[]);
+    f.request(SURFACE, 6, &[], &[]);
+    f.dispatch();
+
+    // Fresh initial empty commit, ack configure, and re-attach a buffer.
+    f.request(SURFACE, 6, &[], &[]);
+    let init_events = f.dispatch();
+    let serial = init_events
+        .iter()
+        .find_map(|(object, op, body)| {
+            (*object == SURFACE + 1 && *op == 0)
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    f.request(SURFACE + 1, 4, &[serial], &[]);
+    let buffer = NEXT_ID;
+    f.request(5, 1, &[buffer, u32::MAX, 0, 0, u32::MAX], &[]);
+    f.request(SURFACE, 1, &[buffer, 0, 0], &[]);
+    f.request(SURFACE, 6, &[], &[]);
+    let remap_events = f.dispatch();
+
+    let mut all_states = configured_states(&init_events);
+    all_states.extend(configured_states(&remap_events));
+    assert!(
+        all_states.last().is_some_and(|s| !s.contains(&SUSPENDED)),
+        "remapped window must not remain suspended: {all_states:?}"
+    );
+}
+
+#[test]
+fn depth_unmap_remap_clears_suspended() {
+    if run_isolated(
+        "TIDEWM_DEPTH_UNMAP_REMAP_CHILD",
+        concat!(module_path!(), "::depth_unmap_remap_clears_suspended"),
+        &format!("{CONFIG}depth {{\n enabled = true\n after = 0\n look = last-frame\n}}\n"),
+    ) {
+        return;
+    }
+    unmap_and_remap_clears_suspended_state();
+}
+
+fn reload_after_live_depth_override_clears_suspended() {
+    let (mut f, _) = Fixture::with_window_xdg(6);
+    let surface = window_surface(&f);
+
+    // Disk config has `look = dim`. Override live to `color` (deep look),
+    // which does not alter `loaded_entries`.
+    let mut live_cfg = f.state.config.depth.clone();
+    live_cfg.look = Some(crate::config::DepthLook::Color);
+    f.state.apply_depth_settings(live_cfg, false);
+
+    unfocus(&mut f);
+    tick(&mut f);
+    assert!(f.state.depth_asleep(&surface));
+    let states = configured_states(&f.dispatch());
+    assert!(
+        states.last().is_some_and(|s| s.contains(&SUSPENDED)),
+        "expected suspended under live color look: {states:?}"
+    );
+
+    // Reload the unchanged disk config (`diff.is_empty()` is true, while
+    // `config.depth` switches back from `color` to `dim`).
+    f.state.reload_config();
+    let states = configured_states(&f.dispatch());
+    assert!(
+        states.last().is_some_and(|s| !s.contains(&SUSPENDED)),
+        "reload back to dim must clear suspended: {states:?}"
+    );
+}
+
+#[test]
+fn depth_reload_after_live_override_clears_suspended() {
+    if run_isolated(
+        "TIDEWM_DEPTH_RELOAD_OVERRIDE_CHILD",
+        concat!(
+            module_path!(),
+            "::depth_reload_after_live_override_clears_suspended"
+        ),
+        &format!("{CONFIG}depth {{\n enabled = true\n after = 0\n look = dim\n}}\n"),
+    ) {
+        return;
+    }
+    reload_after_live_depth_override_clears_suspended();
+}
+
+#[test]
+fn focus_follows_mouse_and_hover_wake_are_gated_by_session_lock() {
+    if run_isolated(
+        "TIDEWM_FFM_LOCK_GATE_CHILD",
+        concat!(
+            module_path!(),
+            "::focus_follows_mouse_and_hover_wake_are_gated_by_session_lock"
+        ),
+        &format!(
+            "{CONFIG}input {{\n focus_follows_mouse = true\n}}\ndepth {{\n enabled = true\n after = 0\n wake = hover\n}}\n"
+        ),
+    ) {
+        return;
+    }
+    let (mut f, location) = Fixture::with_window_xdg(6);
+    let surface = window_surface(&f);
+
+    // Unfocus and put the window to sleep under `wake = hover`.
+    unfocus(&mut f);
+    tick(&mut f);
+    assert!(f.state.depth_asleep(&surface));
+    assert_eq!(f.state.focused_window_surface(), None);
+
+    // While locked, moving the pointer over the unfocused sleeping window
+    // must neither focus it nor trigger a Depth hover wake.
+    f.state.session_lock = crate::state::SessionLock::Locked;
+    pointer_into_window(&mut f, location);
+    assert_eq!(
+        f.state.focused_window_surface(),
+        None,
+        "focus_follows_mouse must not run while locked"
+    );
+    assert!(
+        f.state.depth_asleep(&surface),
+        "Depth hover wake must not fire while locked"
+    );
+}
+
 const CONFIG: &str =
     "engine = classic\nwelcome_hint = false\ngaps = 0\nanimations {\n enabled = false\n}\n";

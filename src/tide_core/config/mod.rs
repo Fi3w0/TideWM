@@ -73,7 +73,11 @@ pub use decoration::{
 
 mod rules;
 pub(crate) use rules::WindowMatchFacts;
+#[cfg(test)]
 use rules::{lower_layer_rule_block, lower_window_rule_block, lower_workspace_rule_block};
+use rules::{
+    lower_layer_rule_block_with, lower_window_rule_block_with, lower_workspace_rule_block_with,
+};
 pub use rules::{GlassMode, LayerRule, TearingPolicy, WindowOpacity, WindowRule, WorkspaceRule};
 
 mod devices;
@@ -87,8 +91,8 @@ use devices::{
 };
 pub use devices::{
     parse_mode_str, AdaptiveSync, GpuConfig, GpuSelector, GpuVendor, InputConfig,
-    InputDeviceConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig, VirtualOutputConfig,
-    XwaylandConfig,
+    InputDeviceConfig, MouseConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig, TrackLayout,
+    VirtualOutputConfig, XwaylandConfig,
 };
 
 mod shaders;
@@ -100,13 +104,14 @@ mod actions;
 #[cfg(test)]
 use actions::is_depth_action;
 use actions::{depth_action_enabled, parse_keybind, parse_modifiers, parse_simple_chord};
-pub(crate) use actions::{is_ocean_action, parse_action};
+pub(crate) use actions::{is_ocean_action, parse_action, valid_scratchpad_name};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
 
 mod values;
+mod warnings;
 pub(crate) use values::validate_env_entry;
 use values::{
-    decode_hex_rgb, list_items, parse_bool, parse_duration_list, parse_duration_ms,
+    closest_match, decode_hex_rgb, list_items, parse_bool, parse_duration_list, parse_duration_ms,
     parse_duration_ms_including_zero, parse_f32_clamped, parse_list_value, parse_rgba_color,
     parse_u32_list, set_bool, set_f64, set_i32, set_opt_bool,
 };
@@ -424,8 +429,11 @@ impl Config {
     ) -> (Self, Option<String>, Vec<String>) {
         let path = config_path();
 
+        let logged;
         let (raw, error, include_warnings, entries, source_paths) = if path.exists() {
-            match load_raw_config_in(lua, tide, &path) {
+            let (loaded, warned) = warnings::capture(|| load_raw_config_in(lua, tide, &path));
+            logged = warned;
+            match loaded {
                 Ok((raw, include_warnings, entries, source_paths)) => {
                     (raw, None, include_warnings, entries, source_paths)
                 }
@@ -482,20 +490,23 @@ impl Config {
             // parse of the constant) so `include "keybinds.wave"` above
             // actually resolves on this very first boot, not just on the
             // next reload.
-            let (default, include_warnings, entries, source_paths) =
-                load_raw_config_in(lua, tide, &path).unwrap_or_else(|err| {
-                    tracing::error!(%err, "Built-in default Waves config failed to parse");
-                    (
-                        RawConfig::default(),
-                        Vec::new(),
-                        Vec::new(),
-                        vec![path.clone()],
-                    )
-                });
+            let (loaded, warned) = warnings::capture(|| load_raw_config_in(lua, tide, &path));
+            logged = warned;
+            let (default, include_warnings, entries, source_paths) = loaded.unwrap_or_else(|err| {
+                tracing::error!(%err, "Built-in default Waves config failed to parse");
+                (
+                    RawConfig::default(),
+                    Vec::new(),
+                    Vec::new(),
+                    vec![path.clone()],
+                )
+            });
             (default, None, include_warnings, entries, source_paths)
         };
 
-        let (mut config, mut warnings) = Self::from_raw(raw);
+        let ((mut config, mut warnings), lowered) = warnings::capture(|| Self::from_raw(raw));
+        warnings.extend(logged);
+        warnings.extend(lowered);
         warnings.extend(include_warnings);
         config.loaded_entries = entries;
         config.source_paths = source_paths;
@@ -520,8 +531,11 @@ impl Config {
         tide: &wave::TideInfo,
     ) -> Result<(Self, Vec<String>), String> {
         let path = config_path();
-        let (raw, include_warnings, entries, source_paths) = load_raw_config_in(lua, tide, &path)?;
-        let (mut config, mut warnings) = Self::from_raw(raw);
+        let (loaded, logged) = warnings::capture(|| load_raw_config_in(lua, tide, &path));
+        let (raw, include_warnings, entries, source_paths) = loaded?;
+        let ((mut config, mut warnings), lowered) = warnings::capture(|| Self::from_raw(raw));
+        warnings.extend(logged);
+        warnings.extend(lowered);
         warnings.extend(include_warnings);
         config.loaded_entries = entries;
         config.source_paths = source_paths;
@@ -544,8 +558,11 @@ impl Config {
         tide: &wave::TideInfo,
     ) -> Result<(mlua::Lua, Self, Vec<String>), String> {
         let lua = wave::new_lua()?;
-        let (raw, include_warnings, entries, source_paths) = load_raw_config_in(&lua, tide, path)?;
-        let (mut config, mut warnings) = Self::from_raw(raw);
+        let (loaded, logged) = warnings::capture(|| load_raw_config_in(&lua, tide, path));
+        let (raw, include_warnings, entries, source_paths) = loaded?;
+        let ((mut config, mut warnings), lowered) = warnings::capture(|| Self::from_raw(raw));
+        warnings.extend(logged);
+        warnings.extend(lowered);
         warnings.extend(include_warnings);
         config.loaded_entries = entries;
         config.source_paths = source_paths;
@@ -717,6 +734,7 @@ impl Config {
             .collect();
         warnings.append(&mut raw.shader_warnings);
         warnings.append(&mut raw.ebb_warnings);
+        warnings.append(&mut raw.lowering_warnings);
         let env = raw
             .env
             .into_iter()
@@ -878,43 +896,7 @@ impl Config {
     pub(crate) fn resolve_window_rules(&self, facts: WindowMatchFacts) -> WindowRule {
         let mut effective = WindowRule::default();
         for rule in &self.window_rules {
-            // `matches`/`matches_initial` each vacuously pass when a rule
-            // sets none of the fields they check, so a rule using only
-            // spawn-time criteria (say, just `initial_class`) must skip the
-            // live-fact check entirely rather than calling `matches` with
-            // no live criteria to test -- `matches`'s own blank-rule guard
-            // would then reject it outright regardless of `app_id`/`title`.
-            let has_live = rule.has_live_criteria();
-            let has_initial = rule.has_initial_criteria();
-            let has_tag = rule.has_tag_criteria();
-            let has_on_workspace = rule.has_on_workspace_criteria();
-            if !has_live && !has_initial && !has_tag && !has_on_workspace {
-                continue;
-            }
-            if has_live
-                && !rule.matches(
-                    facts.app_id,
-                    facts.title,
-                    facts.pid,
-                    facts.is_xwayland,
-                    facts.urgent,
-                )
-            {
-                continue;
-            }
-            if has_initial
-                && !rule.matches_initial(
-                    facts.initial_app_id,
-                    facts.initial_title,
-                    facts.at_startup,
-                )
-            {
-                continue;
-            }
-            if has_tag && !rule.matches_tags(facts.tags) {
-                continue;
-            }
-            if has_on_workspace && !rule.matches_on_workspace(facts.on_workspace) {
+            if !rule.applies(&facts) {
                 continue;
             }
             if rule.workspace.is_some() {
@@ -1041,6 +1023,19 @@ impl Config {
             }
         }
         effective
+    }
+
+    /// Zero-based indexes, in config order, of every `rule { }` block that
+    /// applies to a window with `facts` right now. Same per-rule test
+    /// `resolve_window_rules` folds with, so `tidectl window-rules` answers
+    /// "which rules matched" from exactly the logic that placed the window.
+    pub(crate) fn matching_window_rules(&self, facts: WindowMatchFacts) -> Vec<usize> {
+        self.window_rules
+            .iter()
+            .enumerate()
+            .filter(|(_, rule)| rule.applies(&facts))
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// Whether any `[[layer_rule]]` matching `namespace` sets
@@ -1204,6 +1199,22 @@ impl Config {
     }
 }
 
+#[cfg(test)]
+impl Config {
+    /// A parsed default configuration for tests in other modules, which
+    /// cannot reach `from_raw` itself.
+    pub(crate) fn test_default() -> Self {
+        Self::from_raw(RawConfig::default()).0
+    }
+
+    /// A keybind built through the real parser, so `combo` and
+    /// `action_text` are what config text would produce.
+    pub(crate) fn test_keybind(combo: &str, action: &str) -> Keybind {
+        let mut warnings = Vec::new();
+        parse_keybind(combo, action, false, &mut warnings).expect("test keybind must parse")
+    }
+}
+
 #[derive(Debug)]
 struct RawConfig {
     terminal: String,
@@ -1212,6 +1223,11 @@ struct RawConfig {
     scroll: crate::scroll::ScrollConfig,
     ebb: EbbConfig,
     ebb_warnings: Vec<String>,
+    /// Unknown top-level keys and blocks found while lowering, including
+    /// "did you mean" hints. Pushed during `lower_entries` and appended to
+    /// `from_raw`'s diagnostics, so they reach the compositor error panel
+    /// and `tidectl diagnostics` rather than only the log.
+    lowering_warnings: Vec<String>,
     /// `super`, `alt`, `ctrl`, `shift`, or a `+`-joined combination.
     /// Resolved after Waves variable substitution in `Config::from_raw`.
     pointer_modifier: String,
@@ -1395,6 +1411,7 @@ impl Default for RawConfig {
             scroll: crate::scroll::ScrollConfig::default(),
             ebb: EbbConfig::default(),
             ebb_warnings: Vec::new(),
+            lowering_warnings: Vec::new(),
             pointer_modifier: "super".to_string(),
             backdrop_capture_scale: 1,
             // Deliberately false, not true: a real config.wave always ships
@@ -1467,6 +1484,10 @@ impl Default for RawConfig {
     }
 }
 
+/// Lowers a fully-merged Waves entry list into a `RawConfig`, starting
+/// from its defaults and overwriting whatever was actually present.
+/// Unknown keys/blocks warn and are ignored rather than failing the whole
+/// config (a typo shouldn't take down a working session).
 fn lower_entries(entries: &[waves::Entry]) -> RawConfig {
     let mut raw = RawConfig::default();
     // A parsed Waves file is authoritative. Defaults belong in the
@@ -1498,39 +1519,98 @@ fn lower_entries(entries: &[waves::Entry]) -> RawConfig {
     raw
 }
 
+/// Every key `apply_top_level_assign` accepts, aliases included. One list
+/// so `is_known_top_level_key` and the unknown-key diagnostic's
+/// "did you mean" hint can never drift apart.
+const TOP_LEVEL_KEYS: &[&str] = &[
+    "terminal",
+    "engine",
+    "drag_modifier",
+    "welcome_hint",
+    "reload_toast",
+    "water_effects",
+    "builtin_wallpaper",
+    "viscosity",
+    "backdrop_capture_scale",
+    "cursor_always_visible",
+    "hardware_cursor",
+    "cursor_hide_after",
+    "auto_back_and_forth",
+    "workspace_count",
+    "workspace_name",
+    "gaps",
+    "workspace_gaps",
+    "layout",
+    "adaptive_sync",
+    "vrr",
+    "variable_refresh_rate",
+    "allow_tearing",
+    "async_cursor_move",
+    "master_side",
+    "split_bias",
+    "pseudo_tile_scale",
+    "spawn",
+];
+
+/// Every block keyword `apply_top_level_block` dispatches on, aliases
+/// like `tab_bar`/`groupbar` included. Feeds the unknown-block
+/// "did you mean" hint.
+const TOP_LEVEL_BLOCKS: &[&str] = &[
+    "ebb",
+    "ebb_advanced",
+    "input",
+    "xwayland",
+    "transition",
+    "snap",
+    "shaders",
+    "shader",
+    "vessels",
+    "sway",
+    "physics",
+    "currents",
+    "buoyancy",
+    "swim",
+    "compass",
+    "minimap",
+    "ocean",
+    "scroll",
+    "animations",
+    "cascade",
+    "depth",
+    "depth_deck",
+    "frost",
+    "glass",
+    "caustics",
+    "shadow",
+    "rounding",
+    "border",
+    "tabs",
+    "tab_bar",
+    "groupbar",
+    "popup",
+    "ripple",
+    "ripple_preset",
+    "output",
+    "virtual_output",
+    "gpu",
+    "rule",
+    "layer_rule",
+    "workspace_rule",
+    "mode",
+    "env",
+    "switch_events",
+];
+
+/// Blocks that moved to a new name: a stale config is told the
+/// replacement instead of a generic unknown-block warning.
+const RENAMED_BLOCKS: &[(&str, &str)] = &[("classic_depth", "depth_deck"), ("corners", "rounding")];
+
 /// Is `key` a recognized top-level config key (see
 /// `apply_top_level_assign`)? Used to tell a computation block like
 /// `theme { }` (whose keys are unknown on purpose) apart from a typo'd
 /// real block.
 fn is_known_top_level_key(key: &str) -> bool {
-    matches!(
-        key,
-        "terminal"
-            | "engine"
-            | "drag_modifier"
-            | "welcome_hint"
-            | "reload_toast"
-            | "water_effects"
-            | "builtin_wallpaper"
-            | "viscosity"
-            | "backdrop_capture_scale"
-            | "cursor_always_visible"
-            | "hardware_cursor"
-            | "cursor_hide_after"
-            | "auto_back_and_forth"
-            | "workspace_count"
-            | "workspace_name"
-            | "gaps"
-            | "workspace_gaps"
-            | "layout"
-            | "adaptive_sync"
-            | "allow_tearing"
-            | "async_cursor_move"
-            | "master_side"
-            | "split_bias"
-            | "pseudo_tile_scale"
-            | "spawn"
-    )
+    TOP_LEVEL_KEYS.contains(&key)
 }
 
 fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
@@ -1587,7 +1667,15 @@ fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
             Some(items) => raw.spawn.extend(items),
             None => raw.spawn.push(value.to_string()),
         },
-        other => tracing::warn!(key = %other, value, "Unknown config key, ignoring"),
+        other => {
+            let hint = closest_match(other, TOP_LEVEL_KEYS)
+                .map(|guess| format!(" (did you mean \"{guess}\"?)"))
+                .unwrap_or_default();
+            warnings::report(
+                &mut raw.lowering_warnings,
+                format!("Unknown config key \"{other}\"{hint}; ignored"),
+            );
+        }
     }
 }
 
@@ -1646,9 +1734,18 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
             }
         }
         "gpu" => apply_gpu_block(&mut raw.gpu, body),
-        "rule" => raw.window_rules.push(lower_window_rule_block(body)),
-        "layer_rule" => raw.layer_rules.push(lower_layer_rule_block(body)),
-        "workspace_rule" => raw.workspace_rules.push(lower_workspace_rule_block(body)),
+        "rule" => raw.window_rules.push(lower_window_rule_block_with(
+            body,
+            &mut raw.lowering_warnings,
+        )),
+        "layer_rule" => raw.layer_rules.push(lower_layer_rule_block_with(
+            body,
+            &mut raw.lowering_warnings,
+        )),
+        "workspace_rule" => raw.workspace_rules.push(lower_workspace_rule_block_with(
+            body,
+            &mut raw.lowering_warnings,
+        )),
         "mode" => {
             let name = header.trim();
             if name.is_empty() {
@@ -1683,17 +1780,77 @@ fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body:
             // A computation block (the Wave palette's `theme { }`) has no
             // config meaning: its values feed expressions through section
             // globals, so it is silently ignored. A block that tries to
-            // set known keys is a real typo and still warns.
+            // set known keys is a real typo and still warns. A name close
+            // to a real block, or one that was renamed, warns even with a
+            // computation-looking body: near misses are far more likely a
+            // typo than a palette section.
             let computation_only = body.iter().all(|entry| {
                 matches!(entry, waves::Entry::Assign(key, _) if !is_known_top_level_key(key))
                     || matches!(entry, waves::Entry::Block(k, _, _) if k == other)
             });
-            if !computation_only {
-                tracing::warn!(keyword = %other, "Unknown config block, ignoring");
+            if let Some((old, new)) = RENAMED_BLOCKS.iter().find(|(old, _)| *old == other) {
+                warnings::report(
+                    &mut raw.lowering_warnings,
+                    format!(
+                        "Config block \"{old}\" is not accepted at the top level; use \"{new}\""
+                    ),
+                );
+            } else if let Some(guess) = closest_match(other, TOP_LEVEL_BLOCKS) {
+                warnings::report(
+                    &mut raw.lowering_warnings,
+                    format!(
+                        "Unknown config block \"{other}\" (did you mean \"{guess}\"?); ignored"
+                    ),
+                );
+            } else if !computation_only {
+                warnings::report(
+                    &mut raw.lowering_warnings,
+                    format!("Unknown config block \"{other}\"; ignored"),
+                );
             }
         }
     }
 }
 
 #[cfg(test)]
+mod action_small_tests;
+#[cfg(test)]
+mod diagnostic_tests;
+#[cfg(test)]
+mod input_tests;
+#[cfg(test)]
+mod output_match_tests;
+#[cfg(test)]
+mod rule_match_tests;
+
+#[cfg(test)]
+mod zero_duration_tests;
+
+#[cfg(test)]
+mod action_parse_tests;
+#[cfg(test)]
+mod keybind_parse_tests;
+#[cfg(test)]
+mod parse_helper_tests;
+
+#[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "windowed_fullscreen_tests.rs"]
+mod windowed_fullscreen_tests;
+
+#[cfg(test)]
+#[path = "track_layout_tests.rs"]
+mod track_layout_tests;
+
+#[cfg(test)]
+mod effect_block_tests;
+#[cfg(test)]
+mod rule_lowering_tests;
+#[cfg(test)]
+mod spatial_parse_tests;
+#[cfg(test)]
+mod value_helper_tests;
+#[cfg(test)]
+mod world_block_tests;

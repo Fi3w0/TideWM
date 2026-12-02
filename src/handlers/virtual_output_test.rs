@@ -227,6 +227,16 @@ fn virtual_outputs_join_and_leave_the_desktop() {
         .collect();
     assert!(flags.contains(&("TV".to_owned(), serde_json::json!(true))));
     assert!(flags.contains(&("REAL-1".to_owned(), serde_json::json!(false))));
+    let tv_entry = outputs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "TV")
+        .unwrap();
+    assert_eq!(tv_entry["make"], "TideWM");
+    assert_eq!(tv_entry["model"], "Virtual");
+    assert_eq!(tv_entry["serial"], "TV");
+    assert_eq!(tv_entry["description"], "TideWM - Virtual - TV");
 
     // A monitor that reconnects is appended to Space's insertion-ordered
     // output list, which can leave a virtual output first. With no focused
@@ -285,6 +295,27 @@ fn virtual_outputs_join_and_leave_the_desktop() {
             crate::state::VirtualOutputOrigin::Runtime,
         )
         .is_err());
+    // A virtual output must not shadow a disabled physical head's connector name.
+    fixture
+        .state
+        .set_disabled_heads(vec![crate::state::output_heads::DisabledHead {
+            name: "DP-2".into(),
+            make: "Test".into(),
+            model: "Panel".into(),
+            serial_number: None,
+            physical_size: (0, 0),
+            modes: Vec::new(),
+        }]);
+    assert!(fixture
+        .state
+        .create_virtual_output(
+            Some("DP-2".into()),
+            (1280, 720),
+            None,
+            crate::state::VirtualOutputOrigin::Runtime,
+        )
+        .is_err());
+    fixture.state.set_disabled_heads(Vec::new());
     fixture
         .state
         .run_action(parse_action("remove-virtual-output:VIRTUAL-1").unwrap());

@@ -242,6 +242,21 @@ pub struct OceanSpace {
     app_order: Vec<WlSurface>,
 }
 
+/// Upper bound for one reef edge. Neighbor clearance usually caps growth
+/// first, but `growth_ceiling` reads `rect.loc + rect.size` on every call,
+/// so an edge near `i32::MAX` would overflow there on the next round.
+const MAX_REEF_GROWTH_EDGE: i32 = 1 << 20;
+
+/// New reef edge after growing by `deficit`, never past the neighbor
+/// `ceiling` or `MAX_REEF_GROWTH_EDGE`, without overflowing.
+fn grown_reef_edge(current: i32, deficit: i32, ceiling: i32) -> i32 {
+    current
+        .saturating_add(deficit)
+        .min(ceiling)
+        .min(MAX_REEF_GROWTH_EDGE)
+        .max(current)
+}
+
 impl OceanSpace {
     /// Report-only audit; hidden live windows are valid owners.
     pub(crate) fn dead_window_references(&self) -> usize {
@@ -525,6 +540,11 @@ impl OceanSpace {
         self.camera_motions.remove(output);
         self.camera_revision = self.camera_revision.wrapping_add(1);
         true
+    }
+
+    /// Whether a bookmark called `name` exists (configured or set at runtime).
+    pub fn has_bookmark(&self, name: &str) -> bool {
+        self.bookmarks.contains_key(name)
     }
 
     pub fn animate_to_bookmark(
@@ -1386,8 +1406,8 @@ impl OceanSpace {
                 return;
             }
             let reef = &mut self.reefs[reef_index];
-            let new_w = (reef.rect.size.w + deficit_w).min(max_w);
-            let new_h = (reef.rect.size.h + deficit_h).min(max_h);
+            let new_w = grown_reef_edge(reef.rect.size.w, deficit_w, max_w);
+            let new_h = grown_reef_edge(reef.rect.size.h, deficit_h, max_h);
             if new_w == reef.rect.size.w && new_h == reef.rect.size.h {
                 return; // Capped by a neighboring reef; can't grow further.
             }
@@ -1414,8 +1434,14 @@ impl OceanSpace {
                     .toplevel()
                     .and_then(|t| self.entry_output(t.wl_surface()))
             });
-        let mut max_w = i32::MAX;
-        let mut max_h = i32::MAX;
+        // All edge and distance arithmetic runs in i64: two reefs at opposite
+        // accepted coordinate limits are further apart than an i32 can hold.
+        // The growth also stops where the reef's own far edge would pass
+        // `i32::MAX`.
+        let (x0, y0) = (i64::from(rect.loc.x), i64::from(rect.loc.y));
+        let (x1, y1) = (x0 + i64::from(rect.size.w), y0 + i64::from(rect.size.h));
+        let mut max_w = i64::from(i32::MAX) - x0;
+        let mut max_h = i64::from(i32::MAX) - y0;
         for (other_index, other) in self.reefs.iter().enumerate() {
             if other_index == index {
                 continue;
@@ -1423,18 +1449,24 @@ impl OceanSpace {
             if owner.is_some_and(|owner| !self.reef_accepts_output(other, owner)) {
                 continue;
             }
-            let y_overlap = rect.loc.y < other.rect.loc.y + other.rect.size.h
-                && other.rect.loc.y < rect.loc.y + rect.size.h;
-            if y_overlap && other.rect.loc.x >= rect.loc.x + rect.size.w {
-                max_w = max_w.min(other.rect.loc.x - rect.loc.x);
+            let (ox0, oy0) = (i64::from(other.rect.loc.x), i64::from(other.rect.loc.y));
+            let (ox1, oy1) = (
+                ox0 + i64::from(other.rect.size.w),
+                oy0 + i64::from(other.rect.size.h),
+            );
+            let y_overlap = y0 < oy1 && oy0 < y1;
+            if y_overlap && ox0 >= x1 {
+                max_w = max_w.min(ox0 - x0);
             }
-            let x_overlap = rect.loc.x < other.rect.loc.x + other.rect.size.w
-                && other.rect.loc.x < rect.loc.x + rect.size.w;
-            if x_overlap && other.rect.loc.y >= rect.loc.y + rect.size.h {
-                max_h = max_h.min(other.rect.loc.y - rect.loc.y);
+            let x_overlap = x0 < ox1 && ox0 < x1;
+            if x_overlap && oy0 >= y1 {
+                max_h = max_h.min(oy0 - y0);
             }
         }
-        (max_w.max(rect.size.w), max_h.max(rect.size.h))
+        let clamp = |ceiling: i64, current: i32| {
+            i32::try_from(ceiling.max(i64::from(current))).unwrap_or(i32::MAX)
+        };
+        (clamp(max_w, rect.size.w), clamp(max_h, rect.size.h))
     }
 
     pub fn tiled_target_at_view(
@@ -2026,6 +2058,97 @@ mod tests {
     use super::test_protocol::ProtocolFixture;
     use super::*;
     use crate::config::{OceanBookmarkConfig, OceanReefConfig};
+
+    #[test]
+    fn reef_growth_saturates_and_caps_each_edge() {
+        assert_eq!(
+            grown_reef_edge(1920, i32::MAX, i32::MAX),
+            MAX_REEF_GROWTH_EDGE
+        );
+        assert_eq!(grown_reef_edge(1920, 100, i32::MAX), 2020);
+        assert_eq!(grown_reef_edge(1920, 100, 1950), 1950);
+        assert_eq!(
+            grown_reef_edge(i32::MAX - 1, 10, i32::MAX),
+            i32::MAX - 1,
+            "an edge already past the cap never shrinks"
+        );
+    }
+
+    fn reef_at(name: &str, x: i32, y: i32, w: i32, h: i32) -> OceanReef {
+        OceanReef::new(
+            name.to_string(),
+            Rectangle::new((x, y).into(), (w, h).into()),
+            true,
+            true,
+            false,
+        )
+    }
+
+    #[test]
+    fn growth_ceiling_survives_reefs_at_opposite_coordinate_limits() {
+        let ocean = OceanSpace {
+            reefs: vec![
+                reef_at("left", -1_073_741_824, 0, 100, 100),
+                reef_at("right", 1_073_741_824, 0, 100, 100),
+                reef_at("below", -1_073_741_824, 1_073_741_824, 100, 100),
+            ],
+            ..Default::default()
+        };
+        // The two reefs are 2147483648 apart on x, which does not fit an i32.
+        let (max_w, max_h) = ocean.growth_ceiling(0);
+        assert_eq!(max_w, i32::MAX);
+        assert_eq!(max_h, 1_073_741_824);
+        let (max_w, _) = ocean.growth_ceiling(1);
+        assert_eq!(max_w, i32::MAX - 1_073_741_824);
+    }
+
+    #[test]
+    fn growth_ceiling_stops_where_the_far_edge_would_pass_i32_max() {
+        let ocean = OceanSpace {
+            reefs: vec![reef_at("edge", i32::MAX - 1000, i32::MAX - 500, 640, 360)],
+            ..Default::default()
+        };
+        assert_eq!(ocean.growth_ceiling(0), (1000, 500));
+    }
+
+    #[test]
+    fn reattaching_a_huge_floating_window_near_the_coordinate_edge_does_not_overflow() {
+        let mut protocol = ProtocolFixture::new();
+        let window = protocol.window();
+        let surface = window.toplevel().unwrap().wl_surface().clone();
+        let mut ocean = OceanSpace::default();
+        let home = i32::MAX - 1000;
+        ocean.bookmarks.insert(
+            "home".to_string(),
+            OceanPoint {
+                x: f64::from(home),
+                y: 0.0,
+            },
+        );
+        ocean.push_migrated_floating(
+            surface.clone(),
+            window,
+            Rectangle::new((0, 0).into(), (1 << 30, 1 << 30).into()),
+            "out",
+        );
+        assert!(ocean.make_tiled_with_size(
+            &surface,
+            "out",
+            (640, 360).into(),
+            None,
+            true,
+            8,
+            SplitBias::Auto,
+        ));
+        for reef in &ocean.reefs {
+            assert!(
+                reef.rect.loc.x.checked_add(reef.rect.size.w).is_some(),
+                "reef {:?} overflows i32 on x",
+                reef.rect
+            );
+            assert!(reef.rect.loc.y.checked_add(reef.rect.size.h).is_some());
+        }
+    }
 
     #[test]
     fn tiled_monitor_drag_previews_without_changing_owner_and_preserves_app_metadata() {
@@ -2819,5 +2942,367 @@ mod tests {
         assert!(entries.is_empty());
         assert!(pins.is_empty());
         assert!(ocean.cameras.is_empty());
+    }
+
+    #[test]
+    fn world_rects_apply_zoom_origin_and_output_location() {
+        let rect = Rectangle::new(Point::from((10, 20)), Size::from((30, 40)));
+        // Identity camera adds only the output location.
+        assert_eq!(
+            world_to_view_rect(rect, OceanCamera::default(), Point::from((5, 7))),
+            Rectangle::new(Point::from((15, 27)), Size::from((30, 40)))
+        );
+        // A camera origin shifts the world before scaling.
+        assert_eq!(
+            world_to_view_rect(
+                rect,
+                OceanCamera {
+                    origin: OceanPoint { x: 4.0, y: 6.0 },
+                    zoom: 1.0,
+                },
+                Point::from((0, 0)),
+            ),
+            Rectangle::new(Point::from((6, 14)), Size::from((30, 40)))
+        );
+        // Half zoom rounds positions and sizes half away from zero.
+        assert_eq!(
+            world_to_view_rect(
+                Rectangle::new(Point::from((1, -1)), Size::from((3, 1))),
+                OceanCamera {
+                    origin: OceanPoint::default(),
+                    zoom: 0.5,
+                },
+                Point::from((0, 0)),
+            ),
+            Rectangle::new(Point::from((1, -1)), Size::from((2, 1)))
+        );
+        // Double zoom scales around the origin, then adds the location.
+        assert_eq!(
+            world_to_view_rect(
+                rect,
+                OceanCamera {
+                    origin: OceanPoint { x: 5.0, y: 5.0 },
+                    zoom: 2.0,
+                },
+                Point::from((7, 9)),
+            ),
+            Rectangle::new(Point::from((17, 39)), Size::from((60, 80)))
+        );
+        // Negative world coordinates are not clamped.
+        assert_eq!(
+            world_to_view_rect(
+                Rectangle::new(Point::from((-10, -20)), Size::from((30, 40))),
+                OceanCamera {
+                    origin: OceanPoint { x: -5.0, y: -5.0 },
+                    zoom: 1.0,
+                },
+                Point::from((100, 200)),
+            ),
+            Rectangle::new(Point::from((95, 185)), Size::from((30, 40)))
+        );
+        // A tiny zoom still renders at least one pixel per side.
+        assert_eq!(
+            world_to_view_rect(
+                Rectangle::new(Point::from((0, 0)), Size::from((10, 10))),
+                OceanCamera {
+                    origin: OceanPoint::default(),
+                    zoom: 0.001,
+                },
+                Point::from((0, 0)),
+            ),
+            Rectangle::new(Point::from((0, 0)), Size::from((1, 1)))
+        );
+        // Zero and NaN zooms collapse to the one-pixel floor at the location.
+        for zoom in [0.0, f64::NAN] {
+            assert_eq!(
+                world_to_view_rect(
+                    rect,
+                    OceanCamera {
+                        origin: OceanPoint::default(),
+                        zoom,
+                    },
+                    Point::from((7, 9)),
+                ),
+                Rectangle::new(Point::from((7, 9)), Size::from((1, 1))),
+                "{zoom}"
+            );
+        }
+    }
+
+    #[test]
+    fn distance_to_rect_is_squared_and_zero_inside_or_on_edges() {
+        let rect = Rectangle::new(Point::from((0, 0)), Size::from((10, 10)));
+        let at = |x: f64, y: f64| distance_to_rect(rect, OceanPoint { x, y });
+        assert_eq!(at(5.0, 5.0), 0.0);
+        // Every edge and corner counts as inside.
+        assert_eq!(at(0.0, 5.0), 0.0);
+        assert_eq!(at(10.0, 5.0), 0.0);
+        assert_eq!(at(5.0, 0.0), 0.0);
+        assert_eq!(at(5.0, 10.0), 0.0);
+        // The result is squared, despite the function name.
+        assert_eq!(at(-3.0, 5.0), 9.0);
+        assert_eq!(at(5.0, -4.0), 16.0);
+        assert_eq!(at(-3.0, -4.0), 25.0);
+        assert_eq!(at(13.0, 14.0), 25.0);
+
+        let zero = Rectangle::new(Point::from((2, 3)), Size::from((0, 0)));
+        assert_eq!(distance_to_rect(zero, OceanPoint { x: 2.0, y: 3.0 }), 0.0);
+        assert_eq!(distance_to_rect(zero, OceanPoint { x: 5.0, y: 7.0 }), 25.0);
+
+        let negative = Rectangle::new(Point::from((-10, -10)), Size::from((5, 5)));
+        assert_eq!(
+            distance_to_rect(negative, OceanPoint { x: -7.0, y: -7.0 }),
+            0.0
+        );
+        assert_eq!(
+            distance_to_rect(negative, OceanPoint { x: -20.0, y: -20.0 }),
+            200.0
+        );
+    }
+
+    #[test]
+    fn rectangle_contains_left_and_top_but_not_right_or_bottom() {
+        let rect = Rectangle::new(Point::from((10, 20)), Size::from((30, 40)));
+        assert!(rectangle_contains_point(
+            rect,
+            OceanPoint { x: 10.0, y: 20.0 }
+        ));
+        assert!(rectangle_contains_point(
+            rect,
+            OceanPoint { x: 39.0, y: 59.0 }
+        ));
+        assert!(!rectangle_contains_point(
+            rect,
+            OceanPoint { x: 40.0, y: 30.0 }
+        ));
+        assert!(!rectangle_contains_point(
+            rect,
+            OceanPoint { x: 20.0, y: 60.0 }
+        ));
+        assert!(!rectangle_contains_point(
+            rect,
+            OceanPoint { x: 9.0, y: 20.0 }
+        ));
+        assert!(!rectangle_contains_point(
+            rect,
+            OceanPoint { x: 10.0, y: 19.0 }
+        ));
+
+        let zero = Rectangle::new(Point::from((5, 5)), Size::from((0, 0)));
+        assert!(!rectangle_contains_point(
+            zero,
+            OceanPoint { x: 5.0, y: 5.0 }
+        ));
+
+        let negative = Rectangle::new(Point::from((-10, -10)), Size::from((5, 5)));
+        assert!(rectangle_contains_point(
+            negative,
+            OceanPoint { x: -10.0, y: -10.0 }
+        ));
+        assert!(rectangle_contains_point(
+            negative,
+            OceanPoint { x: -6.0, y: -6.0 }
+        ));
+        assert!(!rectangle_contains_point(
+            negative,
+            OceanPoint { x: -5.0, y: -6.0 }
+        ));
+    }
+
+    #[test]
+    fn visibility_strictly_excludes_edges_and_scales_with_zoom() {
+        let viewport = Size::from((1000, 800));
+        let rect = Rectangle::new(Point::from((0, 0)), Size::from((100, 100)));
+        assert!(visible_through_camera(
+            rect,
+            OceanCamera::default(),
+            viewport
+        ));
+
+        // Entirely off each side.
+        let left = Rectangle::new(Point::from((-100, 0)), Size::from((50, 100)));
+        let right = Rectangle::new(Point::from((2000, 0)), Size::from((100, 100)));
+        let above = Rectangle::new(Point::from((0, -100)), Size::from((100, 50)));
+        let below = Rectangle::new(Point::from((0, 900)), Size::from((100, 100)));
+        for hidden in [left, right, above, below] {
+            assert!(!visible_through_camera(
+                hidden,
+                OceanCamera::default(),
+                viewport
+            ));
+        }
+        // Ending exactly at the left or top edge is not visible either.
+        let touching_left = Rectangle::new(Point::from((-100, 0)), Size::from((100, 100)));
+        let touching_top = Rectangle::new(Point::from((0, -100)), Size::from((100, 100)));
+        let touching_right = Rectangle::new(Point::from((1000, 0)), Size::from((100, 100)));
+        for touching in [touching_left, touching_top, touching_right] {
+            assert!(!visible_through_camera(
+                touching,
+                OceanCamera::default(),
+                viewport
+            ));
+        }
+
+        // Zoom scales the world before the viewport test.
+        assert!(!visible_through_camera(
+            Rectangle::new(Point::from((2000, 0)), Size::from((100, 100))),
+            OceanCamera {
+                origin: OceanPoint::default(),
+                zoom: 0.5,
+            },
+            viewport,
+        ));
+        assert!(visible_through_camera(
+            Rectangle::new(Point::from((1998, 0)), Size::from((100, 100))),
+            OceanCamera {
+                origin: OceanPoint::default(),
+                zoom: 0.5,
+            },
+            viewport,
+        ));
+        assert!(!visible_through_camera(
+            Rectangle::new(Point::from((600, 0)), Size::from((100, 50))),
+            OceanCamera {
+                origin: OceanPoint::default(),
+                zoom: 2.0,
+            },
+            viewport,
+        ));
+        assert!(visible_through_camera(
+            Rectangle::new(Point::from((400, 0)), Size::from((100, 50))),
+            OceanCamera {
+                origin: OceanPoint::default(),
+                zoom: 2.0,
+            },
+            viewport,
+        ));
+
+        // A camera origin shifts the world under the viewport.
+        let camera = OceanCamera {
+            origin: OceanPoint {
+                x: 2100.0,
+                y: 2100.0,
+            },
+            zoom: 1.0,
+        };
+        assert!(visible_through_camera(
+            Rectangle::new(Point::from((2000, 2000)), Size::from((400, 300))),
+            camera,
+            viewport,
+        ));
+        let behind = OceanCamera {
+            origin: OceanPoint {
+                x: 3000.0,
+                y: 3000.0,
+            },
+            zoom: 1.0,
+        };
+        assert!(!visible_through_camera(
+            Rectangle::new(Point::from((2000, 2000)), Size::from((400, 300))),
+            behind,
+            viewport,
+        ));
+
+        // A zero-sized viewport hides everything to its right or below, but a
+        // rect that straddles the origin still passes the strict edge tests.
+        let empty = Size::from((0, 0));
+        assert!(!visible_through_camera(
+            Rectangle::new(Point::from((10, 10)), Size::from((100, 100))),
+            OceanCamera::default(),
+            empty,
+        ));
+        assert!(visible_through_camera(
+            Rectangle::new(Point::from((-10, -10)), Size::from((20, 20))),
+            OceanCamera::default(),
+            empty,
+        ));
+    }
+
+    #[test]
+    fn dragged_reefs_contribute_without_being_visible() {
+        let hidden = Rectangle::new(Point::from((-5000, -5000)), Size::from((100, 100)));
+        let camera = OceanCamera::default();
+        let viewport = Size::from((1000, 800));
+        assert!(!visible_through_camera(hidden, camera, viewport));
+        assert!(!reef_may_contribute_to_view(
+            hidden, camera, viewport, false
+        ));
+        assert!(reef_may_contribute_to_view(hidden, camera, viewport, true));
+        let visible = Rectangle::new(Point::from((10, 10)), Size::from((100, 100)));
+        assert!(reef_may_contribute_to_view(
+            visible, camera, viewport, false
+        ));
+    }
+
+    #[test]
+    fn centered_attachments_clamp_and_round_odd_differences_toward_zero() {
+        let slot = Rectangle::new(Point::from((100, 80)), Size::from((401, 301)));
+        assert_eq!(centered_attached_rect(slot, Size::from((401, 301))), slot);
+        // 201 / 2 rounds toward zero, so the extra pixel stays on the right
+        // and bottom.
+        assert_eq!(
+            centered_attached_rect(slot, Size::from((200, 100))),
+            Rectangle::new(Point::from((200, 180)), Size::from((200, 100)))
+        );
+        assert_eq!(
+            centered_attached_rect(slot, Size::from((600, 500))),
+            Rectangle::new(Point::from((100, 80)), Size::from((401, 301)))
+        );
+        // A zero-sized slot keeps the origin and clamps the size away.
+        assert_eq!(
+            centered_attached_rect(
+                Rectangle::new(Point::from((10, 20)), Size::from((0, 0))),
+                Size::from((5, 5)),
+            ),
+            Rectangle::new(Point::from((10, 20)), Size::from((0, 0)))
+        );
+        // Negative slot origins just shift the centred result.
+        assert_eq!(
+            centered_attached_rect(
+                Rectangle::new(Point::from((-105, -7)), Size::from((400, 300))),
+                Size::from((200, 100)),
+            ),
+            Rectangle::new(Point::from((-5, 93)), Size::from((200, 100)))
+        );
+    }
+
+    #[test]
+    fn nearest_reef_uses_squared_distance_and_keeps_the_first_tie() {
+        let reef = |name: &str, x: i32, y: i32| {
+            OceanReef::new(
+                name.to_string(),
+                Rectangle::new(Point::from((x, y)), Size::from((100, 100))),
+                false,
+                false,
+                false,
+            )
+        };
+        assert_eq!(nearest_reef(&[], OceanPoint { x: 0.0, y: 0.0 }), None);
+
+        let reefs = [reef("left", 0, 0), reef("right", 200, 0)];
+        let at = |x: f64, y: f64| nearest_reef(&reefs, OceanPoint { x, y });
+        assert_eq!(at(120.0, 50.0), Some(0));
+        assert_eq!(at(260.0, 50.0), Some(1));
+        // Exactly between the two reefs is a tie; the first wins.
+        assert_eq!(at(150.0, 50.0), Some(0));
+
+        // A point inside two overlapping reefs is also a tie.
+        let overlapping = [reef("a", 0, 0), reef("b", 50, 50)];
+        assert_eq!(
+            nearest_reef(&overlapping, OceanPoint { x: 60.0, y: 60.0 }),
+            Some(0)
+        );
+
+        let negative = [reef("negative", -300, -300), reef("origin", 0, 0)];
+        assert_eq!(
+            nearest_reef(
+                &negative,
+                OceanPoint {
+                    x: -250.0,
+                    y: -250.0
+                }
+            ),
+            Some(0)
+        );
     }
 }

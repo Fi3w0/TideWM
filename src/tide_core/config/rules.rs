@@ -1,5 +1,103 @@
 use super::*;
 
+/// Every key `lower_window_rule_block_with` accepts, aliases included.
+/// One list so the unknown-key diagnostic's "did you mean" hint can never
+/// drift from the match it mirrors. `shadow`/`rounding`/`border` are here
+/// for their scalar forms; their `shadow { }`-style sub-blocks are matched
+/// separately below.
+pub(super) const RULE_KEYS: &[&str] = &[
+    "app_id",
+    "title",
+    "app_id_regex",
+    "title_regex",
+    "pid",
+    "xwayland",
+    "is_xwayland",
+    "urgent",
+    "initial_class",
+    "initial_title",
+    "initial_class_regex",
+    "initial_title_regex",
+    "at_startup",
+    "workspace",
+    "on_workspace",
+    "output",
+    "pin_output",
+    "float",
+    "pseudo_tile",
+    "pin",
+    "tile",
+    "snap",
+    "allow_tearing",
+    "no_focus",
+    "maximize",
+    "fullscreen",
+    "block_capture",
+    "swallow",
+    "opacity",
+    "active_opacity",
+    "focused_opacity",
+    "inactive_opacity",
+    "unfocused_opacity",
+    "fullscreen_opacity",
+    "glass",
+    "glass_mode",
+    "shader",
+    "viscosity",
+    "sway",
+    "float_physics",
+    "weight",
+    "depth",
+    "ebb",
+    "shadow",
+    "rounding",
+    "border",
+    "position",
+    "size",
+    "persistent_size",
+    "min_width",
+    "max_width",
+    "min_height",
+    "max_height",
+    "scroll_factor",
+    "tag",
+    "add_tag",
+    "ripple",
+    "clip_to_geometry",
+];
+
+/// Every key `lower_workspace_rule_block_with` accepts.
+const WORKSPACE_RULE_KEYS: &[&str] = &[
+    "workspace",
+    "layout",
+    "on_created_empty",
+    "snap",
+    "shader",
+    "shadow",
+    "rounding",
+    "border",
+];
+
+/// Every key `lower_layer_rule_block_with` accepts.
+const LAYER_RULE_KEYS: &[&str] = &[
+    "namespace",
+    "block_capture",
+    "z_order",
+    "dim_around",
+    "dim_amount",
+    "above_lock_screen",
+    "blur",
+    "shader",
+    "ignore_alpha",
+];
+
+/// Logs one rule-block diagnostic and records it for the config error
+/// panel (`config_warnings`), prefixed with the block it came from so the
+/// message reads the same in the log and in the panel.
+fn rule_warn(warnings: &mut Vec<String>, block: &str, message: String) {
+    warnings::report(warnings, format!("{block}: {message}"));
+}
+
 /// Per-window fullscreen tearing policy inside `rule { allow_tearing = ... }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TearingPolicy {
@@ -28,6 +126,10 @@ pub(super) fn parse_tearing_policy(value: &str) -> Option<TearingPolicy> {
 pub(crate) struct WindowMatchFacts<'a> {
     pub app_id: Option<&'a str>,
     pub title: Option<&'a str>,
+    /// The window's stable `xdg-toplevel-tag-v1` tag, bounded at the client
+    /// boundary. `None` when the client never set one. See
+    /// `WindowRule::matches_toplevel_tag`.
+    pub toplevel_tag: Option<&'a str>,
     pub pid: Option<i32>,
     pub is_xwayland: bool,
     pub urgent: bool,
@@ -61,11 +163,28 @@ pub(crate) struct WindowMatchFacts<'a> {
 pub struct WindowRule {
     pub app_id: Option<String>,
     pub title: Option<String>,
+    /// Exact app IDs this rule must NOT match (case-insensitive, like
+    /// `app_id`). Every entry has to miss for the rule to apply, so a rule
+    /// made only of these matches every window except the listed apps.
+    pub app_id_not: Vec<String>,
+    /// Title substrings this rule must NOT match (case-insensitive, like
+    /// `title`). A window without a title passes -- it is not any of them.
+    pub title_not: Vec<String>,
     /// Compiled once while loading the config. Keeping the compiled form is
     /// important because capture rules may be checked for every recorded
     /// frame, not only when the window first maps.
     pub app_id_regex: Option<regex::Regex>,
     pub title_regex: Option<regex::Regex>,
+    /// Compile-once exclusion regexes: the rule applies only when the app ID
+    /// matches none of them. Unanchored like `app_id_regex`.
+    pub app_id_regex_not: Vec<regex::Regex>,
+    /// Compile-once exclusion regexes for the title, unanchored like
+    /// `title_regex`.
+    pub title_regex_not: Vec<regex::Regex>,
+    /// Stable `xdg-toplevel-tag-v1` tag (applications that set one use it
+    /// so rules survive title and app-id changes). Compared exactly and
+    /// case-sensitively; a window that never set a tag never matches.
+    pub toplevel_tag: Option<String>,
     /// Exact PID match (sway's `[pid=...]` criterion). Never `Some` unless
     /// a window's real client PID is known at match time; a dead/unknown
     /// client never satisfies this even if the rule would otherwise match.
@@ -357,6 +476,52 @@ impl WindowOpacity {
 }
 
 impl WindowRule {
+    /// Whether this rule applies to a window with `facts`: the blank-rule
+    /// gate plus every criterion this rule sets. `matches`/`matches_initial`
+    /// each vacuously pass when a rule sets none of the fields they check, so
+    /// a rule using only spawn-time criteria (say, just `initial_class`) must
+    /// skip the live-fact check entirely rather than calling `matches` with
+    /// no live criteria to test -- `matches`'s own blank-rule guard would
+    /// then reject it outright regardless of `app_id`/`title`. Shared by
+    /// `Config::resolve_window_rules` and `Config::matching_window_rules` so
+    /// "which rules matched" can never drift from the folded result.
+    pub(crate) fn applies(&self, facts: &WindowMatchFacts<'_>) -> bool {
+        let has_live = self.has_live_criteria();
+        let has_initial = self.has_initial_criteria();
+        let has_tag = self.has_tag_criteria();
+        let has_on_workspace = self.has_on_workspace_criteria();
+        let has_toplevel_tag = self.has_toplevel_tag_criteria();
+        if !has_live && !has_initial && !has_tag && !has_on_workspace && !has_toplevel_tag {
+            return false;
+        }
+        if has_live
+            && !self.matches(
+                facts.app_id,
+                facts.title,
+                facts.pid,
+                facts.is_xwayland,
+                facts.urgent,
+            )
+        {
+            return false;
+        }
+        if has_initial
+            && !self.matches_initial(facts.initial_app_id, facts.initial_title, facts.at_startup)
+        {
+            return false;
+        }
+        if has_tag && !self.matches_tags(facts.tags) {
+            return false;
+        }
+        if has_on_workspace && !self.matches_on_workspace(facts.on_workspace) {
+            return false;
+        }
+        if has_toplevel_tag && !self.matches_toplevel_tag(facts.toplevel_tag) {
+            return false;
+        }
+        true
+    }
+
     /// A rule with no identifying criterion at all never matches anything,
     /// rather than silently matching every window -- a blank rule is far
     /// more likely to be a config mistake than an intentional "match all".
@@ -370,8 +535,12 @@ impl WindowRule {
     ) -> bool {
         if self.app_id.is_none()
             && self.title.is_none()
+            && self.app_id_not.is_empty()
+            && self.title_not.is_empty()
             && self.app_id_regex.is_none()
             && self.title_regex.is_none()
+            && self.app_id_regex_not.is_empty()
+            && self.title_regex_not.is_empty()
             && self.pid.is_none()
             && self.is_xwayland.is_none()
             && self.urgent.is_none()
@@ -391,6 +560,46 @@ impl WindowRule {
         if let Some(want) = &self.title {
             let Some(title) = title else { return false };
             if !title.to_lowercase().contains(&want.to_lowercase()) {
+                return false;
+            }
+        }
+        // Negative matchers. A window with no app id or title passes: it is
+        // "not any of them", which is the whole point of a rule written as
+        // "everything except ...".
+        if let Some(app_id) = app_id {
+            if self
+                .app_id_not
+                .iter()
+                .any(|excluded| app_id.eq_ignore_ascii_case(excluded))
+            {
+                return false;
+            }
+        }
+        if let Some(title) = title {
+            let title = title.to_lowercase();
+            if self
+                .title_not
+                .iter()
+                .any(|excluded| title.contains(&excluded.to_lowercase()))
+            {
+                return false;
+            }
+        }
+        if let Some(app_id) = app_id {
+            if self
+                .app_id_regex_not
+                .iter()
+                .any(|pattern| pattern.is_match(app_id))
+            {
+                return false;
+            }
+        }
+        if let Some(title) = title {
+            if self
+                .title_regex_not
+                .iter()
+                .any(|pattern| pattern.is_match(title))
+            {
                 return false;
             }
         }
@@ -487,8 +696,12 @@ impl WindowRule {
     pub(super) fn has_live_criteria(&self) -> bool {
         self.app_id.is_some()
             || self.title.is_some()
+            || !self.app_id_not.is_empty()
+            || !self.title_not.is_empty()
             || self.app_id_regex.is_some()
             || self.title_regex.is_some()
+            || !self.app_id_regex_not.is_empty()
+            || !self.title_regex_not.is_empty()
             || self.pid.is_some()
             || self.is_xwayland.is_some()
             || self.urgent.is_some()
@@ -535,6 +748,23 @@ impl WindowRule {
     /// the same reason `matches_tags` is its own method.
     pub(crate) fn matches_on_workspace(&self, workspace: Option<u32>) -> bool {
         self.on_workspace.is_some() && self.on_workspace == workspace
+    }
+
+    /// Same idea as `has_on_workspace_criteria`, gating
+    /// `matches_toplevel_tag`. Kept out of `matches` for the same reason
+    /// `matches_tags` and `matches_on_workspace` are: that function's
+    /// argument list is the live identity facts, and `applies` is what
+    /// combines the criteria.
+    pub(super) fn has_toplevel_tag_criteria(&self) -> bool {
+        self.toplevel_tag.is_some()
+    }
+
+    /// Stable-protocol tag match (`xdg-toplevel-tag-v1`), exact and
+    /// case-sensitive. The protocol exists so rules survive title and
+    /// app-id changes, so its value must not be normalised. A window that
+    /// never set a tag is `None` and never matches a rule that names one.
+    pub(crate) fn matches_toplevel_tag(&self, tag: Option<&str>) -> bool {
+        self.toplevel_tag.is_some() && self.toplevel_tag.as_deref() == tag
     }
 }
 
@@ -644,24 +874,101 @@ pub struct WorkspaceRule {
     pub on_created_empty: Option<String>,
 }
 
-pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
+/// The items a list-or-scalar matcher key names (`app_id_not`,
+/// `title_not`, `app_id_regex_not`, `title_regex_not`).
+///
+/// Wave serializes a list as `["a", "b"]` with every item quoted, and a
+/// single string as its bare text. So only a value that opens with `["`
+/// and closes with `"]` is a list; a lone `[Pp]rivate`, `[0-9]` or
+/// `[1] Inbox` is one item that happens to start with a bracket, and
+/// `[]` is the empty list. A blank value or an empty list produces no
+/// items and a warning. A scalar keeps its text as written (a title
+/// substring may carry spaces), unless `trim` is set.
+fn matcher_items(key: &str, value: &str, trim: bool) -> Vec<String> {
+    let text = value.trim();
+    let items = if text.starts_with("[\"") && text.ends_with("\"]") {
+        parse_list_value(text).unwrap_or_default()
+    } else if text == "[]" {
+        Vec::new()
+    } else if trim {
+        vec![text.to_string()]
+    } else {
+        vec![value.to_string()]
+    };
+    let items: Vec<String> = items
+        .into_iter()
+        .filter(|item| !item.trim().is_empty())
+        .collect();
+    if items.is_empty() {
+        tracing::warn!(key, "Expected a non-empty rule matcher value, ignoring");
+    }
+    items
+}
+
+pub(super) fn lower_window_rule_block_with(
+    body: &[waves::Entry],
+    warnings: &mut Vec<String>,
+) -> WindowRule {
     let mut rule = WindowRule::default();
     for entry in body {
         match entry {
             waves::Entry::Assign(key, value) => match key.as_str() {
                 "app_id" => rule.app_id = Some(value.clone()),
                 "title" => rule.title = Some(value.clone()),
+                // List-shaped like `tag`: one line with a Wave list, or
+                // repeated lines, both accumulate.
+                "app_id_not" => rule
+                    .app_id_not
+                    .extend(matcher_items("app_id_not", value, true)),
+                "title_not" => rule
+                    .title_not
+                    .extend(matcher_items("title_not", value, false)),
                 "app_id_regex" => match regex::Regex::new(value) {
                     Ok(pattern) => rule.app_id_regex = Some(pattern),
-                    Err(err) => tracing::warn!(value, %err, "Invalid app_id_regex, ignoring"),
+                    Err(err) => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("app_id_regex {value:?} is not a valid regex: {err}; ignored"),
+                    ),
                 },
                 "title_regex" => match regex::Regex::new(value) {
                     Ok(pattern) => rule.title_regex = Some(pattern),
-                    Err(err) => tracing::warn!(value, %err, "Invalid title_regex, ignoring"),
+                    Err(err) => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("title_regex {value:?} is not a valid regex: {err}; ignored"),
+                    ),
                 },
+                // List or single string, like `app_id_not`. Every valid
+                // pattern is kept; an invalid one is dropped on its own.
+                "app_id_regex_not" => {
+                    for item in matcher_items("app_id_regex_not", value, false) {
+                        match regex::Regex::new(&item) {
+                            Ok(pattern) => rule.app_id_regex_not.push(pattern),
+                            Err(err) => {
+                                tracing::warn!(value = item, %err, "Invalid app_id_regex_not, ignoring")
+                            }
+                        }
+                    }
+                }
+                "title_regex_not" => {
+                    for item in matcher_items("title_regex_not", value, false) {
+                        match regex::Regex::new(&item) {
+                            Ok(pattern) => rule.title_regex_not.push(pattern),
+                            Err(err) => {
+                                tracing::warn!(value = item, %err, "Invalid title_regex_not, ignoring")
+                            }
+                        }
+                    }
+                }
+                "toplevel_tag" => rule.toplevel_tag = Some(value.clone()),
                 "pid" => match value.parse() {
                     Ok(n) => rule.pid = Some(n),
-                    Err(_) => tracing::warn!(value, "Expected an integer PID, ignoring"),
+                    Err(_) => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("pid {value:?} is not an integer; ignored"),
+                    ),
                 },
                 "xwayland" | "is_xwayland" => set_opt_bool(&mut rule.is_xwayland, key, value),
                 "urgent" => set_opt_bool(&mut rule.urgent, key, value),
@@ -669,24 +976,40 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                 "initial_title" => rule.initial_title = Some(value.clone()),
                 "initial_class_regex" => match regex::Regex::new(value) {
                     Ok(pattern) => rule.initial_class_regex = Some(pattern),
-                    Err(err) => {
-                        tracing::warn!(value, %err, "Invalid initial_class_regex, ignoring")
-                    }
+                    Err(err) => rule_warn(
+                        warnings,
+                        "rule",
+                        format!(
+                            "initial_class_regex {value:?} is not a valid regex: {err}; ignored"
+                        ),
+                    ),
                 },
                 "initial_title_regex" => match regex::Regex::new(value) {
                     Ok(pattern) => rule.initial_title_regex = Some(pattern),
-                    Err(err) => {
-                        tracing::warn!(value, %err, "Invalid initial_title_regex, ignoring")
-                    }
+                    Err(err) => rule_warn(
+                        warnings,
+                        "rule",
+                        format!(
+                            "initial_title_regex {value:?} is not a valid regex: {err}; ignored"
+                        ),
+                    ),
                 },
                 "at_startup" => set_opt_bool(&mut rule.at_startup, key, value),
                 "workspace" => match value.parse() {
                     Ok(n) => rule.workspace = Some(n),
-                    Err(_) => tracing::warn!(value, "Expected a workspace number, ignoring"),
+                    Err(_) => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("workspace {value:?} is not a workspace number; ignored"),
+                    ),
                 },
                 "on_workspace" => match value.parse() {
                     Ok(n) => rule.on_workspace = Some(n),
-                    Err(_) => tracing::warn!(value, "Expected an on_workspace number, ignoring"),
+                    Err(_) => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("on_workspace {value:?} is not a workspace number; ignored"),
+                    ),
                 },
                 "output" => rule.output = Some(value.clone()),
                 "pin_output" => rule.pin_output = Some(value.clone()),
@@ -697,9 +1020,10 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                 "snap" => set_opt_bool(&mut rule.snap, key, value),
                 "allow_tearing" => match parse_tearing_policy(value) {
                     Some(policy) => rule.allow_tearing = Some(policy),
-                    None => tracing::warn!(
-                        value,
-                        "Expected rule allow_tearing: true/false/force, ignoring"
+                    None => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("allow_tearing {value:?} is not true/false/force; ignored"),
                     ),
                 },
                 "no_focus" => set_bool(&mut rule.no_focus, key, value),
@@ -709,74 +1033,103 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                 "swallow" => set_bool(&mut rule.swallow, key, value),
                 "opacity" => match value.parse::<f32>() {
                     Ok(value) if value.is_finite() => rule.opacity = Some(value.clamp(0.0, 1.0)),
-                    _ => {
-                        tracing::warn!(value, "Expected a finite opacity from 0.0 to 1.0, ignoring")
-                    }
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("opacity {value:?} is not a number from 0.0 to 1.0; ignored"),
+                    ),
                 },
                 "active_opacity" | "focused_opacity" => match value.parse::<f32>() {
                     Ok(value) if value.is_finite() => {
                         rule.active_opacity = Some(value.clamp(0.0, 1.0))
                     }
-                    _ => tracing::warn!(value, "Expected active_opacity from 0.0 to 1.0, ignoring"),
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!(
+                            "active_opacity {value:?} is not a number from 0.0 to 1.0; ignored"
+                        ),
+                    ),
                 },
                 "inactive_opacity" | "unfocused_opacity" => match value.parse::<f32>() {
                     Ok(value) if value.is_finite() => {
                         rule.inactive_opacity = Some(value.clamp(0.0, 1.0))
                     }
-                    _ => {
-                        tracing::warn!(value, "Expected inactive_opacity from 0.0 to 1.0, ignoring")
-                    }
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!(
+                            "inactive_opacity {value:?} is not a number from 0.0 to 1.0; ignored"
+                        ),
+                    ),
                 },
                 "fullscreen_opacity" => match value.parse::<f32>() {
                     Ok(value) if value.is_finite() => {
                         rule.fullscreen_opacity = Some(value.clamp(0.0, 1.0))
                     }
-                    _ => tracing::warn!(
-                        value,
-                        "Expected fullscreen_opacity from 0.0 to 1.0, ignoring"
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!(
+                            "fullscreen_opacity {value:?} is not a number from 0.0 to 1.0; ignored"
+                        ),
                     ),
                 },
                 "glass" | "glass_mode" => match value.as_str() {
                     "water" => rule.glass = Some(GlassMode::Water),
                     "frost" => rule.glass = Some(GlassMode::Frost),
                     "none" | "plain" => rule.glass = Some(GlassMode::Plain),
-                    _ => tracing::warn!(
-                        value,
-                        "Expected a rule glass mode: water frost none, ignoring"
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("glass {value:?} is not water/frost/none; ignored"),
                     ),
                 },
                 "shader" => match ShaderAssignment::parse(value) {
                     Some(assignment) => rule.shader = Some(assignment),
-                    None => {
-                        tracing::warn!(value, "Expected a shader definition name or none, ignoring")
-                    }
+                    None => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("shader {value:?} is not a definition name or none; ignored"),
+                    ),
                 },
                 "viscosity" => match parse_viscosity(value) {
                     Some(value) => rule.viscosity = Some(value),
-                    None => {
-                        tracing::warn!(value, "Expected rule viscosity from 0.0 to 4.0, ignoring")
-                    }
+                    None => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("viscosity {value:?} is not a number from 0.0 to 4.0; ignored"),
+                    ),
                 },
                 "sway" => set_opt_bool(&mut rule.sway, key, value),
                 "float_physics" => match value.as_str() {
                     "off" => rule.float_physics = Some(FloatPhysicsTier::Off),
                     "light" => rule.float_physics = Some(FloatPhysicsTier::Light),
                     "full" => rule.float_physics = Some(FloatPhysicsTier::Full),
-                    _ => tracing::warn!(
-                        value,
-                        "Expected a rule float_physics tier: off light full, ignoring"
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("float_physics {value:?} is not off/light/full; ignored"),
                     ),
                 },
                 "weight" => match value.parse::<f32>() {
                     Ok(value) if value.is_finite() => rule.weight = Some(value.clamp(0.0, 1.0)),
-                    _ => tracing::warn!(value, "Expected rule weight from 0 to 1, ignoring"),
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("weight {value:?} is not a number from 0.0 to 1.0; ignored"),
+                    ),
                 },
                 "ebb" => match value.as_str() {
                     "off" => rule.ebb = Some(super::EbbMode::Off),
                     "low" => rule.ebb = Some(super::EbbMode::Low),
                     "balanced" => rule.ebb = Some(super::EbbMode::Balanced),
                     "aggressive" => rule.ebb = Some(super::EbbMode::Aggressive),
-                    _ => tracing::warn!(value, "Unknown Ebb rule mode, ignoring"),
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("ebb {value:?} is not off/low/balanced/aggressive; ignored"),
+                    ),
                 },
                 "depth" => set_opt_bool(&mut rule.depth, key, value),
                 "shadow" => match value.as_str() {
@@ -790,9 +1143,10 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                             .get_or_insert_with(ShadowOverrides::default)
                             .enabled = Some(false);
                     }
-                    _ => tracing::warn!(
-                        value,
-                        "Expected rule shadow to be true/false/on/off/none, ignoring"
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("shadow {value:?} is not true/false/on/off/none; ignored"),
                     ),
                 },
                 "rounding" => {
@@ -808,9 +1162,12 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                                 overrides.bottom_right = Some(br);
                                 overrides.bottom_left = Some(bl);
                             }
-                            None => tracing::warn!(
-                                value,
-                                "Expected rule rounding on|off or one/four radii, ignoring"
+                            None => rule_warn(
+                                warnings,
+                                "rule",
+                                format!(
+                                    "rounding {value:?} is not on/off or one/four radii; ignored"
+                                ),
                             ),
                         },
                     }
@@ -821,7 +1178,11 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                             .get_or_insert_with(RoundingOverrides::default)
                             .clip = Some(value);
                     }
-                    None => tracing::warn!(value, "Expected clip_to_geometry boolean, ignoring"),
+                    None => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("clip_to_geometry {value:?} is not true/false; ignored"),
+                    ),
                 },
                 "border" => match value.as_str() {
                     "true" | "on" => {
@@ -834,74 +1195,122 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                             .get_or_insert_with(BorderOverrides::default)
                             .enabled = Some(false);
                     }
-                    _ => tracing::warn!(
-                        value,
-                        "Expected rule border true/false/on/off/none, ignoring"
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("border {value:?} is not true/false/on/off/none; ignored"),
                     ),
                 },
                 "position" => match parse_position(value) {
                     Some(pos) => rule.position = Some(pos),
-                    None => {
-                        tracing::warn!(value, "Expected <x>x<y> for a rule's position, ignoring")
-                    }
+                    None => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("position {value:?} is not <x>x<y>; ignored"),
+                    ),
                 },
                 "size" => match parse_position(value) {
                     Some(size) => rule.size = Some(size),
-                    None => tracing::warn!(
-                        value,
-                        "Expected <width>x<height> for a rule's size, ignoring"
+                    None => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("size {value:?} is not <width>x<height>; ignored"),
                     ),
                 },
                 "persistent_size" => set_bool(&mut rule.persistent_size, key, value),
                 "min_width" => match value.parse::<i32>() {
                     Ok(n) if n > 0 => rule.min_width = Some(n),
-                    _ => tracing::warn!(value, "Expected a positive min_width, ignoring"),
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("min_width {value:?} is not a positive integer; ignored"),
+                    ),
                 },
                 "max_width" => match value.parse::<i32>() {
                     Ok(n) if n > 0 => rule.max_width = Some(n),
-                    _ => tracing::warn!(value, "Expected a positive max_width, ignoring"),
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("max_width {value:?} is not a positive integer; ignored"),
+                    ),
                 },
                 "min_height" => match value.parse::<i32>() {
                     Ok(n) if n > 0 => rule.min_height = Some(n),
-                    _ => tracing::warn!(value, "Expected a positive min_height, ignoring"),
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("min_height {value:?} is not a positive integer; ignored"),
+                    ),
                 },
                 "max_height" => match value.parse::<i32>() {
                     Ok(n) if n > 0 => rule.max_height = Some(n),
-                    _ => tracing::warn!(value, "Expected a positive max_height, ignoring"),
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("max_height {value:?} is not a positive integer; ignored"),
+                    ),
                 },
                 "scroll_factor" => match value.parse::<f64>() {
                     Ok(n) if n.is_finite() && n >= 0.0 => rule.scroll_factor = Some(n),
-                    _ => tracing::warn!(value, "Expected a non-negative scroll_factor, ignoring"),
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("scroll_factor {value:?} is not a non-negative number; ignored"),
+                    ),
                 },
                 // List-shaped: `tag = ["work", "browser"]` on one line, or
                 // repeated `tag = "work"` lines both accumulate, same dual
                 // form the top-level `spawn` key supports.
                 "tag" => match parse_list_value(value) {
                     Some(items) => rule.tag.extend(items),
-                    None if value.trim().starts_with('[') => {
-                        tracing::warn!("Expected a non-empty rule tag list, ignoring")
-                    }
+                    None if value.trim().starts_with('[') => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("tag {value:?} is not a non-empty list or string; ignored"),
+                    ),
                     None if !value.trim().is_empty() => rule.tag.push(value.trim().to_string()),
-                    None => tracing::warn!("Expected a non-empty rule tag, ignoring"),
+                    None => rule_warn(warnings, "rule", "tag must not be empty; ignored".into()),
                 },
                 "add_tag" => match parse_list_value(value) {
                     Some(items) => rule.add_tag.extend(items),
-                    None if value.trim().starts_with('[') => {
-                        tracing::warn!("Expected a non-empty rule add_tag list, ignoring")
-                    }
+                    None if value.trim().starts_with('[') => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("add_tag {value:?} is not a non-empty list or string; ignored"),
+                    ),
                     None if !value.trim().is_empty() => rule.add_tag.push(value.trim().to_string()),
-                    None => tracing::warn!("Expected a non-empty rule add_tag, ignoring"),
+                    None => rule_warn(
+                        warnings,
+                        "rule",
+                        "add_tag must not be empty; ignored".into(),
+                    ),
                 },
-                "ripple" if value == "none" => {
-                    // Shorthand for a rule that matches the window but
-                    // suppresses any ripple on it. Equivalent to a full
-                    // `ripple { enabled = false }` sub-block.
-                    rule.ripple = Some(RippleConfig {
-                        enabled: Some(false),
-                        ..Default::default()
-                    });
+                "ripple" => match value.as_str() {
+                    "none" => {
+                        // Shorthand for a rule that matches the window but
+                        // suppresses any ripple on it. Equivalent to a full
+                        // `ripple { enabled = false }` sub-block.
+                        rule.ripple = Some(RippleConfig {
+                            enabled: Some(false),
+                            ..Default::default()
+                        });
+                    }
+                    _ => rule_warn(
+                        warnings,
+                        "rule",
+                        format!("ripple {value:?} is not none; ignored"),
+                    ),
+                },
+                other => {
+                    let hint = closest_match(other, RULE_KEYS)
+                        .map(|guess| format!(" (did you mean \"{guess}\"?)"))
+                        .unwrap_or_default();
+                    rule_warn(
+                        warnings,
+                        "rule",
+                        format!("unknown key {other:?}{hint}; ignored"),
+                    );
                 }
-                other => tracing::warn!(key = %other, "Unknown key in `rule` block, ignoring"),
             },
             waves::Entry::Block(keyword, _, ripple_body) if keyword == "ripple" => {
                 // Per-app ripple overrides. Start from a fresh empty
@@ -933,35 +1342,52 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
                 apply_border_override_block(&mut overrides, border_body);
                 rule.border = Some(overrides);
             }
-            _ => tracing::warn!("Unexpected entry in `rule` block, ignoring"),
+            _ => rule_warn(warnings, "rule", "unexpected entry; ignored".into()),
         }
     }
     rule
 }
 
-pub(super) fn lower_workspace_rule_block(body: &[waves::Entry]) -> WorkspaceRule {
+/// Tests drive the lowering directly, without a warnings sink: those
+/// diagnostics land in the log only, as before the `_with` form existed.
+#[cfg(test)]
+pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
+    lower_window_rule_block_with(body, &mut Vec::new())
+}
+
+pub(super) fn lower_workspace_rule_block_with(
+    body: &[waves::Entry],
+    warnings: &mut Vec<String>,
+) -> WorkspaceRule {
     let mut rule = WorkspaceRule::default();
     for entry in body {
         match entry {
             waves::Entry::Assign(key, value) => match key.as_str() {
                 "workspace" => match value.parse() {
                     Ok(n) => rule.workspace = Some(n),
-                    Err(_) => tracing::warn!(value, "Expected a workspace number, ignoring"),
+                    Err(_) => rule_warn(
+                        warnings,
+                        "workspace_rule",
+                        format!("workspace {value:?} is not a workspace number; ignored"),
+                    ),
                 },
                 "layout" => match parse_layout_algorithm(value) {
                     Some(algo) => rule.layout = Some(algo),
-                    None => tracing::warn!(
-                        value,
-                        "Expected a workspace_rule layout: bsp master cascade, ignoring"
+                    None => rule_warn(
+                        warnings,
+                        "workspace_rule",
+                        format!("layout {value:?} is not bsp/master/cascade/floating; ignored"),
                     ),
                 },
                 "on_created_empty" => rule.on_created_empty = Some(value.clone()),
                 "snap" => set_opt_bool(&mut rule.snap, key, value),
                 "shader" => match ShaderAssignment::parse(value) {
                     Some(assignment) => rule.shader = Some(assignment),
-                    None => {
-                        tracing::warn!(value, "Expected a shader definition name or none, ignoring")
-                    }
+                    None => rule_warn(
+                        warnings,
+                        "workspace_rule",
+                        format!("shader {value:?} is not a definition name or none; ignored"),
+                    ),
                 },
                 "shadow" => match value.as_str() {
                     "true" | "on" => {
@@ -974,9 +1400,10 @@ pub(super) fn lower_workspace_rule_block(body: &[waves::Entry]) -> WorkspaceRule
                             .get_or_insert_with(ShadowOverrides::default)
                             .enabled = Some(false);
                     }
-                    _ => tracing::warn!(
-                        value,
-                        "Expected workspace_rule shadow to be true/false/on/off/none, ignoring"
+                    _ => rule_warn(
+                        warnings,
+                        "workspace_rule",
+                        format!("shadow {value:?} is not true/false/on/off/none; ignored"),
                     ),
                 },
                 "rounding" => {
@@ -992,9 +1419,12 @@ pub(super) fn lower_workspace_rule_block(body: &[waves::Entry]) -> WorkspaceRule
                                 overrides.bottom_right = Some(br);
                                 overrides.bottom_left = Some(bl);
                             }
-                            None => tracing::warn!(
-                                value,
-                                "Expected workspace_rule rounding on|off or one/four radii, ignoring"
+                            None => rule_warn(
+                                warnings,
+                                "workspace_rule",
+                                format!(
+                                    "rounding {value:?} is not on/off or one/four radii; ignored"
+                                ),
                             ),
                         },
                     }
@@ -1010,13 +1440,21 @@ pub(super) fn lower_workspace_rule_block(body: &[waves::Entry]) -> WorkspaceRule
                             .get_or_insert_with(BorderOverrides::default)
                             .enabled = Some(false);
                     }
-                    _ => tracing::warn!(
-                        value,
-                        "Expected workspace_rule border true/false/on/off/none, ignoring"
+                    _ => rule_warn(
+                        warnings,
+                        "workspace_rule",
+                        format!("border {value:?} is not true/false/on/off/none; ignored"),
                     ),
                 },
                 other => {
-                    tracing::warn!(key = %other, "Unknown key in `workspace_rule` block, ignoring")
+                    let hint = closest_match(other, WORKSPACE_RULE_KEYS)
+                        .map(|guess| format!(" (did you mean \"{guess}\"?)"))
+                        .unwrap_or_default();
+                    rule_warn(
+                        warnings,
+                        "workspace_rule",
+                        format!("unknown key {other:?}{hint}; ignored"),
+                    );
                 }
             },
             waves::Entry::Block(keyword, _, shadow_body) if keyword == "shadow" => {
@@ -1036,17 +1474,31 @@ pub(super) fn lower_workspace_rule_block(body: &[waves::Entry]) -> WorkspaceRule
                 apply_border_override_block(&mut overrides, border_body);
                 rule.border = Some(overrides);
             }
-            _ => tracing::warn!("Unexpected entry in `workspace_rule` block, ignoring"),
+            _ => rule_warn(
+                warnings,
+                "workspace_rule",
+                "unexpected entry; ignored".into(),
+            ),
         }
     }
     rule
 }
 
-pub(super) fn lower_layer_rule_block(body: &[waves::Entry]) -> LayerRule {
+/// Tests drive the lowering directly, without a warnings sink: those
+/// diagnostics land in the log only, as before the `_with` form existed.
+#[cfg(test)]
+pub(super) fn lower_workspace_rule_block(body: &[waves::Entry]) -> WorkspaceRule {
+    lower_workspace_rule_block_with(body, &mut Vec::new())
+}
+
+pub(super) fn lower_layer_rule_block_with(
+    body: &[waves::Entry],
+    warnings: &mut Vec<String>,
+) -> LayerRule {
     let mut rule = LayerRule::default();
     for entry in body {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `layer_rule` block, ignoring");
+            rule_warn(warnings, "layer_rule", "unexpected entry; ignored".into());
             continue;
         };
         match key.as_str() {
@@ -1054,35 +1506,59 @@ pub(super) fn lower_layer_rule_block(body: &[waves::Entry]) -> LayerRule {
             "block_capture" => set_bool(&mut rule.block_capture, key, value),
             "z_order" => match value.parse::<i32>() {
                 Ok(value) => rule.z_order = Some(value),
-                _ => tracing::warn!(value, "Expected layer_rule.z_order as an integer, ignoring"),
+                _ => rule_warn(
+                    warnings,
+                    "layer_rule",
+                    format!("z_order {value:?} is not an integer; ignored"),
+                ),
             },
             "dim_around" => set_bool(&mut rule.dim_around, key, value),
             "dim_amount" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() => rule.dim_amount = Some(value.clamp(0.0, 1.0)),
-                _ => tracing::warn!(
-                    value,
-                    "Expected layer_rule.dim_amount from 0.0 to 1.0, ignoring"
+                _ => rule_warn(
+                    warnings,
+                    "layer_rule",
+                    format!("dim_amount {value:?} is not a number from 0.0 to 1.0; ignored"),
                 ),
             },
             "above_lock_screen" => set_bool(&mut rule.above_lock_screen, key, value),
             "blur" => set_bool(&mut rule.blur, key, value),
             "shader" => match ShaderAssignment::parse(value) {
                 Some(assignment) => rule.shader = Some(assignment),
-                None => {
-                    tracing::warn!(value, "Expected a shader definition name or none, ignoring")
-                }
+                None => rule_warn(
+                    warnings,
+                    "layer_rule",
+                    format!("shader {value:?} is not a definition name or none; ignored"),
+                ),
             },
             "ignore_alpha" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() => {
                     rule.ignore_alpha = Some(value.clamp(0.0, 1.0));
                 }
-                _ => tracing::warn!(
-                    value,
-                    "Expected layer_rule.ignore_alpha from 0.0 to 1.0, ignoring"
+                _ => rule_warn(
+                    warnings,
+                    "layer_rule",
+                    format!("ignore_alpha {value:?} is not a number from 0.0 to 1.0; ignored"),
                 ),
             },
-            other => tracing::warn!(key = %other, "Unknown key in `layer_rule` block, ignoring"),
+            other => {
+                let hint = closest_match(other, LAYER_RULE_KEYS)
+                    .map(|guess| format!(" (did you mean \"{guess}\"?)"))
+                    .unwrap_or_default();
+                rule_warn(
+                    warnings,
+                    "layer_rule",
+                    format!("unknown key {other:?}{hint}; ignored"),
+                );
+            }
         }
     }
     rule
+}
+
+/// Tests drive the lowering directly, without a warnings sink: those
+/// diagnostics land in the log only, as before the `_with` form existed.
+#[cfg(test)]
+pub(super) fn lower_layer_rule_block(body: &[waves::Entry]) -> LayerRule {
+    lower_layer_rule_block_with(body, &mut Vec::new())
 }

@@ -28,6 +28,7 @@ use crate::{
     grabs::{resize_grab, GrabCompletion, MoveSurfaceGrab, ResizeSurfaceGrab},
     state::{
         clamp_rect_visible, FullscreenEntry, LifecycleFlutter, MaximizedEntry, PopupGrabState,
+        SessionLock,
     },
     Tide,
 };
@@ -59,6 +60,7 @@ impl XdgShellHandler for Tide {
         // of the live role, so this path can animate exactly like unmap.
         self.start_window_close_animation(surface.wl_surface());
         self.restore_swallowed(surface.wl_surface());
+        self.pending_fullscreen.remove(surface.wl_surface());
         self.unmapped_toplevels.remove(surface.wl_surface());
         self.detach_mapped_toplevel(surface.wl_surface());
         self.initial_toplevel_identity.remove(surface.wl_surface());
@@ -66,6 +68,8 @@ impl XdgShellHandler for Tide {
         self.forget_window_focus(surface.wl_surface());
         self.retile();
         self.repair_keyboard_focus(preferred_output.as_deref(), SERIAL_COUNTER.next_serial());
+        #[cfg(feature = "screencast")]
+        self.refresh_screencast_windows();
     }
 
     fn app_id_changed(&mut self, surface: ToplevelSurface) {
@@ -282,6 +286,12 @@ impl XdgShellHandler for Tide {
             return;
         };
 
+        if !matches!(self.session_lock, SessionLock::Unlocked) {
+            tracing::debug!("Dismissing popup grab while the session is locked");
+            let _ = PopupManager::dismiss_popup(&root, &popup);
+            return;
+        }
+
         let Some(has_keyboard_grab) = self.popup_grab_policy(&root) else {
             tracing::debug!("Dismissing popup grab whose root does not own focus");
             let _ = PopupManager::dismiss_popup(&root, &popup);
@@ -336,6 +346,38 @@ impl XdgShellHandler for Tide {
 }
 
 impl Tide {
+    /// At most one fullscreen window per output: pre-empt any existing one on
+    /// `output`, telling it (not just our own bookkeeping) that it is no
+    /// longer fullscreen.
+    fn preempt_fullscreen_owner(&mut self, wl_surface: &WlSurface, output: &Output) {
+        let existing = self
+            .fullscreen
+            .iter()
+            .find(|(candidate, entry)| *candidate != wl_surface && entry.output == output.name())
+            .map(|(surface, _)| surface.clone());
+        if let Some(existing_surface) = existing {
+            let existing_toplevel = self
+                .toplevel_window(&existing_surface)
+                .as_ref()
+                .and_then(|w| w.toplevel().cloned());
+            match existing_toplevel {
+                Some(existing_toplevel) => self.do_unfullscreen(&existing_toplevel),
+                // The window is between states (its toplevel couldn't be
+                // resolved right now) and do_unfullscreen never ran, so its
+                // FullscreenEntry would otherwise survive untouched --
+                // leaving two entries claiming the same output once the
+                // insert adds this window's own, violating "at most one
+                // fullscreen per output" (checked by assert_state_invariants
+                // in debug builds, silently violated in release). Drop the
+                // stale bookkeeping directly since there's no live toplevel
+                // left to send an unfullscreen configure to anyway.
+                None => {
+                    self.fullscreen.remove(&existing_surface);
+                }
+            }
+        }
+    }
+
     fn do_fullscreen_request(
         &mut self,
         surface: ToplevelSurface,
@@ -351,6 +393,7 @@ impl Tide {
             state.states.unset(xdg_toplevel::State::Resizing);
         });
 
+        let pre_map = self.unmapped_toplevels.contains_key(&wl_surface);
         let requested_output = wl_output.as_ref().and_then(Output::from_resource);
         // A mapped window's Layouts/FloatingTag ownership is authoritative.
         // Merely changing FullscreenEntry to a different client-hinted output
@@ -360,7 +403,7 @@ impl Tide {
         let owned_output = self
             .preferred_output_for_toplevel(&wl_surface)
             .and_then(|name| self.output_by_name(&name));
-        let output = if self.unmapped_toplevels.contains_key(&wl_surface) {
+        let output = if pre_map {
             requested_output.or_else(|| self.primary_output())
         } else {
             if requested_output
@@ -411,36 +454,29 @@ impl Tide {
             return;
         };
 
-        // At most one fullscreen window per output: pre-empt any existing
-        // one, telling it (not just our own bookkeeping) that it's no
-        // longer fullscreen.
-        let existing = self
-            .fullscreen
-            .iter()
-            .find(|(candidate, entry)| *candidate != &wl_surface && entry.output == output.name())
-            .map(|(surface, _)| surface.clone());
-        if let Some(existing_surface) = existing {
-            let existing_toplevel = self
-                .toplevel_window(&existing_surface)
-                .as_ref()
-                .and_then(|w| w.toplevel().cloned());
-            match existing_toplevel {
-                Some(existing_toplevel) => self.do_unfullscreen(&existing_toplevel),
-                // The window is between states (its toplevel couldn't be
-                // resolved right now) and do_unfullscreen never ran, so its
-                // FullscreenEntry would otherwise survive untouched --
-                // leaving two entries claiming the same output once the
-                // insert below adds this window's own, violating "at most
-                // one fullscreen per output" (checked by
-                // assert_state_invariants in debug builds, silently
-                // violated in release). Drop the stale bookkeeping
-                // directly since there's no live toplevel left to send an
-                // unfullscreen configure to anyway.
-                None => {
-                    self.fullscreen.remove(&existing_surface);
-                }
-            }
+        // Before first map, record fullscreen intent and configure the
+        // unmapped surface without evicting any live fullscreen owner or
+        // entering `self.fullscreen`; `map_toplevel` promotes it on map.
+        if pre_map {
+            self.pending_fullscreen.insert(wl_surface, output.name());
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+                state.states.unset(xdg_toplevel::State::Maximized);
+                state.states.unset(xdg_toplevel::State::Resizing);
+                state.size = Some(output_geo.size);
+            });
+            Self::send_forced_configure(&surface);
+            return;
         }
+
+        // Real fullscreen takes over from windowed (fake) fullscreen: the
+        // protocol state is already set, so the path below only adds the
+        // entry and sizing. Leaving real fullscreen later returns to the
+        // normal tile or float, never back into windowed mode. Dropped only
+        // here, after every early return above, so a request that bails out
+        // leaves membership and the protocol state in step.
+        self.windowed_fullscreen.remove(&wl_surface);
+        self.preempt_fullscreen_owner(&wl_surface, &output);
 
         // Only a floating window needs its rect remembered -- a tiled one
         // never leaves its `Layouts` slot (see `Tide::retile`), so it
@@ -610,9 +646,18 @@ impl Tide {
         // protocol states and their competing geometries must never be active
         // simultaneously.
         if !self.fullscreen.contains_key(wl_surface) {
+            // Windowed fullscreen keeps the client-facing Fullscreen state
+            // (Maximized stays suppressed until it ends); the maximize
+            // geometry still applies underneath.
+            let windowed = self.windowed_fullscreen.contains(wl_surface);
             surface.with_pending_state(|state| {
-                state.states.set(xdg_toplevel::State::Maximized);
-                state.states.unset(xdg_toplevel::State::Fullscreen);
+                if windowed {
+                    state.states.set(xdg_toplevel::State::Fullscreen);
+                    state.states.unset(xdg_toplevel::State::Maximized);
+                } else {
+                    state.states.set(xdg_toplevel::State::Maximized);
+                    state.states.unset(xdg_toplevel::State::Fullscreen);
+                }
                 state.states.unset(xdg_toplevel::State::Resizing);
                 state.size = Some(rect.size);
             });
@@ -794,6 +839,12 @@ pub fn handle_commit(state: &mut Tide, surface: &WlSurface) {
                 }
             }
             PopupKind::InputMethod(ref _input_method) => {}
+        }
+        // A popup changes its window's capture size; keep the size a
+        // portal would negotiate for that window in step.
+        #[cfg(feature = "screencast")]
+        if let Ok(root) = find_popup_root_surface(&popup) {
+            state.refresh_screencast_window(&root);
         }
     }
 }
@@ -1249,10 +1300,15 @@ impl Tide {
                 .remove(surface);
         }
 
-        let output = self
-            .fullscreen
-            .get(surface)
-            .and_then(|entry| self.output_by_name(&entry.output))
+        let pending_fullscreen_output = self.pending_fullscreen.remove(surface);
+        let output = pending_fullscreen_output
+            .as_deref()
+            .and_then(|name| self.output_by_name(name))
+            .or_else(|| {
+                self.fullscreen
+                    .get(surface)
+                    .and_then(|entry| self.output_by_name(&entry.output))
+            })
             .or_else(|| {
                 // A persistent pin is always a connector, never a dynamic
                 // alias. An unavailable pin retains its existing fallback.
@@ -1277,6 +1333,13 @@ impl Tide {
             }
             return;
         };
+        // A fullscreen request made before map takes the output over now,
+        // before this window joins the layout: evicting the old owner
+        // retiles, and that retile must not size this window as a tile
+        // while its pending state already says fullscreen.
+        if pending_fullscreen_output.is_some() {
+            self.preempt_fullscreen_owner(surface, &output);
+        }
         // Recorded independent of whether `pin_output`'s named output was
         // actually live above -- if it wasn't, this window just spawned on
         // the fallback, but the pin remembers where it belongs so
@@ -1392,7 +1455,13 @@ impl Tide {
         // Retile maps the window into Space before rule conversions look it
         // up. Skip its tiled configure when an immediate conversion guarantees
         // a replacement configure, avoiding two client reflows before present.
-        if skips_first_tile_configure(&rule, implicit_float) || flutter_float {
+        // A fullscreen request made before map is one: its pending state
+        // already says fullscreen, so a tile-sized configure would pair that
+        // state with the wrong size.
+        if skips_first_tile_configure(&rule, implicit_float)
+            || flutter_float
+            || pending_fullscreen_output.is_some()
+        {
             self.retile_skip_first_configure(surface);
         } else {
             self.retile();
@@ -1462,7 +1531,11 @@ impl Tide {
                 .persistent_size
                 .then(|| self.toplevel_identity(surface).0)
                 .flatten()
-                .and_then(|app_id| self.remembered_floating_sizes.get(&app_id).copied());
+                .and_then(|app_id| {
+                    self.remembered_floating_sizes
+                        .get(remembered_floating_size_key(&app_id))
+                        .copied()
+                });
             let effective_size = rule.size.or(remembered_size).or_else(|| {
                 self.mapped_toplevel_window(surface).map(|window| {
                     let size = window.geometry().size;
@@ -1486,7 +1559,7 @@ impl Tide {
             if rule.maximize {
                 self.do_maximize_request(toplevel.clone());
             }
-            if rule.fullscreen {
+            if rule.fullscreen || pending_fullscreen_output.is_some() {
                 self.do_fullscreen_request(toplevel, None);
             }
         }
@@ -1544,6 +1617,7 @@ impl Tide {
         self.refresh_window_opacity_and_glass_for(surface);
 
         self.announce_foreign_toplevel(surface);
+        self.sync_depth_rest(surface);
     }
 
     /// Applies one authoritative xdg-toplevel identity change to live
@@ -1658,6 +1732,7 @@ impl Tide {
         self.start_window_close_animation(surface);
         self.restore_swallowed(surface);
         resize_grab::cancel(surface);
+        self.pending_fullscreen.remove(surface);
         let preferred_output = self.preferred_output_for_toplevel(surface);
         let Some(window) = self.detach_mapped_toplevel(surface) else {
             self.render
@@ -1669,7 +1744,7 @@ impl Tide {
         self.forget_window_focus(surface);
 
         // An xdg unmap starts a fresh role lifecycle. Do not leak runtime
-        // state such as fullscreen/maximized into its next initial
+        // state such as fullscreen/maximized/suspended into its next initial
         // configure unless the client requests it again.
         if let Some(toplevel) = window.toplevel() {
             toplevel.with_pending_state(|state| {
@@ -1677,6 +1752,7 @@ impl Tide {
                 state.states.unset(xdg_toplevel::State::Maximized);
                 state.states.unset(xdg_toplevel::State::Resizing);
                 state.states.unset(xdg_toplevel::State::Activated);
+                state.states.unset(xdg_toplevel::State::Suspended);
                 state.size = None;
             });
         }
@@ -1742,13 +1818,17 @@ impl Tide {
                         .map(|rect| rect.size)
                 });
             if let (Some(app_id), Some(size)) = (&closed_app_id, size) {
-                self.remembered_floating_sizes
-                    .insert(app_id.clone(), (size.w, size.h));
+                remember_floating_size(
+                    &mut self.remembered_floating_sizes,
+                    app_id,
+                    (size.w, size.h),
+                );
             }
         }
         self.spatial.workspaces.layout.remove(surface);
         self.spatial.ocean.remove(surface);
         self.fullscreen.remove(surface);
+        self.windowed_fullscreen.remove(surface);
         self.maximized.remove(surface);
         self.spatial.workspaces.floating_workspace.remove(surface);
         self.spatial.workspaces.pinned.remove(surface);
@@ -1785,6 +1865,7 @@ impl Tide {
         self.expected_tiled_size.remove(surface);
         self.tiled_size_refusals.remove(surface);
         self.input.focus_history.retain(|s| s != surface);
+        self.input.focus_recent.retain(|s| s != surface);
         // Closing the foreign-toplevel handle here (rather than only on
         // role destruction) means an xdg unmap also retires it; a later
         // remap announces a fresh handle from `map_toplevel`, which is what
@@ -1897,6 +1978,7 @@ impl Tide {
             .windows
             .window_depths
             .insert(entry.surface.clone(), crate::depth::WindowDepth::new());
+        self.sync_depth_rest(&entry.surface);
         self.announce_foreign_toplevel(&entry.surface);
     }
 
@@ -1939,17 +2021,18 @@ impl Tide {
             })
     }
 
-    /// (fullscreen, maximized) as IPC reports them.
-    fn sizing_state(&self, surface: &WlSurface) -> (bool, bool) {
+    /// (fullscreen, maximized, windowed fullscreen) as IPC reports them.
+    pub(crate) fn sizing_state(&self, surface: &WlSurface) -> (bool, bool, bool) {
         (
             self.fullscreen.contains_key(surface),
             self.maximized.contains_key(surface),
+            self.windowed_fullscreen.contains(surface),
         )
     }
 
     /// A client asking for fullscreen or maximize itself (every game does)
     /// is a window change shells must hear about, exactly like the keybind.
-    fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool)) {
+    pub(crate) fn emit_sizing_change(&mut self, surface: &WlSurface, before: (bool, bool, bool)) {
         if surface.is_alive() && self.sizing_state(surface) != before {
             self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged {
                 surface: surface.clone(),
@@ -1982,13 +2065,17 @@ impl Tide {
         self.pointer_output_for_surface(surface)
             .or_else(|| self.rendered_output_for_surface(surface))
             .map(|output| output.name())
-            .or_else(|| {
-                self.spatial
-                    .workspaces
-                    .layout
-                    .output_of(surface)
-                    .map(str::to_string)
-            })
+            .or_else(|| self.owned_output_for_toplevel(surface))
+    }
+
+    /// The output the ownership model gives `surface`, without asking where
+    /// it is drawn or where the pointer is.
+    pub(crate) fn owned_output_for_toplevel(&self, surface: &WlSurface) -> Option<String> {
+        self.spatial
+            .workspaces
+            .layout
+            .output_of(surface)
+            .map(str::to_string)
             .or_else(|| {
                 self.spatial
                     .workspaces
@@ -2093,6 +2180,20 @@ impl Tide {
     /// `unfullscreen_request` and `fullscreen_request`'s own pre-emption.
     pub(crate) fn do_unfullscreen(&mut self, surface: &ToplevelSurface) {
         let wl_surface = surface.wl_surface();
+        let cancelled_intent = self.pending_fullscreen.remove(wl_surface).is_some();
+        // A windowed (fake) fullscreen window never entered the real map.
+        // Its exit is client-facing only: drop the state, reconfigure, done
+        // -- nothing below (restore rect, retile, pin, focus reveal) applies
+        // to a window that never left its tile or float. This also serves a
+        // client's own `unset_fullscreen` request, so the client can leave
+        // windowed mode itself.
+        if !self.fullscreen.contains_key(wl_surface)
+            && self.windowed_fullscreen.contains(wl_surface)
+        {
+            self.leave_windowed_fullscreen(surface);
+            Self::send_forced_configure(surface);
+            return;
+        }
         let entry = self.fullscreen.remove(wl_surface);
         self.spatial
             .workspaces
@@ -2105,6 +2206,11 @@ impl Tide {
             state.states.unset(xdg_toplevel::State::Fullscreen);
         });
         let Some(entry) = entry else {
+            if cancelled_intent {
+                // The pre-map request set the output size; the windowed
+                // configure must not keep it. Map sizes the window anyway.
+                surface.with_pending_state(|state| state.size = None);
+            }
             Self::send_forced_configure(surface);
             return;
         };
@@ -2290,6 +2396,79 @@ impl Tide {
         self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
     }
 
+    /// `toggle-windowed-fullscreen`: makes the focused client believe it is
+    /// fullscreen (its toplevel state carries `Fullscreen`, so toolkits hide
+    /// toolbars and enter presentation mode) while TideWM keeps it in its
+    /// tile or floating rect and keeps every other window visible, niri's
+    /// "windowed fullscreen". The presentation use case: share a fullscreen
+    /// slide deck without taking the monitor.
+    ///
+    /// Client-facing state only: no `FullscreenEntry`, no size, no pin, no
+    /// placement and no render-path change, so it behaves the same in all
+    /// three engines. Real fullscreen always wins: a really fullscreen
+    /// window first leaves real fullscreen here, and a window that later
+    /// goes really fullscreen (by action or its own request) drops windowed
+    /// mode on the way in. A maximize request while windowed keeps the
+    /// maximize geometry but leaves the protocol state at Fullscreen (the
+    /// Maximized state returns when windowed fullscreen ends).
+    pub(crate) fn toggle_windowed_fullscreen(&mut self) {
+        // Don't let a keybind escape an exclusive-interactivity layer (e.g.
+        // a lock screen) while it's still mapped, same guard `toggle_fullscreen`
+        // already uses.
+        if self.exclusive_layer().is_some() {
+            return;
+        }
+        let Some(surface) = self.focused_window_surface() else {
+            return;
+        };
+        let window = self
+            .space
+            .elements()
+            .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == &surface))
+            .cloned();
+        let Some(window) = window else { return };
+        let Some(toplevel) = window.toplevel().cloned() else {
+            return;
+        };
+
+        // A really fullscreen window first leaves real fullscreen (niri does
+        // the same), so the toggle always lands in windowed mode either way.
+        if self.fullscreen.contains_key(&surface) {
+            self.do_unfullscreen(&toplevel);
+        }
+        if self.windowed_fullscreen.contains(&surface) {
+            self.leave_windowed_fullscreen(&toplevel);
+        } else {
+            self.windowed_fullscreen.insert(surface.clone());
+            toplevel.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+                state.states.unset(xdg_toplevel::State::Maximized);
+            });
+        }
+        Self::send_forced_configure(&toplevel);
+        self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
+    }
+
+    /// Drops the windowed (fake) fullscreen membership from `toplevel`'s
+    /// surface and unsets the client-facing `Fullscreen` state, restoring
+    /// `Maximized` iff TideWM still holds a maximize entry for it (the state
+    /// was suppressed on windowed entry, same restore rule `do_unfullscreen`
+    /// applies leaving real fullscreen). No configure is sent here; the
+    /// callers reconfigure. Shared by `toggle_windowed_fullscreen`'s leave
+    /// branch and `do_unfullscreen`'s windowed early return, so a client's
+    /// own `unset_fullscreen` exits windowed mode exactly like the keybind.
+    fn leave_windowed_fullscreen(&mut self, toplevel: &ToplevelSurface) {
+        let wl_surface = toplevel.wl_surface();
+        self.windowed_fullscreen.remove(wl_surface);
+        let maximized = self.maximized.contains_key(wl_surface);
+        toplevel.with_pending_state(|state| {
+            state.states.unset(xdg_toplevel::State::Fullscreen);
+            if maximized {
+                state.states.set(xdg_toplevel::State::Maximized);
+            }
+        });
+    }
+
     /// Keybind path to the same maximize/restore geometry a client's own
     /// xdg-shell request or a window rule already produces -- see
     /// `do_maximize_request`'s own doc comment for why it's a no-op for an
@@ -2400,13 +2579,73 @@ impl smithay::wayland::xdg_foreign::XdgForeignHandler for Tide {
 /// The modal hint is read at first map; a placed window keeps its place.
 impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for Tide {}
 
+/// Maximum characters kept from a client-provided `xdg-toplevel-tag-v1` tag,
+/// so one client cannot park an unbounded string in the compositor or in
+/// every rule comparison.
+const MAX_TOPLEVEL_TAG_CHARS: usize = 256;
+
+fn bound_tag(tag: &str) -> String {
+    tag.chars().take(MAX_TOPLEVEL_TAG_CHARS).collect()
+}
+
+/// The tag a client set through `xdg-toplevel-tag-v1`, if it ever set one.
+/// Bounded at the client boundary; rules compare the returned string exactly
+/// and case-sensitively.
+pub(crate) fn toplevel_tag(surface: &WlSurface) -> Option<String> {
+    smithay::wayland::compositor::with_states(surface, |states| {
+        states
+            .data_map
+            .get::<smithay::wayland::xdg_toplevel_tag::XdgToplevelTagSurfaceData>()
+            .and_then(|data| data.tag())
+    })
+    .map(|tag| bound_tag(&tag))
+}
+
+/// `xdg-toplevel-tag-v1`: Smithay keeps the tag and description in
+/// `XdgToplevelTagSurfaceData`, which `toplevel_tag` reads from the surface
+/// data map. No compositor-side state to update, and the tag text is
+/// client-controlled, so it is never logged at info level.
+impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for Tide {}
+
+/// Maximum distinct `app_id`s kept in `remembered_floating_sizes`.
+const MAX_REMEMBERED_FLOATING_SIZES: usize = 256;
+/// Maximum byte length stored for one `app_id` key in `remembered_floating_sizes`.
+const MAX_REMEMBERED_APP_ID_BYTES: usize = 128;
+
+fn remembered_floating_size_key(app_id: &str) -> &str {
+    if app_id.len() <= MAX_REMEMBERED_APP_ID_BYTES {
+        return app_id;
+    }
+    let mut end = MAX_REMEMBERED_APP_ID_BYTES;
+    while !app_id.is_char_boundary(end) {
+        end -= 1;
+    }
+    &app_id[..end]
+}
+
+fn remember_floating_size(
+    map: &mut std::collections::HashMap<String, (i32, i32)>,
+    app_id: &str,
+    size: (i32, i32),
+) {
+    let key = remembered_floating_size_key(app_id);
+    if map.len() >= MAX_REMEMBERED_FLOATING_SIZES && !map.contains_key(key) {
+        if let Some(evict) = map.keys().next().cloned() {
+            map.remove(&evict);
+        }
+    }
+    map.insert(key.to_string(), size);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        client_minimum_constrains_axis, is_dimension_pinned, is_picture_in_picture,
-        lifecycle_transition, remove_flutter_tracking, retain_flutter_record,
-        skips_first_tile_configure, swallowed_restore_destination, ToplevelIdentityChange,
-        ToplevelTracking, ToplevelTransition, FLUTTER_WINDOW,
+        bound_tag, client_minimum_constrains_axis, is_dimension_pinned, is_picture_in_picture,
+        lifecycle_transition, remember_floating_size, remembered_floating_size_key,
+        remove_flutter_tracking, retain_flutter_record, skips_first_tile_configure,
+        swallowed_restore_destination, ToplevelIdentityChange, ToplevelTracking,
+        ToplevelTransition, FLUTTER_WINDOW, MAX_REMEMBERED_APP_ID_BYTES,
+        MAX_REMEMBERED_FLOATING_SIZES,
     };
     use crate::state::LifecycleFlutter;
     use std::collections::{HashMap, HashSet};
@@ -2661,6 +2900,46 @@ mod tests {
             ToplevelTransition::None
         );
     }
+
+    #[test]
+    fn remembered_floating_size_caps_entries_and_key_length() {
+        let mut map = HashMap::new();
+        for i in 0..1000 {
+            remember_floating_size(&mut map, &format!("app-{i}"), (400 + i, 300));
+        }
+        assert!(map.len() <= MAX_REMEMBERED_FLOATING_SIZES);
+
+        let huge_id = "x".repeat(10 * 1024);
+        remember_floating_size(&mut map, &huge_id, (640, 480));
+        let stored_key = remembered_floating_size_key(&huge_id);
+        assert!(stored_key.len() <= MAX_REMEMBERED_APP_ID_BYTES);
+        assert_eq!(map.get(stored_key), Some(&(640, 480)));
+        assert!(map.keys().all(|k| k.len() <= MAX_REMEMBERED_APP_ID_BYTES));
+
+        // Updating an existing key keeps the map bounded and overwrites in place.
+        remember_floating_size(&mut map, &huge_id, (800, 600));
+        assert_eq!(map.get(stored_key), Some(&(800, 600)));
+        assert!(map.len() <= MAX_REMEMBERED_FLOATING_SIZES);
+
+        // Multibyte UTF-8 truncates cleanly on a char boundary without panicking.
+        let multibyte = "\u{1F600}".repeat(40);
+        remember_floating_size(&mut map, &multibyte, (500, 400));
+        let mb_key = remembered_floating_size_key(&multibyte);
+        assert!(mb_key.len() <= MAX_REMEMBERED_APP_ID_BYTES);
+        assert_eq!(map.get(mb_key), Some(&(500, 400)));
+    }
+
+    #[test]
+    fn toplevel_tags_are_bounded_to_256_characters() {
+        assert_eq!(bound_tag("main-window"), "main-window");
+        assert_eq!(bound_tag(&"x".repeat(300)).chars().count(), 256);
+
+        // Multibyte input is cut on a character boundary, not a byte one.
+        let multibyte = "\u{1F600}".repeat(300);
+        let bounded = bound_tag(&multibyte);
+        assert_eq!(bounded.chars().count(), 256);
+        assert!(bounded.chars().all(|c| c == '\u{1F600}'));
+    }
 }
 
 #[cfg(test)]
@@ -2674,3 +2953,15 @@ mod engine_transition_test;
 #[cfg(test)]
 #[path = "dialog_float_test.rs"]
 mod dialog_float_test;
+
+#[cfg(test)]
+#[path = "ripple_position_test.rs"]
+mod ripple_position_test;
+
+#[cfg(test)]
+#[path = "scratchpad_focus_test.rs"]
+mod scratchpad_focus_test;
+
+#[cfg(test)]
+#[path = "track_layout_state_test.rs"]
+mod track_layout_state_test;

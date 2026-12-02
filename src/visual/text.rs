@@ -125,6 +125,20 @@ const MAX_CACHED_FONTS: usize = 8;
 
 type FontCache = Vec<(String, std::sync::Arc<Font>)>;
 
+fn font_cache() -> &'static std::sync::Mutex<FontCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<FontCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// Drops cached font loads (including fallback entries cached for paths that
+/// failed to open) so a config reload retries configured font files.
+pub(crate) fn clear_font_cache() {
+    let mut cache = font_cache()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    cache.clear();
+}
+
 /// The bundled font, shared.
 pub(crate) fn bundled_font() -> std::sync::Arc<Font> {
     static FONT: std::sync::OnceLock<std::sync::Arc<Font>> = std::sync::OnceLock::new();
@@ -138,9 +152,9 @@ pub(crate) fn font_from_path(path: Option<&str>) -> std::sync::Arc<Font> {
     let Some(path) = path else {
         return bundled_font();
     };
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<FontCache>> = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
-    let mut cache = cache.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut cache = font_cache()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     if let Some((_, font)) = cache.iter().find(|(cached, _)| cached == path) {
         return font.clone();
     }
@@ -347,6 +361,35 @@ mod tests {
             super::read_font_file(&regular).as_deref(),
             Some(&b"not really a font"[..])
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clear_font_cache_evicts_failed_load_fallback() {
+        let dir = std::env::temp_dir().join(format!(
+            "tidewm-font-cache-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("late.ttf");
+        let path_str = path.to_str().unwrap();
+
+        super::clear_font_cache();
+        let missing = super::font_from_path(Some(path_str));
+        assert!(std::sync::Arc::ptr_eq(&missing, &super::bundled_font()));
+
+        std::fs::write(
+            &path,
+            include_bytes!("../../assets/fonts/AdwaitaSans-Regular.ttf"),
+        )
+        .unwrap();
+        super::clear_font_cache();
+        let loaded = super::font_from_path(Some(path_str));
+        assert!(!std::sync::Arc::ptr_eq(&loaded, &super::bundled_font()));
+
+        super::clear_font_cache();
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

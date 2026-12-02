@@ -214,7 +214,11 @@ fn create_client_head(
     if client_head.head.version() >= 2 {
         client_head.head.make(state.make.clone());
         client_head.head.model(state.model.clone());
-        client_head.head.serial_number(state.serial_number.clone());
+        // Optional in the protocol: an unknown serial sends nothing, as
+        // wlroots and niri do, rather than a placeholder.
+        if let Some(serial) = &state.serial_number {
+            client_head.head.serial_number(serial.clone());
+        }
     }
     Some(client_head)
 }

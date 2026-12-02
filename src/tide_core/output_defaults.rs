@@ -76,9 +76,9 @@ fn first_max_by_key<K: Ord>(
 /// preferred; otherwise the fastest mode at the native size wins when it
 /// reaches 50 Hz (VGA connectors skip this step and stay conservative);
 /// otherwise the biggest, fastest mode of at least 50 Hz; otherwise the
-/// biggest, fastest mode. KWin also guesses a native size from the EDID
-/// when nothing is flagged preferred; TideWM does not parse the EDID, so
-/// that case uses the 50 Hz step.
+/// biggest, fastest mode. Like KWin, the DRM backend falls back to the
+/// EDID's preferred timing when the kernel flags no mode preferred
+/// (`backend::native_mode`), and passes that mode in as `preferred`.
 pub(crate) fn pick_default_mode(modes: &[ModeCandidate], is_vga: bool) -> Option<usize> {
     let biggest_fastest = |index: usize| modes[index].biggest_fastest();
     let all = 0..modes.len();
@@ -420,5 +420,141 @@ mod tests {
     fn equal_modes_keep_the_first() {
         let modes = [mode(1920, 1080, 60, true), mode(1920, 1080, 60, false)];
         assert_eq!(pick_default_mode(&modes, false), Some(0));
+    }
+
+    #[test]
+    fn a_single_mode_is_always_picked() {
+        assert_eq!(
+            pick_default_mode(&[mode(800, 600, 60, false)], false),
+            Some(0)
+        );
+        assert_eq!(
+            pick_default_mode(&[mode(800, 600, 60, true)], false),
+            Some(0)
+        );
+        assert_eq!(
+            pick_default_mode(&[mode(800, 600, 30, true)], true),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn all_generated_modes_fall_back_to_the_largest_fastest() {
+        let mut first = mode(1920, 1080, 60, false);
+        first.generated = true;
+        let mut second = mode(2560, 1440, 30, false);
+        second.generated = true;
+        let mut third = mode(2560, 1440, 60, false);
+        third.generated = true;
+        assert_eq!(pick_default_mode(&[first, second, third], false), Some(2));
+        assert_eq!(pick_default_mode(&[third, second, first], false), Some(0));
+    }
+
+    #[test]
+    fn a_usable_preferred_mode_beats_a_larger_one() {
+        let modes = [mode(1920, 1080, 60, true), mode(2560, 1440, 60, false)];
+        assert_eq!(picked(&modes), (1920, 1080, 60));
+    }
+
+    #[test]
+    fn a_preferred_mode_under_50_hz_gives_way_to_a_usable_mode() {
+        let modes = [mode(1920, 1080, 30, true), mode(2560, 1440, 60, false)];
+        assert_eq!(picked(&modes), (2560, 1440, 60));
+    }
+
+    #[test]
+    fn without_a_preferred_mode_progressive_modes_filter_out_interlaced_ones() {
+        let mut interlaced = mode(1920, 1080, 75, false);
+        interlaced.interlaced = true;
+        let modes = [mode(1920, 1080, 60, false), interlaced];
+        assert_eq!(picked(&modes), (1920, 1080, 60));
+    }
+
+    #[test]
+    fn a_non_32_by_9_native_mode_does_not_jump_to_a_32_by_9_mode() {
+        let modes = [mode(2560, 1440, 60, true), mode(5120, 1440, 120, false)];
+        assert_eq!(picked(&modes), (2560, 1440, 60));
+    }
+
+    #[test]
+    fn a_preferred_mode_with_zero_height_does_not_panic() {
+        assert_eq!(
+            pick_default_mode(&[mode(1920, 0, 60, true)], false),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn vga_skips_the_native_refresh_step() {
+        let modes = [
+            mode(1920, 1080, 60, true),
+            mode(1920, 1080, 75, false),
+            mode(3840, 2160, 60, false),
+        ];
+        assert_eq!(picked(&modes), (1920, 1080, 75));
+
+        let vga = modes[pick_default_mode(&modes, true).expect("a mode")];
+        assert_eq!(
+            (vga.width, vga.height, vga.refresh_mhz),
+            (3840, 2160, 60_000)
+        );
+    }
+
+    #[test]
+    fn equal_modes_without_a_preference_keep_the_first_index() {
+        let modes = [mode(2560, 1440, 60, false), mode(2560, 1440, 60, false)];
+        assert_eq!(pick_default_mode(&modes, false), Some(0));
+    }
+
+    #[test]
+    fn auto_scale_rejects_under_three_millimetres_and_zero_resolution_axes() {
+        assert_eq!(check((2, 300), (3840, 2160)), 1.0);
+        assert_eq!(check((300, 2), (3840, 2160)), 1.0);
+        assert_eq!(check((300, 190), (1920, 0)), 1.0);
+        assert_eq!(check((300, 190), (0, 1080)), 1.0);
+    }
+
+    #[test]
+    fn auto_scale_more_laptop_and_desktop_panels() {
+        // 27 inch 4K.
+        assert_eq!(check((597, 336), (3840, 2160)), 1.5);
+        // 15.6 inch 1080p: ideal about 1.05, the KWin clean-up keeps 1.
+        assert_eq!(check((344, 193), (1920, 1080)), 1.0);
+        // 13 inch 2560x1600.
+        assert_eq!(check((300, 190), (2560, 1600)), 1.5);
+        // 14 inch 1920x1200: ideal just below 1.20, so plain 1.
+        assert_eq!(check((300, 190), (1920, 1200)), 1.0);
+    }
+
+    #[test]
+    fn auto_scale_stays_on_the_fractional_scale_grid_and_within_bounds() {
+        let cases = [
+            ((344, 193), (1920, 1080)),
+            ((300, 190), (2560, 1600)),
+            ((300, 190), (1920, 1200)),
+            ((597, 336), (3840, 2160)),
+            ((10, 10), (3840, 2160)),
+            ((65, 129), (720, 1440)),
+        ];
+        for (size, resolution) in cases {
+            let scale = check(size, resolution);
+            assert!((1.0..=4.0).contains(&scale), "{size:?} {resolution:?}");
+            let steps = scale * 120.0;
+            assert!((steps - steps.round()).abs() < 1e-9, "{scale}");
+        }
+    }
+
+    #[test]
+    fn extreme_density_stays_at_the_four_x_cap() {
+        assert_eq!(check((10, 10), (3840, 2160)), 4.0);
+    }
+
+    #[test]
+    fn closest_representable_scale_pins_common_and_tiny_values() {
+        assert_eq!(closest_representable_scale(1.25), 1.25);
+        assert_eq!(closest_representable_scale(1.3333333), 160.0 / 120.0);
+        assert_eq!(closest_representable_scale(1.5), 1.5);
+        assert_eq!(closest_representable_scale(0.0), 0.0);
+        assert_eq!(closest_representable_scale(1.004), 120.0 / 120.0);
     }
 }

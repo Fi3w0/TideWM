@@ -11,6 +11,7 @@ for one component does not replace another component's terms.
 | `share/icons/TideWM-logo-faithful-4k.png` | Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (`CC-BY-NC-SA-4.0`) | [Logo notice](share/icons/LICENSE), [full legal text](LICENSES/CC-BY-NC-SA-4.0.txt) |
 | `protocols/hyprland-toplevel-export-v1.xml` (protocol definition from hyprwm/hyprland-protocols) | BSD 3-Clause (`BSD-3-Clause`) | [Copyright notice and license](protocols/LICENSE-hyprland-protocols) |
 | `assets/fonts/AdwaitaSans-Regular.ttf` | SIL Open Font License 1.1 (`OFL-1.1`) | [Font copyright notices and license](assets/fonts/OFL-LICENSE.txt) |
+| `src/backend/pnp_ids.rs` (PNP manufacturer ID list generated from hwdata's `pnp.ids`) | GNU GPL version 2 or later (`GPL-2.0-or-later`), distributed as part of TideWM under GPL-3.0-or-later | [LICENSE](LICENSE); upstream: https://github.com/vcrhonek/hwdata |
 
 Third-party dependencies retain their own copyright notices and licenses.
 These project notices do not relicense third-party material.

@@ -19,7 +19,9 @@ use smithay::{
 };
 
 use super::{
-    output_heads::{default_head_mode, match_mode, output_modes, HeadMode, OutputSetup},
+    output_heads::{
+        default_head_mode, match_mode, output_modes, output_serial, HeadMode, OutputSetup,
+    },
     Tide,
 };
 use crate::output_defaults::auto_scale;
@@ -202,6 +204,33 @@ pub(crate) fn apply_output_changes(state: &mut Tide, changes: &[(Output, OutputC
 }
 
 impl Tide {
+    /// The first `output { }` block that addresses the output called
+    /// `output_name`: by connector name, or by the monitor's
+    /// `make model serial` description once the output is mapped. A
+    /// virtual output matches by name only, as it has no real monitor.
+    /// Every per-output setting read at runtime goes through here, so a
+    /// description block behaves exactly like a connector block.
+    pub(crate) fn output_config_for(
+        &self,
+        output_name: &str,
+    ) -> Option<&crate::config::OutputConfig> {
+        let physical_output = self
+            .output_by_name(output_name)
+            .filter(|output| !self.is_virtual_output(output));
+        let Some(output) = physical_output else {
+            return self.config.outputs.iter().find(|o| o.name == output_name);
+        };
+        let physical = output.physical_properties();
+        let serial = output_serial(&output);
+        crate::config::OutputConfig::find(
+            &self.config.outputs,
+            output_name,
+            &physical.make,
+            &physical.model,
+            serial.as_deref(),
+        )
+    }
+
     /// Checks a transaction without changing anything. A test that passes
     /// can still fail to apply, as the protocol allows.
     pub(crate) fn test_output_configuration(
@@ -351,11 +380,31 @@ impl Tide {
                 return Err(format!("{name}: this backend cannot change modes"));
             }
 
-            let configured = self
-                .config
-                .outputs
-                .iter()
-                .find(|config| &config.name == name);
+            // The block that addresses this head: by connector name, or by
+            // the monitor's `make model serial` description (niri's second
+            // addressing form). Facts come from the live output when it has
+            // one, else the disabled head the backend published.
+            let (make, model, serial) = match output.as_ref() {
+                Some(output) => {
+                    let physical = output.physical_properties();
+                    (physical.make, physical.model, output_serial(output))
+                }
+                None => match disabled {
+                    Some(head) => (
+                        head.make.clone(),
+                        head.model.clone(),
+                        head.serial_number.clone(),
+                    ),
+                    None => (String::new(), String::new(), None),
+                },
+            };
+            let configured = crate::config::OutputConfig::find(
+                &self.config.outputs,
+                name,
+                &make,
+                &model,
+                serial.as_deref(),
+            );
             let transform = enable
                 .transform
                 .or_else(|| output.as_ref().map(Output::current_transform))
@@ -529,15 +578,20 @@ impl Tide {
 
     /// Logical side: position, transform and scale of every head that
     /// stays enabled, like sway's `finalize_output_config` pass.
+    ///
+    /// Steps match outputs by name, not by `step.output`: a head enabled in
+    /// this transaction had no output when it was resolved, and the backend
+    /// may have placed it elsewhere because another head had not moved yet.
     fn commit_layout(&mut self, steps: &[Step]) -> Result<(), String> {
         let changes: Vec<(Output, OutputChange)> = self
             .space
             .outputs()
             .cloned()
             .map(|output| {
+                let name = output.name();
                 let target = steps
                     .iter()
-                    .find(|step| step.output.as_ref() == Some(&output))
+                    .find(|step| step.name == name)
                     .and_then(|step| step.target);
                 let change = match target {
                     None => OutputChange::default(),

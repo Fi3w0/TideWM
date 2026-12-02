@@ -13,6 +13,19 @@ pub enum AdaptiveSync {
     OnDemand,
 }
 
+/// Per-window XKB layout tracking (`input { track_layout = global|window }`).
+/// `Global` (the default) is today's behaviour: one layout for the whole
+/// session, `switch-layout` and `layout-changed` stay global. `Window`
+/// stores the active layout group in each window's surface data when focus
+/// leaves it and restores the new window's group when focus arrives (niri's
+/// `track-layout "window"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrackLayout {
+    #[default]
+    Global,
+    Window,
+}
+
 #[derive(Debug, Clone)]
 pub struct InputConfig {
     pub repeat_delay: i32,
@@ -21,6 +34,11 @@ pub struct InputConfig {
     /// Clear keyboard focus when hover focus reaches empty desktop/canvas.
     /// False preserves the last focused window while crossing gaps.
     pub unfocus_on_empty: bool,
+    /// Per-window XKB layout tracking, see [`TrackLayout`].
+    pub track_layout: TrackLayout,
+    /// Turn Num Lock on when the seat keyboard is created. Startup only;
+    /// a config reload leaves the user's current lock state alone.
+    pub numlock: bool,
     /// xkbcommon rules/model/layout/variant/options. Empty string / `None`
     /// (the default for each) means "let xkbcommon fall back to the
     /// `XKB_DEFAULT_*` env vars," same as `XkbConfig::default()` -- so an
@@ -31,6 +49,7 @@ pub struct InputConfig {
     pub xkb_variant: String,
     pub xkb_options: Option<String>,
     pub touchpad: TouchpadConfig,
+    pub mouse: MouseConfig,
     /// Per-libinput-device overrides selected by the exact descriptive
     /// device name. Matching blocks fold in config order, so a later block
     /// can replace one field without repeating the other.
@@ -44,12 +63,15 @@ impl Default for InputConfig {
             repeat_rate: 25,
             focus_follows_mouse: true,
             unfocus_on_empty: false,
+            track_layout: TrackLayout::Global,
+            numlock: false,
             xkb_rules: String::new(),
             xkb_model: String::new(),
             xkb_layout: String::new(),
             xkb_variant: String::new(),
             xkb_options: None,
             touchpad: TouchpadConfig::default(),
+            mouse: MouseConfig::default(),
             devices: Vec::new(),
         }
     }
@@ -88,6 +110,24 @@ impl InputDeviceConfig {
             if let Some(matrix) = device.calibration_matrix {
                 resolved.calibration_matrix = Some(matrix);
             }
+            if let Some(speed) = device.accel_speed {
+                resolved.accel_speed = Some(speed);
+            }
+            if let Some(profile) = &device.accel_profile {
+                resolved.accel_profile = Some(profile.clone());
+            }
+            if let Some(enabled) = device.natural_scroll {
+                resolved.natural_scroll = Some(enabled);
+            }
+            if let Some(enabled) = device.left_handed {
+                resolved.left_handed = Some(enabled);
+            }
+            if let Some(enabled) = device.middle_emulation {
+                resolved.middle_emulation = Some(enabled);
+            }
+            if let Some(enabled) = device.enabled {
+                resolved.enabled = Some(enabled);
+            }
         }
         resolved
     }
@@ -104,6 +144,16 @@ pub struct InputDeviceConfig {
     pub name: String,
     pub map_to_output: Option<String>,
     pub calibration_matrix: Option<[f32; 6]>,
+    /// Libinput pointer overrides for this exact device. Class blocks
+    /// (`mouse`, `touchpad`) apply first, then these fields win.
+    pub accel_speed: Option<f64>,
+    pub accel_profile: Option<String>,
+    pub natural_scroll: Option<bool>,
+    pub left_handed: Option<bool>,
+    pub middle_emulation: Option<bool>,
+    /// `Some(false)` disables the device through libinput; `None` leaves
+    /// its current send-events mode untouched.
+    pub enabled: Option<bool>,
 }
 
 /// Global libinput touchpad settings (udev backend only -- winit's nested
@@ -180,6 +230,25 @@ pub struct TouchpadConfig {
     pub modifier_pan_fingers: Option<u32>,
 }
 
+/// Global libinput settings for pointer devices that are not touchpads:
+/// mice, trackpoints and trackballs. Applied to every device with the
+/// pointer capability and no tap fingers, so touchpads keep using
+/// [`TouchpadConfig`]. Every field is `Option`; unset leaves libinput's
+/// current setting alone.
+#[derive(Debug, Clone, Default)]
+pub struct MouseConfig {
+    pub natural_scroll: Option<bool>,
+    pub left_handed: Option<bool>,
+    pub middle_emulation: Option<bool>,
+    /// -1.0 (slowest) .. 1.0 (fastest).
+    pub accel_speed: Option<f64>,
+    /// `"adaptive"` or `"flat"`.
+    pub accel_profile: Option<String>,
+    /// `"none"` or `"on-button-down"`; the touchpad-only methods are
+    /// warned and ignored.
+    pub scroll_method: Option<String>,
+}
+
 impl TouchpadConfig {
     /// Tap to click, on unless the config says otherwise.
     pub fn tap_to_click(&self) -> bool {
@@ -219,14 +288,15 @@ impl Default for XwaylandConfig {
 
 /// Per-output override, matched against the udev backend's connector name
 /// (e.g. `"eDP-1"`, `"DP-2"` -- see `connector_type_name` in
-/// `backend/udev.rs`). Purely opt-in: an output with no matching entry
-/// keeps the existing auto behavior (native size at its highest refresh
-/// rate, auto-positioned to the right of whatever's already mapped, a scale
-/// from its physical size, no rotation; see `output_defaults`). Only
-/// applies to the udev backend -- winit's single simulated output has no
-/// real mode list to pick from and its transform is a rendering-pipeline
-/// requirement, not a monitor-orientation choice, so overriding it isn't
-/// meaningful the way it is for a real connector.
+/// `backend/udev.rs`) or the monitor's `make model serial` description
+/// (see [`OutputConfig::matches`]). Purely opt-in: an output with no
+/// matching entry keeps the existing auto behavior (native size at its
+/// highest refresh rate, auto-positioned to the right of whatever's
+/// already mapped, a scale from its physical size, no rotation; see
+/// `output_defaults`). Only applies to the udev backend -- winit's single
+/// simulated output has no real mode list to pick from and its transform
+/// is a rendering-pipeline requirement, not a monitor-orientation choice,
+/// so overriding it isn't meaningful the way it is for a real connector.
 #[derive(Debug, Clone)]
 pub struct OutputConfig {
     pub name: String,
@@ -250,6 +320,39 @@ pub struct OutputConfig {
     /// Per-output tearing override; `None` falls back to global `allow_tearing`.
     /// Setting `Some(false)` also suppresses tearing rules on this monitor.
     pub allow_tearing: Option<bool>,
+}
+
+impl OutputConfig {
+    /// Whether this block addresses the given monitor: by exact connector
+    /// name, as before, or by the monitor's `make model serial`
+    /// description compared ASCII case-insensitively, with a missing
+    /// serial read as `Unknown` (niri's second addressing form). The
+    /// header is never tokenised: the whole string must match, so a
+    /// serial containing spaces stays one field, and a connector-name
+    /// block never matches a description by accident.
+    pub fn matches(&self, connector: &str, make: &str, model: &str, serial: Option<&str>) -> bool {
+        if self.name == connector {
+            return true;
+        }
+        self.name
+            .eq_ignore_ascii_case(&format!("{make} {model} {}", serial.unwrap_or("Unknown")))
+    }
+
+    /// The block that applies to a monitor: the first one in config order
+    /// that [`matches`](Self::matches), whether it names the connector or
+    /// the description. Every per-output lookup goes through here so
+    /// config order is the only precedence rule.
+    pub fn find<'a>(
+        outputs: &'a [OutputConfig],
+        connector: &str,
+        make: &str,
+        model: &str,
+        serial: Option<&str>,
+    ) -> Option<&'a OutputConfig> {
+        outputs
+            .iter()
+            .find(|config| config.matches(connector, make, model, serial))
+    }
 }
 
 impl Default for OutputConfig {
@@ -415,12 +518,27 @@ pub(super) struct SwitchEventsRaw {
 impl SwitchEventsConfig {
     pub(super) fn from_raw(raw: SwitchEventsRaw) -> Self {
         Self {
-            lid_close: raw.lid_close.and_then(|s| parse_action(&s)),
-            lid_open: raw.lid_open.and_then(|s| parse_action(&s)),
-            tablet_mode_on: raw.tablet_mode_on.and_then(|s| parse_action(&s)),
-            tablet_mode_off: raw.tablet_mode_off.and_then(|s| parse_action(&s)),
+            lid_close: raw.lid_close.and_then(|s| device_action("lid_close", &s)),
+            lid_open: raw.lid_open.and_then(|s| device_action("lid_open", &s)),
+            tablet_mode_on: raw
+                .tablet_mode_on
+                .and_then(|s| device_action("tablet_mode_on", &s)),
+            tablet_mode_off: raw
+                .tablet_mode_off
+                .and_then(|s| device_action("tablet_mode_off", &s)),
         }
     }
+}
+
+/// [`parse_action`] for a switch event or touchpad gesture, logged under
+/// this module so the warning reaches `config_warnings` (keybind parsing
+/// reports its own, so `config::actions` lines are not collected).
+fn device_action(key: &str, value: &str) -> Option<Action> {
+    let action = parse_action(value);
+    if action.is_none() {
+        tracing::warn!(key, action = value, "Unknown action, ignoring");
+    }
+    action
 }
 
 /// Parses a `mode` string like `"1920x1080"` or `"1920x1080@60"` into
@@ -471,6 +589,16 @@ pub(super) fn apply_input_block(input: &mut InputConfig, body: &[waves::Entry]) 
                 "repeat_rate" => set_i32(&mut input.repeat_rate, key, value),
                 "focus_follows_mouse" => set_bool(&mut input.focus_follows_mouse, key, value),
                 "unfocus_on_empty" => set_bool(&mut input.unfocus_on_empty, key, value),
+                "track_layout" => match value.trim() {
+                    "global" => input.track_layout = TrackLayout::Global,
+                    "window" => input.track_layout = TrackLayout::Window,
+                    other => tracing::warn!(
+                        key,
+                        value = %other,
+                        "track_layout expects global or window, ignoring"
+                    ),
+                },
+                "numlock" => set_bool(&mut input.numlock, key, value),
                 "xkb_rules" => input.xkb_rules = value.clone(),
                 "xkb_model" => input.xkb_model = value.clone(),
                 "xkb_layout" => input.xkb_layout = value.clone(),
@@ -480,6 +608,9 @@ pub(super) fn apply_input_block(input: &mut InputConfig, body: &[waves::Entry]) 
             },
             waves::Entry::Block(keyword, _, touchpad_body) if keyword == "touchpad" => {
                 apply_touchpad_block(&mut input.touchpad, touchpad_body);
+            }
+            waves::Entry::Block(keyword, _, mouse_body) if keyword == "mouse" => {
+                apply_mouse_block(&mut input.mouse, mouse_body);
             }
             waves::Entry::Block(keyword, header, device_body) if keyword == "device" => {
                 if let Some(device) = lower_input_device_block(header, device_body) {
@@ -526,6 +657,20 @@ fn lower_input_device_block(header: &str, body: &[waves::Entry]) -> Option<Input
                     "calibration_matrix needs exactly six finite numbers, ignoring"
                 ),
             },
+            "accel_speed" => match parse_accel_speed(value) {
+                Some(speed) => device.accel_speed = Some(speed),
+                None => tracing::warn!(
+                    device = name,
+                    key,
+                    value,
+                    "Expected accel_speed from -1.0 to 1.0, ignoring"
+                ),
+            },
+            "accel_profile" => device.accel_profile = Some(value.clone()),
+            "natural_scroll" => set_opt_bool(&mut device.natural_scroll, key, value),
+            "left_handed" => set_opt_bool(&mut device.left_handed, key, value),
+            "middle_emulation" => set_opt_bool(&mut device.middle_emulation, key, value),
+            "enabled" => set_opt_bool(&mut device.enabled, key, value),
             other => tracing::warn!(
                 device = name,
                 key = %other,
@@ -603,20 +748,52 @@ pub(super) fn apply_touchpad_block(touchpad: &mut TouchpadConfig, body: &[waves:
             "gesture_swipe_fingers" => {
                 set_gesture_fingers(&mut touchpad.gesture_swipe_fingers, key, value)
             }
-            "swipe_left" => touchpad.swipe_left = parse_action(value),
-            "swipe_right" => touchpad.swipe_right = parse_action(value),
-            "swipe_up" => touchpad.swipe_up = parse_action(value),
-            "swipe_down" => touchpad.swipe_down = parse_action(value),
+            "swipe_left" => touchpad.swipe_left = device_action(key, value),
+            "swipe_right" => touchpad.swipe_right = device_action(key, value),
+            "swipe_up" => touchpad.swipe_up = device_action(key, value),
+            "swipe_down" => touchpad.swipe_down = device_action(key, value),
             "gesture_pinch_fingers" => {
                 set_gesture_fingers(&mut touchpad.gesture_pinch_fingers, key, value)
             }
-            "pinch_in" => touchpad.pinch_in = parse_action(value),
-            "pinch_out" => touchpad.pinch_out = parse_action(value),
+            "pinch_in" => touchpad.pinch_in = device_action(key, value),
+            "pinch_out" => touchpad.pinch_out = device_action(key, value),
             "modifier_pan_fingers" => {
                 set_gesture_fingers(&mut touchpad.modifier_pan_fingers, key, value)
             }
             other => tracing::warn!(key = %other, "Unknown key in `touchpad` block, ignoring"),
         }
+    }
+}
+
+pub(super) fn apply_mouse_block(mouse: &mut MouseConfig, body: &[waves::Entry]) {
+    for entry in body {
+        let waves::Entry::Assign(key, value) = entry else {
+            tracing::warn!("Unexpected entry in `mouse` block, ignoring");
+            continue;
+        };
+        match key.as_str() {
+            "natural_scroll" => set_opt_bool(&mut mouse.natural_scroll, key, value),
+            "left_handed" => set_opt_bool(&mut mouse.left_handed, key, value),
+            "middle_emulation" => set_opt_bool(&mut mouse.middle_emulation, key, value),
+            "accel_speed" => match parse_accel_speed(value) {
+                Some(speed) => mouse.accel_speed = Some(speed),
+                None => tracing::warn!(
+                    key,
+                    value,
+                    "Expected accel_speed from -1.0 to 1.0, ignoring"
+                ),
+            },
+            "accel_profile" => mouse.accel_profile = Some(value.clone()),
+            "scroll_method" => mouse.scroll_method = Some(value.clone()),
+            other => tracing::warn!(key = %other, "Unknown key in `mouse` block, ignoring"),
+        }
+    }
+}
+
+fn parse_accel_speed(value: &str) -> Option<f64> {
+    match value.parse::<f64>() {
+        Ok(speed) if speed.is_finite() && (-1.0..=1.0).contains(&speed) => Some(speed),
+        _ => None,
     }
 }
 

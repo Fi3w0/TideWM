@@ -50,7 +50,7 @@ pub struct WorkspaceState {
     /// machinery, no parallel data structure. Session-scoped: numbers are
     /// allocated in first-use order, which only matters to IPC consumers,
     /// and those should key on the `scratchpad` name field instead.
-    pub(super) scratchpad_named: HashMap<String, u32>,
+    pub(crate) scratchpad_named: HashMap<String, u32>,
     /// Per-output previously-active workspace, updated on every real
     /// `switch_workspace` call -- drives `config.workspace_auto_back_and_forth`
     /// (niri's own feature of the same name). Separate from
@@ -61,7 +61,7 @@ pub struct WorkspaceState {
     /// Used only while no visible window holds focus (an empty workspace):
     /// `primary_output` then falls back to the pointer, which may be on the
     /// other monitor and would step the wrong screen on the way back.
-    pub(super) workspace_step_output: Option<String>,
+    pub(crate) workspace_step_output: Option<String>,
     /// (output, workspace) pairs that have already fired their
     /// `workspace_rule { on_created_empty }` command (see
     /// `apply_workspace_switch`). TideWM's numbered workspaces always
@@ -506,6 +506,21 @@ impl Tide {
         surface: &WlSurface,
         on_workspace: Option<u32>,
     ) -> crate::config::WindowRule {
+        self.with_rule_facts(surface, on_workspace, |facts| {
+            self.config.resolve_window_rules(facts)
+        })
+    }
+
+    /// Gathers every `WindowMatchFacts` field for `surface` and runs `f`
+    /// while the borrowed identity strings are still alive. A closure keeps
+    /// the owned app id/title (and the spawn-time snapshot) in scope without
+    /// cloning them per rule, unlike returning the facts by value.
+    fn with_rule_facts<R>(
+        &self,
+        surface: &WlSurface,
+        on_workspace: Option<u32>,
+        f: impl FnOnce(crate::config::WindowMatchFacts<'_>) -> R,
+    ) -> R {
         // How long after compositor launch a newly-mapped window still
         // counts as `at_startup` (niri) -- long enough to cover a
         // `spawn`-launched app's typical cold-start time, short enough to
@@ -530,19 +545,29 @@ impl Tide {
             .unwrap_or_else(|| (app_id.clone(), title.clone()));
         let at_startup = self.start_time.elapsed() < STARTUP_GRACE_PERIOD;
         let tags = self.window_tags.get(surface);
-        self.config
-            .resolve_window_rules(crate::config::WindowMatchFacts {
-                app_id: app_id.as_deref(),
-                title: title.as_deref(),
-                pid,
-                is_xwayland,
-                urgent,
-                initial_app_id: initial_app_id.as_deref(),
-                initial_title: initial_title.as_deref(),
-                at_startup,
-                tags,
-                on_workspace,
-            })
+        let toplevel_tag = crate::handlers::toplevel_tag(surface);
+        f(crate::config::WindowMatchFacts {
+            app_id: app_id.as_deref(),
+            title: title.as_deref(),
+            toplevel_tag: toplevel_tag.as_deref(),
+            pid,
+            is_xwayland,
+            urgent,
+            initial_app_id: initial_app_id.as_deref(),
+            initial_title: initial_title.as_deref(),
+            at_startup,
+            tags,
+            on_workspace,
+        })
+    }
+
+    /// Zero-based indexes of every `rule { }` block that applies to `surface`
+    /// right now, for `tidectl window-rules`. Read-only: it gathers the same
+    /// facts a rule resolve uses and never touches placement.
+    pub(crate) fn matching_rule_indexes(&self, surface: &WlSurface) -> Vec<usize> {
+        self.with_rule_facts(surface, self.workspace_of_surface(surface), |facts| {
+            self.config.matching_window_rules(facts)
+        })
     }
 
     /// The workspace a mapped window currently belongs to, tiled or
@@ -693,6 +718,69 @@ impl Tide {
             crate::swim::WorkspaceScrollCamera::start(from, current, duration),
         );
         self.request_redraw();
+    }
+
+    /// `focus-workspace-previous`: switch back to the workspace this output
+    /// was on before the current one. The switch itself records the current
+    /// workspace as the new previous, so pressing it again goes back.
+    pub(crate) fn focus_previous_workspace(&mut self) {
+        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+            return;
+        }
+        // Same output choice as `workspace_step`: follow a visible focused
+        // window, and on an empty workspace reuse the output of the last
+        // step so the action does not jump to the pointer's monitor.
+        let output = if self.focused_window_surface().is_some() {
+            self.primary_output()
+        } else {
+            self.spatial
+                .workspaces
+                .workspace_step_output
+                .as_deref()
+                .and_then(|name| self.output_by_name(name))
+                .or_else(|| self.primary_output())
+        };
+        let Some(output) = output else {
+            return;
+        };
+        let output_name = output.name();
+        let current = self
+            .spatial
+            .workspaces
+            .layout
+            .active_workspace(&output_name);
+        if is_scratchpad_workspace(current) {
+            return;
+        }
+        let Some(previous) = self
+            .spatial
+            .workspaces
+            .workspace_previous
+            .get(&output_name)
+            .copied()
+        else {
+            return;
+        };
+        if previous == current || self.exclusive_layer().is_some() {
+            return;
+        }
+        // Only a press that switches may steer later steps to this output.
+        self.spatial.workspaces.workspace_step_output = Some(output_name.clone());
+        // A second press before the first one's switch ran asks for the
+        // workspace that is already pending. Selecting the still-visible
+        // one cancels the pending switch, which is the way back.
+        let target = if self
+            .render
+            .motion
+            .pending_workspace_transitions
+            .get(&output_name)
+            == Some(&previous)
+        {
+            current
+        } else {
+            previous
+        };
+        self.switch_workspace(&output, target);
     }
 
     pub fn switch_workspace(&mut self, output: &Output, workspace: u32) {
@@ -1075,6 +1163,10 @@ impl Tide {
             .workspaces
             .layout
             .insert(&output, workspace, window.clone(), None);
+        if let Some(idx) = self.group_of(surface) {
+            self.groups[idx].workspace = workspace;
+            self.groups[idx].strip = None;
+        }
         // See the floating branch above: `on_workspace` is a live match
         // criterion feeding cached opacity/glass.
         self.refresh_window_opacity_and_glass_for(surface);
@@ -1139,8 +1231,14 @@ impl Tide {
     /// non-scratchpad origin; switching directly between named scratchpads
     /// therefore preserves the real workspace used when toggling back.
     pub fn toggle_scratchpad(&mut self, output: &Output, name: Option<&str>) {
-        let Some(target) = self.scratchpad_workspace(name) else {
-            return;
+        let target = match name {
+            None => SCRATCHPAD_WORKSPACE,
+            Some(name) => {
+                let Some(&workspace) = self.spatial.workspaces.scratchpad_named.get(name) else {
+                    return;
+                };
+                workspace
+            }
         };
         let output_name = output.name();
         let current = self
@@ -1186,10 +1284,7 @@ impl Tide {
         if let Some(&gaps) = self.config.workspace_gaps.get(&workspace) {
             return gaps;
         }
-        self.config
-            .outputs
-            .iter()
-            .find(|o| o.name == output_name)
+        self.output_config_for(output_name)
             .and_then(|o| o.gaps)
             .unwrap_or(self.config.gaps)
     }
@@ -1199,10 +1294,7 @@ impl Tide {
     /// default. The udev render path consumes this resolution and applies it
     /// through Smithay's DRM compositor.
     pub(crate) fn adaptive_sync_for(&self, output_name: &str) -> crate::config::AdaptiveSync {
-        self.config
-            .outputs
-            .iter()
-            .find(|o| o.name == output_name)
+        self.output_config_for(output_name)
             .and_then(|o| o.adaptive_sync)
             .unwrap_or(self.config.adaptive_sync)
     }
@@ -1224,10 +1316,7 @@ impl Tide {
         surface: &WlSurface,
     ) -> bool {
         let output_override = self
-            .config
-            .outputs
-            .iter()
-            .find(|o| o.name == output_name)
+            .output_config_for(output_name)
             .and_then(|o| o.allow_tearing);
         let rule_policy = self.resolve_window_rules_for(surface).allow_tearing;
         let client_requests_async =
@@ -1248,6 +1337,9 @@ impl Tide {
         let Some(name) = name else {
             return Some(SCRATCHPAD_WORKSPACE);
         };
+        if !crate::config::valid_scratchpad_name(name) {
+            return None;
+        }
         if let Some(&workspace) = self.spatial.workspaces.scratchpad_named.get(name) {
             return Some(workspace);
         }
@@ -1554,6 +1646,75 @@ impl Tide {
             )
             .collect();
 
+        // Track each moving window's previous side (true = came from A,
+        // false = came from B) before `swap_active` mutates ownership so
+        // `output_pins` follow the swapped workspace content, mirroring
+        // `move_workspace_to_monitor`. Sticky (`pinned`) floaters do not
+        // move across outputs and are excluded here too.
+        let swapped_surfaces: Vec<(WlSurface, bool)> = self
+            .spatial
+            .workspaces
+            .layout
+            .windows_in(&name_a, ws_a)
+            .into_iter()
+            .filter_map(|window| Some((window.toplevel()?.wl_surface().clone(), true)))
+            .chain(
+                self.spatial
+                    .workspaces
+                    .layout
+                    .windows_in(&name_b, ws_b)
+                    .into_iter()
+                    .filter_map(|window| Some((window.toplevel()?.wl_surface().clone(), false))),
+            )
+            .chain(
+                self.spatial
+                    .workspaces
+                    .floating_workspace
+                    .iter()
+                    .filter_map(|(surface, tag)| {
+                        if self.spatial.workspaces.pinned.contains(surface) {
+                            return None;
+                        }
+                        if tag.output == name_a && tag.workspace == ws_a {
+                            Some((surface.clone(), true))
+                        } else if tag.output == name_b && tag.workspace == ws_b {
+                            Some((surface.clone(), false))
+                        } else {
+                            None
+                        }
+                    }),
+            )
+            .chain(
+                self.spatial
+                    .workspaces
+                    .classic_depth
+                    .entries_for(&name_a, ws_a)
+                    .map(|entry| (entry.surface.clone(), true)),
+            )
+            .chain(
+                self.spatial
+                    .workspaces
+                    .classic_depth
+                    .entries_for(&name_b, ws_b)
+                    .map(|entry| (entry.surface.clone(), false)),
+            )
+            .chain(self.groups.iter().flat_map(|group| {
+                let side = if group.output == name_a && group.workspace == ws_a {
+                    Some(true)
+                } else if group.output == name_b && group.workspace == ws_b {
+                    Some(false)
+                } else {
+                    None
+                };
+                side.into_iter().flat_map(move |from_a| {
+                    group
+                        .members
+                        .iter()
+                        .map(move |member| (member.surface.clone(), from_a))
+                })
+            }))
+            .collect();
+
         // Capture tiled membership before swapping the trees. Fullscreen is
         // an override keyed outside `Layouts`, so moving a tree does not move
         // its FullscreenEntry automatically.
@@ -1655,6 +1816,22 @@ impl Tide {
         }
 
         self.spatial.workspaces.layout.swap_active(&name_a, &name_b);
+        self.spatial
+            .workspaces
+            .classic_depth
+            .swap_workspaces(&name_a, ws_a, &name_b, ws_b);
+        for (surface, from_a) in &swapped_surfaces {
+            let (old_output, new_output) = if *from_a {
+                (&name_a, &name_b)
+            } else {
+                (&name_b, &name_a)
+            };
+            if let Some(pin) = self.spatial.workspaces.output_pins.get_mut(surface) {
+                if pin == old_output {
+                    *pin = new_output.clone();
+                }
+            }
+        }
 
         // Groups key their owner off the tree their leaf lives in, which
         // `swap_active` just moved to the other output. Retag the two

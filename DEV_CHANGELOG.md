@@ -2,8 +2,866 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 
+- `state/focus.rs`: `refocus_after_hide` now skips windows whose owning
+  workspace is not the active one on their output. Scroll keeps the
+  outgoing workspace's windows mapped in `Space` (that is what slides),
+  so the focus-history pick found the window that was just hidden; a
+  `toggle-scratchpad` (and any Scroll switch that ran through
+  `apply_workspace_switch`) left keyboard focus on it. The ownership
+  lookup moved out of `activate_toplevel` into `workspace_owner` and
+  `on_hidden_workspace` (pinned windows are never hidden; Ocean has no
+  owner). Covered by `handlers/scratchpad_focus_test.rs` in Classic and
+  Scroll.
+- `ipc.rs`: `run_ipc_action` refuses, through `unresolved_action_target`,
+  a `workspace:<name>`, `workspace-on:<o>:<name>`, `move-to-workspace:<name>`
+  or `move-column-to-workspace:<name>` with no `workspace_names` entry
+  (Classic and Scroll), a `workspace:<name>` with no Ocean bookmark
+  (`OceanSpace::has_bookmark`, Ocean), and `mode:<name>` with no `mode`
+  block. Checked when each action runs, so a batch stops at the bad step
+  after the earlier ones ran (runtime bookmarks can be created mid-batch).
+  The keybind path still warns and ignores. Test:
+  `handlers/ipc_action_errors_test.rs` (via the new `#[cfg(test)]`
+  `ipc::test_response`).
+- `ipc.rs`: the connection-limit warning goes through
+  `DroppedClientWarning`, at most once per 10 s with the number of clients
+  dropped since the previous line (a 300-connection flood wrote 239 lines).
+- `DOCUMENTATION.md`: `workspace_name = 3 web` and `workspace_gaps = 3 0`
+  were Lua syntax errors; the examples now use the quoted string form.
+- `OutputConfig::matches(connector, make, model, serial)` in
+  `config/devices.rs`: exact connector name, or the whole
+  `make model serial` string ASCII case-insensitively with `Unknown` for
+  a missing serial (niri's `OutputName::matches` shape, whole-string
+  only, never tokenised). Used by `backend/udev.rs`'s `create_surface`
+  (identity read moved ahead of the lookup) and `disabled_in_config`
+  (both callers now read the connector identity; a connector that goes
+  on to create its surface reads the EDID twice, once per hotplug), and
+  by `resolve_output_configuration`'s `configured` lookup, which takes
+  facts from the live output's `physical_properties()`/`output_serial`
+  or from the published disabled head. First match in config order wins
+  (`OutputConfig::find`, also used by `disabled_in_config`, which
+  previously used `any` so a later disabled description block beat an
+  earlier enabled connector block); `output_lifecycle`'s virtual-output
+  lookup stays name-only. `Tide::output_config_for(name)` resolves the
+  block for a mapped output (name-only for virtual ones) and now backs
+  `gaps_for`, `adaptive_sync_for` and `tearing_enabled_for_surface`;
+  `apply_output_blocks_live` matches heads by description (a disabled
+  head uses its published facts), and the startup VRR log line in
+  `create_surface_in_mode` reads the block `create_surface` found.
+- `config/rules.rs`: the three rule-block lowerings are now
+  `lower_{window,workspace,layer}_rule_block_with(body, warnings)` and
+  log through `rule_warn`, which also records the diagnostic for the
+  error panel (via `warnings::report`: logged under the
+  `TideWM::config_report` target, outside `config`, so the #28 capture
+  does not list it a second time; the unknown key and block pushes in
+  `config/mod.rs` use the same helper); `#[cfg(test)]` wrappers keep the old one-argument names
+  for the direct-call tests. Every warning names the offending key and
+  value; the three catch-all arms hint via `closest_match` against
+  `RULE_KEYS`/`WORKSPACE_RULE_KEYS`/`LAYER_RULE_KEYS` (RULE_KEYS adds
+  `shadow`/`rounding`/`border`, which the batch list missed).
+  `rule { ripple = ... }` moved from a `"none"`-guarded arm to a nested
+  match so a bad value warns about the value instead of "unknown key";
+  `set_bool`/`set_opt_bool` value warnings stay log-only (no warnings
+  access, unchanged).
+- `config/values.rs` gained `closest_match` (case-insensitive Levenshtein,
+  accepted at distance at most 2 and below the input's length; an exact
+  case-insensitive match is not a typo). `RawConfig` carries
+  `lowering_warnings`, appended to `from_raw`'s diagnostics after the
+  shader and Ebb warnings, so lowering-time findings reach
+  `config_warnings` (the error panel and `tidectl diagnostics`) instead of
+  only the log. Fed today by unknown top-level keys, near-miss and
+  renamed blocks (`classic_depth` to `depth_deck`, `corners` to
+  `rounding`): `TOP_LEVEL_KEYS` (one list behind
+  `is_known_top_level_key`) and `TOP_LEVEL_BLOCKS` also drive the "did
+  you mean" hints. Computation blocks (`theme { }`) stay silent.
+- Number-shaped color tokens keep their text (#27). The Wave rewriter
+  checked `is_number` before anything else, so a bare `00000000` lowered
+  to the Lua number `0` and serialized back as `"0"`; `00112233` came back
+  as `112233` and parsed as an opaque color, and `1E0000` became the float
+  `1`. A bare six- or eight-character hex token that parses as a number
+  and starts with `0` or contains `e`/`E` (`is_number_shaped_color`) now
+  lowers as a quoted string in all three classifiers (`rewrite_value`
+  single tokens, `Rewriter::classify_word` in expressions and lists,
+  `classify_literal` for variables). Shorter numbers like `08` stay Lua
+  numbers, so comparisons, lists such as `offset = [00, 08]` and
+  `tidectl eval` keep number semantics; `10203040` stays a number and
+  parses as the same color.
+- Config warnings logged during lowering reach `config_warnings` (#28).
+  Only `shader_warnings`, `ebb_warnings` and the keybind/env pushes fed
+  the list; the few hundred `tracing::warn!` sites in `config/` only hit
+  the log, so IPC diagnostics, `tidectl doctor` and the warning panel said
+  the config was clean. New `config/warnings.rs`: `capture` runs
+  `load_raw_config_in` and `Config::from_raw` under a scoped `Tee`
+  dispatcher that forwards every span and event to the active subscriber
+  unchanged and keeps WARN/ERROR events whose target is in `config`, as
+  `message (field=value, ...)`, deduplicated and capped at 64.
+  `config::actions` is skipped because keybind parsing already pushes its
+  own worded warnings; `switch_events` and touchpad gesture actions go
+  through the new `devices::device_action`, which logs an unknown action
+  from `config::devices`. The tee registers config warning callsites as
+  `Interest::sometimes` with a WARN hint, and a drop guard calls
+  `tracing::callsite::rebuild_interest_cache` after it is gone, so a
+  stricter session filter (`RUST_LOG=error`) is restored. Used by the
+  startup load, `reload_in` and `reload_staged_from`; `--validate` caps
+  its own tracing at ERROR and prints the list once.
+- Section globals follow the merged section. `_block` (`wave.rs`) only
+  created the `name` table when the global was nil, so a second header-less
+  `name { }` block (two includes defining `border`) left the first block's
+  table in place and `tidectl eval "border.active_from"` returned the stale
+  value while lowering applied the later one. A header-less block whose
+  existing global is a table tracked in `_blocks` now copies its fields into
+  that table (later fields win, earlier-only fields stay). Globals not
+  created by a block (`math`, the registration functions) are still never
+  touched, and headed blocks (`output "eDP-1" { }`) keep first-wins. The
+  `tidectl` help and docs `eval` example is `tide.workspace`, valid on a
+  config with no `theme { }` block. Tests: `repeated_section_blocks_merge_into_one_global_table`,
+  `section_blocks_never_clobber_non_section_globals`.
+- Ripples follow their window's drawn position. `spawn_ripple` stored the
+  center in output-local screen space once, but placements move under it:
+  the Scroll vertical workspace camera and swim previews add a
+  `view_offset`, Ocean bakes its camera into the placement rect, and the
+  Scroll strip reveal moves the column after map. The ripple stayed at the
+  spawn spot while its window slid or panned away. `Ripple::follow`
+  (`RippleFollow`: surface plus center offset from the window's drawn
+  top-left) is bound at spawn from `rendered_rect_on_output`, or on the
+  first frame that draws the window. `sync_ripple_anchors` re-centers it
+  from the frame's own placements (`ripple_frame_elements` now takes them
+  in winit, udev and capture), and sets `Ripple::hidden` while the window
+  is alive but not drawn on that output; water glass ignores hidden
+  ripples. `RippleAnchor::Cursor` ripples stay screen-fixed. Workspace
+  engines also skip `spawn_ripple` for a window not in `Space` (hidden
+  workspace, parked tab), which drew urgent pulses at the hidden window's
+  layout slot over the visible workspace. Radius, timing and colours are
+  unchanged; an Ocean zoom mid-ripple moves only the center. Tests:
+  `ripple_position_test` (Scroll slide, cursor anchor, hidden workspace,
+  Ocean pan, map ripple in each engine).
+- DOCUMENTATION.md now lists every IPC error string and the request, connection, timeout and pick limits; `src/tide_core/ipc_doc_tests.rs` reads the request and event names from `ipc.rs` and fails when the IPC section of the documentation does not name one of them.
+- DOCUMENTATION.md now tables every IPC event with its channel and `data` payload, lists the twelve `subscribe` channel names, and says the same events feed Wave `on` handlers.
+- DOCUMENTATION.md now tables every `diagnostics` and `perf` key, including `memory_tier` selection, the split between `perf`'s top-level and per-output tables, byte-valued fields and the `tide_texture_estimate` / `custom_shaders` parts.
+- DOCUMENTATION.md now tables the complete `windows` entry: floating, pinned, pseudo-tiled, fullscreen, urgent, maximized, focused, pid, geometry, the Scroll position object and the Ocean `entry_output`, with an example.
+- DOCUMENTATION.md now tables the exact `outputs`, `workspaces` and `layers` IPC replies, and says that `native_render` belongs to `perf`'s output entries rather than the `outputs` query.
+- Added 16 tests for window, layer and workspace rule lowering, covering
+  every key group, the aliases, the opacity precedence table and the
+  `matches` criteria.
+- Added 20 tests for the Ocean, compass, minimap, float physics, Depth and
+  Scroll blocks, including nested `wave`, `reef` and `bookmark` entries and
+  duplicate-name replacement.
+- Added 12 tests for the small effect blocks (`snap`, `vessels`, `sway`,
+  `currents`, `buoyancy`, `swim`), covering every key, its aliases, the
+  clamp and reject boundaries, and foreign or repeated entries.
+- Added 14 tests for the spatial enum and workspace list parsers
+  (`parse_viscosity`, `parse_layout_algorithm`, `parse_master_orientation`,
+  `parse_split_bias`, `parse_workspace_gaps`, `parse_workspace_names`).
+- Added 21 tests for the config value helpers (`parse_list_value`,
+  `list_items`, `parse_u32_list`, the duration parsers, `parse_bool`,
+  `parse_f32_clamped` and the `set_*` mutators).
+- Added 14 tests for default output mode and scale choice in `src/tide_core/output_defaults.rs`: preferred and generated mode fallbacks, interlacing, 32:9, VGA, refresh ties, more panel sizes, and N/120 scale rounding.
+- Added 12 tests for the logical desktop layout in `src/tide_core/output_layout.rs`: scaled and transformed mode sizes, layout validation, output deltas, and automatic position fallbacks.
+- Added 11 tests for shared floating size limits in `src/tide_core/window_size.rs`: size-configure decisions, every anchor pair for grow and shrink, saturation, zero sizes, and client/rule limit intersection.
+- Added 19 tests for Classic snap zones in `src/tide_core/snap.rs`: zone parsing, edge and corner detection, the fullscreen band, gap and size-constrained target rects, and fractional-scale preview rounding.
+- Added 20 tests for Classic layout helpers in `src/tide_core/layout.rs`: gap insets, centered scaling, split-ratio clamping, cascade scoring, and exact master/cascade tiling.
+- Added char-boundary-splitting non-ASCII hex regression cases to `parse_helper_tests.rs`.
+- Removed the duplicate keysym helper and dangling comment in `keybind_parse_tests.rs`.
+- Hardened action alias assertions and removed the suspected-bug empty-argument pin in `action_parse_tests.rs`.
+- Added 21 tests for `tidectl` argument parsing and quoting.
+- Added 17 tests for IPC request deserialization.
+- Added 15 tests for the small config value parsers.
+- Added 17 tests for the config keybind parser.
+- Added 14 tests for the config action parser.
+- Added 8 tests for Classic depth deck operations in src/tide_core/classic_depth.rs and 3 tests for MediaActivity busy pids in src/tide_core/media_activity.rs.
+- Added 7 tests for Ocean camera, visibility, attachment, and reef distance helpers in src/tide_core/ocean.rs.
+- Added 8 tests for Scroll tile, page, and stack geometry in src/tide_core/scroll.rs.
+- Added 4 tests for Scroll preset widths and size changes in src/tide_core/scroll.rs.
+- `visible_stack_at` checks opacity across the whole drawn surface tree of
+  each window and layer (`surface_tree_opaque_at`): the root, its
+  subsurfaces at their `SurfaceView` offsets, and its popups (with their
+  subsurfaces) placed as Smithay's render elements place them. It admitted
+  a layer by its popup-inclusive bounds but tested only the root's opaque
+  region, so an opaque panel menu over a `block_capture` window still
+  reached the window and read black. Test:
+  `pick_color_over_a_blocked_window_follows_an_opaque_panel_menu` maps a
+  translucent panel with an opaque `zwlr_layer_surface_v1.get_popup` menu
+  under the pointer. Like the existing panel tests it hands the queued
+  sample its pixel, so it checks which capture is queued, not composited
+  output, which needs a GPU.
+- Deferred fullscreen (S-I2) at map: `map_toplevel` now preempts the
+  output's fullscreen owner before the new window joins the layout, and
+  skips the window's first tile configure while its pre-map intent is
+  pending. Evicting the old owner retiled through `do_unfullscreen`, and
+  that retile, like the map retile itself, sent the new window a
+  tile-sized configure whose pending state already carried `Fullscreen`.
+  `do_unfullscreen` also clears the pending size when it cancels a pre-map
+  intent, so the windowed configure no longer carries the output size the
+  intent set. Test: `unmapped_fullscreen_request_defers_eviction_until_map`
+  now checks every map-time configure of the new window and a pre-map
+  set/unset pair.
+- `SurfaceData::vrr_commit` (`backend/vrr_commit.rs`) tracks a VRR change
+  from `use_vrr` until a `DrmCompositor` frame is queued. On pinned Smithay
+  `840be4e` the non-modeset `use_vrr` path stops at a `TEST_ONLY` commit
+  and marks the value current at once; only the next real atomic commit
+  sends `VRR_ENABLED`. With no damage (an unchanged fullscreen buffer, for
+  instance after leaving async flips), `queue_frame` returned
+  `EmptyFrame`, the retry saw a clean output and KMS kept the old setting
+  until the next damage. While the change is unsent, `EmptyFrame` now takes
+  the same `reset_state` path as an async divergence, so the retry commits.
+  That reset leaks one mode blob per VRR change on this Smithay revision,
+  and enabling VRR goes out as one `ALLOW_MODESET` commit because the reset
+  reads `VRR_ENABLED` back as off. Unit test only; native behavior on a VRR
+  panel is unverified.
+- Window screencast sizes come from `Tide::screencast_window_snapshot`,
+  built on `window_capture_target`: the popup-inclusive bounding box at the
+  output scale with the 16384 px cap, the same numbers `render_one_capture`
+  and the per-window capture protocols use. The `RecordWindow` snapshots
+  and the picker's window rows used uncapped `window.geometry()`, so a
+  window with CSD margins, a subsurface past its geometry or an open popup
+  negotiated a fixed PipeWire size its first frame did not match, and
+  `pipewire_thread.rs` closed the stream; an oversized window was listed
+  but could never produce a frame. Oversized windows are now left out
+  (`ScreencastState::forget_window`), and an xdg popup commit refreshes its
+  root window's snapshot. This also covers the GLM1-1 audit finding, same
+  root cause. Test: the screencast snapshot fixture now sets a window
+  geometry inside the buffer and opens a popup past the window's corner.
+- `update_buoyancy` no longer requests a redraw for every moving floater on
+  each resync. Ocean camera motion marks buoyancy dirty on every tick, and
+  the `resynced && moving` branch pinged the redraw wakeup, whose callback
+  runs `advance_frame_clocks` again before the CRTC's VBlank, so a glide
+  over a settling floater kept the event loop busy until it ended.
+  `PhysicsState::buoyancy_visible_on` records which outputs showed each
+  eligible floater at the last resync; a resync now wakes only for a
+  moving floater that appeared on a new output. An output already showing
+  it re-arms through `output_has_active_animation`. Test:
+  `camera_glide_does_not_rewake_a_settling_floater`.
+- `migrate_spatial_engine` runs `reconcile_fullscreen_owners` after the
+  engine migration and before the rebuild retile. Migrations move whole
+  trees, so a dormant Classic tree re-homed onto the first live output kept
+  its `FullscreenEntry` on the disconnected connector, and an Ocean reef
+  holding fullscreen tiles from two outputs went to the first override's
+  output while the other entry still named its old one (debug builds hit
+  the `assert_state_invariants` ownership check). Each entry is compared
+  with `owned_output_for_toplevel`, the ownership-only tail of
+  `preferred_output_for_toplevel` split out for this: matching entries on
+  live outputs stay, a mismatched one moves to its owner when that output
+  is live and unclaimed, and otherwise `do_unfullscreen` runs and a
+  `window-changed` event goes out. Tests: two engine-transition fixtures
+  for the dormant tree and the shared reef.
+- `Tide::end_input_sequences` (`input.rs`) ends every live touch and
+  tablet-tool sequence. Smithay keeps each touch slot bound to the surface
+  it went down on and sends later motion and up there whatever the hit test
+  says, and `TouchHandle::cancel` only reaches slots with events since the
+  last frame. `InputState::touch_slots` now tracks the live slots and their
+  last location, so the helper sends each one a motion before `cancel`.
+  Tablet tools get `unset_grab` and a motion onto no surface, which sends
+  the tip and button releases and `proximity_out`. `lock_session`,
+  `open_screencast_picker` and `open_minimap_peek` call it, and libinput
+  `TouchCancel` goes through the same path. A tablet tip lift is no longer
+  swallowed by the picker or the peek; Smithay only sends it where the tip
+  went down. Test: `input_sequence_test.rs` drives a real client through
+  lock (touch, pen, then a fresh touch on the lock surface) and the picker.
+- `grow_reef_to_fit` adds its deficit through `grown_reef_edge`, which uses
+  `saturating_add`, the neighbor ceiling and `MAX_REEF_GROWTH_EDGE`, so a
+  client's huge `min_size` cannot overflow the addition. The cap also keeps
+  a grown reef away from `i32::MAX`, where `growth_ceiling`'s
+  `rect.loc + rect.size` would overflow on the next call.
+  `growth_ceiling` itself now computes reef edges and neighbor distances in
+  `i64` (two reefs at opposite accepted coordinate limits are more than
+  `i32::MAX` apart) and limits each axis to `i32::MAX - origin`, so growing an
+  implicit reef near the coordinate edge cannot push its far edge past
+  `i32`. `grown_reef_edge` never shrinks an edge that is already past the
+  cap. Tests: `growth_ceiling_survives_reefs_at_opposite_coordinate_limits`,
+  `growth_ceiling_stops_where_the_far_edge_would_pass_i32_max`,
+  `reattaching_a_huge_floating_window_near_the_coordinate_edge_does_not_overflow`.
+- `lower_ocean_reef` bounds reef `x`/`y` to +/-1073741824 and
+  `width`/`height` to 1..=1048576 before they reach the BSP split and
+  float-placement arithmetic, so out-of-range config values are dropped
+  with a warning instead of overflowing an `i32` sum in a debug build.
+- `in_rounded_rect` (`src/visual/source_picker.rs`) clamps the corner radius
+  with `(w - 1) / 2` and `(h - 1) / 2`, so the two `Ord::clamp` bounds stay
+  ordered when a rectangle is narrower than twice the radius. A 20x20 picker
+  panel used to panic there; odd sizes and every normal panel look the same.
+- After `xwayland::setup` returns no satellite (disabled in the config,
+  probe failure, spawn failure, no free display, or the new timeout
+  bail-out), `main` calls `session_env::clear_runtime("DISPLAY")` so
+  spawned children get no `DISPLAY` at all instead of the host's value,
+  matching niri's "avoid spawning children in the host X11". TideWM's own
+  process environment is untouched, so the winit backend still finds the
+  host X server when nested on X11; helpers that set `DISPLAY` explicitly
+  (`x11_overlay.rs`, `xwayland_settings.rs`) override the runtime map and
+  are unaffected, and an explicit `env { DISPLAY = ... }` still wins. The
+  precedence rule is the already-covered `ChildEnv::lookup` order tested
+  by `runtime_values_sit_between_the_config_and_the_process`.
+- `export_env_change` (`src/main.rs`) queues each reload's `env { }` change
+  to one long-lived `tidewm-session-environment` worker
+  (`start_env_export_worker`), so changes are published in reload order: an
+  older removal can no longer run after a newer re-add. The worker builds
+  its commands with `env_change_tasks(&change)`: new values go to
+  `dbus-update-activation-environment --systemd`, removed keys go to
+  `dbus-update-activation-environment KEY=` (empty value, no `--systemd`,
+  same as the startup cleanup of foreign compositor variables, because D-Bus
+  has no remove operation), then `systemctl --user unset-environment` removes
+  them from the systemd manager. Trade-off: a D-Bus-activated service that
+  distinguishes an empty variable from an unset one reads an empty value
+  instead of absence. Startup export still has its own worker. Tests:
+  `env_change_tasks_clear_removed_keys_in_dbus_and_systemd`,
+  `env_exports_run_in_reload_order_so_a_readded_key_wins`.
+  `DOCUMENTATION.md` describes the split (systemd unset, D-Bus cleared to
+  empty) instead of claiming removed keys are unset in both.
+- `xwayland::setup` now stops after the first timed-out satellite instead of
+  retrying all 50 display numbers, so a wedged binary costs one
+  `READY_TIMEOUT` (5 s) instead of up to 250 s of startup. The display loop
+  is `try_displays`, driven by an `Attempt` result (`Skip`, `Ready`,
+  `Failed`, `Stop`); `attempt_after_failure` maps the `TIMED_OUT` reason to
+  `Stop` and an early child exit to `Failed`, which still moves on to the
+  next display number (the raced-display case the loop exists for).
+  `wait_until_ready_for(child, socket, timeout)` takes the socket path and
+  deadline as parameters so tests use a private path and a short timeout;
+  `wait_until_ready` remains a wrapper on `/tmp/.X11-unix/X<n>` and
+  `READY_TIMEOUT`. Tests in `src/xwayland.rs` spawn `sleep` and `true` and
+  assert the timeout kills and reaps the child, that an early exit is not a
+  timeout, and that the loop attempts displays `[0, 1]` when display 0 exits
+  early and display 1 hangs.
+- `tidectl` help now lists the `keyboard-layouts` alias `layout`, the
+  existing `eval <expression>` query, the `reload` shorthand
+  (`build_request` already maps it to `reload-config`) and the `-w` / `-o`
+  short flags. Test: `help_lists_every_query_and_shorthand`.
+- `tidectl subscribe` help lists all 12 channels, including `ebb`, and says
+  "Channel names"; the `cmd_subscribe` doc comment matches
+  `EventKind::ALL`. Test: `help_lists_every_subscribe_channel`.
+- `tidectl` help moved into `help_text()` (printed with `print!`, trailing
+  newline included) so tests can assert on it. The FLAGS block now tells
+  users to give `--socket` before the command (`tidectl --socket <path>
+  outputs`) and calls `-h`/`--help` global help before the command, matching
+  `main`'s global-flag loop; after a command each command decides what an
+  extra argument means. Test:
+  `help_says_global_flags_go_before_the_command`.
+- `tidectl perf` parses `--window` through `parse_perf_window`, which accepts
+  only `0 < seconds <= 86400`, so the `Duration::from_secs_f64` at the
+  sampling sleep cannot panic on values such as `1e300`. Test:
+  `perf_window_accepts_only_a_bounded_positive_span`.
+- `focus-window-previous` added (`Action::FocusWindowPrevious`,
+  `Tide::focus_previous_window`): walks `input.focus_recent`, the real order
+  windows took keyboard focus (recorded in `reconcile_keyboard_focus`
+  including `cycle-focus` and `toggle-tag` handoffs, which leave
+  `focus_history` frozen), past the focused entry, keeps the first surface
+  that is alive and `mapped_toplevel_window` still knows, and calls
+  `activate_toplevel`, which reveals its workspace. Both lists are pruned in
+  `detach_mapped_toplevel`. The pure selection is `previous_in_history`,
+  re-exported under `cfg(test)` for its table test.
+- `focus-workspace-previous` added (alias `workspace-previous`,
+  `Action::FocusWorkspacePrevious`): reads `WorkspaceState::workspace_previous`
+  for the action output and calls `switch_workspace`, which records the
+  current workspace as the next previous. No-op in Ocean, from a scratchpad,
+  with no history, under an exclusive layer, or when the entry equals the
+  active workspace; only a press that switches records
+  `workspace_step_output`. When the target is already pending in
+  `pending_workspace_transitions` it selects the visible workspace instead,
+  which cancels the pending switch.
+- `power-off-monitors` / `power-on-monitors` added
+  (`Action::PowerOffMonitors` / `PowerOnMonitors`). Both call the new
+  `Tide::set_all_outputs_power`, which loops `set_output_power_state` over
+  every output that is not already at the target (so a repeat never reaches
+  the backend hook or the protocol broadcast); `toggle_dpms` now computes its
+  target and delegates to it.
+- `center-window` added (`Action::CenterWindow`,
+  `Tide::center_floating_window`): centers the focused floating window's live
+  `Space` rect in `output_tiling_area` of the output that owns it (the
+  `FloatingTag` output under Scroll, the geometry lookup otherwise), updates
+  its `FloatingTag` rect and retiles. Returns before mapping when the window
+  is already centered, since `map_element` raises it. No-op on a tiled,
+  fullscreen or maximized window, and under Ocean.
+- `tidectl subscribe` validates every requested channel against
+  `tidectl_completions::EVENTS` before socket discovery, so a typo fails
+  with `unknown event '...' (known: ...)` and no connection; an empty list
+  still subscribes to all. The help event list now includes `ebb`, and its
+  body moved into `help_text()` so a test can compare the listed names with
+  `EVENTS` exactly.
+- `tidectl completions bash|zsh|fish` prints a completion script built from
+  `tidectl_completions::COMMANDS` and `EVENTS` with no extra crate. Each
+  script finds the command as the first word after the leading global flags
+  (consuming the `--socket` value) and offers channels only after
+  `subscribe`. Tests guard the script against the `QUERIES` list and run the
+  bash and fish scripts to check the candidates offered (skipped when the
+  shell is not installed); unknown shell names exit 1 with a usage line.
+- `tidectl` global argument scanning moved into `scan_global_flags`, which
+  now also accepts `-V`/`--version` and prints the client version without
+  discovering a socket. Scanning stops at the first global help or version
+  flag, so `tidectl --help --socket` still prints help. Flags after the
+  first command word still pass through unchanged
+  (`tidectl spawn mpv --version`).
+- `TideWM --validate [-c <path>] [--strict]` runs `Config::reload` before
+  tracing setup, backend, display and socket creation and exits through
+  `validate_outcome`: 0 on a clean load, 1 on a reload error or (with
+  `--strict`) a collected warning, with `ok`, `warning:` and `error:` lines
+  split between stdout and stderr; log-only diagnostics print through the
+  logger and never change the code. A missing file is reported as
+  `tidewm: cannot read config` after a `stat` (never an `open`, which could
+  block on a FIFO; `Config::reload`'s own nonblocking reader rejects
+  non-regular files) instead of being created by `Config::load`. With
+  neither `XDG_CONFIG_HOME` nor `HOME` and no `-c`, it exits 1 asking for
+  `-c` rather than letting `config_path` create a temporary directory.
+  Argument handling moved into testable `parse_arg_list`, which records
+  `--config` without touching the process-global override; `--spawn`,
+  `--help` and `--version` are refused with `--validate` and `--strict`
+  without `--validate`. `tests/cli_flags.rs` drives both binaries as
+  processes (FIFO, missing file, no config location, flag order).
+- Docs: the Wave summary names `drag_modifier` (the removed
+  `pointer_modifier` key no longer parses), the `welcome_hint` row gives the
+  real `RawConfig` default of `false` and explains the shipped config, and
+  the ripple/caustics default colors match the code floats (`8CD9FF` and
+  `E8FAFF`).
+
+- Docs: the animation examples quote `cubic-bezier(...)` values (a value
+  containing parentheses is an expression), the one-line
+  `animations { preset = silk }` example is now a multi-line block,
+  `ripple.triggers` uses the list form `parse_triggers` accepts, and the
+  depth example's one-line `rule` is a multi-line block with `app_id_regex`.
+  The `app_id` row now says matching ignores ASCII case (`rules.rs`).
+
+- Docs: the Depth Deck section uses `depth_deck { }` (the only block name
+  the parser accepts since 13a8b15), the rounding section limits
+  `corners { }` to `rule`/`workspace_rule` aliases, and `snap.preview_color`
+  documents hex colors only, since the `rgb(...)` value function is gone.
+- Docs: `DOCUMENTATION.md` gains a `physics { }` section (tiers, keys,
+  `toggle-float-ambient`, `max_offset`/`radius`/`falloff` limits) and the
+  `float_physics` rule row. The caustics section documents the `idle_fps` and
+  `idle_after` decay tiers. `WAVE.md` examples use real border keys with a
+  preceding `theme` block, a hardware conditional that overrides
+  `allow_tearing`, `@mod` where `$mod` is used, `$mod+$i` workspace binds, and a
+  literal combo in raw `script { }` binds.
+
+- Advertised `wl_fixes` (`FixesState::new`), which lets a client destroy a
+  `wl_registry` explicitly; `delegate_dispatch2!` supplies the required
+  dispatch and no handler code was needed.
+- `ext-workspace-v1` `activate` requests now queue per manager
+  (`ExtWorkspaceState::pending`, keyed by the manager `ObjectId`) and apply
+  on that manager's `commit`, in request order, through the existing
+  `switch_workspace` path. Each workspace handle stores the `ObjectId` of the
+  manager it was created for, so a client holding two managers commits each
+  batch on the right one. A later `activate` for the same output replaces an
+  earlier one in the batch, so a repeated request cannot toggle back through
+  `workspace_auto_back_and_forth`. The batch is capped at 64 entries; `stop`
+  and `destroyed` drop it. Capability-gated requests stay off. Tests bind the
+  global over the raw wire in `handlers/ext_workspace.rs`.
+- Added `zwlr_virtual_pointer_v1` (`VirtualPointerManagerState` behind
+  `trusted_client`, `handlers/virtual_pointer.rs`). Its Smithay events go
+  through `process_input_event` unchanged. `MappedInputDevice::configured_output`
+  for `VirtualPointerDevice` returns the output the client attached, which
+  places absolute motion on it (the first physical output when none is
+  attached) and also clamps relative motion to it (to the whole layout when
+  none is attached). Absolute motion does not check pointer constraints, like
+  other absolute devices. No bypass of the session-lock checks in
+  `process_input_event`.
+- Advertised `ext_data_control_manager_v1` (`ExtDataControlState`, aliased
+  on import because the name collides with the wlr `DataControlState`) next
+  to `zwlr_data_control_manager_v1`. Both share the existing
+  `SelectionHandler for Tide`, primary selection and the `trusted_client`
+  filter.
+- Added the `xdg-system-bell-v1` global (`XdgSystemBellState`, created in
+  `Tide::new`) and `IpcEvent::SystemBell`/`EventKind::Bell` (`system-bell`,
+  channel `bell`), carrying the ringing window's snapshot or `null`. Rings
+  less than 50 ms apart are dropped so a client cannot flood subscribers.
+  Served through `tidectl subscribe bell` and Wave `on "system-bell"`
+  handlers through the existing `emit_ipc_event` path. The `ring` handler and
+  the `SystemBell` window payload are covered by tests.
+- Per-window XKB layout tracking (niri's `track-layout "window"`): new
+  `InputConfig.track_layout: TrackLayout` (`global|window`, default
+  `global`) parsed in `devices.rs`'s `apply_input_block` (unknown values
+  warn and stay `Global`). `state/focus.rs`'s `reconcile_keyboard_focus`
+  runs a `window_layout_transition` inside the `old_window != new_window`
+  block: the active group is stored on the losing window's surface data
+  map (`SavedLayout(Cell<u32>)` newtype, niri's `Cell<KeyboardLayout>`
+  shape), the gaining window's saved group (default 0, the first layout)
+  is restored through the pure `layout_to_apply(saved, current,
+  num_layouts)` helper. Going to a layer surface or to no focus keeps the
+  current layout (`window_layout_transition` returns `None` without a
+  gaining window); a single-layout keymap is a no-op, and a saved group
+  beyond the keymap's layouts (a reload shrank `xkb_layout`) falls back to
+  the first layout. The switch happens with
+  keyboard focus cleared first and before the final `keyboard.set_focus`
+  (niri's ordering), so the leaving client never gets a modifiers event
+  for the new group; `notify_keyboard_layout_changed` then emits
+  `layout-changed` for focus-driven switches too. Tests:
+  `tide_core::config::track_layout_tests`,
+  `tide_core::state::focus::tests::layout_to_apply_switches_only_when_the_saved_group_differs`,
+  and the two-window isolated state test
+  `handlers::xdg_shell::track_layout_state_test`.
+- Windowed (fake) fullscreen (niri's `windowed fullscreen`): new
+  `Action::ToggleWindowedFullscreen` (`toggle-windowed-fullscreen`) and
+  `Tide.windowed_fullscreen: HashSet<WlSurface>` in `state/mod.rs`. The
+  toggle drives the same client-facing toplevel state niri's
+  `request_windowed_fullscreen` does: set `Fullscreen`, unset `Maximized`,
+  reconfigure, and nothing else. No `FullscreenEntry`, size, pin, placement
+  or render-path change, so all three engines keep the window in its tile
+  or float. Real fullscreen pre-empts it: `do_fullscreen_request` drops the
+  membership on entry, and `do_unfullscreen` gained an early return that
+  exits windowed mode for a client's own `unset_fullscreen` too (shared
+  `leave_windowed_fullscreen` helper restores `Maximized` iff `self.maximized`
+  still holds an entry). `detach_mapped_toplevel` forgets the membership on
+  unmap/destroy. `ipc.rs`'s `window_json` reports `windowed_fullscreen`
+  while `fullscreen` stays false. Wlr-foreign-toplevel state is unchanged:
+  it mirrors `self.fullscreen` only. Tests:
+  `tide_core::config::windowed_fullscreen_tests` and
+  `handlers::windowed_fullscreen_test` (classic round trip plus scroll and
+  ocean tile checks, `run_isolated` fixtures). `sizing_state` carries the
+  windowed flag so a client's own `unset_fullscreen` emits `window-changed`;
+  `retile`, `move_output_contents` and `do_maximize_request` keep
+  `Fullscreen` (and `Maximized` unset) for a maximized floating window in
+  windowed mode; `do_fullscreen_request` drops the membership only after its
+  early returns.
+- `InputDeviceConfig` gains `accel_speed`, `accel_profile`,
+  `natural_scroll`, `left_handed`, `middle_emulation` and `enabled`;
+  `resolve` folds them in block order and `apply_device_overrides` applies
+  them after the class blocks at registration and on config reload.
+  `toggle_touchpad` skips a device whose block sets `enabled`, so the toggle
+  cannot undo it until the next reload.
+- `input.numlock` defaults to false and is applied once in `Tide::new`
+  through `apply_startup_numlock` after either `add_keyboard` path. Config
+  reload swaps the xkb state, which clears the locks, so
+  `configured_keymap_replaced` now puts back the Num Lock, Caps Lock and
+  layout read just before the swap.
+- `input { mouse { } }` lowers to `MouseConfig`; `apply_mouse_config`
+  applies it at device registration and on config reload to pointer
+  devices with zero tap fingers, leaving touchpads to `TouchpadConfig`.
+- `Tide` owns a `ContentTypeState`, created in `init.rs` near the idle
+  inhibitor global; no handler trait is needed because `delegate_dispatch2!`
+  covers Smithay's `GlobalData` dispatch. `window_json` reads the committed
+  `ContentTypeSurfaceCachedState` and maps the non-exhaustive
+  `wp_content_type_v1::Type` to lowercase strings, defaulting unknown and
+  `None` values to `"none"`.
+- `Keybind` retains `combo` and `action_text` as written in the config,
+  filled in `parse_keybind`; test literals in `input.rs` and
+  `welcome.rs` pass empty strings. `binds_json` merges `config.keybinds`
+  and `config.modes`, sorts by `(mode, combo)` with `None` first, and
+  omits `rescue_keybinds`. `Config::test_default`/`test_keybind` are
+  `cfg(test)` helpers for cross-module tests.
+- `window_json` adds `focus_rank` from `state.input.focus_history`
+  (`position` of the surface, null when absent), so `windows`,
+  `focused-window`, `pick-window` and window events share it. A handler
+  test helper seeds the history and checks 0, 1 and null.
+- `Request::CursorPosition` replies with `pointer.current_location()` in
+  global logical coordinates and `pointer_output()`'s name, or an error
+  when the seat has no pointer. `tidectl` formats it to one decimal.
+- `ipc.rs` gained `Request::Version` and `IPC_VERSION`, a constant that
+  means an incompatible wire change, not an added field. `tidectl version`
+  formats the four fields into one line.
+- `buoyancy.settle`, `swim.snap_duration_ms`,
+  `animations.interactive.half_life` and `depth_deck.animation_duration_ms`
+  now lower through `parse_duration_ms_including_zero`, matching what their
+  docs already promised. Each key keeps its existing upper bound (5000,
+  `min(2000)`, 10000 and 3000). Consumer audit: `BuoyancyState::tick` already
+  snapped on a zero settle; `SwimCamera::release` now snaps to rest on
+  `Duration::ZERO` instead of arming a zero-length spring; zero half-life and
+  zero depth-deck duration were already handled at their call sites. Tests in
+  `config/zero_duration_tests.rs` and `visual/swim.rs`.
+- Wired `xdg-toplevel-tag-v1`: `XdgToplevelTagManager` is created in
+  `state/init.rs`, `Tide` implements the no-op `XdgToplevelTagHandler`, and
+  Smithay keeps the tag in `XdgToplevelTagSurfaceData`. A surface-data helper
+  (`handlers::toplevel_tag`, truncated to 256 characters with
+  `chars().take`) feeds `WindowMatchFacts::toplevel_tag` and the `windows`
+  query. `rule { toplevel_tag = ... }` compares exactly and case-sensitively,
+  and a window with no tag never matches. It is gated like `tag` through
+  `has_toplevel_tag_criteria`/`matches_toplevel_tag` so `matches` keeps its
+  live-identity argument shape.
+- Added the `window-rules` IPC query and `tidectl window-rules <ID>`. The
+  per-rule test that `resolve_window_rules` used to inline moved into
+  `WindowRule::applies`, shared with `Config::matching_window_rules`; the
+  compositor gathers the same facts through `Tide::with_rule_facts` (a
+  closure, so the borrowed app id/title and spawn-time snapshot are never
+  cloned per rule) and `Tide::matching_rule_indexes`. The reply is
+  `{"window_id", "matched", "total"}`, read-only and available for hidden
+  windows. `resolve_window_rules` still returns the identical folded rule.
+- Added `app_id_regex_not` and `title_regex_not` to `rule { }`. They accept a
+  single regex or a list, compile once at lowering, and an invalid pattern is
+  dropped on its own while the remaining entries stay active. A window whose
+  app id or title matches any listed pattern fails the rule; a window with no
+  app id or title still passes.
+- Added `app_id_not` and `title_not` list matchers to `rule { }`. Both take a
+  single string or a Wave list, repeated keys accumulate, and they compare
+  case-insensitively (exact for app ids, substring for titles). They are part
+  of `matches`'s blank guard and `has_live_criteria`, so a negative-only rule
+  applies to every window except the excluded ones while a blank rule still
+  matches nothing.
+- The four exclusion keys share `rules.rs::matcher_items`. Wave serializes a
+  list with every item quoted and a lone string bare, so only a value that
+  opens with `["` and closes with `"]` is a list and `[]` is the empty list;
+  anything else is one item. A lone `[Pp]rivate`, `[0-9]` or `[1] Inbox` is
+  kept literally instead of being dropped or stripped to `0-9`. A scalar
+  keeps its text unless it is an app id. `matches_toplevel_tag` now also
+  requires a configured tag, like `matches_on_workspace`.
+
+- Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
+  (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
+  It holds the in-flight async flip, the frame on screen and the frame
+  held across a handoff, and a `diverged` flag for KMS state
+  `DrmCompositor` did not commit (async `FB_ID` flips, legacy cursor
+  moves). The handoff no longer calls `DrmCompositor::reset_state()` on
+  every exit: a queued `DrmCompositor` frame always sends the full state of
+  every plane it uses (Smithay `build_planes`), so it clears the flag.
+  Only an `EmptyFrame` handoff with the flag set resets the compositor and
+  marks the surface dirty for the retry. On pinned Smithay `840be4e`,
+  `AtomicDrmSurface::reset_state` leaks the mode blob `current_state`
+  creates and its CRTC property loop breaks after `ACTIVE`, so it reads
+  `VRR_ENABLED` as off; with VRR on, every reset made `commit_pending()`
+  true and the next frame a blocking `ALLOW_MODESET` commit. Both now only
+  happen on that rare empty handoff and on VT resume.
+- `UdevOutputBackend::set_mode` calls `AsyncFlipState::on_mode_change`
+  instead of `reset_all`. The old call dropped the scanned-out async
+  framebuffer (`RmFB` while KMS still showed it) and the pending flip, so
+  its VBlank went to `frame_submitted()`, and it cleared the reset flag, so
+  a mode rolled back by a failed transaction left `DrmCompositor` with
+  stale primary and cursor plane state. The frame on screen now moves to
+  the handoff hold, the in-flight flip stays pending, and the divergence
+  flag survives.
+- `ArmedScanout` records `VRR_ENABLED` from the arming frame and
+  `try_async_flip` gates on `crtc_state_unchanged`: a VRR change Smithay
+  accepted without a modeset (`use_vrr` sets current and pending, so
+  `commit_pending()` stays false) now exits async mode so a
+  `DrmCompositor` frame sends it, instead of waiting for the next exit.
+- `snapshot_cursor` takes the output rectangle and leaves out cursor
+  elements (surface, drag icon, theme glyph) that do not intersect it, as
+  `DrmCompositor::render_frame` does. Every output builds the cursor
+  elements wherever the pointer is, so a pointer on another monitor kept
+  tearing from arming (surface cursor: `cursor_plane_matches` failed;
+  theme cursor: `has_software_cursor`) and crossing to it sent a legacy
+  move to off-screen coordinates. It now reads as `ArmedCursor::Hidden`.
+- `armed_frame_plan` (Flip, Skip, Exit) replaces the eligibility match in
+  `try_async_flip`. `SameBuffer` with no cursor move now returns
+  `AsyncFlipOutcome::Skipped` (was `CursorOnly`, now carrying
+  `cursor_plane`) and stays armed, instead of a synchronous frame of the
+  same buffer and a re-arm.
+- The arming `DrmCompositor` frame keeps its client buffer in Smithay's
+  `current_frame` (`ScanoutBuffer::Wayland`) until its next frame lands, so
+  during async flips a two-buffer client had one buffer on screen and one
+  held there. `ScanoutHandoff` records when the last async flip completed
+  (`release_due_in`); `try_async_flip` plans `Exit` for `SameBuffer` once
+  three refresh periods passed with no new buffer, and
+  `src/backend/udev_async_release.rs` arms one timer per CRTC after each
+  VBlank (`async_release_check_pending`) that redraws when that window is
+  due, so a starved client gets its buffer back after one synchronous
+  frame. A client that just drew nothing new costs that one frame.
+  `src/backend/async_buffers.rs` (`ClientBuffers`) remembers up to three
+  distinct live `wl_buffer`s the fullscreen surface showed (arming and
+  async flips, across armed sessions, pruned when destroyed or when the
+  surface changes). With three, the client has a spare while one buffer is
+  held and one is on screen, so `arming_buffer_release_in` and the
+  `release_due` check skip the release; a slow triple-buffered game pays at
+  most one release frame. The release timer now carries a generation
+  (`async_release_check_pending: Option<u64>`,
+  `DeviceData::next_async_release_generation`) so a timer from a replaced
+  surface on the same CRTC does nothing.
+- The VBlank handler no longer calls `on_compositor_vblank` for
+  `frame_submitted() == Ok(None)` (no `DrmCompositor` frame pending), which
+  could drop the handoff hold on a VBlank that replaced nothing.
+- `UdevOutputBackend::disable` checks `require_active` like `enable` and
+  `test_mode`, so a transaction cannot turn a head off without DRM master
+  and then fail to turn it back on in the rollback.
+- `commit_layout` in `output_config.rs` matches steps to outputs by name.
+  It matched `step.output`, which is `None` for a head enabled in the same
+  transaction, so when the backend placed that head elsewhere (another
+  head's old position made the requested one exceed the `i32` desktop
+  span) it stayed there. The wlr-output-management test's fake backend now
+  places heads with `resolve_output_position` like `create_surface`.
+- The two `Failed to destroy old mode property blob: No such file or
+  directory` warnings at startup are a separate, harmless Smithay case:
+  `DrmDevice::new(_, true)` turns every CRTC off, so each surface's current
+  state has no mode and blob id 0, and the first modeset's
+  `destroy_property_blob(0)` returns `ENOENT`. One per output; no blob
+  leaks.
+- Per-output animation pacing (`src/backend/animation_pacing.rs`, TODO
+  "Global animation timer cadence", M-51 partial). Each output already
+  re-armed its own frame from `output_has_active_animation` after a render,
+  like niri's `unfinished_animations_remain` per `OutputState`, but the udev
+  maintenance timer ran at the fastest live mode whenever the global
+  `has_active_animation()` was true, so one animated border stepped physics,
+  placement walks and `refresh_space()` on every output at up to 180 Hz.
+  The timer now samples each powered output (`OutputPacing::sample`) and
+  `maintenance_delay` returns 1 s while every animation is on an output that
+  paces itself, the slowest powered output's retrace only for animation no
+  output shows, and caustics deadlines as before (a due frame waits one
+  retrace of its own output). An animating output whose chain is idle (no
+  VBlank pending, no estimated-VBlank retry, e.g. after a failed queue) gets
+  one `request_output_redraw` from the timer. `advance_frame_clocks` (depth,
+  urgent pulses, float physics, currents, buoyancy) now also runs in the
+  estimated-VBlank retry before rendering, so a chain of empty frames moves
+  its own physics instead of relying on the fast timer.
+- A frame that fails to render or queue (`EBUSY` around a modeset or VRR
+  change) left no VBlank and no retry timer. With the 1 s maintenance
+  cadence an animating output could freeze for up to a second; before, it
+  waited for any unrelated redraw request. `render_surface` now schedules
+  the estimated-VBlank retry after a failure: one retrace first, doubling
+  per consecutive failure (`SurfaceData::failed_frames`,
+  `animation_pacing::failed_frame_retry`) up to 1 s so a persistent
+  failure does not warn at the refresh rate.
+- Scoped damage: `spawn_ripple` requests only the ripple's output (urgent
+  repeats no longer repaint every output every interval) and a settled
+  workspace-scroll camera requests only its output's final frame.
+- calloop's ping source drains the eventfd before its callback, so a
+  redraw request made by `advance_frame_clocks` inside the redraw-wakeup
+  callback re-armed that callback and spun the loop while float physics,
+  currents or buoyancy moved. Float physics now requests redraws only for
+  bodies `sync_float_physics_bodies` just created (a kick still requests its
+  own); a request after every fixed step pinged the wakeup right before the
+  render that path was about to do, walked every output again and inflated
+  `redraw_requests`. Currents and buoyancy request only when an effect
+  starts moving (`starts_moving`) or a buoyancy resync finds a moving
+  window; a settle or a paused new drift no longer wakes the loop, since
+  the output re-armed on its last moving frame.
+- New counters: per output `native_render.animation_rearms` and
+  `redraw_requests`; top-level `native_maintenance` (`ticks`,
+  `animation_active_ticks`, `animated_outputs`). Tests: pure cadence cases
+  in `animation_pacing.rs` and a two-output protocol fixture
+  (`src/handlers/output_pacing_test.rs`) proving an animated border keeps
+  only its own output animating with a 1 s maintenance delay, and a ripple
+  requests only its output. The idle empty-frame wakeup item is not closed:
+  idle maintenance still requests no frame (existing `idle_redraw_test`), and
+  the new counters separate re-arms from external requests for the native
+  trace.
+- `pick-color` privacy check (`color_pick_blocked`, review finding 5) now
+  follows the drawn stack instead of `window_under` before layers. New
+  `state/visible_stack.rs` (`Tide::visible_stack_at`) walks what the frame
+  shows at a point in `desktop_render_elements` order (fullscreen windows,
+  Overlay and Top layers with `layer_rule` z-order, other windows, Bottom
+  and Background), using visual bounds rather than input regions, skipping
+  unmapped layers, and stops at the first surface opaque at the point:
+  render alpha 1, outside a clipped rounded corner, no custom shader
+  instance, inside the committed opaque region (`RendererSurfaceState::
+  opaque_regions`, the whole surface for a buffer without alpha). A
+  `block_capture` window anywhere in that list reads black, so an opaque
+  panel on top is sampled and a translucent one is not. The window mapping
+  is shared with hit testing through the new
+  `Tide::placement_local_point` (split out of `surface_under_placement`).
+  Blocked layers still read black over their whole rect, matching the
+  output capture black-out. `Tide::blocked_layer_geometries` replaces four
+  copies of the blocked-layer scan in `capture.rs` and leaves out
+  `unmapped_layer_surfaces`; Smithay already gives a layer without a buffer
+  an empty geometry, so this is defensive and pinned by a test.
+- Grab end in a zoomed Ocean (review finding 4): TideWM's grabs end with
+  `unset_grab(.., restore_focus: true)` and Smithay then sends the restored
+  focus an enter or motion itself, without `apply_pointer_client_scale`.
+  `Tide::dispatch_ending_pointer_grab` wraps every dispatch that can end a
+  grab (the four `pointer.button` sites, the gesture move end and both
+  popup grab releases) with the camera's client scale for the surface
+  Smithay restores to. When nothing moved during the grab the
+  `PointerContents` record stays true and takes the new enter serial, so
+  the next refresh sends nothing; otherwise it is dropped and the refresh
+  resends. `refresh_pointer_focus` also no longer returns early when
+  clamping changed the pointer position, even if the window moved by the
+  same offset and the client would hear the same local position.
+- Nested winit (review finding 7): the post-draw tail moved into
+  `backend::winit::finish_nested_frame`; when a workspace switch was
+  queued it builds the switched scene once and uses it for frame callbacks
+  and `output_has_active_animation`, which used the pre-switch scene.
+- Window capture size cap (review finding 6): `window_capture_size` moved
+  to `capture.rs`, and `render_one_capture` sizes a window capture through
+  `window_capture_layout`, which applies the same 16384-pixel edge cap the
+  protocols advertise and fails the frame with `BufferConstraints` when a
+  client grew its bounding box past it after queueing. The PipeWire
+  `SPA_PARAM_BUFFERS` size and stride come from `memfd_buffer_layout`,
+  which saturates instead of overflowing `u64` on extreme `u32` sizes.
+- `remembered_floating_sizes` grew without bound per `app_id`. New
+  `remember_floating_size` truncates keys to 128 bytes on a char boundary and
+  evicts one arbitrary entry at 256; the lookup uses the same truncation. Test
+  `remembered_floating_size_caps_entries_and_key_length`.
+- `toggle-scratchpad:<name>` and `move-to-scratchpad:<name>` parse through
+  `valid_scratchpad_name` (non-empty, at most 64 bytes, no control characters).
+  `toggle_scratchpad` only looks a name up; `scratchpad_workspace` (used by
+  move) is the single place that allocates, and re-checks the name. The 4096
+  cap stays and now bounds the table to 256 KiB. Tests
+  `scratchpad_actions_reject_overlong_and_control_names` and
+  `toggle_unknown_named_scratchpad_does_not_allocate`.
+- `resolve_uncycled` used `read_to_string` on any path. New `read_source_file`
+  opens with `O_NONBLOCK`, rejects non-regular files, and reads with a
+  `take()` bounded by the remaining aggregate budget (model:
+  `visual/text.rs::read_font_file`); `resolve_walk` only counts regular files'
+  length. Test
+  `load_raw_config_rejects_fifo_without_blocking_while_regular_include_still_loads`.
+- `migrate_spatial_engine` cleared the sibling animation maps but not
+  `render.motion.workspace_scroll_cameras`. Test
+  `engine_switch_clears_workspace_scroll_cameras`.
+- `migrate_classic_to_ocean` dropped trees whose output was gone after
+  `unindex_tree_owners` had removed their owners (all heads removed, then
+  `create_virtual_output`, which does not adopt orphans). Remaining trees are now
+  pushed as reefs on the first live output at free workspace slots, with room
+  reserved on its island so they cannot overlap the next island, and a warning
+  is logged. Whether `create_virtual_output` should adopt orphans stays an open
+  owner decision. Test
+  `classic_to_ocean_rehomes_dormant_trees_after_zero_output_virtual_output`.
+- `migrate_ocean_to_classic` picked the reef's output from the nearest camera in
+  shared-canvas mode, which could differ from `FullscreenEntry.output` and
+  trip the `layout.output_of` invariant. A tree holding a fullscreen (then
+  maximized) window now goes to that entry's live output first; floaters prefer it
+  over their pin and entry output. The entries are not edited. Test
+  `ocean_to_classic_keeps_fullscreen_window_on_its_output` (red through the
+  existing debug assertion).
+- `swap_workspaces` retagged trees, floaters and groups but not the Depth Deck or
+  `output_pins`. New `ClassicDepthDeck::swap_workspaces` retags entries and the open
+  view in one pass (two `move_workspace` calls would collide), and pins that
+  named the old output follow their window, as in `move_workspace_to_monitor`.
+  Test `swap_workspaces_moves_classic_depth_deck_and_output_pins`.
+- `move_to_workspace`'s tiled branch never retagged `WindowGroup.workspace` (nor
+  cleared `strip`), so `activate_toplevel` of a parked tab and `ungroup` used the
+  old workspace. Test `move_to_workspace_retags_group_workspace_cache`.
+- `toggle_floating` (also reached by `toggle_pin`, rules and Ocean drag-detach)
+  removed a grouped active leaf while the group still named it, leaving the
+  parked client with no owner. It now calls `ungroup` first when the window is
+  a tiled group member. `leave_group` also removes a stale active member in
+  Classic and Scroll and re-homes the promoted tab instead of returning with
+  the group unchanged; Ocean keeps the old early return. Tests
+  `floating_or_pinning_grouped_tile_promotes_parked_tab_{classic,scroll}`.
+- `update_currents` and `update_float_physics_full` early-outed on Classic's
+  `floating_workspace` alone, so Ocean floaters (kept in `ocean.floating`) never
+  ran. New `Tide::has_floating_windows` checks both registries, like
+  `is_floating`. Test `ocean_currents_run_for_ocean_floating_windows`.
+- EDID monitor identity without libdisplay-info. `src/backend/edid.rs`
+  parses the base block only (header, EDID 1.x, checksum; extension
+  blocks and any bytes past 128 are ignored, short or garbled blobs are
+  rejected with an `EdidError`): PNP ID (top bit clear, letters 1 to 26),
+  product code, serial number field, the product name (0xFC) and serial
+  (0xFF) display descriptors, and the first descriptor as the preferred
+  detailed timing. Descriptor text stops at 0x0A or NUL, keeps printable ASCII,
+  is trimmed and capped at 64 bytes. Make/model/serial follow
+  libdisplay-info's rules so descriptions match wlroots compositors and
+  niri: manufacturer name from hwdata's full
+  `pnp.ids` embedded as `src/backend/pnp_ids.rs` (generated by
+  `scripts/gen_pnp_ids.py` from hwdata 0.401, 2557 IDs, sorted for a
+  binary search in `pnp_vendors.rs`; no runtime read of a distro path;
+  hwdata is GPL-2.0-or-later, noted in `LICENSING.md`), else the PNP ID; product
+  name, else `0x%04X` product code; serial string, else a non-zero
+  serial number as `0x%08X`. `src/backend/connector_identity.rs` reads
+  the connector's `EDID` blob property and keeps the old placeholders
+  (make `Unknown`, model the connector name) when there is none or it
+  does not parse (warned). An unknown serial is `None`: `HeadState` and
+  `DisabledHead` carry `Option<String>` and the wlr handler skips the
+  optional `serial_number` event, like wlroots and niri. Smithay's
+  `PhysicalProperties` still needs a string, so mapped outputs keep
+  `Unknown` there and carry an `UnknownSerial` user-data marker
+  (`output_heads::mark_serial_unknown`, also set by winit) that
+  `output_serial` reads for heads and IPC (`serial: null`). The udev backend feeds it to `PhysicalProperties`
+  in `create_surface_in_mode` (so `wl_output`, xdg-output description and
+  wlr-output-management heads carry it) and to `publish_disabled_heads`.
+  The IPC `outputs` entries gain `make`, `model`, `serial` and
+  `description`; `tidectl outputs` prints them at the end of each line.
+  Unit tests build synthetic EDIDs (no real EDID or serial in the tree),
+  including a 2000-iteration pseudo-random block run.
+- Preferred mode fallback (`src/backend/native_mode.rs`). The native mode
+  is the first kernel `DRM_MODE_TYPE_PREFERRED` mode, else the mode
+  matching the EDID's first detailed timing (same size, interlace
+  doubling height, refresh within 500 mHz, closest wins). udev's
+  `mode_candidates` marks it `preferred` for `pick_default_mode` (KWin's
+  EDID native-size guess) and `startup_modes`; `advertised_preferred_mode`
+  adds the automatic mode as the last fallback, so heads and `wl_output`
+  always flag one preferred mode (a connector without a flagged mode
+  used to list none). `DrmScanEvent::Changed` re-reads the EDID timing
+  but not the identity: Smithay has no public way to change an `Output`'s
+  `PhysicalProperties` after `Output::new`, so a monitor swapped behind a
+  KVM or dock without a disconnect keeps the old make, model and serial
+  until it is unplugged or disabled and enabled (disabled heads re-read
+  the EDID every time). Rebuilding the output when the identity changes
+  was left out: it means a modeset and a `wl_output` global teardown
+  inside the hotplug handler, which other output work also touches.
+  Before EDID 1.4 the first detailed timing only counts as preferred when
+  feature bit 0x02 of byte 24 is set, the same rule the kernel uses for
+  `DRM_MODE_TYPE_PREFERRED` (1.4 always treats it as preferred).
 - Automatic output mode and scale (`src/tide_core/output_defaults.rs`),
   pure functions shared by the DRM backend, output transactions and
   config reload. `pick_default_mode` follows KWin's
@@ -755,6 +1613,125 @@ Every TideWM release in full technical detail, newest first. For a short summary
   welcome card centers with the rotated output size. An empty `env { }` value
   unsets the variable for systemd/D-Bus instead of exporting it empty. Ebb
   falls back to inline reads when its probe thread's channel closes.
+- Hex colour parsers (`decode_hex_rgb`, `decode_hex_rgba` and Wave
+  `ColorValue::from_hex`) now require every byte to be an ASCII hex digit
+  before slicing by byte offset. A multi-byte character used to land the
+  slice off a char boundary and panic, and a leading `+` was accepted by
+  `u8::from_str_radix`, so `+f+f+f` parsed as a colour. Parsers are total
+  over any `&str`. Tests:
+  `hex_color_parsers_reject_non_ascii_and_signs_without_panicking` and
+  `color_value_from_hex_rejects_non_ascii_and_signs`.
+- `exclusive_layer` scans only `Layer::Overlay` and `Layer::Top`.
+  wlr-layer-shell reserves exclusive keyboard interactivity for those two
+  layers; niri only gives Bottom and Background exclusive focus when no
+  window exists, which TideWM does not need yet. Test:
+  `background_exclusive_layer_never_blocks_window_focus` (a background
+  exclusive layer leaves `exclusive_layer()` empty and a window keeps
+  focus, an overlay one still takes it).
+- An xdg-toplevel `set_fullscreen` before first map used to pre-empt the
+  real fullscreen owner and insert a `FullscreenEntry` for the unmapped
+  surface (which also drove VRR on-demand). `do_fullscreen_request` now
+  records the chosen output in `Tide::pending_fullscreen` and sends the
+  initial configure without touching other windows; `map_toplevel`
+  consumes it and replays the request through the post-map path, so the
+  eviction moves to map time, as in niri (`wants_fullscreen` on the
+  unmapped entry). The pre-emption block moved unchanged into
+  `preempt_fullscreen_owner`. The entry is dropped on destroy, unmap and
+  unfullscreen. Test:
+  `unmapped_fullscreen_request_defers_eviction_until_map` covers the
+  pre-map request, a never-mapped client and the hand-over at map.
+- `WlrForeignToplevelHandle::init_instance` replays `last_sent_state` (via
+  `replay_state`) instead of an empty `state` array, because `send_state`
+  skips a send when the flags equal `last_sent_state` and a late binder
+  would never get the real state. A brand-new toplevel has no
+  `last_sent_state` and still starts empty. Test:
+  `replay_state_returns_last_broadcast_or_empty`.
+- The media watcher's PipeWire core `error` callback ignored `id` and
+  `res`, so a routine per-object error (for example `-ENOENT` from a
+  registry bind racing a vanished node) tore the watcher down and cleared
+  `media.chains` until the 30 s retry. Only a broken pipe on the core
+  object (`is_fatal_core_error`: id `PW_ID_CORE`, `-EPIPE`, the test niri
+  uses in `screencasting/pw_utils.rs`) marks the connection lost.
+  `channel::Event::Closed` from a dead watcher thread now counts as
+  `Message::Unavailable`. Test:
+  `fatal_core_error_matches_only_core_epipe`.
+- Depth's `Suspended` state is now cleared in the cases that kept it:
+  `reload_config` runs `refresh_depth_after_settings` whenever
+  `config.depth` changed (a reload with an unchanged disk diff after a
+  live `depth set` override skipped it), `reattach_swallowed` and
+  `map_toplevel` call `sync_depth_rest` after inserting the fresh
+  `WindowDepth`, and `unmap_toplevel` also unsets `Suspended` in the
+  pending state. Smithay already resets the pending state on unmap, so
+  that last line is a guard and its remap test is a regression check only.
+  Tests: `depth_reload_after_live_override_clears_suspended` (red without
+  the reload refresh), `depth_unmap_remap_clears_suspended`.
+- Lock and modal gating batch. `XdgShellHandler::grab` dismisses the popup
+  while `session_lock` is not `Unlocked` (niri `handlers/xdg_shell.rs`
+  does the same); the Ocean modifier-wheel zoom and the Scroll stack wheel
+  require `Unlocked` like the swipe and pinch paths; `focus_follows_mouse`
+  returns early when locked; `TouchDown`, `TouchMotion`, `TouchUp` and
+  `TabletToolTip` return early while the screencast picker or minimap peek
+  is open, mirroring `PointerButton`; `lock_session` calls `cancel_pick`
+  and ends a live `CompositorGesture::Scroll` (`finish_scroll_gesture`
+  cancelled) or swim swipe (`run_swim_release(true)`). IPC and protocol
+  actions under lock (S-I6) are left for the owner. Tests:
+  `locked_session_dismisses_layer_popup_grab` (with an unlocked control),
+  `ocean_modifier_wheel_zoom_is_gated_by_session_lock`,
+  `focus_follows_mouse_and_hover_wake_are_gated_by_session_lock`,
+  `touch_down_is_blocked_while_screencast_picker_is_open`, the lock step
+  in `pick_window_answers_the_next_click_and_never_outlives_its_client`,
+  `lock_session_cancels_active_scroll_gesture`. The test input backend
+  gained key, touch-down and swipe events in `pointer_fixture.rs`.
+- Welcome card: `draw_scale_for_output` clamps the output scale to 0.1..16
+  (non-finite falls back to 1) and `rasterize` checks `w * h * 4` with
+  `checked_mul` against a 64 MiB cap (`MAX_RASTER_BYTES`), returning a 1x1
+  transparent buffer past it. A trusted `wlr-output-management` client
+  could set scale 1000 and overflow the unchecked product. `SetScale`
+  itself is unchanged. Test:
+  `huge_scale_is_clamped_and_rasterize_rejects_oversized_buffers`.
+- The DRM VBlank handler computed `Duration::from_secs_f64(1000 /
+  mode.refresh)`, which panics for refresh 0 and for negative values. It
+  now uses `live_output_refresh_period`, which already filters `refresh <=
+  0`, and falls back to `Refresh::Unknown`. Test:
+  `live_output_refresh_period` is asserted `None` for refresh 0 and -1
+  (the VBlank call site itself needs a DRM device and is not
+  unit-testable).
+- `create_virtual_output` rejects a name held by a disabled physical head
+  (`disabled_head`), and `next_virtual_output_name` skips such names, so a
+  runtime or configured virtual output cannot shadow the head's connector
+  name. Test: `virtual_outputs_join_and_leave_the_desktop` creates `DP-2`
+  as a disabled head and expects the virtual create to fail.
+- The screencast cross-thread window snapshot is refreshed with
+  `refresh_screencast_windows` at the end of `toplevel_destroyed`,
+  `move_window_to_output` and `migrate_output_windows`; before, only map
+  and unmap commits refreshed it, so a destroyed window without a null
+  commit stayed listed and moved windows kept the old output scale. Test:
+  `destroy_mapped_toplevel_refreshes_screencast_windows` (new
+  `ScreencastState::new_for_test` and `has_window`, test-only).
+- `font_from_path` caches the bundled-font fallback under the path of a
+  font that failed to load, for the process lifetime (per-draw callers
+  need that to avoid warning every frame). `clear_font_cache()` now runs
+  once per `reload_config`, so a later-installed file loads. Test:
+  `clear_font_cache_evicts_failed_load_fallback`.
+- `parse_duration_ms_including_zero` is used for `buoyancy.settle`,
+  `swim.snap_duration_ms`/`snap_ms`, `animations.interactive.half_life`/
+  `half-life` and `depth_deck.animation_duration_ms`. `parse_duration_ms`
+  filtered `0`, so the documented zero silently kept the default; all four
+  consumers already handle it (`buoyancy.rs`, `animation.rs`, `viscosity.rs`,
+  `groups_depth.rs`). Test:
+  `zero_is_accepted_for_durations_where_it_is_documented`.
+  A reload with `depth_deck.animation_duration_ms = 0` also drops a depth
+  sweep that was already running.
+- Color-parse warnings for `snap.preview_color`/`snap.color`,
+  `compass.urgent_color`, `compass.deep_color`, the three `minimap.*_color`
+  keys and `workspace_transition.color`/`foam_color` claimed `rgb(...)`
+  support. `parse_ripple_color` is hex-only (`decode_hex_rgb`), so the
+  messages now name only `#RRGGBB` or `RRGGBB`.
+- `apply_caustics_block` warned about space-separated integers for
+  `idle_fps`/`idle_after` and called the second key `idle_after_ms`. Lists
+  have been bracketed since the space-separated form was removed and the
+  key is `idle_after`; the messages now show `[30, 15, 10]` and
+  `[5m, 10m, 30m]`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

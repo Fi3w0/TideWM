@@ -19,18 +19,22 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::Deserialize;
 use serde_json::json;
-use smithay::reexports::{
-    calloop::{
-        generic::Generic,
-        timer::{TimeoutAction, Timer},
-        EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+use smithay::{
+    reexports::{
+        calloop::{
+            generic::Generic,
+            timer::{TimeoutAction, Timer},
+            EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+        },
+        wayland_protocols::wp::content_type::v1::server::wp_content_type_v1,
+        wayland_server::protocol::wl_surface::WlSurface,
     },
-    wayland_server::protocol::wl_surface::WlSurface,
+    wayland::content_type::ContentTypeSurfaceCachedState,
 };
 
 use crate::{config, state::Tide};
@@ -39,6 +43,9 @@ use crate::{config, state::Tide};
 /// gets disconnected rather than growing the per-connection buffer
 /// unbounded -- there's no legitimate request anywhere near this size.
 pub(crate) const MAX_REQUEST_BYTES: usize = 64 * 1024;
+/// The IPC request/response revision. Bumped only for an incompatible
+/// change to the wire format, not when a field is added.
+pub(crate) const IPC_VERSION: u32 = 1;
 const MAX_CONNECTIONS: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -114,6 +121,11 @@ enum Request {
     FocusWindow {
         window_id: u64,
     },
+    /// Zero-based indexes of the `rule { }` blocks that apply to a live
+    /// window right now, in config order.
+    WindowRules {
+        window_id: u64,
+    },
     FocusApp {
         app_id: String,
     },
@@ -131,6 +143,9 @@ enum Request {
     /// same shape as one `outputs` entry. For launchers and popups that
     /// should open where the user is looking.
     PointerOutput,
+    /// The pointer in global logical coordinates plus the output under it.
+    /// Read-only: never moves or warps the pointer.
+    CursorPosition,
     /// Every mapped layer-shell surface: namespace, layer, output.
     Layers,
     /// XKB layout group and layout names, for bars showing or switching
@@ -142,6 +157,11 @@ enum Request {
     /// profile, commit, backend, uptime, engine, config path and warnings,
     /// and counts that a bug report wants without guessing from the host.
     Diagnostics,
+    /// The cheap alternative to `diagnostics` for a client that only wants
+    /// to know which build and IPC revision it is talking to.
+    Version,
+    /// Every active keybind, top-level and per-mode, for a cheat sheet.
+    Binds,
     Depth,
     SetDepth {
         #[serde(flatten)]
@@ -285,10 +305,12 @@ pub(crate) enum EventKind {
     /// `scroll-changed`: a Scroll strip's position or columns changed.
     Scroll,
     Ebb,
+    /// `system-bell`: a client rang the system bell.
+    Bell,
 }
 
 impl EventKind {
-    const ALL: [EventKind; 12] = [
+    const ALL: [EventKind; 13] = [
         EventKind::Window,
         EventKind::Workspace,
         EventKind::Focus,
@@ -301,6 +323,7 @@ impl EventKind {
         EventKind::Engine,
         EventKind::Scroll,
         EventKind::Ebb,
+        EventKind::Bell,
     ];
 
     /// Lowercase kebab string used in the ack and in the `events` array of
@@ -321,6 +344,7 @@ impl EventKind {
             EventKind::Engine => "engine",
             EventKind::Scroll => "scroll",
             EventKind::Ebb => "ebb",
+            EventKind::Bell => "bell",
         }
     }
 }
@@ -413,6 +437,12 @@ pub(crate) enum IpcEvent {
     ScrollChanged {
         output: String,
     },
+    /// A client rang the system bell (`xdg_system_bell_v1`). The surface is
+    /// the one that asked, if it named one; TideWM itself draws and plays
+    /// nothing, the shell decides what a bell means.
+    SystemBell {
+        surface: Option<WlSurface>,
+    },
 }
 
 impl IpcEvent {
@@ -437,6 +467,7 @@ impl IpcEvent {
             IpcEvent::ModeChanged { .. } => EventKind::Mode,
             IpcEvent::EngineChanged { .. } => EventKind::Engine,
             IpcEvent::ScrollChanged { .. } => EventKind::Scroll,
+            IpcEvent::SystemBell { .. } => EventKind::Bell,
         }
     }
 
@@ -463,6 +494,7 @@ impl IpcEvent {
             IpcEvent::ModeChanged { .. } => "mode-changed",
             IpcEvent::EngineChanged { .. } => "engine-changed",
             IpcEvent::ScrollChanged { .. } => "scroll-changed",
+            IpcEvent::SystemBell { .. } => "system-bell",
         }
     }
 
@@ -530,6 +562,10 @@ impl IpcEvent {
             IpcEvent::ModeChanged { mode } => json!({ "mode": mode }),
             IpcEvent::EngineChanged { from, to } => json!({ "from": from, "to": to }),
             IpcEvent::ScrollChanged { output } => scroll_json(state, output),
+            IpcEvent::SystemBell { surface } => surface
+                .as_ref()
+                .and_then(|surface| snapshot_window(state, surface))
+                .unwrap_or(serde_json::Value::Null),
             IpcEvent::DepthSettingsChanged | IpcEvent::DepthBackgroundChanged => depth_json(state),
             IpcEvent::EbbWarning { warning } => json!(warning),
             IpcEvent::EbbPressure {
@@ -661,6 +697,7 @@ pub fn init(event_loop: &mut EventLoop<Tide>) -> std::io::Result<SocketGuard> {
     let accept_handle = loop_handle.clone();
     let active_connections = Arc::new(AtomicUsize::new(0));
     let accept_connections = active_connections.clone();
+    let mut limit_warning = DroppedClientWarning::default();
     loop_handle
         .insert_source(
             Generic::new(listener, Interest::READ, Mode::Level),
@@ -671,7 +708,13 @@ pub fn init(event_loop: &mut EventLoop<Tide>) -> std::io::Result<SocketGuard> {
                 match listener.accept() {
                     Ok((stream, _addr)) => {
                         if accept_connections.load(Ordering::Acquire) >= MAX_CONNECTIONS {
-                            tracing::warn!(limit = MAX_CONNECTIONS, "IPC connection limit reached; dropping client");
+                            if let Some(dropped) = limit_warning.note(Instant::now()) {
+                                tracing::warn!(
+                                    limit = MAX_CONNECTIONS,
+                                    dropped,
+                                    "IPC connection limit reached; dropping clients"
+                                );
+                            }
                             return Ok(PostAction::Continue);
                         }
                         if let Err(err) = stream.set_nonblocking(true) {
@@ -1081,6 +1124,13 @@ fn response_payload(line: &[u8], state: &mut Tide) -> Vec<u8> {
     payload
 }
 
+/// One request line answered exactly as a socket client would see it, for
+/// state-level tests that have no socket.
+#[cfg(test)]
+pub(crate) fn test_response(state: &mut Tide, line: &str) -> serde_json::Value {
+    serde_json::from_slice(&response_payload(line.as_bytes(), state)).unwrap()
+}
+
 fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
     match request {
         Request::Outputs => json!({ "ok": true, "data": outputs_json(state) }),
@@ -1090,6 +1140,17 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
         Request::FocusWindow { window_id } => {
             activate_window_response(state, state.window_surface_by_id(window_id))
         }
+        Request::WindowRules { window_id } => match state.window_surface_by_id(window_id) {
+            Some(surface) => {
+                let matched = state.matching_rule_indexes(&surface);
+                let total = state.config.window_rules.len();
+                json!({
+                    "ok": true,
+                    "data": {"window_id": window_id, "matched": matched, "total": total},
+                })
+            }
+            None => json!({ "ok": false, "error": "no matching live window" }),
+        },
         Request::FocusApp { app_id } => {
             activate_window_response(state, state.app_activation_target(&app_id))
         }
@@ -1108,6 +1169,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
             let name = state.pointer_output().map(|output| output.name());
             json!({ "ok": true, "data": name.and_then(|name| output_json(state, &name)) })
         }
+        Request::CursorPosition => cursor_position_json(state),
         Request::Layers => json!({ "ok": true, "data": layers_json(state) }),
         Request::KeyboardLayouts => match state.keyboard_layouts() {
             Some((group, names)) => json!({ "ok": true, "data": {
@@ -1132,6 +1194,8 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
             }
         }
         Request::Diagnostics => json!({ "ok": true, "data": diagnostics_json(state) }),
+        Request::Version => json!({ "ok": true, "data": version_json() }),
+        Request::Binds => json!({ "ok": true, "data": binds_json(&state.config) }),
         Request::EbbRun { deep } => match state.queue_ebb_pass(deep) {
             Ok(()) => json!({"ok":true,"data":{"queued":true,"deep":deep}}),
             Err(error) => json!({"ok":false,"error":error}),
@@ -1207,6 +1271,9 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
 /// registered by the connection callback can reach the client before the
 /// loop stops. Other actions remain synchronous, preserving batch order.
 fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String> {
+    if let Some(err) = unresolved_action_target(state, &action) {
+        return Err(err);
+    }
     if let config::Action::SetEngine(target) = action {
         return state
             .migrate_spatial_engine(target)
@@ -1231,6 +1298,67 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
     } else {
         state.run_action(action);
         Ok(())
+    }
+}
+
+/// Throttles the connection-limit warning so a flood of clients writes one
+/// log line per interval, carrying how many were dropped, instead of one
+/// line per client.
+#[derive(Default)]
+struct DroppedClientWarning {
+    last: Option<Instant>,
+    dropped: u64,
+}
+
+impl DroppedClientWarning {
+    const INTERVAL: Duration = Duration::from_secs(10);
+
+    /// Counts one dropped client; returns the count to report when a warning
+    /// is due, then starts counting again.
+    fn note(&mut self, now: Instant) -> Option<u64> {
+        self.dropped += 1;
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < Self::INTERVAL)
+        {
+            return None;
+        }
+        self.last = Some(now);
+        Some(std::mem::take(&mut self.dropped))
+    }
+}
+
+/// A named target the action would silently ignore: a workspace name with no
+/// `workspace_names` entry, an Ocean bookmark that does not exist, or a mode
+/// with no `mode { }` block. Keybinds keep logging and ignoring these; IPC
+/// callers get an error instead of a false `ok`. Checked when the action
+/// runs, so earlier actions in a batch have already taken effect.
+fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<String> {
+    use config::{Action, WorkspaceRef};
+    let ocean = state.spatial.engine.ownership() == config::SpatialOwnership::Ocean;
+    let workspace_name = match action {
+        Action::SwitchWorkspace(WorkspaceRef::Name(name)) if ocean => {
+            return (!state.spatial.ocean.has_bookmark(name))
+                .then(|| format!("unknown Ocean bookmark: {name}"));
+        }
+        // Outside the switch, Ocean gives workspace targets no meaning and
+        // the engine reports that itself.
+        _ if ocean => None,
+        Action::SwitchWorkspace(WorkspaceRef::Name(name))
+        | Action::SwitchWorkspaceOn(_, WorkspaceRef::Name(name))
+        | Action::MoveToWorkspace(WorkspaceRef::Name(name))
+        | Action::MoveColumnToWorkspace(WorkspaceRef::Name(name)) => Some(name),
+        _ => None,
+    };
+    if let Some(name) = workspace_name {
+        return (!state.config.workspace_names.contains_key(name))
+            .then(|| format!("unknown workspace name: {name}"));
+    }
+    match action {
+        Action::EnterMode(name) if !state.config.modes.contains_key(name) => {
+            Some(format!("unknown mode: {name}"))
+        }
+        _ => None,
     }
 }
 
@@ -1297,6 +1425,36 @@ fn resolve_window_response(
     json!({ "ok": true, "data": { "window_id": id, "app_id": app_id, "title": title } })
 }
 
+/// Every keybind currently in effect, top-level (`mode: null`) and from
+/// every named mode. Sorted because both sources come from hash maps;
+/// `None` sorts before any mode name, so the base table comes first.
+/// `rescue_keybinds` are deliberately absent: they are not active binds.
+fn binds_json(config: &config::Config) -> serde_json::Value {
+    let mut binds: Vec<(Option<&str>, &str, &str)> = config
+        .keybinds
+        .iter()
+        .map(|bind| (None, bind.combo.as_str(), bind.action_text.as_str()))
+        .collect();
+    for (mode, mode_binds) in &config.modes {
+        for bind in mode_binds {
+            binds.push((
+                Some(mode.as_str()),
+                bind.combo.as_str(),
+                bind.action_text.as_str(),
+            ));
+        }
+    }
+    binds.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    json!(binds
+        .into_iter()
+        .map(|(mode, combo, action)| json!({
+            "mode": mode,
+            "combo": combo,
+            "action": action,
+        }))
+        .collect::<Vec<_>>())
+}
+
 pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
     let ocean_engine = state.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean;
     let outputs: Vec<_> = state
@@ -1305,8 +1463,13 @@ pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
         .map(|output| {
             let loc = output.current_location();
             let mode = output.current_mode();
+            let physical = output.physical_properties();
             let mut entry = json!({
                 "name": output.name(),
+                "make": physical.make,
+                "model": physical.model,
+                "serial": crate::state::output_heads::output_serial(output),
+                "description": output.description(),
                 "position": [loc.x, loc.y],
                 "size": mode.map(|m| [m.size.w, m.size.h]),
                 "refresh_mhz": mode.map(|m| m.refresh),
@@ -1371,6 +1534,21 @@ fn scroll_json(state: &Tide, output: &str) -> serde_json::Value {
         "offset": state.spatial.workspaces.layout.scroll.offset(output, state.spatial.workspaces.layout.scroll_key(workspace)),
         "columns": columns,
     })
+}
+
+/// The pointer location in global logical coordinates and the output under
+/// it, sharing `pointer_output`'s one rule for every engine. A locked
+/// pointer reports its frozen location, which is where it is drawn.
+fn cursor_position_json(state: &Tide) -> serde_json::Value {
+    let Some(pointer) = state.seat.get_pointer() else {
+        return json!({ "ok": false, "error": "no pointer on the seat" });
+    };
+    let location = pointer.current_location();
+    json!({ "ok": true, "data": {
+        "x": location.x,
+        "y": location.y,
+        "output": state.pointer_output().map(|output| output.name()),
+    } })
 }
 
 fn layers_json(state: &Tide) -> serde_json::Value {
@@ -1495,6 +1673,18 @@ pub(crate) fn depth_json(state: &Tide) -> serde_json::Value {
         "media_streams": state.render.windows.depth_media.stream_count(),
         "artwork": state.render.motion.depth_background.diagnostics(),
         "persistence": "live overrides last until config reload; edit depth {} to persist"
+    })
+}
+
+/// The build and protocol revision `version` answers with, from the same
+/// sources `diagnostics_json` uses. `commit` is null for a build without
+/// git information.
+fn version_json() -> serde_json::Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": option_env!("TIDEWM_GIT_COMMIT"),
+        "dirty": option_env!("TIDEWM_GIT_DIRTY").is_some(),
+        "ipc_version": IPC_VERSION,
     })
 }
 
@@ -1737,6 +1927,8 @@ fn perf_snapshot_json(state: &mut Tide) -> serde_json::Value {
         "cpu_system_us": cpu_system_us,
         "threads": threads,
         "animation_active": state.has_active_animation() || state.render.motion.depth_background.animating(),
+        "native_maintenance": (state.backend_name == "udev")
+            .then_some(&state.render.motion.native_maintenance),
         "depth": depth_json(state),
         "water_effects": state.config.water_effects,
         "builtin_wallpaper": state.config.builtin_wallpaper,
@@ -1813,6 +2005,19 @@ fn read_self_cpu_us() -> Option<(u64, u64)> {
     Some((to_us(ru.ru_utime), to_us(ru.ru_stime)))
 }
 
+/// The IPC-facing lowercase name for a client's `wp-content-type-v1` hint.
+/// Unknown future values read as `none`, which is also what a client that
+/// never bound the protocol reports.
+fn content_type_name(content_type: wp_content_type_v1::Type) -> &'static str {
+    match content_type {
+        wp_content_type_v1::Type::Photo => "photo",
+        wp_content_type_v1::Type::Video => "video",
+        wp_content_type_v1::Type::Game => "game",
+        wp_content_type_v1::Type::None => "none",
+        _ => "none",
+    }
+}
+
 fn window_json(
     state: &Tide,
     window: &smithay::desktop::Window,
@@ -1868,12 +2073,16 @@ fn window_json(
         "window_id": state.foreign_toplevel_numeric_ids.get(surface).copied(),
         "title": title,
         "app_id": app_id,
+        "toplevel_tag": crate::handlers::toplevel_tag(surface),
         "output": output,
         "workspace": workspace,
         "floating": is_floating,
         "pinned": state.window_is_pinned(surface),
         "pseudo_tiled": state.spatial.workspaces.pseudo_tiled.contains(surface),
         "fullscreen": state.fullscreen.contains_key(surface),
+        // Windowed (fake) fullscreen is a client-facing state the client
+        // believes in; the real `fullscreen` field above stays false for it.
+        "windowed_fullscreen": state.windowed_fullscreen.contains(surface),
         "urgent": state.urgent.contains(surface),
         // While fullscreen, `maximized` is retained internally only as the
         // mode to restore on exit; it is not the current protocol/placement
@@ -1881,6 +2090,15 @@ fn window_json(
         "maximized": state.maximized.contains_key(surface)
             && !state.fullscreen.contains_key(surface),
         "focused": focused == Some(surface),
+        // Recent-use position for external switchers: 0 is the most recently
+        // focused window, null for one that never held focus.
+        "focus_rank": state.input.focus_history.iter().position(|s| s == surface),
+        "content_type": smithay::wayland::compositor::with_states(surface, |states| {
+            let mut guard = states
+                .cached_state
+                .get::<ContentTypeSurfaceCachedState>();
+            content_type_name(*guard.current().content_type())
+        }),
         "pid": state.client_pid(surface),
         "geometry": state.space.element_geometry(window).map(|g| json!({
             "x": g.loc.x, "y": g.loc.y, "width": g.size.w, "height": g.size.h,
@@ -2046,8 +2264,54 @@ pub(crate) fn navigation_regression(
 }
 
 #[cfg(test)]
+pub(crate) fn focus_rank_regression(state: &mut Tide, windows: &[smithay::desktop::Window]) {
+    let Some(first_window) = windows.first() else {
+        return;
+    };
+    let Some(second_window) = windows.get(1) else {
+        return;
+    };
+    let first = first_window.toplevel().unwrap().wl_surface().clone();
+    let second = second_window.toplevel().unwrap().wl_surface().clone();
+    let rank = |state: &Tide, window: &smithay::desktop::Window| {
+        window_json(state, window, None).unwrap()["focus_rank"].clone()
+    };
+    state.input.focus_history.clear();
+    state.input.focus_history.push(second.clone());
+    state.input.focus_history.push(first);
+    assert_eq!(rank(state, second_window), 0);
+    assert_eq!(rank(state, first_window), 1);
+    state
+        .input
+        .focus_history
+        .retain(|surface| surface != &second);
+    assert!(rank(state, second_window).is_null());
+    // A client that never bound wp-content-type reports `none`.
+    assert_eq!(
+        window_json(state, first_window, None).unwrap()["content_type"],
+        "none"
+    );
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_limit_warning_logs_once_per_interval_with_a_count() {
+        let start = Instant::now();
+        let mut warning = DroppedClientWarning::default();
+        assert_eq!(warning.note(start), Some(1), "the first drop warns at once");
+        for _ in 0..238 {
+            assert_eq!(warning.note(start + Duration::from_secs(1)), None);
+        }
+        assert_eq!(
+            warning.note(start + DroppedClientWarning::INTERVAL),
+            Some(239),
+            "the next warning reports every client dropped since the last"
+        );
+        assert_eq!(warning.note(start + DroppedClientWarning::INTERVAL), None);
+    }
 
     #[test]
     fn depth_updates_are_atomic_and_validate_types_ranges_and_path_expansion() {
@@ -2147,6 +2411,73 @@ mod tests {
     }
 
     #[test]
+    fn version_request_parses_and_reports_the_ipc_revision() {
+        match serde_json::from_str(r#"{"request":"version"}"#).unwrap() {
+            Request::Version => {}
+            other => panic!("expected Version, got {other:?}"),
+        }
+        let version = version_json();
+        assert_eq!(version["ipc_version"], 1);
+        assert_eq!(version["version"], env!("CARGO_PKG_VERSION"));
+        assert!(version["dirty"].is_boolean());
+        assert!(version["commit"].is_string() || version["commit"].is_null());
+    }
+
+    #[test]
+    fn cursor_position_request_parses() {
+        match serde_json::from_str(r#"{"request":"cursor-position"}"#).unwrap() {
+            Request::CursorPosition => {}
+            other => panic!("expected CursorPosition, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn binds_request_parses() {
+        match serde_json::from_str(r#"{"request":"binds"}"#).unwrap() {
+            Request::Binds => {}
+            other => panic!("expected Binds, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn binds_lists_top_level_and_mode_binds_sorted() {
+        let mut config = config::Config::test_default();
+        config.keybinds.clear();
+        config.modes.clear();
+        config
+            .keybinds
+            .push(config::Config::test_keybind("Super+Z", "close-window"));
+        config
+            .keybinds
+            .push(config::Config::test_keybind("Super+A", "toggle-floating"));
+        config.modes.insert(
+            "nav".into(),
+            vec![config::Config::test_keybind("Escape", "exit-mode")],
+        );
+        let binds = binds_json(&config);
+        let binds = binds.as_array().unwrap();
+        assert_eq!(binds.len(), 3);
+        assert_eq!(binds[0]["mode"], serde_json::Value::Null);
+        assert_eq!(binds[0]["combo"], "Super+A");
+        assert_eq!(binds[0]["action"], "toggle-floating");
+        assert_eq!(binds[1]["mode"], serde_json::Value::Null);
+        assert_eq!(binds[1]["combo"], "Super+Z");
+        assert_eq!(binds[1]["action"], "close-window");
+        assert_eq!(binds[2]["mode"], "nav");
+        assert_eq!(binds[2]["combo"], "Escape");
+        assert_eq!(binds[2]["action"], "exit-mode");
+    }
+
+    #[test]
+    fn content_type_names_are_lowercase() {
+        use smithay::reexports::wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type;
+        assert_eq!(content_type_name(Type::None), "none");
+        assert_eq!(content_type_name(Type::Photo), "photo");
+        assert_eq!(content_type_name(Type::Video), "video");
+        assert_eq!(content_type_name(Type::Game), "game");
+    }
+
+    #[test]
     fn event_kind_deserializes_from_kebab_case() {
         // Matches the rename_all on the enum and the wire format documented
         // in the module docs. A typo here would silently parse-fail and the
@@ -2173,6 +2504,27 @@ mod tests {
             serde_json::from_str::<EventKind>("\"config\"").unwrap(),
             EventKind::Config
         );
+        assert_eq!(
+            serde_json::from_str::<EventKind>("\"bell\"").unwrap(),
+            EventKind::Bell
+        );
+    }
+
+    #[test]
+    fn event_kind_all_lists_every_channel_once() {
+        assert_eq!(EventKind::ALL.len(), 13);
+        assert!(EventKind::ALL.contains(&EventKind::Bell));
+        // A duplicate or missing entry would make the subscribe ack lie
+        // about the channel set.
+        let names: HashSet<_> = EventKind::ALL.iter().map(|kind| kind.wire_name()).collect();
+        assert_eq!(names.len(), EventKind::ALL.len());
+    }
+
+    #[test]
+    fn system_bell_is_its_own_channel() {
+        let event = IpcEvent::SystemBell { surface: None };
+        assert!(event_matches(&HashSet::from([EventKind::Bell]), &event));
+        assert!(!event_matches(&HashSet::from([EventKind::Window]), &event));
     }
 
     #[test]
@@ -2184,6 +2536,15 @@ mod tests {
         assert!(serde_json::from_str::<EventKind>("\"windows\"").is_err());
         assert!(serde_json::from_str::<EventKind>("\"WINDOW\"").is_err());
         assert!(serde_json::from_str::<EventKind>("\"scratchpad\"").is_err());
+    }
+
+    #[test]
+    fn window_rules_request_parses_a_window_id() {
+        match serde_json::from_str(r#"{"request":"window-rules","window_id":7}"#).unwrap() {
+            Request::WindowRules { window_id: 7 } => {}
+            other => panic!("expected WindowRules, got {other:?}"),
+        }
+        assert!(serde_json::from_str::<Request>(r#"{"request":"window-rules"}"#).is_err());
     }
 
     #[test]
@@ -2295,6 +2656,11 @@ mod tests {
                 },
                 EventKind::Depth,
                 "depth-changed",
+            ),
+            (
+                IpcEvent::SystemBell { surface: None },
+                EventKind::Bell,
+                "system-bell",
             ),
             (
                 IpcEvent::ConfigReloaded,
@@ -2525,3 +2891,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ipc_parse_tests.rs"]
+mod parse_tests;

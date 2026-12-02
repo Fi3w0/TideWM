@@ -20,6 +20,21 @@ const MAX_SESSIONS: usize = 32;
 const MAX_SESSIONS_PER_CLIENT: usize = 8;
 const MAX_STREAMS_PER_SESSION: usize = 8;
 
+/// Takes one stream slot unless the session already holds
+/// `MAX_STREAMS_PER_SESSION`. A plain compare-exchange loop:
+/// `AtomicUsize::fetch_update` is deprecated from Rust 1.99, and its
+/// replacement `try_update` is newer than the 1.88 MSRV.
+fn take_stream_slot(slots: &AtomicUsize) -> bool {
+    let mut count = slots.load(Ordering::Acquire);
+    while count < MAX_STREAMS_PER_SESSION {
+        match slots.compare_exchange_weak(count, count + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(actual) => count = actual,
+        }
+    }
+    false
+}
+
 #[derive(Default)]
 struct SessionRegistry {
     by_owner: HashMap<OwnedUniqueName, HashSet<OwnedObjectPath>>,
@@ -324,13 +339,7 @@ impl Session {
         let cursor_mode = if requested_cursor_mode == 0 { 0 } else { 1 };
         let path = OwnedObjectPath::try_from(format!("/org/gnome/Mutter/ScreenCast/Stream/u{id}"))
             .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
-        if self
-            .stream_slots
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                (count < MAX_STREAMS_PER_SESSION).then_some(count + 1)
-            })
-            .is_err()
-        {
+        if !take_stream_slot(&self.stream_slots) {
             return Err(zbus::fdo::Error::LimitsExceeded(
                 "too many streams in screencast session".into(),
             ));
@@ -407,13 +416,7 @@ impl Session {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let path = OwnedObjectPath::try_from(format!("/org/gnome/Mutter/ScreenCast/Stream/u{id}"))
             .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
-        if self
-            .stream_slots
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                (count < MAX_STREAMS_PER_SESSION).then_some(count + 1)
-            })
-            .is_err()
-        {
+        if !take_stream_slot(&self.stream_slots) {
             return Err(zbus::fdo::Error::LimitsExceeded(
                 "too many streams in screencast session".into(),
             ));
@@ -745,6 +748,16 @@ async fn remove_abandoned_session(connection: &zbus::Connection, path: &OwnedObj
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_slots_stop_at_the_session_limit() {
+        let slots = AtomicUsize::new(0);
+        for _ in 0..MAX_STREAMS_PER_SESSION {
+            assert!(take_stream_slot(&slots));
+        }
+        assert!(!take_stream_slot(&slots));
+        assert_eq!(slots.load(Ordering::Acquire), MAX_STREAMS_PER_SESSION);
+    }
 
     #[test]
     fn session_registry_enforces_global_and_per_client_limits_and_prunes() {

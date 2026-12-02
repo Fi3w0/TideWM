@@ -69,6 +69,9 @@ pub(crate) struct FloatPhysicsState {
     pub(crate) buoyancy_dirty: bool,
     pub(crate) buoyancy_camera_revision: u64,
     pub(crate) buoyancy_camera_was_moving: bool,
+    /// Which output names showed each eligible floater at the last resync,
+    /// so a resync wakes only an output a moving floater just appeared on.
+    pub(crate) buoyancy_visible_on: HashMap<WlSurface, HashSet<String>>,
 }
 
 impl Tide {
@@ -326,10 +329,12 @@ impl Tide {
 
     /// Maintains all qualifying full-tier bodies while collision/wave
     /// simulation is active, and prunes the set completely once idle.
-    pub(super) fn sync_float_physics_bodies(&mut self) {
+    /// Returns the bodies it created.
+    pub(super) fn sync_float_physics_bodies(&mut self) -> Vec<WlSurface> {
+        let mut created = Vec::new();
         if !self.config.water_effects {
             self.physics.window_float_bodies.clear();
-            return;
+            return created;
         }
         let stale: Vec<WlSurface> = self
             .physics
@@ -349,7 +354,7 @@ impl Tide {
             self.config.float_physics.wave.enabled,
             self.physics.window_float_bodies.values(),
         ) {
-            return;
+            return created;
         }
 
         let mut candidates: Vec<WlSurface> = self
@@ -363,13 +368,15 @@ impl Tide {
         for surface in candidates {
             if self.float_physics_tier_for_surface(&surface)
                 == crate::config::FloatPhysicsTier::Full
+                && !self.physics.window_float_bodies.contains_key(&surface)
             {
                 self.physics
                     .window_float_bodies
-                    .entry(surface)
-                    .or_insert_with(crate::float_physics::FloatBody::at_rest);
+                    .insert(surface.clone(), crate::float_physics::FloatBody::at_rest());
+                created.push(surface);
             }
         }
+        created
     }
 
     /// Advances the full floating-physics simulation from either backend's
@@ -386,13 +393,11 @@ impl Tide {
             .as_secs_f64();
         self.physics.float_physics_last_tick = now;
 
-        if self.spatial.workspaces.floating_workspace.is_empty()
-            && self.physics.window_float_bodies.is_empty()
-        {
+        if !self.has_floating_windows() && self.physics.window_float_bodies.is_empty() {
             self.physics.float_physics_accum = 0.0;
             return;
         }
-        self.sync_float_physics_bodies();
+        let created = self.sync_float_physics_bodies();
         if self.physics.window_float_bodies.is_empty() {
             self.physics.float_physics_accum = 0.0;
             return;
@@ -414,11 +419,11 @@ impl Tide {
             steps += 1;
             self.step_float_physics_full(&contexts, FIXED_DT);
         }
-        let changed = contexts
-            .iter()
-            .map(|context| context.surface.clone())
-            .collect();
-        self.request_surface_redraws(&changed);
+        // Outputs showing a body re-arm their own frames, and every render
+        // path runs this right before rendering, so only a new body needs a
+        // wake (a kick asks for its own). Asking after every step re-armed
+        // the redraw wakeup and walked every output again.
+        self.request_surface_redraws(&created.into_iter().collect());
 
         // Passive at-rest bodies stay present while another body moves so
         // the collision pass can hit them. Once all motion ends, remove the
@@ -444,7 +449,7 @@ impl Tide {
     /// redraw work proportional to what can actually be seen.
     #[allow(clippy::mutable_key_type)] // WlSurface-keyed bounded visibility set
     pub(crate) fn update_currents(&mut self) {
-        if !self.currents_enabled() || self.spatial.workspaces.floating_workspace.is_empty() {
+        if !self.currents_enabled() || !self.has_floating_windows() {
             self.physics.window_currents.clear();
             return;
         }
@@ -493,13 +498,18 @@ impl Tide {
         for (surface, phase) in visible {
             let paused = focused.as_ref() == Some(&surface)
                 || self.input.floating_dragging.contains(&surface);
+            let was_moving = self
+                .physics
+                .window_currents
+                .get(&surface)
+                .is_some_and(crate::currents::CurrentDrift::needs_frame);
             let drift = self
                 .physics
                 .window_currents
                 .entry(surface.clone())
                 .or_insert_with(|| crate::currents::CurrentDrift::new(now, phase, paused));
             drift.tick(now, paused);
-            if drift.needs_frame() {
+            if starts_moving(was_moving, drift.needs_frame()) {
                 changed.insert(surface);
             }
         }
@@ -527,6 +537,7 @@ impl Tide {
         }
         if !self.buoyancy_enabled() {
             self.physics.window_buoyancy.clear();
+            self.physics.buoyancy_visible_on.clear();
             self.physics.buoyancy_dirty = false;
             return;
         }
@@ -540,9 +551,13 @@ impl Tide {
             return;
         }
 
+        // Floaters that just appeared on an output they were not on at the
+        // last resync. Camera motion resyncs every tick; a floater already
+        // on screen keeps its own output animating, so only these wake one.
+        let mut appeared = HashSet::new();
         if self.physics.buoyancy_dirty {
             let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-            let mut candidates = HashSet::new();
+            let mut candidates: HashMap<WlSurface, HashSet<String>> = HashMap::new();
             for output in outputs {
                 let Some(placements) = self.render_placements(&output) else {
                     continue;
@@ -557,13 +572,16 @@ impl Tide {
                     if self.fullscreen.contains_key(surface) || self.window_is_pinned(surface) {
                         continue;
                     }
-                    candidates.insert(surface.clone());
+                    candidates
+                        .entry(surface.clone())
+                        .or_default()
+                        .insert(output.name());
                 }
             }
 
             let mut eligible = HashSet::new();
             let now = Instant::now();
-            for surface in candidates {
+            for (surface, shown_on) in candidates {
                 let weight = self
                     .resolve_window_rules_for(&surface)
                     .weight
@@ -572,6 +590,16 @@ impl Tide {
                 if weight <= f64::EPSILON {
                     continue;
                 }
+                let before = self.physics.buoyancy_visible_on.get(&surface);
+                if shown_on
+                    .iter()
+                    .any(|output| before.is_none_or(|before| !before.contains(output)))
+                {
+                    appeared.insert(surface.clone());
+                }
+                self.physics
+                    .buoyancy_visible_on
+                    .insert(surface.clone(), shown_on);
                 eligible.insert(surface.clone());
                 self.physics
                     .window_buoyancy
@@ -581,6 +609,9 @@ impl Tide {
             }
             self.physics
                 .window_buoyancy
+                .retain(|surface, _| eligible.contains(surface));
+            self.physics
+                .buoyancy_visible_on
                 .retain(|surface, _| eligible.contains(surface));
             self.physics.buoyancy_dirty = false;
         }
@@ -597,8 +628,10 @@ impl Tide {
             } else {
                 state.configured_weight()
             };
+            let was_moving = state.needs_frame();
             state.tick(now, target, settle);
-            if state.needs_frame() {
+            let moving = state.needs_frame();
+            if starts_moving(was_moving, moving) || (moving && appeared.contains(surface)) {
                 changed.insert(surface.clone());
             }
         }
@@ -1112,19 +1145,22 @@ impl Tide {
             .motion
             .swim_cameras
             .retain(|_, camera| !camera.at_rest());
-        if self
-            .render
-            .motion
-            .workspace_scroll_cameras
-            .values()
-            .any(crate::swim::WorkspaceScrollCamera::at_rest)
-            && matches!(self.session_lock, SessionLock::Unlocked)
-        {
+        if matches!(self.session_lock, SessionLock::Unlocked) {
             // The camera samples its final zero offset on the tick that
-            // finishes it. Ask for one more frame before dropping the entry
-            // so the last presented frame is not left a fraction of a
-            // workspace off.
-            self.request_redraw();
+            // finishes it. Ask its output for one more frame before dropping
+            // the entry so the last presented frame is not left a fraction
+            // of a workspace off. Other outputs have nothing new to show.
+            let settled: Vec<Output> = self
+                .render
+                .motion
+                .workspace_scroll_cameras
+                .iter()
+                .filter(|(_, camera)| camera.at_rest())
+                .filter_map(|(name, _)| self.output_by_name(name))
+                .collect();
+            for output in &settled {
+                self.request_output_redraw(output);
+            }
         }
         self.render
             .motion
@@ -1386,10 +1422,16 @@ impl Tide {
         let Some(window) = self.mapped_toplevel_window(surface) else {
             return;
         };
+        let workspaces =
+            self.spatial.engine.ownership() == crate::config::SpatialOwnership::Workspaces;
+        // A window on a hidden workspace (or a parked tab) is not in Space.
+        // Its layout slot would put the ripple over the visible workspace.
+        if workspaces && !self.window_is_visible(surface) {
+            return;
+        }
         // A Classic tiled window belongs to its layout's output even while
         // its committed size still overlaps a neighbor.
-        let layout_owner = (self.spatial.engine.ownership()
-            == crate::config::SpatialOwnership::Workspaces)
+        let layout_owner = workspaces
             .then(|| self.spatial.workspaces.layout.output_of(surface))
             .flatten()
             .and_then(|name| self.output_by_name(name));
@@ -1491,21 +1533,31 @@ impl Tide {
             cfg.edge_offset.unwrap_or(0.0),
         );
         let center = Point::from((base.x + dx as f64, base.y + dy as f64));
+        // The center is screen space, but the view can move before the
+        // ripple fades (a workspace slide, a camera pan). A window ripple
+        // rides with its window; a cursor ripple stays where the pointer was.
+        let ripple = crate::ripple::Ripple::new(output.name(), center, cfg);
+        let ripple = if anchor == RippleAnchor::Cursor {
+            ripple
+        } else {
+            let drawn = self
+                .rendered_rect_on_output(surface, &output)
+                .map(|rect| rect.loc - output_geo.loc);
+            ripple.following(surface.clone(), drawn)
+        };
         tracing::debug!(
             trigger = ?trigger,
             output = output.name(),
             center = ?center,
-            preset = ?cfg.preset,
-            shapes = ?cfg.shapes,
-            color = ?cfg.color,
-            layer = ?cfg.layer,
+            preset = ?ripple.cfg.preset,
+            shapes = ?ripple.cfg.shapes,
+            color = ?ripple.cfg.color,
+            layer = ?ripple.cfg.layer,
             "spawning ripple"
         );
-        self.render
-            .motion
-            .ripples
-            .push(crate::ripple::Ripple::new(output.name(), center, cfg));
-        self.request_redraw();
+        self.render.motion.ripples.push(ripple);
+        // A ripple is drawn only on its own output.
+        self.request_output_redraw(&output);
     }
 
     /// Back-compat alias for the first call site, kept while focus/urgent
@@ -1533,6 +1585,7 @@ impl Tide {
         &mut self,
         renderer: &mut GlesRenderer,
         output: &Output,
+        placements: &[crate::placement::PlacedWindow],
     ) -> RippleLayers {
         let mut layers = RippleLayers::default();
         if !self.config.water_effects || self.render.motion.ripples.is_empty() {
@@ -1547,9 +1600,10 @@ impl Tide {
         else {
             return layers;
         };
+        self.sync_ripple_anchors(output, placements);
         let output_name = output.name();
         for ripple in self.render.motion.ripples.iter_mut() {
-            if ripple.output != output_name {
+            if ripple.output != output_name || ripple.hidden {
                 continue;
             }
             for element in crate::ripple::RippleElement::from_ripple(ripple, program.clone()) {
@@ -1559,11 +1613,63 @@ impl Tide {
         layers
     }
 
+    /// Moves each window ripple on `output` to where this frame draws its
+    /// window, using the frame's own placements so the ripple and the
+    /// window share one view offset.
+    pub(crate) fn sync_ripple_anchors(
+        &mut self,
+        output: &Output,
+        placements: &[crate::placement::PlacedWindow],
+    ) {
+        let Some(origin) = self.space.output_geometry(output).map(|geo| geo.loc) else {
+            return;
+        };
+        let output_name = output.name();
+        for ripple in self.render.motion.ripples.iter_mut() {
+            if ripple.output != output_name {
+                continue;
+            }
+            let Some(follow) = ripple.follow.as_ref() else {
+                continue;
+            };
+            let drawn = placements
+                .iter()
+                .find(|placement| placement.surface() == Some(&follow.surface))
+                .map(|placement| {
+                    crate::placement::translated_rect(placement.rect, placement.view_offset).loc
+                        - origin
+                });
+            ripple.follow_window(drawn);
+        }
+    }
+
     pub(super) fn retile_with_viscosity(
         &mut self,
         interactive: bool,
         skip_configure_for: Option<&WlSurface>,
     ) {
         self.retile_filtered(interactive, skip_configure_for, None);
+    }
+}
+
+/// Whether a cosmetic effect's clock must wake the outputs showing it. Only
+/// a start needs one: while the effect moves, every output showing it
+/// re-arms its own frames, and the frame after it stops is already armed.
+/// The clocks run right before a render on every render path, so asking on
+/// every tick (or for a still, new effect) only re-armed the redraw wakeup.
+fn starts_moving(was_moving: bool, moving: bool) -> bool {
+    moving && !was_moving
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_start_wakes_the_outputs() {
+        assert!(super::starts_moving(false, true));
+        assert!(!super::starts_moving(true, true));
+        // Settling: the output re-armed on its last moving frame.
+        assert!(!super::starts_moving(true, false));
+        // A new effect created still (a paused drift) has nothing to draw.
+        assert!(!super::starts_moving(false, false));
     }
 }

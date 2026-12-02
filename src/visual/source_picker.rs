@@ -286,19 +286,16 @@ impl Tide {
         }
         if source_types & WINDOW != 0 {
             for (surface, id) in &self.foreign_toplevel_numeric_ids {
-                let Some(window) = self.mapped_toplevel_window(surface) else {
+                // The size the stream negotiates must be the buffer a
+                // capture fills, popups and shadow margins included.
+                let Some(snapshot) = self.screencast_window_snapshot(surface) else {
                     continue;
                 };
-                let Some(output) = self.capture_output_for_screencast(surface) else {
-                    continue;
-                };
-                let scale = output.current_scale().fractional_scale();
-                let size = window.geometry().size;
                 choices.push(SourceChoice {
                     source: ScreencastSource::Window(*id),
                     source_type: WINDOW,
-                    width: (size.w as f64 * scale).round().max(1.0) as u32,
-                    height: (size.h as f64 * scale).round().max(1.0) as u32,
+                    width: snapshot.width,
+                    height: snapshot.height,
                     label: format!("Window — {}", crate::tab_strip::window_title(surface)),
                 });
             }
@@ -331,6 +328,8 @@ impl Tide {
             choices,
             response,
         ));
+        // The picker swallows touches and pen tips from here on.
+        self.end_input_sequences();
         self.request_redraw();
     }
 
@@ -639,7 +638,7 @@ fn in_rounded_rect(px: i32, py: i32, x: i32, y: i32, w: i32, h: i32, r: i32) -> 
     if px < x || py < y || px >= x + w || py >= y + h {
         return false;
     }
-    let r = r.min(w / 2).min(h / 2);
+    let r = r.min((w - 1).max(0) / 2).min((h - 1).max(0) / 2);
     let (cx, cy) = (
         px.clamp(x + r, x + w - r - 1),
         py.clamp(y + r, y + h - r - 1),
@@ -822,5 +821,26 @@ mod tests {
             (panel_y + picker.size.1 - PAD - 1) as f64,
         );
         assert_eq!(picker.click_at(cancel), Some(false));
+    }
+
+    #[test]
+    fn rounded_rect_stays_ordered_on_tiny_rectangles() {
+        assert!(in_rounded_rect(10, 10, 0, 0, 20, 20, 14));
+        assert!(!in_rounded_rect(0, 0, 0, 0, 20, 20, 14));
+        assert!(in_rounded_rect(5, 5, 0, 0, 28, 100, 14));
+        assert!(in_rounded_rect(0, 0, 0, 0, 1, 1, 14));
+    }
+
+    #[test]
+    fn tiny_output_picker_does_not_panic() {
+        let (tx, _rx) = mpsc::sync_channel(1);
+        let picker = SourcePicker::new(
+            "tiny".to_string(),
+            Rectangle::new((0, 0).into(), (20, 20).into()),
+            choices(2),
+            tx,
+        );
+
+        assert_eq!(picker.size, (20, 20));
     }
 }

@@ -751,10 +751,18 @@ impl Tide {
             .then(|| self.spatial_tiled_window(surface))
             .flatten();
         if was_active && active_window.is_none() {
-            tracing::warn!("group active member has no spatial leaf, leaving group unchanged");
-            return None;
+            // Classic and Scroll can re-home the promoted tab below. Ocean
+            // has no surviving anchor, so it keeps the group (and its parked
+            // tabs) intact rather than dropping their only owner.
+            if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Workspaces {
+                tracing::warn!("group active member has no spatial leaf, leaving group unchanged");
+                return None;
+            }
+            tracing::warn!("group active member has no spatial leaf, removing stale member");
         }
 
+        let group_output = self.groups[idx].output.clone();
+        let group_workspace = self.groups[idx].workspace;
         let (new_active, dissolves) =
             group_removal_outcome(self.groups[idx].members.len(), self.groups[idx].active, pos);
         let removed = self.groups[idx].members.remove(pos);
@@ -766,6 +774,16 @@ impl Tide {
             if let Some(window) = last_parked {
                 if !self.replace_tiled_group_leaf(surface, &window) {
                     tracing::warn!("group dissolve lost its spatial leaf replacement");
+                    if self.spatial.engine.ownership()
+                        == crate::config::SpatialOwnership::Workspaces
+                    {
+                        self.spatial.workspaces.layout.insert(
+                            &group_output,
+                            group_workspace,
+                            window,
+                            None,
+                        );
+                    }
                 }
             }
             self.retile();
@@ -779,6 +797,16 @@ impl Tide {
             if let Some(window) = self.groups[idx].members[new_active].parked_window.take() {
                 if !self.replace_tiled_group_leaf(surface, &window) {
                     tracing::warn!("group tab promotion lost its spatial leaf replacement");
+                    if self.spatial.engine.ownership()
+                        == crate::config::SpatialOwnership::Workspaces
+                    {
+                        self.spatial.workspaces.layout.insert(
+                            &group_output,
+                            group_workspace,
+                            window,
+                            None,
+                        );
+                    }
                 }
             }
         }

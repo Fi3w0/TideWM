@@ -11,8 +11,10 @@ use smithay::{
     utils::{Clock, Monotonic},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
+        content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         dmabuf::DmabufState,
+        fixes::FixesState,
         foreign_toplevel_list::ForeignToplevelListState,
         fractional_scale::FractionalScaleManagerState,
         idle_inhibit::IdleInhibitManagerState,
@@ -30,8 +32,9 @@ use smithay::{
         relative_pointer::RelativePointerManagerState,
         security_context::SecurityContextState,
         selection::{
-            data_device::DataDeviceState, primary_selection::PrimarySelectionState,
-            wlr_data_control::DataControlState,
+            data_device::DataDeviceState,
+            ext_data_control::DataControlState as ExtDataControlState,
+            primary_selection::PrimarySelectionState, wlr_data_control::DataControlState,
         },
         session_lock::SessionLockManagerState,
         shell::{
@@ -45,9 +48,12 @@ use smithay::{
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
         virtual_keyboard::VirtualKeyboardManagerState,
+        virtual_pointer::VirtualPointerManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
+        xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
+        xdg_toplevel_tag::XdgToplevelTagManager,
     },
 };
 
@@ -67,13 +73,24 @@ use super::{
 };
 
 use smithay::{
-    input::keyboard::XkbConfig,
+    input::keyboard::{KeyboardHandle, XkbConfig},
     reexports::{
         calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction},
         wayland_server::Display,
     },
     wayland::socket::ListeningSocketSource,
 };
+
+/// Turns Num Lock on from the first frame when `input { numlock = true }`.
+/// Startup only, like niri; a config reload leaves the current state alone.
+fn apply_startup_numlock(keyboard: &KeyboardHandle<Tide>, enabled: bool) {
+    if !enabled {
+        return;
+    }
+    let mut modifier_state = keyboard.modifier_state();
+    modifier_state.num_lock = true;
+    keyboard.set_modifier_state(modifier_state);
+}
 
 impl Tide {
     pub fn new(event_loop: &mut EventLoop<'static, Tide>, display: Display<Self>) -> Self {
@@ -103,6 +120,7 @@ impl Tide {
         let dh = display.handle();
 
         let compositor_state = CompositorState::new::<Self>(&dh);
+        let fixes_state = FixesState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
         let kde_decoration_state = KdeDecorationState::new::<Self>(
@@ -119,6 +137,11 @@ impl Tide {
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         let data_control_state =
             DataControlState::new::<Self, _>(&dh, Some(&primary_selection_state), trusted_client);
+        let ext_data_control_state = ExtDataControlState::new::<Self, _>(
+            &dh,
+            Some(&primary_selection_state),
+            trusted_client,
+        );
         let session_lock_state = SessionLockManagerState::new::<Self, _>(&dh, trusted_client);
         let xdg_activation_state = XdgActivationState::new::<Self>(&dh);
         let xdg_foreign_state = XdgForeignState::new::<Self>(&dh);
@@ -128,6 +151,7 @@ impl Tide {
         // Clients remain free to submit other sizes as required by the
         // protocol; these are preferences, not limits.
         xdg_toplevel_icon_manager.replace_icon_sizes([32, 48, 64, 128]);
+        let xdg_toplevel_tag_manager = XdgToplevelTagManager::new::<Self>(&dh);
         let single_pixel_buffer_state = SinglePixelBufferState::new::<Self>(&dh);
         let clock = Clock::<Monotonic>::new();
         let presentation_state = PresentationState::new::<Self>(&dh, clock.id() as u32);
@@ -153,6 +177,9 @@ impl Tide {
             InputMethodManagerState::new::<Self, _>(&dh, trusted_client);
         let virtual_keyboard_manager_state =
             VirtualKeyboardManagerState::new::<Self, _>(&dh, trusted_client);
+        let virtual_pointer_manager_state =
+            VirtualPointerManagerState::new::<Self, _>(&dh, trusted_client);
+        let xdg_system_bell_state = XdgSystemBellState::new::<Self>(&dh);
         let _security_context_state = SecurityContextState::new::<Self, _>(&dh, trusted_client);
         let popups = PopupManager::default();
         let viewporter_state = ViewporterState::new::<Self>(&dh);
@@ -183,27 +210,28 @@ impl Tide {
         // config must not take the whole compositor down with it -- fall
         // back to the default keymap (which always compiles) and log it,
         // rather than unwrapping a config-controlled `Result`.
-        if seat
-            .add_keyboard(
-                config.input.xkb_config(),
-                config.input.repeat_delay,
-                config.input.repeat_rate,
-            )
-            .is_err()
-        {
-            tracing::error!(
-                layout = %config.input.xkb_layout,
-                variant = %config.input.xkb_variant,
-                options = ?config.input.xkb_options,
-                "Configured XKB keymap failed to compile, falling back to default layout"
-            );
-            seat.add_keyboard(
-                XkbConfig::default(),
-                config.input.repeat_delay,
-                config.input.repeat_rate,
-            )
-            .expect("default XKB keymap must always compile");
-        }
+        let keyboard = match seat.add_keyboard(
+            config.input.xkb_config(),
+            config.input.repeat_delay,
+            config.input.repeat_rate,
+        ) {
+            Ok(keyboard) => keyboard,
+            Err(_) => {
+                tracing::error!(
+                    layout = %config.input.xkb_layout,
+                    variant = %config.input.xkb_variant,
+                    options = ?config.input.xkb_options,
+                    "Configured XKB keymap failed to compile, falling back to default layout"
+                );
+                seat.add_keyboard(
+                    XkbConfig::default(),
+                    config.input.repeat_delay,
+                    config.input.repeat_rate,
+                )
+                .expect("default XKB keymap must always compile")
+            }
+        };
+        apply_startup_numlock(&keyboard, config.input.numlock);
 
         // Notify clients that we have a pointer (mouse)
         // Here we assume that there is always pointer plugged in
@@ -229,6 +257,7 @@ impl Tide {
         let loop_signal = event_loop.get_signal();
 
         let idle_inhibit_manager_state = IdleInhibitManagerState::new::<Self>(&dh);
+        let content_type_state = ContentTypeState::new::<Self>(&dh);
         let idle_notifier_state = IdleNotifierState::<Self>::new(&dh, loop_handle.clone());
 
         let (depth_wake, depth_source) =
@@ -252,6 +281,7 @@ impl Tide {
                 on_demand_layer_focus: None,
                 keyboard_focus: KeyboardFocusTarget::None,
                 focus_history: Vec::new(),
+                focus_recent: Vec::new(),
                 cycling_focus: false,
                 popup_grab: None,
                 active_mode: None,
@@ -263,6 +293,7 @@ impl Tide {
                 minimap_trigger_down: false,
                 compositor_gesture: None,
                 suppressed_pointer_buttons: HashSet::new(),
+                touch_slots: HashMap::new(),
                 classic_tile_drag: None,
                 floating_dragging: HashSet::new(),
                 scroll_pointer_refresh_pending: false,
@@ -338,6 +369,7 @@ impl Tide {
             welcome_hint: None,
             last_config_event: Instant::now() - Duration::from_secs(1),
             config_reload_timer_armed: false,
+            last_bell: None,
 
             ipc: IpcState {
                 pick: None,
@@ -405,6 +437,7 @@ impl Tide {
                     redraw_requests: crate::redraw::RedrawRequests::global(),
                     redraw_wakeup: None,
                     native_render_stats: HashMap::new(),
+                    native_maintenance: Default::default(),
                 },
             },
             physics: FloatPhysicsState {
@@ -421,12 +454,14 @@ impl Tide {
                 buoyancy_dirty: true,
                 buoyancy_camera_revision: 0,
                 buoyancy_camera_was_moving: false,
+                buoyancy_visible_on: HashMap::new(),
             },
             loop_handle,
             loop_signal,
             socket_name,
 
             compositor_state,
+            fixes_state,
             drm_syncobj_state: None,
             dmabuf_blocker_sources: HashMap::new(),
             dmabuf_blocker_source_count: 0,
@@ -442,6 +477,7 @@ impl Tide {
             data_device_state,
             primary_selection_state,
             data_control_state,
+            ext_data_control_state,
             session_lock_state,
             session_lock: SessionLock::Unlocked,
             session_lock_client: None,
@@ -452,6 +488,7 @@ impl Tide {
             xdg_foreign_state,
             xdg_dialog_state,
             xdg_toplevel_icon_manager,
+            xdg_toplevel_tag_manager,
             single_pixel_buffer_state,
             presentation_state,
             clock,
@@ -476,6 +513,8 @@ impl Tide {
             text_input_manager_state,
             input_method_manager_state,
             virtual_keyboard_manager_state,
+            virtual_pointer_manager_state,
+            xdg_system_bell_state,
             popups,
             unmapped_popup_surfaces: HashSet::new(),
             unmapped_toplevels: HashMap::new(),
@@ -494,6 +533,7 @@ impl Tide {
             tab_style_generation: 0,
             pending_captures: Vec::new(),
             idle_inhibit_manager_state,
+            content_type_state,
             idle_notifier_state,
             idle_inhibitors: HashMap::new(),
             seat,
@@ -504,6 +544,8 @@ impl Tide {
             udev_gpu: None,
             session: None,
             fullscreen: HashMap::new(),
+            windowed_fullscreen: HashSet::new(),
+            pending_fullscreen: HashMap::new(),
             maximized: HashMap::new(),
             swallowed: HashMap::new(),
             lifecycle_flutter: HashMap::new(),

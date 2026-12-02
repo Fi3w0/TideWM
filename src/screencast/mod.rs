@@ -213,9 +213,55 @@ impl ScreencastState {
     pub(crate) fn refresh_window(&self, window: WindowSnapshot) {
         self.windows.lock().unwrap().insert(window.id, window);
     }
+
+    /// Drops a window that can no longer be captured (it grew past the
+    /// capture cap or lost its output), so no portal negotiates it.
+    pub(crate) fn forget_window(&self, id: u64) {
+        self.windows.lock().unwrap().remove(&id);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test() -> Self {
+        let (sender, _source) = channel::channel();
+        Self {
+            sender,
+            active_targets: std::cell::RefCell::new(Vec::new()),
+            outputs: Arc::new(Mutex::new(Vec::new())),
+            windows: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_window(&self, id: u64) -> bool {
+        self.windows.lock().unwrap().contains_key(&id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn window_size(&self, id: u64) -> Option<(u32, u32)> {
+        self.windows
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|window| (window.width, window.height))
+    }
 }
 
 impl Tide {
+    /// The size a window stream negotiates: exactly the buffer a capture of
+    /// it fills (`window_capture_target`), the window with its popups and
+    /// shadow margins at its output's scale. `None` for a window too large
+    /// to capture, which is then left out of the list.
+    pub(crate) fn screencast_window_snapshot(&self, surface: &WlSurface) -> Option<WindowSnapshot> {
+        let id = *self.foreign_toplevel_numeric_ids.get(surface)?;
+        let (_output, size) = self.window_capture_target(surface)?;
+        // `window_capture_size` keeps both edges between 1 and its cap.
+        Some(WindowSnapshot {
+            id,
+            width: size.w as u32,
+            height: size.h as u32,
+        })
+    }
+
     /// Rebuilds the cross-thread window list used by Mutter `RecordWindow`.
     /// Called from the xdg commit lifecycle so map, unmap, and resize all
     /// become visible before a portal starts a stream.
@@ -226,48 +272,29 @@ impl Tide {
         let windows = self
             .foreign_toplevels
             .keys()
-            .filter_map(|surface| {
-                let window = self.mapped_toplevel_window(surface)?;
-                let output = self.capture_output_for_screencast(surface)?;
-                let scale = output.current_scale().fractional_scale();
-                let size = window.geometry().size;
-                let id = *self.foreign_toplevel_numeric_ids.get(surface)?;
-                Some((
-                    id,
-                    WindowSnapshot {
-                        id,
-                        width: (size.w as f64 * scale).round().max(1.0) as u32,
-                        height: (size.h as f64 * scale).round().max(1.0) as u32,
-                    },
-                ))
-            })
+            .filter_map(|surface| self.screencast_window_snapshot(surface))
+            .map(|snapshot| (snapshot.id, snapshot))
             .collect();
         screencast.refresh_windows(windows);
     }
 
-    /// Updates one mapped window after an ordinary surface commit. Map and
-    /// unmap still rebuild the keyed snapshot because membership changed;
-    /// resize/content commits only replace this entry.
+    /// Updates one mapped window after a commit to it or to one of its
+    /// popups. Map and unmap still rebuild the keyed snapshot because
+    /// membership changed; resize/content commits only replace this entry.
     pub(crate) fn refresh_screencast_window(&self, surface: &WlSurface) {
         let Some(screencast) = &self.screencast else {
             return;
         };
-        let Some(window) = self.mapped_toplevel_window(surface) else {
+        if self.mapped_toplevel_window(surface).is_none() {
             return;
-        };
-        let Some(output) = self.capture_output_for_screencast(surface) else {
-            return;
-        };
+        }
         let Some(&id) = self.foreign_toplevel_numeric_ids.get(surface) else {
             return;
         };
-        let scale = output.current_scale().fractional_scale();
-        let size = window.geometry().size;
-        screencast.refresh_window(WindowSnapshot {
-            id,
-            width: (size.w as f64 * scale).round().max(1.0) as u32,
-            height: (size.h as f64 * scale).round().max(1.0) as u32,
-        });
+        match self.screencast_window_snapshot(surface) {
+            Some(snapshot) => screencast.refresh_window(snapshot),
+            None => screencast.forget_window(id),
+        }
     }
 }
 

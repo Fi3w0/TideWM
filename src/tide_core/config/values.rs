@@ -1,7 +1,50 @@
-/// Lowers a fully-merged Waves entry list into a `RawConfig`, starting
-/// from its defaults and overwriting whatever was actually present.
-/// Unknown keys/blocks warn and are ignored rather than failing the whole
-/// config (a typo shouldn't take down a working session).
+/// Levenshtein distance over `char`s (insert, delete, substitute). Config
+/// names are short ASCII strings, so the plain two-row dynamic program
+/// is plenty and no dependency is needed.
+fn levenshtein(a: &str, b: &str) -> usize {
+    let b_len = b.chars().count();
+    let mut previous: Vec<usize> = (0..=b_len).collect();
+    let mut current = vec![0; b_len + 1];
+    for (i, a_char) in a.chars().enumerate() {
+        current[0] = i + 1;
+        for (j, b_char) in b.chars().enumerate() {
+            let substitute = previous[j] + usize::from(a_char != b_char);
+            current[j + 1] = (previous[j + 1] + 1).min(current[j] + 1).min(substitute);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[b_len]
+}
+
+/// The candidate `unknown` most plausibly is a typo of, or `None` when
+/// nothing is close enough to guess. Comparison is case-insensitive; a
+/// candidate is close enough when its edit distance is at most 2 and
+/// strictly shorter than `unknown` (so a name sharing nothing with the
+/// input never wins, and the empty string never matches). An exact match
+/// ignoring case is a valid spelling, not a typo, and returns `None`.
+/// Ties keep the first candidate in slice order.
+pub(super) fn closest_match<'a>(unknown: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    let unknown = unknown.to_lowercase();
+    if unknown.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, &'a str)> = None;
+    for candidate in candidates {
+        let candidate_lower = candidate.to_lowercase();
+        if unknown == candidate_lower {
+            return None;
+        }
+        let distance = levenshtein(&unknown, &candidate_lower);
+        if distance > 2 || distance >= unknown.chars().count() {
+            continue;
+        }
+        if best.is_none_or(|(best_distance, _)| distance < best_distance) {
+            best = Some((distance, candidate));
+        }
+    }
+    best.map(|(_, candidate)| candidate)
+}
+
 /// Parses the Wave engine's serialized list form (`["a", "b"]`) into
 /// items; returns `None` for anything that is not a list.
 pub(super) fn parse_list_value(value: &str) -> Option<Vec<String>> {
@@ -110,6 +153,9 @@ pub(super) fn parse_bool(value: &str) -> Option<bool> {
 }
 
 pub(super) fn decode_hex_rgb(hex: &str) -> Option<[f32; 3]> {
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let hex = match hex.len() {
         6 => hex,
         8 => &hex[..6],
@@ -133,6 +179,9 @@ pub(super) fn parse_rgba_color(value: &str) -> Option<[f32; 4]> {
 }
 
 fn decode_hex_rgba(hex: &str) -> Option<[f32; 4]> {
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let (rgb, alpha) = match hex.len() {
         6 => (hex, 255),
         8 => (&hex[..6], u8::from_str_radix(&hex[6..8], 16).ok()?),

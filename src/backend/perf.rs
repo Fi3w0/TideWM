@@ -153,6 +153,8 @@ pub(crate) struct RenderSample {
     pub fullscreen_above: Option<String>,
     pub scanout_format_unsupported: bool,
     pub scanout_test_failed: bool,
+    /// This output's own animation asked for the next frame.
+    pub animation_rearm: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -168,6 +170,11 @@ pub(crate) struct OutputRenderStats {
     /// Estimated-VBlank timers after an empty frame that found nothing to
     /// render, so the output went idle without another empty frame.
     estimated_vblank_idle: u64,
+    /// Frames after which this output's own scene still animated, so it
+    /// re-armed itself; and redraw wakeups that named this output. Frames
+    /// beyond both came from an earlier request still in flight.
+    animation_rearms: u64,
+    redraw_requests: u64,
     /// Armed async scanout frames that went back to a synchronous
     /// `DrmCompositor` frame, by reason. `async_flip_failed` counts DRM
     /// rejections separately.
@@ -216,6 +223,10 @@ impl OutputRenderStats {
 
     pub fn record_idle_estimated_vblank(&mut self) {
         self.estimated_vblank_idle = self.estimated_vblank_idle.saturating_add(1);
+    }
+
+    pub fn record_redraw_request(&mut self) {
+        self.redraw_requests = self.redraw_requests.saturating_add(1);
     }
 
     pub fn record_shader_updates(&mut self, updates: u64) {
@@ -278,6 +289,9 @@ impl OutputRenderStats {
         self.scanout_test_failed = self
             .scanout_test_failed
             .saturating_add(u64::from(sample.scanout_test_failed));
+        self.animation_rearms = self
+            .animation_rearms
+            .saturating_add(u64::from(sample.animation_rearm));
         self.scene.record(sample.scene);
         self.backdrops.record(sample.backdrops);
         self.render.record(sample.render);
@@ -291,6 +305,27 @@ impl OutputRenderStats {
         if let Some(duration) = sample.cursor_move_ioctl {
             self.cursor_move_ioctl.record(duration);
         }
+    }
+}
+
+/// Native maintenance timer wakes. `animated_outputs` sums, over ticks, the
+/// outputs that were pacing their own animation at that tick.
+#[derive(Default, Serialize)]
+pub(crate) struct MaintenanceStats {
+    ticks: u64,
+    animation_active_ticks: u64,
+    animated_outputs: u64,
+}
+
+impl MaintenanceStats {
+    pub fn record_tick(&mut self, animation_active: bool, animated_outputs: usize) {
+        self.ticks = self.ticks.saturating_add(1);
+        self.animation_active_ticks = self
+            .animation_active_ticks
+            .saturating_add(u64::from(animation_active));
+        self.animated_outputs = self
+            .animated_outputs
+            .saturating_add(animated_outputs as u64);
     }
 }
 
@@ -399,6 +434,26 @@ mod tests {
         assert_eq!(stats.async_exit_cursor_image, 1);
         assert_eq!(stats.async_exit_other, 1);
         assert_eq!(stats.frames, 5);
+    }
+
+    #[test]
+    fn rearms_and_requests_are_counted_apart_from_frames() {
+        let mut stats = OutputRenderStats::default();
+        stats.record_redraw_request();
+        stats.record(RenderSample::default());
+        stats.record(RenderSample {
+            animation_rearm: true,
+            ..Default::default()
+        });
+        assert_eq!(stats.frames, 2);
+        assert_eq!(stats.animation_rearms, 1);
+        assert_eq!(stats.redraw_requests, 1);
+        let mut maintenance = MaintenanceStats::default();
+        maintenance.record_tick(false, 0);
+        maintenance.record_tick(true, 1);
+        assert_eq!(maintenance.ticks, 2);
+        assert_eq!(maintenance.animation_active_ticks, 1);
+        assert_eq!(maintenance.animated_outputs, 1);
     }
 
     #[test]

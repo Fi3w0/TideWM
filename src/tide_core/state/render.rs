@@ -216,6 +216,7 @@ pub(crate) struct RenderMotionState {
     /// backend keeps its host-refresh timer and leaves this unset.
     pub(super) redraw_wakeup: Option<smithay::reexports::calloop::ping::Ping>,
     pub(crate) native_render_stats: HashMap<Output, crate::backend::perf::OutputRenderStats>,
+    pub(crate) native_maintenance: crate::backend::perf::MaintenanceStats,
 }
 
 impl Tide {

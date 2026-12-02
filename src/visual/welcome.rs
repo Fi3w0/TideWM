@@ -82,6 +82,41 @@ pub struct WelcomeHint {
     cache: RefCell<Vec<CacheEntry>>,
 }
 
+/// Largest ARGB buffer `rasterize` will allocate for a single welcome card
+/// (64 MiB). Guards against an extreme output scale causing OOM or integer
+/// overflow in `w * h * 4`.
+const MAX_RASTER_BYTES: i64 = 64 * 1024 * 1024;
+
+/// Clamps `output_scale` to a sane range and computes `(scale, draw_scale, use_full)`.
+fn draw_scale_for_output(
+    output_size: Size<i32, Physical>,
+    output_scale: f64,
+    full_height: f32,
+    compact_height: f32,
+) -> (f32, f32, bool) {
+    let scale = if output_scale.is_finite() {
+        output_scale.clamp(0.1, 16.0) as f32
+    } else {
+        1.0
+    };
+    let logical_w = output_size.w as f32 / scale;
+    let logical_h = output_size.h as f32 / scale;
+    let fit = |height: f32| {
+        ((logical_w - 2.0 * MARGIN) / CARD_W)
+            .min((logical_h - 2.0 * MARGIN) / height)
+            .clamp(0.25, 1.0)
+    };
+    // Shrink the full card a little before dropping its key lists.
+    let use_full = fit(full_height) >= MIN_FULL_FIT;
+    let height = if use_full {
+        full_height
+    } else {
+        compact_height
+    };
+    let draw_scale = scale * fit(height);
+    (scale, draw_scale, use_full)
+}
+
 impl WelcomeHint {
     pub fn build(config: &Config) -> Self {
         let content = WelcomeContent::new(
@@ -107,19 +142,13 @@ impl WelcomeHint {
         output_size: Size<i32, Physical>,
         output_scale: f64,
     ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
-        let scale = output_scale.max(0.1) as f32;
-        let logical_w = output_size.w as f32 / scale;
-        let logical_h = output_size.h as f32 / scale;
-        let fit = |layout: &Layout| {
-            ((logical_w - 2.0 * MARGIN) / CARD_W)
-                .min((logical_h - 2.0 * MARGIN) / layout.height)
-                .clamp(0.25, 1.0)
-        };
-        // Shrink the full card a little before dropping its key lists.
-        let use_full = fit(&self.full) >= MIN_FULL_FIT;
+        let (scale, draw_scale, use_full) = draw_scale_for_output(
+            output_size,
+            output_scale,
+            self.full.height,
+            self.compact.height,
+        );
         let layout = if use_full { &self.full } else { &self.compact };
-        let fit = fit(layout);
-        let draw_scale = scale * fit;
         let key = ((draw_scale * 1000.0).round() as u32, use_full);
 
         let mut cache = self.cache.borrow_mut();
@@ -875,11 +904,32 @@ fn draw_text(
 /// Draws `layout` at `scale` physical pixels per logical pixel into a
 /// premultiplied ARGB buffer.
 fn rasterize(layout: &Layout, font: &Font, scale: f32) -> (Vec<u8>, i32, i32) {
-    let w = (CARD_W * scale).ceil() as i32;
-    let h = (layout.height * scale).ceil() as i32;
+    if !scale.is_finite() || scale <= 0.0 {
+        return (vec![0u8; 4], 1, 1);
+    }
+    let w_f = (CARD_W * scale).ceil();
+    let h_f = (layout.height * scale).ceil();
+    if !w_f.is_finite()
+        || !h_f.is_finite()
+        || w_f <= 0.0
+        || h_f <= 0.0
+        || w_f > i32::MAX as f32
+        || h_f > i32::MAX as f32
+    {
+        return (vec![0u8; 4], 1, 1);
+    }
+    let w = w_f as i32;
+    let h = h_f as i32;
+    let Some(bytes) = (w as i64)
+        .checked_mul(h as i64)
+        .and_then(|area| area.checked_mul(4))
+        .filter(|&bytes| bytes > 0 && bytes <= MAX_RASTER_BYTES)
+    else {
+        return (vec![0u8; 4], 1, 1);
+    };
     let canvas = (w, h);
     let card = (0.0, 0.0, w as f32, h as f32);
-    let mut pixels = vec![0u8; (w * h * 4) as usize];
+    let mut pixels = vec![0u8; bytes as usize];
     for py in 0..h {
         // Three-stop vertical gradient for the sidebar.
         let t = py as f32 / h as f32;
@@ -961,6 +1011,8 @@ mod tests {
             held_keysyms: Vec::new(),
             keysym: xkb::keysym_from_name(key, xkb::KEYSYM_CASE_INSENSITIVE),
             action,
+            combo: String::new(),
+            action_text: String::new(),
         }
     }
 
@@ -1168,5 +1220,24 @@ mod tests {
         let (pixels, w, h) = rasterize(&compact, font, 0.5);
         assert_eq!((w, h), (440, (compact.height * 0.5).ceil() as i32));
         assert_eq!(pixels.len(), (w * h * 4) as usize);
+    }
+
+    #[test]
+    fn huge_scale_is_clamped_and_rasterize_rejects_oversized_buffers() {
+        let c = content("kitty", &shipped(), &["kitty", "fuzzel"]);
+        let font = crate::toast::font();
+        let compact = layout(&c, font, false);
+        let (pixels, w, h) = rasterize(&compact, font, 250.0);
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(pixels.len(), 4);
+
+        let (scale, draw_scale, _) = draw_scale_for_output(
+            Size::from((1920, 1080)),
+            1000.0,
+            layout(&c, font, true).height,
+            compact.height,
+        );
+        assert_eq!(scale, 16.0);
+        assert!(draw_scale <= 16.0);
     }
 }

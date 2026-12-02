@@ -144,10 +144,10 @@ mod watch {
         pub(super) fn spawn(loop_handle: &LoopHandle<'static, Tide>) -> Option<Self> {
             let (sender, source) = channel::channel();
             let token = loop_handle
-                .insert_source(source, |event, _, state: &mut Tide| {
-                    if let channel::Event::Msg(message) = event {
-                        state.media_watch_message(message);
-                    }
+                .insert_source(source, |event, _, state: &mut Tide| match event {
+                    channel::Event::Msg(message) => state.media_watch_message(message),
+                    channel::Event::Closed => state
+                        .media_watch_message(Message::Unavailable("watcher thread ended".into())),
                 })
                 .ok()?;
             let (stop, stop_rx) = mpsc::channel();
@@ -201,6 +201,13 @@ mod watch {
         pids
     }
 
+    /// Only a broken pipe on the PipeWire core object (id 0) means the daemon
+    /// connection itself died; per-object errors such as `-ENOENT` from a
+    /// racing `registry.bind` are routine and must not tear down the watcher.
+    fn is_fatal_core_error(id: u32, res: i32) -> bool {
+        id == pw::core::PW_ID_CORE && res == -libc::EPIPE
+    }
+
     fn run(sender: &channel::Sender<Message>, stop: &mpsc::Receiver<()>) -> Result<(), String> {
         pw::init();
         let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
@@ -212,7 +219,12 @@ mod watch {
         let lost_for_core = lost.clone();
         let _core_listener = core
             .add_listener_local()
-            .error(move |_, _, _, _| lost_for_core.set(true))
+            .error(move |id, _seq, res, message| {
+                tracing::debug!(id, res, message, "PipeWire core error");
+                if is_fatal_core_error(id, res) {
+                    lost_for_core.set(true);
+                }
+            })
             .register();
 
         let nodes: Nodes = Rc::default();
@@ -373,6 +385,13 @@ mod watch {
                 BTreeSet::from([2, 4200, 5100, 6300])
             );
         }
+
+        #[test]
+        fn fatal_core_error_matches_only_core_epipe() {
+            assert!(super::is_fatal_core_error(0, -32));
+            assert!(!super::is_fatal_core_error(57, -2));
+            assert!(!super::is_fatal_core_error(0, -2));
+        }
     }
 }
 
@@ -389,5 +408,59 @@ mod tests {
         let windows: HashSet<i32> = [100, 200, 50].into_iter().collect();
         let busy = media.busy_pids(&windows);
         assert_eq!(busy, [100, 200].into_iter().collect());
+    }
+
+    #[test]
+    fn busy_pids_picks_the_nearest_window_ancestor() {
+        let mut media = MediaActivity::default();
+        media.set_chains(vec![vec![10, 20, 30]]);
+        assert_eq!(
+            media.busy_pids(&[20].into_iter().collect()),
+            [20].into_iter().collect()
+        );
+
+        // The first chain entry with a window wins over later ancestors.
+        media.set_chains(vec![vec![10, 20]]);
+        assert_eq!(
+            media.busy_pids(&[10, 20].into_iter().collect()),
+            [10].into_iter().collect()
+        );
+
+        // No window in the chain marks nothing, as does an empty window set.
+        media.set_chains(vec![vec![10, 20]]);
+        assert!(media.busy_pids(&HashSet::new()).is_empty());
+        assert!(media.busy_pids(&[99].into_iter().collect()).is_empty());
+    }
+
+    #[test]
+    fn busy_pids_dedupes_streams_in_one_process() {
+        let mut media = MediaActivity::default();
+        // Two audio helpers of one browser mark that browser once.
+        media.set_chains(vec![vec![101, 100], vec![102, 100]]);
+        assert_eq!(
+            media.busy_pids(&[100].into_iter().collect()),
+            [100].into_iter().collect()
+        );
+
+        // Empty chains and duplicated pids add nothing.
+        media.set_chains(vec![Vec::new(), vec![20, 20, 30]]);
+        assert_eq!(
+            media.busy_pids(&[20].into_iter().collect()),
+            [20].into_iter().collect()
+        );
+    }
+
+    #[test]
+    fn stream_count_counts_every_chain_including_empty_ones() {
+        let mut media = MediaActivity::default();
+        assert!(media.is_empty());
+        assert_eq!(media.stream_count(), 0);
+        media.set_chains(vec![Vec::new(), vec![10]]);
+        assert!(!media.is_empty());
+        assert_eq!(media.stream_count(), 2);
+        // Setting chains replaces the previous list.
+        media.set_chains(Vec::new());
+        assert!(media.is_empty());
+        assert_eq!(media.stream_count(), 0);
     }
 }

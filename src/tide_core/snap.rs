@@ -389,4 +389,359 @@ mod tests {
             (195, 150).into()
         );
     }
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
+        Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    #[test]
+    fn snap_zone_parse_accepts_names_aliases_and_underscores() {
+        let cases = [
+            ("left", SnapZone::Left),
+            ("right", SnapZone::Right),
+            ("top", SnapZone::Top),
+            ("up", SnapZone::Top),
+            ("bottom", SnapZone::Bottom),
+            ("down", SnapZone::Bottom),
+            ("top-left", SnapZone::TopLeft),
+            ("top_left", SnapZone::TopLeft),
+            ("top-right", SnapZone::TopRight),
+            ("top_right", SnapZone::TopRight),
+            ("bottom-left", SnapZone::BottomLeft),
+            ("bottom_left", SnapZone::BottomLeft),
+            ("bottom-right", SnapZone::BottomRight),
+            ("bottom_right", SnapZone::BottomRight),
+            ("fullscreen", SnapZone::Fullscreen),
+            ("full", SnapZone::Fullscreen),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(SnapZone::parse(input), Some(expected), "{input}");
+        }
+    }
+
+    #[test]
+    fn snap_zone_parse_trims_lowercases_and_rejects_unknown_names() {
+        assert_eq!(SnapZone::parse("  TOP_LEFT  "), Some(SnapZone::TopLeft));
+        assert_eq!(SnapZone::parse(" FullScreen "), Some(SnapZone::Fullscreen));
+        assert_eq!(SnapZone::parse(""), None);
+        assert_eq!(SnapZone::parse("   "), None);
+        assert_eq!(SnapZone::parse("top left"), None);
+        assert_eq!(SnapZone::parse("top--left"), None);
+        assert_eq!(SnapZone::parse("middle"), None);
+    }
+
+    #[test]
+    fn zone_at_requires_enabled_snap_and_a_positive_distance() {
+        let output = rect(0, 0, 1000, 600);
+        let point = (1.0, 300.0).into();
+        assert_eq!(zone_at(point, output, &config()), Some(SnapZone::Left));
+
+        let disabled = SnapConfig {
+            enabled: false,
+            ..config()
+        };
+        assert_eq!(zone_at(point, output, &disabled), None);
+
+        let zero_distance = SnapConfig {
+            distance: 0,
+            ..config()
+        };
+        assert_eq!(zone_at(point, output, &zero_distance), None);
+    }
+
+    #[test]
+    fn zone_at_rejects_points_outside_the_output_and_its_exclusive_edges() {
+        let output = rect(-100, -50, 1000, 600);
+        for point in [(-101.0, 0.0), (-100.0, -51.0), (900.0, 0.0), (0.0, 550.0)] {
+            assert_eq!(zone_at(point.into(), output, &config()), None, "{point:?}");
+        }
+        assert_eq!(
+            zone_at((-100.0, -50.0).into(), output, &config()),
+            Some(SnapZone::TopLeft)
+        );
+    }
+
+    #[test]
+    fn zone_at_finds_every_edge_and_corner_zone() {
+        let output = rect(0, 0, 1000, 600);
+        let cases = [
+            ((1.0, 300.0), SnapZone::Left),
+            ((999.0, 300.0), SnapZone::Right),
+            ((100.0, 1.0), SnapZone::Top),
+            ((500.0, 599.0), SnapZone::Bottom),
+            ((1.0, 1.0), SnapZone::TopLeft),
+            ((999.0, 1.0), SnapZone::TopRight),
+            ((1.0, 599.0), SnapZone::BottomLeft),
+            ((999.0, 599.0), SnapZone::BottomRight),
+        ];
+        for (point, expected) in cases {
+            assert_eq!(
+                zone_at(point.into(), output, &config()),
+                Some(expected),
+                "{point:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn zone_at_fullscreen_band_covers_the_middle_third_of_the_top_edge() {
+        let output = rect(0, 0, 1200, 800);
+        for x in [400.0, 600.0, 800.0] {
+            assert_eq!(
+                zone_at((x, 1.0).into(), output, &config()),
+                Some(SnapZone::Fullscreen),
+                "{x}"
+            );
+        }
+        for x in [399.0, 801.0] {
+            assert_eq!(
+                zone_at((x, 1.0).into(), output, &config()),
+                Some(SnapZone::Top),
+                "{x}"
+            );
+        }
+        let no_fullscreen = SnapConfig {
+            fullscreen: false,
+            ..config()
+        };
+        assert_eq!(
+            zone_at((600.0, 1.0).into(), output, &no_fullscreen),
+            Some(SnapZone::Top)
+        );
+    }
+
+    #[test]
+    fn zone_at_prefers_an_enabled_corner_over_an_equal_edge() {
+        let output = rect(0, 0, 1000, 600);
+        assert_eq!(
+            zone_at((1.0, 1.0).into(), output, &config()),
+            Some(SnapZone::TopLeft)
+        );
+
+        let halves = SnapConfig {
+            preset: SnapPreset::Halves,
+            ..config()
+        };
+        // Left and top are both one pixel away; the horizontal candidate is
+        // first in the chain, so the tie keeps Left.
+        assert_eq!(
+            zone_at((1.0, 1.0).into(), output, &halves),
+            Some(SnapZone::Left)
+        );
+    }
+
+    #[test]
+    fn zone_at_handles_a_negative_output_origin() {
+        let output = rect(-100, -100, 800, 600);
+        assert_eq!(
+            zone_at((-99.0, 200.0).into(), output, &config()),
+            Some(SnapZone::Left)
+        );
+        assert_eq!(
+            zone_at((-99.0, -99.0).into(), output, &config()),
+            Some(SnapZone::TopLeft)
+        );
+        assert_eq!(
+            zone_at((699.0, 499.0).into(), output, &config()),
+            Some(SnapZone::BottomRight)
+        );
+    }
+
+    #[test]
+    fn zone_at_on_a_tiny_output_finds_the_nearest_corner() {
+        let output = rect(0, 0, 10, 10);
+        assert_eq!(
+            zone_at((5.0, 5.0).into(), output, &config()),
+            Some(SnapZone::TopLeft)
+        );
+        assert_eq!(
+            zone_at((9.0, 9.0).into(), output, &config()),
+            Some(SnapZone::BottomRight)
+        );
+    }
+
+    #[test]
+    fn zone_at_allow_list_makes_omitted_zones_unreachable() {
+        let output = rect(0, 0, 1000, 600);
+        let left_only = SnapConfig {
+            zones: Some(vec![SnapZone::Left]),
+            ..config()
+        };
+        assert_eq!(
+            zone_at((1.0, 1.0).into(), output, &left_only),
+            Some(SnapZone::Left)
+        );
+
+        let sides_only = SnapConfig {
+            zones: Some(vec![SnapZone::Left, SnapZone::Right]),
+            ..config()
+        };
+        assert_eq!(zone_at((500.0, 1.0).into(), output, &sides_only), None);
+    }
+
+    #[test]
+    fn zone_enabled_allow_list_overrides_preset_and_fullscreen_flag() {
+        let listed = SnapConfig {
+            zones: Some(vec![SnapZone::BottomRight, SnapZone::Fullscreen]),
+            preset: SnapPreset::Halves,
+            fullscreen: false,
+            ..config()
+        };
+        assert!(zone_enabled(SnapZone::BottomRight, &listed));
+        assert!(zone_enabled(SnapZone::Fullscreen, &listed));
+        assert!(!zone_enabled(SnapZone::Left, &listed));
+        assert!(!zone_enabled(SnapZone::TopLeft, &listed));
+    }
+
+    #[test]
+    fn zone_enabled_preset_decides_corners_and_fullscreen_keeps_its_flag() {
+        let halves = SnapConfig {
+            preset: SnapPreset::Halves,
+            fullscreen: false,
+            ..config()
+        };
+        assert!(zone_enabled(SnapZone::Left, &halves));
+        assert!(zone_enabled(SnapZone::Top, &halves));
+        assert!(!zone_enabled(SnapZone::TopLeft, &halves));
+        assert!(!zone_enabled(SnapZone::Fullscreen, &halves));
+
+        let quarters = SnapConfig {
+            preset: SnapPreset::Quarters,
+            fullscreen: false,
+            ..config()
+        };
+        assert!(zone_enabled(SnapZone::TopLeft, &quarters));
+        assert!(zone_enabled(SnapZone::BottomRight, &quarters));
+        assert!(!zone_enabled(SnapZone::Fullscreen, &quarters));
+
+        let quarters_fullscreen = SnapConfig {
+            preset: SnapPreset::Quarters,
+            fullscreen: true,
+            ..config()
+        };
+        assert!(zone_enabled(SnapZone::Fullscreen, &quarters_fullscreen));
+    }
+
+    #[test]
+    fn target_rect_even_area_pins_halves_quarters_and_fullscreen() {
+        let area = rect(0, 0, 100, 50);
+        assert_eq!(target_rect(area, SnapZone::Left, 0), rect(0, 0, 50, 50));
+        assert_eq!(target_rect(area, SnapZone::Right, 0), rect(50, 0, 50, 50));
+        assert_eq!(target_rect(area, SnapZone::Top, 0), rect(0, 0, 100, 25));
+        assert_eq!(target_rect(area, SnapZone::Bottom, 0), rect(0, 25, 100, 25));
+        assert_eq!(target_rect(area, SnapZone::TopLeft, 0), rect(0, 0, 50, 25));
+        assert_eq!(
+            target_rect(area, SnapZone::TopRight, 0),
+            rect(50, 0, 50, 25)
+        );
+        assert_eq!(
+            target_rect(area, SnapZone::BottomLeft, 0),
+            rect(0, 25, 50, 25)
+        );
+        assert_eq!(
+            target_rect(area, SnapZone::BottomRight, 0),
+            rect(50, 25, 50, 25)
+        );
+        assert_eq!(target_rect(area, SnapZone::Fullscreen, 0), area);
+    }
+
+    #[test]
+    fn target_rect_odd_area_halves_keep_the_extra_pixel() {
+        let area = rect(0, 0, 101, 51);
+        let left = target_rect(area, SnapZone::Left, 0);
+        let right = target_rect(area, SnapZone::Right, 0);
+        assert_eq!(left, rect(0, 0, 50, 51));
+        assert_eq!(right, rect(50, 0, 51, 51));
+        assert_eq!(left.size.w + right.size.w, area.size.w);
+        assert_eq!(target_rect(area, SnapZone::Top, 0), rect(0, 0, 101, 25));
+        assert_eq!(target_rect(area, SnapZone::Bottom, 0), rect(0, 25, 101, 26));
+        assert_eq!(
+            target_rect(area, SnapZone::BottomRight, 0),
+            rect(50, 25, 51, 26)
+        );
+    }
+
+    #[test]
+    fn target_rect_applies_gaps_and_clamps_negative_and_oversized_ones() {
+        let area = rect(0, 0, 100, 50);
+        assert_eq!(target_rect(area, SnapZone::Left, 8), rect(8, 8, 34, 34));
+        assert_eq!(
+            target_rect(area, SnapZone::Left, -8),
+            target_rect(area, SnapZone::Left, 0)
+        );
+        // (min(100, 50) - 1) / 2 = 24, so a giant gap leaves 2x2.
+        assert_eq!(target_rect(area, SnapZone::Left, 1_000), rect(24, 24, 2, 2));
+
+        let odd = rect(0, 0, 101, 51);
+        assert_eq!(target_rect(odd, SnapZone::Right, 8), rect(58, 8, 35, 35));
+    }
+
+    #[test]
+    fn target_rect_keeps_a_negative_output_origin() {
+        let area = rect(-100, -50, 101, 51);
+        assert_eq!(
+            target_rect(area, SnapZone::BottomRight, 0),
+            rect(-50, -25, 51, 26)
+        );
+        assert_eq!(
+            target_rect(area, SnapZone::Fullscreen, 8),
+            rect(-92, -42, 85, 35)
+        );
+    }
+
+    #[test]
+    fn constrained_target_rect_shrinks_to_a_smaller_maximum() {
+        let area = rect(0, 0, 100, 50);
+        let limits = FloatingSizeConstraints::from_hints(
+            (0, 0).into(),
+            (0, 0).into(),
+            &crate::config::WindowRule {
+                max_width: Some(60),
+                max_height: Some(20),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            constrained_target_rect(area, SnapZone::Left, 0, limits),
+            rect(0, 15, 50, 20)
+        );
+    }
+
+    #[test]
+    fn constrained_target_rect_grows_a_minimum_past_the_area_around_the_zone() {
+        let area = rect(0, 0, 100, 100);
+        let limits = FloatingSizeConstraints::from_hints(
+            (200, 200).into(),
+            (0, 0).into(),
+            &crate::config::WindowRule::default(),
+        );
+        assert_eq!(
+            constrained_target_rect(area, SnapZone::Fullscreen, 0, limits),
+            rect(-50, -50, 200, 200)
+        );
+        assert_eq!(
+            constrained_target_rect(area, SnapZone::Right, 0, limits),
+            rect(-100, -50, 200, 200)
+        );
+    }
+
+    #[test]
+    fn preview_physical_location_scales_and_rounds_half_away_from_zero() {
+        assert_eq!(
+            preview_physical_location((2050, 75).into(), (1920, -25).into(), 1.0),
+            (130, 100).into()
+        );
+        assert_eq!(
+            preview_physical_location((2050, 75).into(), (1920, -25).into(), 1.25),
+            (163, 125).into()
+        );
+        assert_eq!(
+            preview_physical_location((2050, 75).into(), (1920, -25).into(), 2.0),
+            (260, 200).into()
+        );
+        assert_eq!(
+            preview_physical_location((-101, -49).into(), (-100, -50).into(), 1.5),
+            (-2, 2).into()
+        );
+    }
 }

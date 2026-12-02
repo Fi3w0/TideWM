@@ -5,7 +5,9 @@ use std::{
 
 use smithay::{
     backend::{
-        renderer::{damage::OutputDamageTracker, gles::GlesRenderer, Renderer},
+        renderer::{
+            damage::OutputDamageTracker, element::RenderElementStates, gles::GlesRenderer, Renderer,
+        },
         winit::{self, WinitEvent, WinitEventLoop, WinitGraphicsBackend},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
@@ -80,6 +82,32 @@ struct WinitOutput {
     dirty: bool,
 }
 
+/// Sends this output's frame callbacks after a nested frame was drawn from
+/// `drawn` and reports whether an animation keeps the output dirty. A
+/// workspace switch queued for this output is applied after drawing, so
+/// when `switch_queued` is set the callbacks and the animation check both
+/// follow the scene the switch left on screen, not the one just drawn.
+pub(crate) fn finish_nested_frame(
+    state: &mut Tide,
+    output: &Output,
+    locked: bool,
+    switch_queued: bool,
+    drawn: &[crate::placement::PlacedWindow],
+    render_states: &RenderElementStates,
+) -> bool {
+    if locked {
+        state.send_lock_frames(output, state.start_time.elapsed());
+        state.send_dnd_icon_frames(output, state.start_time.elapsed());
+        // The animation check itself stops while the session is locked.
+        return state.output_has_active_animation(output, drawn);
+    }
+    let switched_scene = switch_queued.then(|| state.render_placements(output).unwrap_or_default());
+    let scene = switched_scene.as_deref().unwrap_or(drawn);
+    state.send_window_frames(output, state.start_time.elapsed(), scene);
+    state.send_layer_frames(output, state.start_time.elapsed(), render_states);
+    state.output_has_active_animation(output, scene)
+}
+
 pub fn init_winit(
     event_loop: &mut EventLoop<Tide>,
     state: &mut Tide,
@@ -128,6 +156,7 @@ pub fn init_winit(
                 serial_number: "Unknown".into(),
             },
         );
+        crate::state::output_heads::mark_serial_unknown(&output);
         // Unlike udev.rs's per-connector globals (see `SurfaceData::global`
         // there), discarding this `GlobalId` is fine: winit has exactly one
         // simulated output that lives for the whole process and is never
@@ -195,11 +224,7 @@ pub fn init_winit(
                 }
                 state.ebb_after_texture_cleanup();
             }
-            state.update_window_depths();
-            state.update_urgent_pulses();
-            state.update_float_physics_full();
-            state.update_currents();
-            state.update_buoyancy();
+            super::animation_pacing::advance_frame_clocks(state);
             let mut closing = false;
             for entry in &mut outputs {
                 let output = &entry.output;
@@ -402,7 +427,8 @@ pub fn init_winit(
                         // a Vec directly rather than `.chain()`ed because
                         // four distinct insertion points don't fit the
                         // chain's single-insertion-point shape.
-                        let ripple_layers = state.ripple_frame_elements(renderer, &entry.output);
+                        let ripple_layers =
+                            state.ripple_frame_elements(renderer, &entry.output, placements);
                         // The canvas grid, caustics, and BelowWindows ripples
                         // all sit between windows and the wallpaper. They are
                         // passed INTO `desktop_render_elements` so they land
@@ -594,22 +620,14 @@ pub fn init_winit(
                     .contains_key(&entry.output.name());
                 state.render_pending_captures(renderer, &entry.output, false);
                 state.capture_pending_workspace_transition(renderer, &entry.output);
-                let output = &entry.output;
-                if locked {
-                    state.send_lock_frames(output, state.start_time.elapsed());
-                    state.send_dnd_icon_frames(output, state.start_time.elapsed());
-                } else {
-                    let switched_scene =
-                        switch_queued.then(|| state.render_placements(output).unwrap_or_default());
-                    let frame_scene = switched_scene.as_deref().unwrap_or(placements);
-                    state.send_window_frames(output, state.start_time.elapsed(), frame_scene);
-                    state.send_layer_frames(
-                        output,
-                        state.start_time.elapsed(),
-                        &render_result.states,
-                    );
-                }
-                entry.dirty = state.output_has_active_animation(output, placements);
+                entry.dirty = finish_nested_frame(
+                    state,
+                    &entry.output,
+                    locked,
+                    switch_queued,
+                    placements,
+                    &render_result.states,
+                );
             }
             // Virtual outputs have no window of their own; drain their
             // captures every tick, whether or not the host window redrew.

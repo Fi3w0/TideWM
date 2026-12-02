@@ -7,10 +7,10 @@ use smithay::{
             DeviceCapability, Event, GestureBeginEvent, GestureEndEvent,
             GesturePinchUpdateEvent as BackendGesturePinchUpdateEvent,
             GestureSwipeUpdateEvent as BackendGestureSwipeUpdateEvent, InputBackend, InputEvent,
-            KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
-            ProximityState, Switch, SwitchState, SwitchToggleEvent, TabletToolButtonEvent,
-            TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent, TabletToolTipState,
-            TouchEvent,
+            InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+            PointerMotionEvent, ProximityState, Switch, SwitchState, SwitchToggleEvent,
+            TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent,
+            TabletToolTipState, TouchEvent,
         },
         session::Session,
         winit::WinitVirtualDevice,
@@ -33,7 +33,8 @@ use smithay::{
     },
     output::Output,
     reexports::input::{
-        AccelProfile, ClickMethod, Device as InputDevice, DeviceConfigResult, DragLockState,
+        AccelProfile, ClickMethod, Device as InputDevice,
+        DeviceCapability as LibinputDeviceCapability, DeviceConfigResult, DragLockState,
         ScrollMethod, SendEventsMode,
     },
     utils::{Logical, Point, Rectangle, Size, SERIAL_COUNTER},
@@ -43,6 +44,7 @@ use smithay::{
         pointer_constraints::{with_pointer_constraint, PointerConstraint},
         shell::wlr_layer::KeyboardInteractivity,
         virtual_keyboard::VirtualKeyboardDevice,
+        virtual_pointer::VirtualPointerDevice,
     },
 };
 
@@ -52,7 +54,10 @@ use std::{
 };
 
 use crate::{
-    config::{Action, Direction, InputDeviceConfig, Keybind, LayoutSwitch, Mods, TouchpadConfig},
+    config::{
+        Action, Direction, InputDeviceConfig, Keybind, LayoutSwitch, Mods, MouseConfig,
+        TouchpadConfig,
+    },
     grabs::{
         resize_grab::ResizeEdge, CascadeResizeGrab, GrabCompletion, MoveSurfaceGrab, OceanPanGrab,
         OceanTileMoveGrab, ResizeSurfaceGrab, TileMoveGrab, TileResizeGrab, TileWindowResizeGrab,
@@ -89,6 +94,14 @@ impl MappedInputDevice for VirtualKeyboardDevice {
 
     fn virtual_keyboard(&self) -> Option<&VirtualKeyboardDevice> {
         Some(self)
+    }
+}
+
+impl MappedInputDevice for VirtualPointerDevice {
+    fn configured_output(&self, _mappings: &HashMap<InputDevice, Output>) -> Option<Output> {
+        // A `zwlr_virtual_pointer_v1` carries its own output choice; an
+        // absolute position is relative to that output, not the layout.
+        self.output()
     }
 }
 
@@ -312,6 +325,82 @@ pub fn apply_touchpad_config(cfg: &TouchpadConfig, device: &mut InputDevice) {
     }
 }
 
+/// A pointer device that is not a touchpad: mice, trackpoints and
+/// trackballs all report the pointer capability and zero tap fingers,
+/// while touchpads report at least one.
+fn is_mouse_class(has_pointer: bool, tap_fingers: u32) -> bool {
+    has_pointer && tap_fingers == 0
+}
+
+/// Scroll methods a mouse or trackpoint can use. Two-finger and edge scroll
+/// need a touchpad's fingers, so the mouse block does not offer them.
+fn mouse_scroll_method(value: &str) -> Option<ScrollMethod> {
+    match value {
+        "none" => Some(ScrollMethod::NoScroll),
+        "on-button-down" => Some(ScrollMethod::OnButtonDown),
+        _ => None,
+    }
+}
+
+/// Applies `input { mouse { } }` to a libinput device that is a pointer and
+/// not a touchpad. Touchpads keep their own block, so this returns before
+/// changing anything for them. Unset fields leave libinput alone.
+pub fn apply_mouse_config(cfg: &MouseConfig, device: &mut InputDevice) {
+    if !is_mouse_class(
+        device.has_capability(LibinputDeviceCapability::Pointer),
+        device.config_tap_finger_count(),
+    ) {
+        return;
+    }
+
+    if let Some(enabled) = cfg.natural_scroll {
+        warn_on_config_err(
+            device.config_scroll_set_natural_scroll_enabled(enabled),
+            "natural_scroll",
+        );
+    }
+    if let Some(enabled) = cfg.left_handed {
+        warn_on_config_err(device.config_left_handed_set(enabled), "left_handed");
+    }
+    if let Some(enabled) = cfg.middle_emulation {
+        warn_on_config_err(
+            device.config_middle_emulation_set_enabled(enabled),
+            "middle_emulation",
+        );
+    }
+    if let Some(speed) = cfg.accel_speed {
+        warn_on_config_err(device.config_accel_set_speed(speed), "accel_speed");
+    }
+    if let Some(profile) = &cfg.accel_profile {
+        apply_accel_profile(device, profile);
+    }
+    if let Some(method) = &cfg.scroll_method {
+        match mouse_scroll_method(method) {
+            Some(method) => {
+                warn_on_config_err(device.config_scroll_set_method(method), "scroll_method")
+            }
+            None => tracing::warn!(
+                value = %method,
+                "Unknown scroll_method for a mouse, ignoring"
+            ),
+        }
+    }
+}
+
+fn apply_accel_profile(device: &mut InputDevice, profile: &str) {
+    match profile {
+        "flat" => warn_on_config_err(
+            device.config_accel_set_profile(AccelProfile::Flat),
+            "accel_profile",
+        ),
+        "adaptive" => warn_on_config_err(
+            device.config_accel_set_profile(AccelProfile::Adaptive),
+            "accel_profile",
+        ),
+        other => tracing::warn!(value = other, "Unknown accel_profile, ignoring"),
+    }
+}
+
 /// Disables or re-enables a touchpad-class device without touching the rest
 /// of `[input.touchpad]` (`toggle-touchpad`).
 fn apply_touchpad_power(device: &mut InputDevice, disabled: bool) {
@@ -324,6 +413,14 @@ fn apply_touchpad_power(device: &mut InputDevice, disabled: bool) {
         SendEventsMode::ENABLED
     };
     warn_on_config_err(device.config_send_events_set_mode(mode), "toggle_touchpad");
+}
+
+/// `toggle-touchpad` leaves a device alone when its `device` block sets
+/// `enabled`: registration and config reload apply that value after the
+/// toggle, so letting the toggle override it would only last until the next
+/// reload.
+fn toggle_touchpad_applies(device_enabled: Option<bool>) -> bool {
+    device_enabled.is_none()
 }
 
 fn warn_on_config_err(result: DeviceConfigResult, setting: &str) {
@@ -348,6 +445,43 @@ fn apply_device_calibration(
         warn_on_config_err(
             device.config_calibration_set_matrix(matrix),
             "calibration_matrix",
+        );
+    }
+}
+
+/// Applies a matching `input { device "<name>" { } }` block. Class blocks
+/// (`touchpad`, `mouse`) run first, so these fields win. `toggle-touchpad`
+/// also runs before this, so an `enabled = false` device block still wins;
+/// an unset `enabled` leaves send-events mode alone and cannot re-enable a
+/// touchpad the user toggled off.
+fn apply_device_overrides(config: &InputDeviceConfig, device: &mut InputDevice) {
+    if let Some(enabled) = config.enabled {
+        let mode = if enabled {
+            SendEventsMode::ENABLED
+        } else {
+            SendEventsMode::DISABLED
+        };
+        warn_on_config_err(device.config_send_events_set_mode(mode), "enabled");
+    }
+    if let Some(speed) = config.accel_speed {
+        warn_on_config_err(device.config_accel_set_speed(speed), "accel_speed");
+    }
+    if let Some(profile) = &config.accel_profile {
+        apply_accel_profile(device, profile);
+    }
+    if let Some(enabled) = config.natural_scroll {
+        warn_on_config_err(
+            device.config_scroll_set_natural_scroll_enabled(enabled),
+            "natural_scroll",
+        );
+    }
+    if let Some(enabled) = config.left_handed {
+        warn_on_config_err(device.config_left_handed_set(enabled), "left_handed");
+    }
+    if let Some(enabled) = config.middle_emulation {
+        warn_on_config_err(
+            device.config_middle_emulation_set_enabled(enabled),
+            "middle_emulation",
         );
     }
 }
@@ -461,11 +595,13 @@ fn completed_swipe_direction(delta_x: f64, delta_y: f64, threshold: f64) -> Opti
 impl Tide {
     pub(crate) fn register_input_device(&mut self, device: &mut InputDevice) {
         apply_touchpad_config(&self.config.input.touchpad, device);
+        apply_mouse_config(&self.config.input.mouse, device);
         if self.input.touchpads_disabled {
             apply_touchpad_power(device, true);
         }
         let device_config = self.config.input.resolve_device(device.name().as_ref());
         apply_device_calibration(&device_config, device, false);
+        apply_device_overrides(&device_config, device);
         if !self.input.known_input_devices.contains(device) {
             self.input.known_input_devices.push(device.clone());
         }
@@ -478,7 +614,10 @@ impl Tide {
         self.input.touchpads_disabled = !self.input.touchpads_disabled;
         let disabled = self.input.touchpads_disabled;
         for device in &mut self.input.known_input_devices {
-            apply_touchpad_power(device, disabled);
+            let configured = self.config.input.resolve_device(device.name().as_ref());
+            if toggle_touchpad_applies(configured.enabled) {
+                apply_touchpad_power(device, disabled);
+            }
         }
         tracing::info!(disabled, "Touchpads toggled");
     }
@@ -495,6 +634,7 @@ impl Tide {
         let touchpad = &self.config.input.touchpad;
         for device in &mut self.input.known_input_devices {
             apply_touchpad_config(touchpad, device);
+            apply_mouse_config(&self.config.input.mouse, device);
             if self.input.touchpads_disabled {
                 apply_touchpad_power(device, true);
             }
@@ -504,6 +644,7 @@ impl Tide {
             let reset =
                 previous.calibration_matrix.is_some() && current.calibration_matrix.is_none();
             apply_device_calibration(&current, device, reset);
+            apply_device_overrides(&current, device);
         }
         self.refresh_input_device_outputs();
     }
@@ -598,7 +739,7 @@ impl Tide {
     /// `swim.snap_duration_ms` -- a no-op if the drag already ended on
     /// (near) a spot boundary. The workspace crossing itself already
     /// happened live in `run_swim_update`; this only settles the visual.
-    fn run_swim_release(&mut self, cancelled: bool) {
+    pub(crate) fn run_swim_release(&mut self, cancelled: bool) {
         let Some(output) = self.primary_output() else {
             return;
         };
@@ -831,6 +972,62 @@ impl Tide {
     /// cached for its libinput device. An unconfigured device, a disconnected
     /// target, and the nested winit device all retain the old first-output
     /// behavior.
+    /// Ends every touch and tablet-tool sequence a client is in the middle
+    /// of. Called when the session locks and when a compositor modal (the
+    /// screencast picker, the minimap peek) starts consuming contacts, so no
+    /// window behind it keeps a finger or a pen tip it never sees lift, and
+    /// the next contact starts fresh on whatever is on top.
+    pub(crate) fn end_input_sequences(&mut self) {
+        self.cancel_touch_sequences();
+        let time = InputTime::now();
+        for tool in self.seat.tablet_seat().get_tools().into_values() {
+            tool.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+            let Some(location) = tool.current_location() else {
+                continue;
+            };
+            // A motion onto no surface sends the focused client the tip
+            // and button releases and proximity_out; the next axis event
+            // enters whatever is under the pen then.
+            tool.motion(
+                self,
+                None,
+                &tablet::tool::MotionEvent {
+                    location,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+            tool.frame(self, time);
+        }
+    }
+
+    /// Sends `wl_touch.cancel` to every client with a finger down. Smithay's
+    /// own cancel only reaches slots with events since the last frame, so
+    /// each live slot first gets a motion at its last location.
+    fn cancel_touch_sequences(&mut self) {
+        let slots: Vec<_> = self.input.touch_slots.drain().collect();
+        let Some(touch) = self.seat.get_touch() else {
+            return;
+        };
+        touch.unset_grab(self);
+        if slots.is_empty() {
+            return;
+        }
+        let time = InputTime::now();
+        for (slot, location) in slots {
+            touch.motion(
+                self,
+                None,
+                &TouchMotionData {
+                    slot,
+                    location,
+                    time,
+                },
+            );
+        }
+        touch.cancel(self);
+    }
+
     fn touch_location<I: InputBackend, E: AbsolutePositionEvent<I>>(
         &self,
         event: &E,
@@ -1660,15 +1857,15 @@ impl Tide {
                 // Same shape as the Exclusive-layer early-return further
                 // down, just unconditional.
                 if !matches!(self.session_lock, SessionLock::Unlocked) {
-                    pointer.button(
-                        self,
-                        &ButtonEvent {
-                            button,
-                            state: button_state,
-                            serial,
-                            time: event.time(),
-                        },
-                    );
+                    let button_event = ButtonEvent {
+                        button,
+                        state: button_state,
+                        serial,
+                        time: event.time(),
+                    };
+                    self.dispatch_ending_pointer_grab(&pointer, |state| {
+                        pointer.button(state, &button_event);
+                    });
                     pointer.frame(self);
                     return;
                 }
@@ -1757,15 +1954,15 @@ impl Tide {
                         {
                             self.focus_layer(layer.wl_surface().clone(), serial);
                         }
-                        pointer.button(
-                            self,
-                            &ButtonEvent {
-                                button,
-                                state: button_state,
-                                serial,
-                                time: event.time(),
-                            },
-                        );
+                        let button_event = ButtonEvent {
+                            button,
+                            state: button_state,
+                            serial,
+                            time: event.time(),
+                        };
+                        self.dispatch_ending_pointer_grab(&pointer, |state| {
+                            pointer.button(state, &button_event);
+                        });
                         pointer.frame(self);
                         return;
                     }
@@ -1775,15 +1972,15 @@ impl Tide {
                     // raise, activate, resize, or start a grab on an ordinary
                     // window behind it (important for lock-screen surfaces).
                     if self.exclusive_layer().is_some() {
-                        pointer.button(
-                            self,
-                            &ButtonEvent {
-                                button,
-                                state: button_state,
-                                serial,
-                                time: event.time(),
-                            },
-                        );
+                        let button_event = ButtonEvent {
+                            button,
+                            state: button_state,
+                            serial,
+                            time: event.time(),
+                        };
+                        self.dispatch_ending_pointer_grab(&pointer, |state| {
+                            pointer.button(state, &button_event);
+                        });
                         pointer.frame(self);
                         return;
                     }
@@ -2253,18 +2450,25 @@ impl Tide {
                     }
                 };
 
-                pointer.button(
-                    self,
-                    &ButtonEvent {
-                        button,
-                        state: button_state,
-                        serial,
-                        time: event.time(),
-                    },
-                );
+                let button_event = ButtonEvent {
+                    button,
+                    state: button_state,
+                    serial,
+                    time: event.time(),
+                };
+                self.dispatch_ending_pointer_grab(&pointer, |state| {
+                    pointer.button(state, &button_event);
+                });
                 pointer.frame(self);
             }
             InputEvent::TouchDown { event, .. } => {
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() {
+                    return;
+                }
+                if self.minimap_peek.is_some() {
+                    return;
+                }
                 let Some(touch) = self.seat.get_touch() else {
                     return;
                 };
@@ -2283,6 +2487,7 @@ impl Tide {
                         time: event.time(),
                     },
                 );
+                self.input.touch_slots.insert(event.slot(), location);
 
                 // Touch is an activation gesture just like a primary-button
                 // press. Keep the actual wl_touch target above unchanged,
@@ -2310,6 +2515,13 @@ impl Tide {
                 }
             }
             InputEvent::TouchMotion { event, .. } => {
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() {
+                    return;
+                }
+                if self.minimap_peek.is_some() {
+                    return;
+                }
                 let Some(touch) = self.seat.get_touch() else {
                     return;
                 };
@@ -2317,6 +2529,9 @@ impl Tide {
                     return;
                 };
                 let under = self.surface_under(location);
+                if let Some(last) = self.input.touch_slots.get_mut(&event.slot()) {
+                    *last = location;
+                }
                 touch.motion(
                     self,
                     under,
@@ -2328,6 +2543,15 @@ impl Tide {
                 );
             }
             InputEvent::TouchUp { event, .. } => {
+                // The slot ends here whether or not a modal swallows it.
+                self.input.touch_slots.remove(&event.slot());
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() {
+                    return;
+                }
+                if self.minimap_peek.is_some() {
+                    return;
+                }
                 let Some(touch) = self.seat.get_touch() else {
                     return;
                 };
@@ -2346,11 +2570,7 @@ impl Tide {
                     touch.frame(self);
                 }
             }
-            InputEvent::TouchCancel { .. } => {
-                if let Some(touch) = self.seat.get_touch() {
-                    touch.cancel(self);
-                }
-            }
+            InputEvent::TouchCancel { .. } => self.cancel_touch_sequences(),
             // A tablet tool drives the same on-screen pointer a mouse does
             // (one cursor, one `PointerHandle`), so motion/frame go through
             // `pointer.motion()` exactly like `PointerMotionAbsolute` --
@@ -2457,6 +2677,16 @@ impl Tide {
                 }
             }
             InputEvent::TabletToolTip { event, .. } => {
+                // A modal swallows new contacts but never a lift: Smithay
+                // sends it only to a surface that saw the matching tip down.
+                let lift = matches!(event.tip_state(), TabletToolTipState::Up);
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() && !lift {
+                    return;
+                }
+                if self.minimap_peek.is_some() && !lift {
+                    return;
+                }
                 let tool = self.seat.tablet_seat().get_tool(&event.tool());
                 let Some(tool) = tool else { return };
                 let serial = SERIAL_COUNTER.next_serial();
@@ -2557,7 +2787,8 @@ impl Tide {
                 let horizontal_amount_discrete = event.amount_v120(Axis::Horizontal);
                 let vertical_amount_discrete = event.amount_v120(Axis::Vertical);
 
-                if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
+                if matches!(self.session_lock, SessionLock::Unlocked)
+                    && self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
                     && self.config.ocean.zoom_enabled
                     && self.config.ocean.modifier_zoom
                     && vertical_amount != 0.0
@@ -2594,8 +2825,9 @@ impl Tide {
                 // Scroll's optional stack camera: Mod+wheel up/down pans the
                 // focused column vertically. Horizontal Mod+wheel is left to
                 // the client for now; without Mod the event passes through.
-                if self.spatial.engine.projection()
-                    == Some(crate::config::WorkspaceProjection::Scroll)
+                if matches!(self.session_lock, SessionLock::Unlocked)
+                    && self.spatial.engine.projection()
+                        == Some(crate::config::WorkspaceProjection::Scroll)
                     && self.config.scroll.stack != crate::scroll::StackMode::Fit
                     && self
                         .config
@@ -2966,7 +3198,10 @@ impl Tide {
                         completion.mark_complete();
                     }
                     let pointer = self.seat.get_pointer().unwrap();
-                    pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), Event::time(&event));
+                    let time = Event::time(&event);
+                    self.dispatch_ending_pointer_grab(&pointer, |state| {
+                        pointer.unset_grab(state, SERIAL_COUNTER.next_serial(), time);
+                    });
                     return;
                 }
                 if matches!(
@@ -3230,6 +3465,9 @@ impl Tide {
             Action::ToggleFullscreen => {
                 self.toggle_fullscreen();
             }
+            Action::ToggleWindowedFullscreen => {
+                self.toggle_windowed_fullscreen();
+            }
             Action::ToggleBorderFullscreen => {
                 self.toggle_maximize();
             }
@@ -3301,6 +3539,8 @@ impl Tide {
             Action::ToggleDpms => {
                 self.toggle_dpms();
             }
+            Action::PowerOffMonitors => self.set_all_outputs_power(false),
+            Action::PowerOnMonitors => self.set_all_outputs_power(true),
             Action::SwitchLayout(target) => {
                 let Some(keyboard) = self.seat.get_keyboard() else {
                     return;
@@ -3362,6 +3602,7 @@ impl Tide {
             Action::CycleFocus => {
                 self.cycle_focus();
             }
+            Action::FocusWindowPrevious => self.focus_previous_window(),
             Action::FocusDirection(direction) => {
                 self.focus_direction(direction);
             }
@@ -3436,6 +3677,7 @@ impl Tide {
             Action::Snap(zone) => {
                 self.keyboard_snap(zone);
             }
+            Action::CenterWindow => self.center_floating_window(),
             Action::GroupDirection(direction) => {
                 self.group_direction(direction);
             }
@@ -3493,6 +3735,7 @@ impl Tide {
                 }
             }
             Action::WorkspaceStep(step) => self.workspace_step(step),
+            Action::FocusWorkspacePrevious => self.focus_previous_workspace(),
             Action::MoveToWorkspace(workspace) => {
                 if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
                     tracing::warn!(
@@ -3875,6 +4118,32 @@ mod tests {
     }
 
     #[test]
+    fn mouse_class_needs_a_pointer_and_no_tap_fingers() {
+        assert!(is_mouse_class(true, 0));
+        assert!(!is_mouse_class(true, 3));
+        assert!(!is_mouse_class(false, 0));
+        assert!(!is_mouse_class(false, 3));
+    }
+
+    #[test]
+    fn toggle_touchpad_skips_devices_with_an_explicit_enabled() {
+        assert!(toggle_touchpad_applies(None));
+        assert!(!toggle_touchpad_applies(Some(true)));
+        assert!(!toggle_touchpad_applies(Some(false)));
+    }
+
+    #[test]
+    fn mouse_scroll_method_only_accepts_methods_a_mouse_has() {
+        assert_eq!(mouse_scroll_method("none"), Some(ScrollMethod::NoScroll));
+        assert_eq!(
+            mouse_scroll_method("on-button-down"),
+            Some(ScrollMethod::OnButtonDown)
+        );
+        assert_eq!(mouse_scroll_method("two-finger"), None);
+        assert_eq!(mouse_scroll_method("edge"), None);
+    }
+
+    #[test]
     fn absolute_device_position_uses_target_output_size_and_offset() {
         let output = Rectangle::new((-1920, 240).into(), (1920, 1080).into());
         let local = Point::from((960.0, 540.0));
@@ -3904,18 +4173,24 @@ mod tests {
                 held_keysyms: Vec::new(),
                 keysym: h,
                 action: Action::ToggleFullscreen,
+                combo: String::new(),
+                action_text: String::new(),
             },
             Keybind {
                 mods: Default::default(),
                 held_keysyms: vec![p],
                 keysym: h,
                 action: Action::CloseWindow,
+                combo: String::new(),
+                action_text: String::new(),
             },
             Keybind {
                 mods: Default::default(),
                 held_keysyms: vec![p, r],
                 keysym: h,
                 action: Action::ToggleFloating,
+                combo: String::new(),
+                action_text: String::new(),
             },
         ];
 
@@ -3950,6 +4225,8 @@ mod tests {
             held_keysyms: Vec::new(),
             keysym: v,
             action: Action::CloseWindow,
+            combo: String::new(),
+            action_text: String::new(),
         }];
         let none = HashSet::new();
 
@@ -3983,12 +4260,16 @@ mod tests {
                 held_keysyms: Vec::new(),
                 keysym: cyrillic_em,
                 action: Action::ToggleFullscreen,
+                combo: String::new(),
+                action_text: String::new(),
             },
             Keybind {
                 mods: Default::default(),
                 held_keysyms: Vec::new(),
                 keysym: v,
                 action: Action::CloseWindow,
+                combo: String::new(),
+                action_text: String::new(),
             },
         ];
         let none = HashSet::new();

@@ -211,6 +211,17 @@ fn is_number(word: &str) -> bool {
     word.parse::<f64>().is_ok()
 }
 
+/// A bare six- or eight-digit hex color that Lua would read as a
+/// different number stays text: leading zeros vanish (`00000000` becomes
+/// `0`, `00112233` the color `112233`) and an `E` makes a float (`1E0000`
+/// becomes `1`). Other numbers, `08` or `123456` included, stay numbers.
+fn is_number_shaped_color(word: &str) -> bool {
+    matches!(word.len(), 6 | 8)
+        && word.bytes().all(|b| b.is_ascii_hexdigit())
+        && (word.starts_with('0') || word.contains(['e', 'E']))
+        && is_number(word)
+}
+
 fn is_color(word: &str) -> bool {
     let hex = word.strip_prefix('#').unwrap_or_default();
     (hex.len() == 6 || hex.len() == 8) && hex.chars().all(|c| c.is_ascii_hexdigit())
@@ -442,6 +453,9 @@ impl<'a> Rewriter<'a> {
             return Err(format!(
                 "`${name}` is not defined; define it with `@{name} = value`, and use `{name}` (no `$`) in expressions"
             ));
+        }
+        if is_number_shaped_color(word) {
+            return Ok(lua_quote(word));
         }
         if is_number(word) || is_lua_keyword(word) || matches!(word, "true" | "false" | "nil") {
             return Ok(word.to_string());
@@ -693,7 +707,9 @@ fn op_token_len(chars: &[char], i: usize) -> Option<usize> {
 /// a quoted string. This is what makes `@mod = SUPER` usable as
 /// `drag_modifier = mod` in an expression.
 fn classify_literal(text: &str) -> String {
-    if is_number(text) || matches!(text, "true" | "false") {
+    if is_number_shaped_color(text) {
+        lua_quote(text)
+    } else if is_number(text) || matches!(text, "true" | "false") {
         text.to_string()
     } else if is_color(text) {
         let hex = text.strip_prefix('#').unwrap();
@@ -1118,6 +1134,9 @@ fn rewrite_value(value: &str, sym: &Symbols) -> Result<String, String> {
             return Err(format!(
                 "`${name}` is not defined; define it with `@{name} = value`, and use `{name}` (no `$`) as a value"
             ));
+        }
+        if is_number_shaped_color(value) {
+            return Ok(lua_quote(value));
         }
         if is_number(value) || matches!(value, "true" | "false") {
             return Ok(value.to_string());
@@ -1688,7 +1707,7 @@ struct ColorValue {
 impl ColorValue {
     fn from_hex(hex: &str) -> Option<Self> {
         let hex = hex.strip_prefix('#').unwrap_or(hex);
-        if hex.len() != 6 {
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         Some(ColorValue {
@@ -1910,13 +1929,28 @@ fn install_env(
                     // Section globals: `theme { }` makes `theme` a Lua
                     // table so `theme.primary` reads as an expression.
                     // Never clobber an existing global (math, string, the
-                    // registration functions themselves).
+                    // registration functions themselves). A later
+                    // header-less block of a section an earlier block
+                    // created folds its fields into that table (later
+                    // fields win, earlier-only fields stay), matching how
+                    // the applied config reads repeated sections.
                     let globals = lua.globals();
-                    if globals.get::<Value>(keyword.as_str())?.is_nil() {
-                        globals.set(keyword.as_str(), body_table)?;
-                        globals
-                            .get::<mlua::Table>("_blocks")?
-                            .set(keyword.as_str(), true)?;
+                    let blocks = globals.get::<mlua::Table>("_blocks")?;
+                    match globals.get::<Value>(keyword.as_str())? {
+                        Value::Nil => {
+                            globals.set(keyword.as_str(), body_table)?;
+                            blocks.set(keyword.as_str(), true)?;
+                        }
+                        Value::Table(existing)
+                            if header.is_empty()
+                                && blocks.get::<bool>(keyword.as_str()).unwrap_or(false) =>
+                        {
+                            for pair in body_table.pairs::<Value, Value>() {
+                                let (key, value) = pair?;
+                                existing.set(key, value)?;
+                            }
+                        }
+                        _ => {}
                     }
                     let body = inner.borrow().clone();
                     top(&s3)
@@ -2378,6 +2412,38 @@ struct ResolveContext<'a> {
     source_paths: &'a mut HashSet<PathBuf>,
 }
 
+/// Reads a Wave source file without blocking on a FIFO or device (which
+/// report length 0 and would hang or stream forever), rejecting non-regular
+/// files and enforcing the remaining aggregate byte budget.
+fn read_source_file(path: &Path, remaining: usize) -> Result<String, String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|err| format!("in file {}: {err}", path.display()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|err| format!("in file {}: {err}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!("in file {}: not a regular file", path.display()));
+    }
+    let limit = remaining.min(MAX_TOTAL_SOURCE_BYTES) as u64;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("in file {}: {err}", path.display()))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!(
+            "aggregate Wave source limit ({MAX_TOTAL_SOURCE_BYTES} bytes) exceeded in file {}",
+            path.display()
+        ));
+    }
+    String::from_utf8(bytes).map_err(|err| format!("in file {}: {err}", path.display()))
+}
+
 /// The recursive include walk shared by both resolve rounds. `collect`
 /// selects the round; entries are merged with the shared merge policy
 /// (`waves::merge_into`), so include order, cycle detection, and the
@@ -2402,6 +2468,7 @@ fn resolve_walk(
     }
     let source_len = std::fs::metadata(path)
         .ok()
+        .filter(|metadata| metadata.is_file())
         .and_then(|metadata| usize::try_from(metadata.len()).ok())
         .unwrap_or(0);
     context
@@ -2419,8 +2486,10 @@ fn resolve_uncycled(
     context: &mut ResolveContext<'_>,
     accounted_source_len: usize,
 ) -> Result<Vec<Entry>, String> {
-    let contents = std::fs::read_to_string(path)
-        .map_err(|err| format!("in file {}: {err}", path.display()))?;
+    let remaining = MAX_TOTAL_SOURCE_BYTES
+        .saturating_sub(context.budget.source_bytes)
+        .saturating_add(accounted_source_len);
+    let contents = read_source_file(path, remaining)?;
 
     // Each file evaluates as its own chunk; a fresh top-level sink keeps
     // its entries separate from included files' entries.
@@ -2666,6 +2735,25 @@ mod tests {
         assert!(lua.contains("_leaf(\"slow\", _dur(1.5, \"s\"))"));
         assert!(lua.contains("_leaf(\"gaps\", 8)"));
         assert!(lua.contains("_leaf(\"water_effects\", true)"));
+    }
+
+    #[test]
+    fn number_shaped_colors_stay_text() {
+        let lua = compile_str(
+            "color = 00000000\nother = 00112233\nexp = 1E0000\nplain = 10203040\nzero = 0\ngap = 08\n",
+        );
+        assert!(lua.contains("_leaf(\"color\", \"00000000\")"));
+        assert!(lua.contains("_leaf(\"other\", \"00112233\")"));
+        assert!(lua.contains("_leaf(\"exp\", \"1E0000\")"));
+        assert!(lua.contains("_leaf(\"plain\", 10203040)"));
+        assert!(lua.contains("_leaf(\"zero\", 0)"));
+        assert!(lua.contains("_leaf(\"gap\", 08)"));
+        let list = compile_str("colors = [000000, 112233]\noffset = [00, 08]\n");
+        assert!(list.contains("\"000000\""), "{list}");
+        assert!(
+            list.contains("[00, 08]") || list.contains("{00, 08}"),
+            "{list}"
+        );
     }
 
     #[test]
@@ -3282,6 +3370,65 @@ mod tests {
                 vec![Entry::Assign("gradient".into(), "[8EDDFF, 5C90A6]".into()),]
             )
         );
+    }
+
+    /// Resolves a config on a caller-owned Lua state and evaluates `expr`
+    /// against the globals the load left behind, like `tidectl eval`.
+    fn eval_after_resolve(files: &[(&str, &str)], expr: &str) -> String {
+        let dir = std::env::temp_dir().join(format!(
+            "tidewm-wave-section-globals-{}-{}",
+            std::process::id(),
+            expr.len()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, body) in files {
+            std::fs::write(dir.join(name), body).unwrap();
+        }
+        let lua = new_lua().unwrap();
+        resolve_with_lua(&lua, &TideInfo::default(), &dir.join(files[0].0)).expect("resolves");
+        let out: String = lua
+            .load(format!("return tostring({expr})"))
+            .eval()
+            .expect("expression evaluates");
+        let _ = std::fs::remove_dir_all(&dir);
+        out
+    }
+
+    #[test]
+    fn repeated_section_blocks_merge_into_one_global_table() {
+        let files = [
+            (
+                "config.wave",
+                "include \"look.wave\"\ninclude \"theme.wave\"\n",
+            ),
+            ("look.wave", "border {\n    width = 2\n    radius = 9\n}\n"),
+            ("theme.wave", "border {\n    width = 6\n}\n"),
+        ];
+        // The later block's field wins, the earlier-only field stays.
+        assert_eq!(eval_after_resolve(&files, "border.width"), "6");
+        assert_eq!(eval_after_resolve(&files, "border.radius"), "9");
+    }
+
+    #[test]
+    fn section_blocks_never_clobber_non_section_globals() {
+        let src = "math {\n    pi = 3\n}\nmath {\n    pi = 4\n}\n";
+        assert_eq!(
+            eval_after_resolve(&[("config.wave", src)], "type(math.floor)"),
+            "function"
+        );
+        assert_eq!(
+            eval_after_resolve(&[("config.wave", src)], "tostring(math.pi == 3)"),
+            "false"
+        );
+    }
+
+    #[test]
+    fn color_value_from_hex_rejects_non_ascii_and_signs() {
+        assert!(ColorValue::from_hex("a\u{1F600}b").is_none());
+        assert!(ColorValue::from_hex("#a\u{1F600}b").is_none());
+        assert!(ColorValue::from_hex("+f+f+f").is_none());
+        assert!(ColorValue::from_hex("#8EDDFF").is_some());
     }
 
     #[test]

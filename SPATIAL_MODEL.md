@@ -8,7 +8,7 @@ Pick one with `engine = classic|ocean|scroll` in `config.wave`, or switch the ru
 
 Numbered workspaces per monitor, each with its own tiling tree (BSP, master/stack, cascade or floating).
 
-Classic adds depth through the **Depth Deck**, an opt-in per-workspace parking spot (`classic_depth { enabled = true }`):
+Classic adds depth through the **Depth Deck**, an opt-in per-workspace parking spot that Scroll shares (set `enabled = true` in a `depth_deck { }` block):
 
 - **Surface:** your normal tiled and floating windows.
 - **Shallows:** windows you haven't touched in a while dim and cool down a little. This is visual only (see `depth { }`) and never changes the layout.
@@ -58,9 +58,11 @@ Configuration and keys: [TECHNICAL_REPORT.md](TECHNICAL_REPORT.md#scroll-engine)
 All three engines share the compositor core, window registry, Wayland protocols, rendering, effects, input, IPC and accessibility. Each owns only its spatial state:
 
 - **Classic:** workspace trees per monitor, the Depth Deck and restore slots.
-- **Scroll:** Classic's trees plus each strip's scroll position and per-app sizes.
+- **Scroll:** Classic's trees and Depth Deck plus each strip's scroll position and per-app sizes.
 - **Ocean:** reef trees, world positions, cameras, bookmarks and depth.
 
 Each engine hands the renderer the same list of placed windows (`src/tide_core/placement.rs`): which window goes where on screen, its zoom, and whether it is tiled, floating or fullscreen. That's why every effect works the same everywhere.
+
+Windowed fullscreen is a client-facing state only and owns no placement: the window keeps its tile or floating rect in whichever engine it is in.
 
 Keybinds always come from your config. Picking an engine or enabling the Depth Deck never adds hidden shortcuts. `Ctrl+Alt+Escape` stays reserved as an emergency way out of a config that locked you out.

@@ -10,6 +10,12 @@ pub struct Keybind {
     pub held_keysyms: Vec<Keysym>,
     pub keysym: Keysym,
     pub action: Action,
+    /// The combo exactly as written in the config, for the IPC `binds`
+    /// query. Matching uses the parsed fields above, not this text.
+    pub combo: String,
+    /// The action string exactly as written in the config, for the IPC
+    /// `binds` query. `action` above is the parsed form.
+    pub action_text: String,
 }
 
 impl Keybind {
@@ -142,6 +148,13 @@ pub enum Action {
     CloseWindow,
     ToggleFloating,
     ToggleFullscreen,
+    /// Windowed (fake) fullscreen: the client believes it is fullscreen (its
+    /// `xdg_toplevel` state carries `Fullscreen`, so it hides toolbars or
+    /// enters presentation mode) while TideWM keeps it in its tile or
+    /// floating rect and keeps every other window visible. Client-facing
+    /// state only; see `Tide::toggle_windowed_fullscreen`. Useful to share a
+    /// fullscreen slide deck without taking the whole monitor.
+    ToggleWindowedFullscreen,
     /// "Border fullscreen": fills the output and is pinned to the visible
     /// viewport regardless of the Ocean camera (via `space.map_element`,
     /// bypassing world/camera tracking entirely, same as Classic's
@@ -216,6 +229,12 @@ pub enum Action {
     /// Toggles every output's power together (all on, or all off). See
     /// `Tide::toggle_dpms`.
     ToggleDpms,
+    /// Powers every output off explicitly (`power-off-monitors`). Unlike
+    /// `ToggleDpms`, repeating it changes nothing. See
+    /// `Tide::set_all_outputs_power`.
+    PowerOffMonitors,
+    /// Powers every output on explicitly (`power-on-monitors`).
+    PowerOnMonitors,
     /// Switches the XKB layout group: next/previous with wraparound, or an
     /// explicit index/code/name. The action a bar's layout widget needs;
     /// niri's `switch-layout` is the same shape, and the same keymap
@@ -223,6 +242,10 @@ pub enum Action {
     /// of a key. See `Tide::run_action`.
     SwitchLayout(LayoutSwitch),
     CycleFocus,
+    /// `focus-window-previous`: focus the window that had focus before the
+    /// current one, in MRU order, even across workspaces. See
+    /// `Tide::focus_previous_window`.
+    FocusWindowPrevious,
     FocusDirection(Direction),
     /// Focus the nearest monitor on that side, using live logical geometry.
     FocusMonitor(Direction),
@@ -261,6 +284,10 @@ pub enum Action {
     /// Places the focused Classic floating window into one configured snap
     /// zone. Pointer drops and keyboard actions share the same target math.
     Snap(crate::snap::SnapZone),
+    /// Puts the focused floating window in the middle of its output's usable
+    /// area. A no-op on a tiled, fullscreen or maximized window, and in
+    /// Ocean. See `Tide::center_floating_window`.
+    CenterWindow,
     /// Groups the focused tiled window with its neighbor in `Direction`
     /// into one shared tab slot. See `Tide::group_direction`.
     GroupDirection(Direction),
@@ -288,6 +315,10 @@ pub enum Action {
     /// output. In Scroll with `scroll.workspace_scroll`, the camera slides
     /// vertically instead of switching instantly.
     WorkspaceStep(i32),
+    /// `focus-workspace-previous`: jump back to the workspace that was
+    /// active on this output before the current one. See
+    /// `Tide::focus_previous_workspace`.
+    FocusWorkspacePrevious,
     MoveToWorkspace(WorkspaceRef),
     /// Moves the focused Scroll column, all its windows, to a workspace.
     MoveColumnToWorkspace(WorkspaceRef),
@@ -493,6 +524,7 @@ pub(super) fn parse_keybind(
         held_keysyms.push(held);
     }
 
+    let action_text = action.to_string();
     let Some(action) = parse_action(action) else {
         warnings.push(format!(
             "Unknown action \"{action}\" for keybind \"{combo}\", skipped"
@@ -519,6 +551,8 @@ pub(super) fn parse_keybind(
         held_keysyms,
         keysym,
         action,
+        combo: combo.to_string(),
+        action_text,
     })
 }
 
@@ -578,6 +612,11 @@ fn is_typing_key(key_name: &str) -> bool {
     }
 }
 
+/// A named scratchpad is a permanent workspace slot, so its name is bounded.
+pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| !c.is_control())
+}
+
 /// Also the entry point for `ipc.rs`'s `action` request -- the exact same
 /// string syntax used in binds, so anything a keybind can trigger is
 /// IPC-addressable for free, including actions added by later phases.
@@ -615,6 +654,9 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     if matches!(action, "workspace-down" | "focus-workspace-down") {
         return Some(Action::WorkspaceStep(1));
     }
+    if matches!(action, "workspace-previous" | "focus-workspace-previous") {
+        return Some(Action::FocusWorkspacePrevious);
+    }
     if let Some(n) = action.strip_prefix("workspace:") {
         return Some(Action::SwitchWorkspace(parse_workspace_ref(n)));
     }
@@ -640,14 +682,24 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         return Some(Action::SwapWorkspacesWithOutput(name.to_string()));
     }
     if let Some(name) = action.strip_prefix("toggle-scratchpad:") {
-        return Some(Action::ToggleScratchpad(
-            (!name.is_empty()).then(|| name.to_string()),
-        ));
+        if name.is_empty() {
+            return Some(Action::ToggleScratchpad(None));
+        }
+        if !valid_scratchpad_name(name) {
+            tracing::warn!(len = name.len(), "Invalid scratchpad name, skipping");
+            return None;
+        }
+        return Some(Action::ToggleScratchpad(Some(name.to_string())));
     }
     if let Some(name) = action.strip_prefix("move-to-scratchpad:") {
-        return Some(Action::MoveToScratchpad(
-            (!name.is_empty()).then(|| name.to_string()),
-        ));
+        if name.is_empty() {
+            return Some(Action::MoveToScratchpad(None));
+        }
+        if !valid_scratchpad_name(name) {
+            tracing::warn!(len = name.len(), "Invalid scratchpad name, skipping");
+            return None;
+        }
+        return Some(Action::MoveToScratchpad(Some(name.to_string())));
     }
     if let Some(name) = action.strip_prefix("mode:") {
         return Some(Action::EnterMode(name.to_string()));
@@ -763,6 +815,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "close-window" => Some(Action::CloseWindow),
         "toggle-floating" => Some(Action::ToggleFloating),
         "toggle-fullscreen" => Some(Action::ToggleFullscreen),
+        "toggle-windowed-fullscreen" => Some(Action::ToggleWindowedFullscreen),
         "toggle-border-fullscreen" | "toggle-maximize" => Some(Action::ToggleBorderFullscreen),
         "resize-to-monitor" => Some(Action::ResizeToMonitor),
         "toggle-pin" => Some(Action::TogglePin),
@@ -786,8 +839,11 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
             (!path.is_empty()).then(|| Action::LoadConfigFile(path.to_string()))
         }
         "toggle-dpms" => Some(Action::ToggleDpms),
+        "power-off-monitors" => Some(Action::PowerOffMonitors),
+        "power-on-monitors" => Some(Action::PowerOnMonitors),
         "switch-layout" => Some(Action::SwitchLayout(LayoutSwitch::Next)),
         "cycle-focus" => Some(Action::CycleFocus),
+        "focus-window-previous" => Some(Action::FocusWindowPrevious),
         "focus-left" => Some(Action::FocusDirection(Direction::Left)),
         "focus-right" => Some(Action::FocusDirection(Direction::Right)),
         "focus-up" => Some(Action::FocusDirection(Direction::Up)),
@@ -804,6 +860,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "move-right" => Some(Action::MoveFloating(Direction::Right)),
         "move-up" => Some(Action::MoveFloating(Direction::Up)),
         "move-down" => Some(Action::MoveFloating(Direction::Down)),
+        "center-window" => Some(Action::CenterWindow),
         "group-left" => Some(Action::GroupDirection(Direction::Left)),
         "group-right" => Some(Action::GroupDirection(Direction::Right)),
         "group-up" => Some(Action::GroupDirection(Direction::Up)),

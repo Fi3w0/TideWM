@@ -241,6 +241,25 @@ fn scratchpad_actions_parse_bare_and_named_forms() {
 }
 
 #[test]
+fn scratchpad_actions_reject_overlong_and_control_names() {
+    let overlong = "a".repeat(65);
+    assert!(parse_action(&format!("toggle-scratchpad:{overlong}")).is_none());
+    assert!(parse_action(&format!("move-to-scratchpad:{overlong}")).is_none());
+    assert!(parse_action("toggle-scratchpad:bad\nname").is_none());
+    assert!(parse_action("move-to-scratchpad:bad\0name").is_none());
+
+    let max_valid = "a".repeat(64);
+    assert!(matches!(
+        parse_action(&format!("toggle-scratchpad:{max_valid}")),
+        Some(Action::ToggleScratchpad(Some(ref n))) if n == &max_valid
+    ));
+    assert!(matches!(
+        parse_action("toggle-scratchpad:ok"),
+        Some(Action::ToggleScratchpad(Some(ref n))) if n == "ok"
+    ));
+}
+
+#[test]
 fn tag_actions_parse_and_require_a_name() {
     assert!(matches!(
         parse_action("tag-window:work"),
@@ -1363,6 +1382,50 @@ fn ocean_selector_reefs_bookmarks_and_actions_parse_without_resolution_defaults(
 }
 
 #[test]
+fn ocean_reef_out_of_range_coordinates_are_ignored_and_the_rest_is_kept() {
+    let entries = wave_entries(
+        "engine = ocean\n\
+             ocean {\n\
+                 reef far {\n\
+                     x = 2147483000\n\
+                     y = 0\n\
+                     width = 1920\n\
+                     height = 1080\n\
+                 }\n\
+                 reef near {\n\
+                     x = 5\n\
+                     y = 6\n\
+                     width = 100\n\
+                     height = 200\n\
+                 }\n\
+             }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+
+    let far = config
+        .ocean
+        .reefs
+        .iter()
+        .find(|reef| reef.name == "far")
+        .expect("far reef should parse");
+    assert_eq!(far.x, 0);
+    assert_eq!(far.y, 0);
+    assert_eq!(far.width, Some(1920));
+    assert_eq!(far.height, Some(1080));
+
+    let near = config
+        .ocean
+        .reefs
+        .iter()
+        .find(|reef| reef.name == "near")
+        .expect("near reef should parse");
+    assert_eq!(near.x, 5);
+    assert_eq!(near.y, 6);
+    assert_eq!(near.width, Some(100));
+    assert_eq!(near.height, Some(200));
+}
+
+#[test]
 fn parsed_keybinds_are_authoritative_and_never_merge_hidden_defaults() {
     let dir = TestDir::new("mod-frees-super");
     let main = dir.write(
@@ -1971,6 +2034,49 @@ fn load_raw_config_detects_include_cycles_without_infinite_recursion() {
     assert!(warnings[0].contains("include cycle"));
 }
 
+#[test]
+fn load_raw_config_rejects_fifo_without_blocking_while_regular_include_still_loads() {
+    let dir = TestDir::new("fifo-include");
+    let fifo = dir.0.join("pipe.wave");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo should run");
+    assert!(status.success(), "mkfifo failed for {}", fifo.display());
+
+    dir.write("regular.wave", "terminal = foot\n");
+    let main = dir.write(
+        "config.wave",
+        "include \"pipe.wave\"\ninclude \"regular.wave\"\n",
+    );
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let fifo_for_thread = fifo.clone();
+    let main_for_thread = main.clone();
+    std::thread::spawn(move || {
+        let direct = load_raw_config(&fifo_for_thread);
+        let included = load_raw_config(&main_for_thread);
+        let _ = tx.send((direct, included));
+    });
+
+    let (direct, included) = rx
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("loading a FIFO config or include must fail promptly without blocking");
+    assert!(
+        direct.is_err(),
+        "loading a FIFO directly should return an error"
+    );
+    let (raw, warnings, _, _) =
+        included.expect("a FIFO include should be skipped with a warning, not fail the load");
+    assert_eq!(raw.terminal, "foot");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("not a regular file")),
+        "expected a non-regular-file warning, got {warnings:?}"
+    );
+}
+
 /// Writes both `DEFAULT_CONFIG_WAVE` and `DEFAULT_KEYBINDS_WAVE` to a
 /// real temp directory and loads them through `load_raw_config`, the
 /// exact code path a real first boot uses (see `load_with_error`) --
@@ -2387,6 +2493,32 @@ fn buoyancy_block_parses_clamps_rules_and_matches_generated_defaults() {
     );
     assert_eq!(config.resolve_window_rules(facts_for("foot")).weight, None);
     assert_eq!(parse_default_config().buoyancy, BuoyancyConfig::default());
+}
+
+#[test]
+fn zero_is_accepted_for_durations_where_it_is_documented() {
+    let entries = wave_entries(
+        "buoyancy {\n\
+             settle = 0ms\n\
+             }\n\
+             swim {\n\
+             snap_duration_ms = 0\n\
+             }\n\
+             animations {\n\
+             interactive {\n\
+             half_life = 0ms\n\
+             }\n\
+             }\n\
+             depth_deck {\n\
+             enabled = true\n\
+             animation_duration_ms = 0\n\
+             }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert_eq!(config.buoyancy.settle_ms, 0);
+    assert_eq!(config.swim.snap_duration_ms, 0);
+    assert_eq!(config.animations.interactive.half_life_ms, 0);
+    assert_eq!(config.classic_depth.animation_duration_ms, 0);
 }
 
 #[test]
@@ -3773,7 +3905,10 @@ fn workspace_transition_defaults_match_generated_config() {
 #[test]
 fn depth_artwork_paths_are_watched_and_relative_to_main_config() {
     let dir = TestDir::new("depth-artwork");
-    let main = dir.write("config.wave", "depth {\n background = \"art with spaces.gif\"\n background_fit = contain\n show_title = false\n}\n");
+    let main = dir.write(
+        "config.wave",
+        "depth {\n background = \"art with spaces.gif\"\n background_fit = contain\n}\n",
+    );
     let (_, config, warnings) =
         Config::reload_staged_from(&main, &wave::TideInfo::default()).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -4467,6 +4602,16 @@ fn shadow_color_keeps_alpha_across_hex_forms() {
 }
 
 #[test]
+fn hex_color_parsers_reject_non_ascii_and_signs_without_panicking() {
+    assert_eq!(parse_rgba_color("a\u{1F600}b"), None);
+    assert_eq!(parse_rgba_color("\u{1F389}aa"), None);
+    assert_eq!(parse_rgba_color("aa\u{1F600}aa"), None);
+    assert_eq!(parse_rgba_color("+f+f+f"), None);
+    assert_eq!(DepthConfig::parse_color("\u{1F389}aa"), None);
+    assert_eq!(parse_ripple_color("a\u{1F600}b"), None);
+}
+
+#[test]
 fn environment_validation_matches_setenv_preconditions() {
     assert!(validate_env_entry("XCURSOR_THEME", "Tide").is_ok());
     assert!(validate_env_entry("", "value").is_err());
@@ -4773,4 +4918,122 @@ fn xwayland_pins_the_x11_scale_unless_turned_off() {
         &[waves::Entry::Assign("pin_x11_scale".into(), "maybe".into())],
     );
     assert!(!xwayland.pin_x11_scale);
+}
+
+#[test]
+fn all_digit_colors_keep_their_leading_zeros() {
+    let dir = TestDir::new("all-digit-colors");
+    let main = dir.write(
+        "config.wave",
+        "gaps = 08\nshadow {\n    color = 00000000\n    inactive_color = 00112233\n    urgent_color = 10203040\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert_eq!(config.gaps, 8);
+    assert_eq!(Some(config.shadow.color), parse_rgba_color("00000000"));
+    assert_eq!(
+        Some(config.shadow.inactive_color),
+        parse_rgba_color("00112233")
+    );
+    assert_eq!(
+        Some(config.shadow.urgent_color),
+        parse_rgba_color("10203040")
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn logged_config_warnings_reach_the_warning_list() {
+    let dir = TestDir::new("logged-config-warnings");
+    let main = dir.write(
+        "config.wave",
+        "shadow {\n    color = not-a-color\n}\ndepth {\n    max_tier = 3\n}\n",
+    );
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("Expected a shadow RGBA color") && w.contains("not-a-color")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("max_tier")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn unknown_top_level_key_is_listed_once_on_reload() {
+    let dir = TestDir::new("unknown-key-once");
+    let main = dir.write("config.wave", "gapz = 4\n");
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    let hits: Vec<_> = warnings.iter().filter(|w| w.contains("gapz")).collect();
+    assert_eq!(hits.len(), 1, "{warnings:?}");
+    assert!(hits[0].contains("did you mean \"gaps\""), "{warnings:?}");
+}
+
+#[test]
+fn unknown_block_and_rule_diagnostics_are_listed_once_on_reload() {
+    let dir = TestDir::new("unknown-block-once");
+    let main = dir.write(
+        "config.wave",
+        "corners {\n    radius = 4\n}\nrule {\n    app_id = \"x\"\n    opacty = 1\n}\n",
+    );
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    for needle in ["corners", "opacty"] {
+        let hits = warnings.iter().filter(|w| w.contains(needle)).count();
+        assert_eq!(hits, 1, "{needle}: {warnings:?}");
+    }
+}
+
+#[test]
+fn shipped_default_config_loads_without_logged_warnings() {
+    // Through the full reload path, so warnings the section parsers only
+    // log are counted too: a first boot must not open the warning panel.
+    let dir = TestDir::new(&format!(
+        "default-config-logged-{:?}",
+        std::thread::current().id()
+    ));
+    dir.write("keybinds.wave", DEFAULT_KEYBINDS_WAVE);
+    dir.write("ebb.wave", DEFAULT_EBB_WAVE);
+    let main = dir.write("config.wave", DEFAULT_CONFIG_WAVE);
+    let (_, _, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("default loads");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn unknown_gesture_and_switch_actions_reach_the_warning_list() {
+    let dir = TestDir::new("unknown-device-actions");
+    let main = dir.write(
+        "config.wave",
+        "input {\n    touchpad {\n        swipe_left = not-an-action\n    }\n}\nswitch_events {\n    lid_close = also-not-an-action\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    assert!(config.switch_events.lid_close.is_none());
+    for (key, action) in [
+        ("swipe_left", "not-an-action"),
+        ("lid_close", "also-not-an-action"),
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("Unknown action") && w.contains(key) && w.contains(action)),
+            "{key}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn keybinds_keep_the_configured_combo_and_action_text() {
+    let raw = lower_entries(&[waves::Entry::Bind("Super+Q".into(), "close-window".into())]);
+    let (config, warnings) = Config::from_raw(raw);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(config.keybinds.len(), 1);
+    assert_eq!(config.keybinds[0].combo, "Super+Q");
+    assert_eq!(config.keybinds[0].action_text, "close-window");
 }
