@@ -70,7 +70,7 @@ on "workspace-changed" {
 }
 ```
 
-`spawn(cmd)` and `action(string)` inside a handler queue an action that runs after the dispatch. Events: `window-opened`, `window-closed`, `window-changed`, `workspace-changed`, `focus-changed`, `urgent-changed`, `depth-changed`, `depth-settings-changed`, `depth-background-changed`, `config-reloaded`, `layout-changed`, `output-changed`, `mode-changed`, `engine-changed`, `scroll-changed`. The same `tide` table powers hardware conditionals at load time: `if tide.backend == "udev" and tide.gpu.vendor == "nvidia" then ... end`.
+`spawn(cmd)` and `action(string)` inside a handler queue an action that runs after the dispatch. Events: `window-opened`, `window-closed`, `window-changed`, `workspace-changed`, `focus-changed`, `urgent-changed`, `depth-changed`, `depth-settings-changed`, `depth-background-changed`, `config-reloaded`, `layout-changed`, `output-changed`, `mode-changed`, `engine-changed`, `scroll-changed`, `ebb-warning`, `ebb-pressure`. The same `tide` table powers hardware conditionals at load time: `if tide.backend == "udev" and tide.gpu.vendor == "nvidia" then ... end`.
 
 **Live queries.** `tidectl eval <expression>` evaluates on the running session's Lua — config variables, section tables, and the live `tide` table are all answerable (`tidectl eval "theme.primary"`, `tidectl eval "tide.workspace"`).
 
@@ -120,7 +120,7 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 | `cursor_always_visible` | bool | `false` | Forces the udev backend's cursor to stay visible even when a client asks to hide it (e.g. a terminal hiding its own pointer glyph after inactivity). Off by default — respecting a client's own hide request is correct behavior; this is an opt-in override. |
 | `cursor_hide_after` | duration | `0` | udev backend only: hides the software cursor after this long without real pointer motion (niri's `cursor.hide-after-inactive-ms`), e.g. `2s` or `2000ms`; `0` disables it. Independent of `cursor_always_visible` — that overrides a *client's* hide request, this is a compositor-driven idle timer, and the two can be combined. |
 | `auto_back_and_forth` | bool | `false` | Re-selecting the already-active workspace jumps back to whichever one was active immediately before it, instead of no-opping (niri's own feature of the same name). |
-| `workspace_name` | repeatable key | none | Names a workspace number for use in `workspace:<name>`/`move-to-workspace:<name>` (niri's `set-workspace-name`, Hyprland's `workspace name:foo`) — `workspace_name = 3 web`, repeat the key once per name. Purely an addressing convenience: the workspace's real identity is still its number. An unknown name at action time warns and no-ops rather than switching. |
+| `workspace_name` | repeatable key | none | Names a workspace number for use in `workspace:<name>`/`move-to-workspace:<name>` (niri's `set-workspace-name`, Hyprland's `workspace name:foo`) — `workspace_name = 3 web`, repeat the key once per name. Purely an addressing convenience: the workspace's real identity is still its number. An unknown name at action time warns and no-ops rather than switching. Classic and Scroll resolve names this way; under Ocean, `workspace:<name>` opens an Ocean bookmark instead and `move-to-workspace` does nothing. |
 | `gaps` | integer | `8` | Pixel gap the tiling engine applies around and between tiles, both layout algorithms. |
 | `workspace_gaps` | repeatable key | none | Per-workspace gap override — `workspace_gaps = 3 0` (workspace 3, no gaps), repeat the key once per workspace. Accepts a `workspace_name` alias in place of the number. Beats both the output-level `gaps` override and the global `gaps`. |
 | `workspace_count` | integer, `0`–`64` | `0` (off) | When set, workspaces `1..=N` are advertised as existing on every output even while empty — by the IPC `workspaces` query and the `ext-workspace-v1` protocol (see below), so a bar can show a persistent strip instead of only the workspaces that currently have windows. `0` restores the original behavior: only a workspace with a window, or the one currently active, is reported. Workspaces themselves stay lazily created either way — this only affects what gets advertised to external tooling, not `Layouts`' own on-demand tree creation, and a manual switch past `N` is still reported truthfully. |
@@ -709,9 +709,18 @@ to the largest real viewport that uses Ocean, or set a positive dimension to
 make that world zone intentionally fixed/larger. Once populated, independent
 reefs expand only for their own monitor; another monitor's reef cannot limit
 their growth. Implicit per-monitor regions start at that monitor's viewport.
-Numbered `workspace:N`
-actions become compatibility jumps to reef/bookmark `N`; they do not create
-workspaces. Reef and configured-bookmark declarations are startup-owned;
+Numbered `workspace:N` and `workspace-on:<output>:N` actions do not create
+workspaces. They jump to app slot N: the Nth window, in opening order, that was
+opened since Ocean became the live engine and is still open. Windows carried
+over from Classic or Scroll are not in the slot list. Independent views count
+only the windows visible on that output, shared views share ordinary windows,
+and a screen pin counts only on its own output. A valid slot requests focus on
+that window and centers the camera on it when the window has world geometry. A
+missing slot does nothing while any slot exists on any output; when there are
+no slots at all, the camera goes to the world origin. `workspace:<name>` jumps
+to the bookmark of that name, `workspace-on:<output>:<name>` does nothing, and
+both forms of `move-to-workspace` warn and do nothing. Reef and
+configured-bookmark declarations are startup-owned;
 runtime saved bookmarks last for the session. The remaining Ocean camera,
 zoom, guide, depth and shared-canvas toggles/tuning hot-reload. Switching from
 shared to independent splits mixed tiling trees by monitor; enabling shared
@@ -781,7 +790,7 @@ ocean {
 | `zoom_step` | float, `1.01`–`3` | `1.2` | Multiplicative keyboard/wheel zoom step. |
 | `depth_enabled` | boolean | `true` | Enables Ocean sink/dredge/surface and Depth Up/Down. Does not affect the 2D camera or zoom. |
 | `reef <name> { x, y, width?, height? }` | nested block | implicit `main` | Local tiling zone in world coordinates. Omitted dimensions follow actual output geometry. `x` and `y` are limited to +/-1073741824 and `width`/`height` to 1048576; out-of-range values are ignored with a warning. |
-| `bookmark <name> { x, y }` | nested block | `home = 0x0` | Named camera top-left position. Reefs also synthesize numeric bookmarks in declaration order for `workspace:N` compatibility. |
+| `bookmark <name> { x, y }` | nested block | `home = 0x0` | Named camera top-left position. Each reef also gets a bookmark named by its number (declaration order) and one named by the reef, reachable with `ocean-bookmark:<N>` and `ocean-bookmark:<name>`. |
 
 ### `compass { }`
 
@@ -1808,7 +1817,7 @@ Dialogs float by themselves, with no rule. A window is a dialog when it names a 
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `app_id` | string, optional | Matches the whole app ID, ignoring ASCII case. At least one of `app_id`/`title`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
+| `app_id` | string, optional | Matches the whole app ID, ignoring ASCII case. At least one of `app_id`/`title`/`app_id_regex`/`title_regex`/`pid`/`xwayland`/`urgent`/`initial_class`/`initial_title`/`initial_class_regex`/`initial_title_regex`/`at_startup`/`tag`/`on_workspace` is required — a rule with none of these never matches anything. |
 | `title` | string, optional | Matches case-insensitively, anywhere in the string. |
 | `app_id_regex` | regular expression, optional | Rust regex matched against the full app ID string. Combines with other criteria in the same rule. |
 | `title_regex` | regular expression, optional | Rust regex matched against the title. Use `(?i)` for case-insensitive matching. |
@@ -2080,8 +2089,11 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 
 **Windows**
 - `close-window`
+- `close-app:<app_id>` — send a graceful close request to every window of that app ID that is mapped in the compositor's scene right now (a dock's "quit app"). Windows on hidden workspaces and parked tabs can be outside that set
 - `toggle-floating`
 - `toggle-fullscreen`
+- `toggle-border-fullscreen` (alias `toggle-maximize`, the shipped `Super+M` bind) — toggle a floating window between its saved geometry and the output's usable area, after reserved layer-shell space and gaps, keeping borders and decoration, unlike `toggle-fullscreen`. A tiled window keeps its tile. In Ocean a maximized window ignores the camera. Same geometry as a client-requested maximize.
+- `toggle-float-ambient` — toggle continuous ambient motion on the focused floating window (see `physics { }`)
 - `toggle-pin`
 - `toggle-output-pin` — pin/unpin the focused window to whichever output it's currently on, the runtime counterpart to `rule { pin_output }`. Unlike `toggle-pin` (workspace-sticky, floating-only), this has nothing to do with tiling state.
 - `toggle-pseudo-tile`
@@ -2150,15 +2162,15 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `cycle-tab-next` / `cycle-tab-prev`
 
 **Workspaces**
-- `workspace:<N>` — Classic switches to workspace `N`; Ocean jumps to numeric bookmark/reef `N` without creating a workspace
-- `workspace-on:<output-name>:<N>` — the same switch on the named output instead of the focused one; meant for bars, where a click on one monitor's workspace strip must not switch the monitor that holds the focused window (`tidectl workspace-on DP-4 3`)
+- `workspace:<N>` — Classic and Scroll switch to workspace `N`; Ocean jumps to app slot `N` (see the Ocean section) without creating a workspace
+- `workspace-on:<output-name>:<N>` — the same switch on the named output instead of the focused one; meant for bars, where a click on one monitor's workspace strip must not switch the monitor that holds the focused window (`tidectl workspace-on DP-4 3`). Under Ocean a numbered ref jumps to that app slot on the named output, and a named ref does nothing
 - `workspace-down` / `workspace-up` (aliases `focus-workspace-down` / `focus-workspace-up`) — step one numbered workspace on the focused output; in Scroll the step slides vertically as a camera move. Clamps at workspace 1 (workspace 0 is the scratchpad)
 - `focus-workspace-previous` (alias `workspace-previous`) — go back to the workspace that was active on this output before the current one, like Alt+Tab for workspaces; pressing it again alternates between the two, except after a return into a scratchpad, where the next press does nothing. Does nothing without history, from a scratchpad, or in Ocean. Pressed twice before a workspace animation has run, the second press cancels the first
-- `move-to-workspace:<N>` — move the focused window to workspace `N`
+- `move-to-workspace:<N>` — move the focused window to workspace `N`. Under Ocean it warns and does nothing
 - `swap-workspaces:<output-name>` — swap this output's and the named output's active-workspace content
-- `workspace:<name>` / `move-to-workspace:<name>` — same two actions, addressed by a `workspace_name` alias instead of a number (see below) — a workspace's real identity is always its number, this is just another way to spell it
+- `workspace:<name>` / `move-to-workspace:<name>` — same two actions in Classic and Scroll, addressed by a `workspace_name` alias instead of a number (see below) — a workspace's real identity is always its number, this is just another way to spell it. Under Ocean, `workspace:<name>` opens the bookmark of that name and `move-to-workspace:<name>` warns and does nothing
 
-**Ocean camera** (removed from keyboard matching while Classic is selected). `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean (when `ocean.depth_enabled` is true) and the Depth Deck section's behavior under Classic and Scroll (when `depth_deck.enabled` is true) — see that section below, not two separately named actions.
+**Ocean camera.** The `ocean-*` camera binds (pan, zoom, center-focused, bookmark, save-bookmark, dredge and surface) are skipped while Classic or Scroll is live. Key matching then continues, so another bind can still take the press, and otherwise it goes to the focused client unless a helper key consumes it. `resize-to-monitor` is not skipped, so its bind can match outside Ocean even though the action does nothing there. `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
 - `ocean-pan-left` / `ocean-pan-right` / `ocean-pan-up` / `ocean-pan-down` — glide only the current output camera by `ocean.camera_step` screen pixels
 - `ocean-zoom-in` / `ocean-zoom-out` / `ocean-zoom-reset` — scale the continuous world around the output center
 - `ocean-center-focused` — center the camera on the focused window without moving that window in world space
@@ -2167,8 +2179,8 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `ocean-save-bookmark:<name>` — store the current camera position for this session without rewriting config
 - `depth-down` / `depth-up` — travel to the next/previous meaningful world Y: a reef origin or explicitly floating/sunk window, never a local tile row
 - `sink-window` — make the focused window a world floater and place it immediately below the current viewport
-- `ocean-dredge-window` — pull the nearest floating window below the viewport into its center
-- `ocean-surface-window` — place the focused window at world Y=0 and center the camera on it
+- `ocean-dredge-window` (alias `dredge-window`) — pull the nearest floating window below the viewport into its center
+- `ocean-surface-window` (alias `surface-window`) — place the focused window at world Y=0 and center the camera on it
 
 The generated example uses `$move = CTRL` for camera arrows and keyboard zoom,
 while pointer-anchored wheel zoom uses `drag_modifier`. Depth examples use
@@ -2185,7 +2197,7 @@ rewriting a line removes or changes it completely.
 - `depth-down` / `depth-up` — rotate the focused tile through its workspace's deck directly; Down on an empty deck parks the focused window first
 - `sink-window` — park the focused ordinary tiled window in this workspace's deck
 - `dive` — toggle the current workspace's deck overlay
-- `depth-next` / `depth-prev` — move the selected deck card, wrapping
+- `depth-next` / `depth-prev` (alias `depth-previous`) — move the selected deck card, wrapping
 - `depth-select` — exact-slot swap recall, or ordinary tiled restore with no compatible focus target
 - `depth-cancel` — close the deck without changing windows
 
@@ -2223,7 +2235,7 @@ in independent mode, and serves as an input/focus hint in shared mode.
 
 `diagnostics` is the compositor-side half of `tidectl doctor`/`report`: version, git commit, build profile and date, backend (`winit`/`udev`), uptime, spatial engine, `water_effects`, config path and current parse warnings, XWayland enablement, session-lock state, layer-surface count, and keybind/mode counts. It exists so a bug report can state exactly which build ran without guessing from the host.
 
-**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to all channels. The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list, so a typo'd filter is visible at handshake time instead of silently matching nothing), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. The connection's lifetime is the subscription's lifetime.
+**Subscribe (event stream).** The same socket also supports a long-lived mode for reactive widgets (a waybar module, an eww `deflisten`, a QuickShell socket reader) that shouldn't have to poll the queries above. Send `{"request": "subscribe", "events": ["window", "workspace", "focus", "urgent", "depth", "config", "layout"]}` as the first and only request on a fresh connection; omitting `events` (or sending an empty array) subscribes to every channel (window, workspace, focus, urgent, depth, config, layout, output, mode, engine, scroll, ebb). The server replies with one ack line (`{"ok": true, "data": {"subscription_id": <n>, "events": [...]}}` — the resolved channel list), then keeps the connection open and writes one `{"event": "<kind>", "data": ...}` line per matching change until the client disconnects. An unknown channel name rejects the whole request with `{"ok": false, "error": "invalid request: unknown variant ..."}`, which names the valid channels, and no subscription is created. The connection's lifetime is the subscription's lifetime.
 
 Event kinds: `window-opened` / `window-closed` / `window-changed` (channel `window`), `workspace-changed` (`workspace`), `focus-changed` (`focus`), `urgent-changed` (`urgent`), `depth-changed` / `depth-settings-changed` / `depth-background-changed` (`depth`), `config-reloaded` (`config`), `layout-changed` (`layout`), `output-changed` (`output`), `mode-changed` (`mode`), `engine-changed` (`engine`), `scroll-changed` (`scroll`), `ebb-warning` / `ebb-pressure` (`ebb`). `output-changed` carries `{output, change, info}` with `change` one of `added`/`removed`/`changed` (mode, scale, position or transform) and `info` the output's `outputs` entry (`null` once removed). `mode-changed` carries `{mode}` (`null` back at the base binds). `engine-changed` carries `{from, to}`. `scroll-changed` carries `{output, workspace, offset, columns}`, each column `{width, windows: [window_id...]}`, whenever a Scroll strip moves or its columns change. These four are detected once per event-loop dispatch, so every path that changes the state reports it. While a pointer drag or touchpad swipe is in progress, `scroll-changed` is held back and sent once with the final state when it ends. `layout-changed` carries the same object `keyboard-layouts` returns and fires both for `switch-layout` and for a `grp:` xkb key that changes the group, so a bar never has to poll. Window-carrying events embed the same object shape the `windows` query returns; XDG title/app-id requests emit `window-changed` immediately and do not require a later surface commit. `focus-changed` is `null` when focus clears to nothing, and `window-closed` carries the closed window's last-known `window_id`/`app_id`/`title` directly (its tracking state is already gone by the time the event serializes). A subscriber that falls behind (roughly a quarter-meg of unwritten JSON) is disconnected outright rather than let its backlog grow unbounded.
 
@@ -2343,7 +2355,11 @@ Everything else on the original protocol/rice compatibility list is implemented.
 `tidectl focus-app <app_id>` selects the most recently focused matching live
 window, including hidden workspaces. Both navigate to the existing owner;
 neither transfers a window to a different monitor. The equivalent bind actions
-are `focus-window:<ID>` and `focus-app:<app_id>`. IDs last only for the current
+are `focus-window:<ID>` and `focus-app:<app_id>`. `close-app:<app_id>` sends a
+graceful close request to every window of that app ID that is mapped in the
+compositor's scene right now (a dock's "quit app"); windows on hidden
+workspaces and parked tabs can be outside that set, and an app that confirms
+before closing handles the request itself. IDs last only for the current
 mapping lifetime; a closed/remapped window must be resolved again.
 
 For notification producers, `tidectl --json resolve-window --pid <PID>` walks
