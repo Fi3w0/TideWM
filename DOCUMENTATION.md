@@ -1120,7 +1120,7 @@ Controls compositor-owned window geometry. TideWM clips the main toplevel surfac
 ```wave
 rounding {
     enabled = true
-    radius = 18 18 12 12
+    radius = [18, 18, 12, 12]
     power = 2.35
     antialias = 1
     clip = true
