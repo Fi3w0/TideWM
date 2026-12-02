@@ -1836,3 +1836,14 @@ mod windowed_fullscreen_tests;
 #[cfg(test)]
 #[path = "track_layout_tests.rs"]
 mod track_layout_tests;
+
+#[cfg(test)]
+mod effect_block_tests;
+#[cfg(test)]
+mod rule_lowering_tests;
+#[cfg(test)]
+mod spatial_parse_tests;
+#[cfg(test)]
+mod value_helper_tests;
+#[cfg(test)]
+mod world_block_tests;

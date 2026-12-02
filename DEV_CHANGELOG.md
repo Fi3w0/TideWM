@@ -116,6 +116,21 @@ Every TideWM release in full technical detail, newest first. For a short summary
 - DOCUMENTATION.md now tables every `diagnostics` and `perf` key, including `memory_tier` selection, the split between `perf`'s top-level and per-output tables, byte-valued fields and the `tide_texture_estimate` / `custom_shaders` parts.
 - DOCUMENTATION.md now tables the complete `windows` entry: floating, pinned, pseudo-tiled, fullscreen, urgent, maximized, focused, pid, geometry, the Scroll position object and the Ocean `entry_output`, with an example.
 - DOCUMENTATION.md now tables the exact `outputs`, `workspaces` and `layers` IPC replies, and says that `native_render` belongs to `perf`'s output entries rather than the `outputs` query.
+- Added 16 tests for window, layer and workspace rule lowering, covering
+  every key group, the aliases, the opacity precedence table and the
+  `matches` criteria.
+- Added 20 tests for the Ocean, compass, minimap, float physics, Depth and
+  Scroll blocks, including nested `wave`, `reef` and `bookmark` entries and
+  duplicate-name replacement.
+- Added 12 tests for the small effect blocks (`snap`, `vessels`, `sway`,
+  `currents`, `buoyancy`, `swim`), covering every key, its aliases, the
+  clamp and reject boundaries, and foreign or repeated entries.
+- Added 14 tests for the spatial enum and workspace list parsers
+  (`parse_viscosity`, `parse_layout_algorithm`, `parse_master_orientation`,
+  `parse_split_bias`, `parse_workspace_gaps`, `parse_workspace_names`).
+- Added 21 tests for the config value helpers (`parse_list_value`,
+  `list_items`, `parse_u32_list`, the duration parsers, `parse_bool`,
+  `parse_f32_clamped` and the `set_*` mutators).
 - `visible_stack_at` checks opacity across the whole drawn surface tree of
   each window and layer (`surface_tree_opaque_at`): the root, its
   subsurfaces at their `SurfaceView` offsets, and its popups (with their
