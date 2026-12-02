@@ -4,6 +4,14 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- Docs: `DOCUMENTATION.md` gains a `physics { }` section (tiers, keys,
+  `toggle-float-ambient`, `max_offset`/`radius`/`falloff` limits) and the
+  `float_physics` rule row. The caustics section documents the `idle_fps` and
+  `idle_after` decay tiers. `WAVE.md` examples use real border keys with a
+  preceding `theme` block, a hardware conditional that overrides
+  `allow_tearing`, `@mod` where `$mod` is used, `$mod+$i` workspace binds, and a
+  literal combo in raw `script { }` binds.
+
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame

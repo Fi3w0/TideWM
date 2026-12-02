@@ -4,6 +4,10 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- The docs now cover the `physics { }` block and the per-app `float_physics`
+  rule key, the caustics idle frame-rate decay (`idle_fps`, `idle_after`),
+  and the Wave examples that did not load now do.
+
 - Changing a monitor's mode while a tearing game is fullscreen no longer
   risks a black screen or a stuck frame, and a failed change that is undone
   no longer leaves the cursor or the picture out of date.

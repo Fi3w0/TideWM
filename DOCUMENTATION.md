@@ -501,25 +501,35 @@ sway {
 
 Optional tiered motion for floating windows. It is explicitly opt-in: `tier`
 defaults to `off`, and `water_effects = false` bypasses it regardless of this
-block. A matching `rule { float_physics = off|light|full }` overrides the tier
-per app. When enabled for a window it takes over from `sway` for that window;
-the two never stack. `light` is a render-only bob-and-drift that decays to
-rest, so an idle desktop ticks no frames. `full` simulates floating windows as
-mass-spring bodies with collisions and an optional traveling wave field, and is
-intended for capable hardware. `toggle-float-ambient` toggles a continuous
-"sitting on water" nudge on the focused floating window (`light` tier).
+block. To set the tier for one app, put `float_physics = off`, `light` or
+`full` inside a `rule { }` block (see the rule table). A drag kick uses the
+window's resolved tier when it is not `off`, and falls back to `sway`
+(when enabled) otherwise, so the two never stack on one window. A sway that is already running
+when you change the config can still finish. `light` is a render-only
+bob-and-drift that decays to rest; light-tier kicks stop requesting frames once
+they settle. `full` simulates floating windows as mass-spring bodies with
+collisions and an optional traveling wave field, and is intended for capable
+hardware. Window maps and workspace transitions also kick nearby floaters.
+
+`toggle-float-ambient` toggles continuous motion on the focused floating
+window. It does not depend on the tier and can be called with
+`water_effects = false`, and a tiled window ignores it. The motion keeps its
+output redrawing until you toggle it off. A config reload that changes anything
+turns it off for windows with no active physics (tier `off`, or
+`water_effects = false`). Its size comes from `max_offset`
+and its speed from `ambient_period_s`.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `tier` | `off` \| `light` \| `full` | `off` | Selects the mechanic. |
 | `response` | float, `0`–`1` | `0.08` | Fraction of each disturbance converted into displacement (`light`) or velocity (`full`). `gain` is an alias. |
-| `max_offset` | float, `0`–`128` | `24.0` | Hard cap on the combined offset in logical pixels. `amplitude` is an alias. |
+| `max_offset` | float, `0`–`128` | `24.0` | In logical pixels: caps a `light` kick's combined offset and a `full` spring's offset, and is the amplitude of the ambient motion. `0` removes the cap on kicks and springs and gives the ambient motion zero amplitude. `amplitude` is an alias. |
 | `frequency` | float, `0.1`–`10` | `1.6` | `light`: oscillations per second. `full`: spring natural frequency. |
 | `damping` | float, `0.1`–`20` | `3.0` | `light`: decay rate. `full`: spring drag. |
 | `bob_ratio` | float, `0`–`2` | `0.6` | `light` only: share of a disturbance always added to the vertical term. |
-| `radius` | float, `0`–`2048` | `256` | Logical pixels around a disturbance within which neighbors are also rocked. `0` limits kicks to the source window. |
-| `falloff` | bool | `true` | Neighbors inside `radius` share a scaled fraction of each disturbance. |
-| `ambient_period_s` | float, `0.5`–`60` | `5.0` | `light` only: period of the `toggle-float-ambient` nudge, in seconds. |
+| `radius` | float, `0`–`2048` | `256` | Logical pixels around a disturbance within which neighbors are also rocked. `0` limits kicks to floaters centered on the disturbance. |
+| `falloff` | bool | `true` | Neighbors inside `radius` share a scaled fraction of each disturbance. `false` limits kicks to floaters centered on the disturbance. |
+| `ambient_period_s` | float, `0.5`–`60` | `5.0` | Period of the dominant oscillation of the `toggle-float-ambient` motion, in seconds. |
 | `restitution` | float, `0`–`1` | `0.3` | `full` only: collision bounciness. `bounciness` is an alias. |
 | `bounce_off_edges` | bool | `true` | `full` only: windows bounce off their output edge. |
 | `wave { }` | block | enabled | `full` only: `enabled` (bool, default `true`), `amplitude` (float `0`–`128`, default `10`), `wavelength` (float `10`–`4096`, default `400`), `speed` (float `-2000`–`2000`, default `60`). |
@@ -1385,8 +1395,8 @@ glass {
 
 Ambient caustic light patterns over the wallpaper, below windows. One
 analytical full-output shader element per output: no texture, no framebuffer,
-no element at all when disabled or locked. Works under both Classic and Ocean
-engines. `water_effects = false` is the master bypass.
+no element at all when disabled or locked. Works under the Classic, Scroll and
+Ocean engines. `water_effects = false` is the master bypass.
 
 The motion model preserves the idle-zero-frames rule by default: `fps = 0`
 animates only on frames that are already being rendered for some other reason
@@ -1395,7 +1405,9 @@ caustics that read as part of the wallpaper. A non-zero `fps` opts into
 continuous drift at roughly that rate while you are active. After idle
 thresholds with no input the rate steps down, never up: by default to 30 fps
 after 5 minutes, 15 fps after 10 minutes and 10 fps after 30 minutes (each
-capped at `fps`). A tier of 0 freezes the caustics and stops their frames.
+capped at `fps`). Each elapsed tier can only lower the current rate, never raise
+it. A tier of 0 freezes the caustics and stops their frames. If the two lists
+differ in length, the extra entries of the longer one are ignored.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -1404,7 +1416,7 @@ capped at `fps`). A tier of 0 freezes the caustics and stops their frames.
 | `color` | color | `8CDDFF` | RGB tint of the light ridges. Uses the same color formats as `ripple.color`. |
 | `scale` | float | `1.0` | Pattern size multiplier; higher packs more cells per output, clamped to `0.1`–`8`. |
 | `speed` | float | `1.0` | Phase drift speed multiplier, clamped to `0`–`8`. |
-| `fps` | integer | `0` | `0` piggybacks on damage-driven frames. `1`–`60` opts into constant motion at roughly that rate. |
+| `fps` | integer | `0` | `0` piggybacks on damage-driven frames. `1`–`60` opts into continuous motion at roughly that rate while you are active, subject to idle decay. |
 | `idle_fps` | list of integers | `[30, 15, 10]` | Rates for the idle tiers, a list of one or more. Each tier is capped at `fps`. |
 | `idle_after` | list of durations | `[5m, 10m, 30m]` | Idle time for each tier, ascending, a list of one or more. Pairs with `idle_fps` by position. The key is `idle_after`, not `idle_after_ms`. |
 
