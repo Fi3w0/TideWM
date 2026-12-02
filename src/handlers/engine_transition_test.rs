@@ -192,7 +192,7 @@ pub(super) fn run_isolated_in(module: &str, test: &str, config: &str, marker: &s
 /// client.
 pub(super) fn two_output_fixture() -> Fixture {
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -676,7 +676,7 @@ fn refused_engine_switch_keeps_the_request_and_retries_on_reload() {
         return;
     }
     let mut event_loop: EventLoop<'static, Tide> = EventLoop::try_new().unwrap();
-    let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let mut state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let config = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap())
         .join("tidewm/config.wave");
     std::fs::write(

@@ -406,7 +406,7 @@ impl Fixture {
     /// for tests of states newer than version 1 (`suspended` needs 6).
     pub fn with_window_xdg(xdg_version: u32) -> (Self, Point<i32, Logical>) {
         let mut event_loop = EventLoop::try_new().unwrap();
-        let state = Tide::new(&mut event_loop, Display::new().unwrap());
+        let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
         let (server, peer) = UnixStream::pair().unwrap();
         state
             .display_handle

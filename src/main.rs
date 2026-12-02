@@ -1069,9 +1069,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )?;
 
-    let display: Display<Tide> = Display::new()?;
-    let mut state = Tide::new(&mut event_loop, display);
-
     // Nested (WAYLAND_DISPLAY or DISPLAY set: there's a host compositor/X
     // server to open a window in) vs standalone TTY session, same
     // convention anvil and niri use for their own backend auto-selection.
@@ -1079,15 +1076,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `env { }` can't retroactively change which backend gets picked.
     let nested =
         std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
+    let (native_session, seat_name) = crate::backend::seat::open(nested)?;
+    let mut state = Tide::new(&mut event_loop, Display::new()?, &seat_name);
 
     apply_user_env(&state.config.env);
 
-    if nested {
+    if let Some(session) = native_session {
+        state.backend_name = "udev";
+        crate::backend::udev::init_udev(&mut event_loop, &mut state, session)?;
+    } else {
         state.backend_name = "winit";
         crate::backend::winit::init_winit(&mut event_loop, &mut state)?;
-    } else {
-        state.backend_name = "udev";
-        crate::backend::udev::init_udev(&mut event_loop, &mut state)?;
     }
     // Virtual outputs from `virtual_output` blocks join after the real ones,
     // so automatic placement puts them beyond every connected monitor.
