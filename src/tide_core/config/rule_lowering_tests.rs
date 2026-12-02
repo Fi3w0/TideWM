@@ -53,7 +53,9 @@ fn window_rule_pid_and_workspaces_parse_as_integers() {
     assert_eq!(rule.workspace, Some(3));
     assert_eq!(rule.on_workspace, Some(0));
 
-    // A negative PID parses; a negative workspace number does not.
+    // Zero and negative PIDs parse; a negative workspace number does not.
+    let rule = lower_window_rule_block(&[assign("pid", "0")]);
+    assert_eq!(rule.pid, Some(0));
     let rule = lower_window_rule_block(&[
         assign("pid", "-5"),
         assign("workspace", "-1"),
@@ -271,6 +273,35 @@ fn window_rule_bool_keys_lower_and_ignore_bad_values() {
     let rule = lower_window_rule_block(&[assign("snap", "maybe")]);
     assert_eq!(rule.snap, None);
 
+    // Optional boolean match criteria, including the `is_xwayland` alias.
+    let rule = lower_window_rule_block(&[
+        assign("urgent", "true"),
+        assign("is_xwayland", "true"),
+        assign("at_startup", "true"),
+    ]);
+    assert_eq!(rule.urgent, Some(true));
+    assert_eq!(rule.is_xwayland, Some(true));
+    assert_eq!(rule.at_startup, Some(true));
+
+    let rule = lower_window_rule_block(&[
+        assign("urgent", "false"),
+        assign("xwayland", "false"),
+        assign("at_startup", "false"),
+    ]);
+    assert_eq!(rule.urgent, Some(false));
+    assert_eq!(rule.is_xwayland, Some(false));
+    assert_eq!(rule.at_startup, Some(false));
+
+    let rule = lower_window_rule_block(&[
+        assign("urgent", "maybe"),
+        assign("xwayland", "maybe"),
+        assign("is_xwayland", "maybe"),
+        assign("at_startup", "maybe"),
+    ]);
+    assert_eq!(rule.urgent, None);
+    assert_eq!(rule.is_xwayland, None);
+    assert_eq!(rule.at_startup, None);
+
     // A bad value after a good one leaves the earlier value in place.
     let rule = lower_window_rule_block(&[
         assign("float", "true"),
@@ -334,10 +365,7 @@ fn window_rule_enum_keys_lower_and_reject_bad_values() {
     }
     let rule = lower_window_rule_block(&[assign("glass_mode", "frost")]);
     assert_eq!(rule.glass, Some(GlassMode::Frost));
-    let rule = lower_window_rule_block(&[
-        assign("glass", "Water"),
-        assign("glass_mode", "glass"),
-    ]);
+    let rule = lower_window_rule_block(&[assign("glass", "Water"), assign("glass_mode", "glass")]);
     assert_eq!(rule.glass, None);
 
     for (value, mode) in [
@@ -350,7 +378,10 @@ fn window_rule_enum_keys_lower_and_reject_bad_values() {
         assert_eq!(rule.ebb, Some(mode), "ebb = {value}");
     }
     let rule = lower_window_rule_block(&[assign("ebb", " Low")]);
-    assert_eq!(rule.ebb, None, "an ebb value is not trimmed before matching");
+    assert_eq!(
+        rule.ebb, None,
+        "an ebb value is not trimmed before matching"
+    );
 
     for (value, tier) in [
         ("off", FloatPhysicsTier::Off),
@@ -366,7 +397,10 @@ fn window_rule_enum_keys_lower_and_reject_bad_values() {
     let rule = lower_window_rule_block(&[assign("shader", "none")]);
     assert_eq!(rule.shader, Some(ShaderAssignment::None));
     let rule = lower_window_rule_block(&[assign("shader", "MyEffect")]);
-    assert_eq!(rule.shader, Some(ShaderAssignment::Named("myeffect".into())));
+    assert_eq!(
+        rule.shader,
+        Some(ShaderAssignment::Named("myeffect".into()))
+    );
     let rule = lower_window_rule_block(&[assign("shader", "not a name")]);
     assert_eq!(rule.shader, None);
 }
@@ -396,6 +430,16 @@ fn window_rule_sub_blocks_set_only_their_own_overrides() {
     let shadow = rule.shadow.expect("shadow block sets overrides");
     assert_eq!(shadow.enabled, Some(false));
     assert_eq!(shadow.softness, None);
+
+    let rule = lower_window_rule_block(&[block(
+        "rounding",
+        "",
+        vec![assign("radius", "8"), assign("bogus", "1")],
+    )]);
+    let rounding = rule.rounding.expect("rounding block sets overrides");
+    assert_eq!(rounding.enabled, None);
+    assert_eq!(rounding.top_left, Some(8.0));
+    assert_eq!(rounding.bottom_right, Some(8.0));
 
     let rule = lower_window_rule_block(&[block(
         "corners",
@@ -493,10 +537,7 @@ fn layer_rule_lowers_every_key_clamping_and_rejecting() {
     assert_eq!(rule.shader, Some(ShaderAssignment::None));
     assert_eq!(rule.ignore_alpha, Some(0.25));
 
-    let rule = lower_layer_rule_block(&[
-        assign("dim_amount", "-1"),
-        assign("ignore_alpha", "2"),
-    ]);
+    let rule = lower_layer_rule_block(&[assign("dim_amount", "-1"), assign("ignore_alpha", "2")]);
     assert_eq!(rule.dim_amount, Some(0.0));
     assert_eq!(rule.ignore_alpha, Some(1.0));
 
@@ -526,9 +567,12 @@ fn layer_rule_lowers_every_key_clamping_and_rejecting() {
 fn layer_rule_matches_namespace_by_case_sensitive_substring() {
     let rule = lower_layer_rule_block(&[assign("namespace", "bar")]);
     assert!(rule.matches("waybar"));
-    assert!(rule.matches("Waybar"), "the namespace check is case-sensitive");
+    assert!(rule.matches("Waybar"), "Waybar contains lowercase bar");
     assert!(rule.matches("bar"));
-    assert!(!rule.matches("Bar"), "an upper-case needle does not fit");
+    assert!(
+        !rule.matches("Bar"),
+        "capitalized haystack does not match lowercase bar"
+    );
 
     let rule = lower_layer_rule_block(&[assign("namespace", "waybar")]);
     assert!(!rule.matches("bar"), "the rule namespace must fit inside");
@@ -579,12 +623,21 @@ fn workspace_rule_lowers_every_key_rejecting_bad_values() {
         assign("border", "on"),
     ]);
     assert_eq!(rule.layout, Some(LayoutAlgorithm::Floating));
-    assert_eq!(rule.shadow.unwrap().enabled, Some(false));
-    let rounding = rule.rounding.unwrap();
+    assert_eq!(
+        rule.shadow.expect("shadow = none sets overrides").enabled,
+        Some(false)
+    );
+    let rounding = rule.rounding.expect("rounding = 12 sets overrides");
     assert_eq!(rounding.enabled, Some(true));
     assert_eq!(rounding.top_left, Some(12.0));
     assert_eq!(rounding.bottom_left, Some(12.0));
-    assert_eq!(rule.border.unwrap().enabled, Some(true));
+    assert_eq!(
+        rule.border.expect("border = on sets overrides").enabled,
+        Some(true)
+    );
+
+    let bsp = lower_workspace_rule_block(&[assign("layout", "bsp")]);
+    assert_eq!(bsp.layout, Some(LayoutAlgorithm::Bsp));
 
     let rule = lower_workspace_rule_block(&[
         assign("workspace", "abc"),
@@ -637,4 +690,13 @@ fn workspace_rule_sub_blocks_and_corners_alias_lower() {
     let border = rule.border.expect("border block sets overrides");
     assert_eq!(border.width, Some(4.0));
     assert_eq!(border.enabled, None);
+
+    let rule = lower_workspace_rule_block(&[block(
+        "rounding",
+        "",
+        vec![assign("radius", "9"), assign("bogus", "1")],
+    )]);
+    let rounding = rule.rounding.expect("rounding block sets overrides");
+    assert_eq!(rounding.top_left, Some(9.0));
+    assert_eq!(rounding.power, None);
 }

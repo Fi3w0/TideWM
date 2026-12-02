@@ -38,7 +38,10 @@ fn snap_block_lowers_every_key_clamping_and_rejecting() {
     assert_eq!(snap.gap, Some(12));
     assert!(!snap.preview);
     assert!(!snap.fullscreen);
-    assert_eq!(snap.preview_color, [17.0 / 255.0, 34.0 / 255.0, 51.0 / 255.0]);
+    assert_eq!(
+        snap.preview_color,
+        [17.0 / 255.0, 34.0 / 255.0, 51.0 / 255.0]
+    );
     assert_eq!(snap.preview_opacity, 0.5);
 
     // Aliases and the preset spellings the arm accepts.
@@ -52,10 +55,15 @@ fn snap_block_lowers_every_key_clamping_and_rejecting() {
         ],
     );
     assert_eq!(snap.preset, crate::snap::SnapPreset::Quarters);
-    assert_eq!(snap.preview_color, [68.0 / 255.0, 85.0 / 255.0, 102.0 / 255.0]);
+    assert_eq!(
+        snap.preview_color,
+        [68.0 / 255.0, 85.0 / 255.0, 102.0 / 255.0]
+    );
     assert_eq!(snap.preview_opacity, 0.75);
     apply_snap_block(&mut snap, &[assign("preset", " HALVES ")]);
     assert_eq!(snap.preset, crate::snap::SnapPreset::Halves);
+    apply_snap_block(&mut snap, &[assign("preset", "quarters")]);
+    assert_eq!(snap.preset, crate::snap::SnapPreset::Quarters);
 
     // Boundaries are clamped, not rejected.
     let mut snap = SnapConfig::default();
@@ -88,11 +96,13 @@ fn snap_block_lowers_every_key_clamping_and_rejecting() {
     assert_eq!(snap.distance, 512);
     assert_eq!(snap.gap, Some(256));
 
-    // The gap spellings that clear the override.
-    apply_snap_block(&mut snap, &[assign("gap", "inherit")]);
-    assert_eq!(snap.gap, None);
-    apply_snap_block(&mut snap, &[assign("gap", "  auto  ")]);
-    assert_eq!(snap.gap, None, "the word is trimmed before matching");
+    // Every gap spelling that clears an existing override.
+    for clear in ["workspace", "inherit", "  auto  "] {
+        apply_snap_block(&mut snap, &[assign("gap", "12")]);
+        assert_eq!(snap.gap, Some(12));
+        apply_snap_block(&mut snap, &[assign("gap", clear)]);
+        assert_eq!(snap.gap, None, "snap.gap = {clear:?} clears the override");
+    }
 
     // Bad types, NaN and failed zone lists leave the field alone.
     let mut snap = SnapConfig::default();
@@ -158,19 +168,23 @@ fn vessels_block_lowers_every_key_clamping_and_rejecting() {
     assert_eq!(vessels.max_splits, 1);
 
     // Clamped or rejected exactly as the arm says.
+    let default_max_splits = VesselsConfig::default().max_splits;
     let mut vessels = VesselsConfig::default();
     apply_connected_vessels_block(
         &mut vessels,
         &[assign("falloff", "1.5"), assign("max_splits", "0")],
     );
     assert_eq!(vessels.falloff, 1.0);
-    assert_eq!(vessels.max_splits, 4, "0 is outside 1 to 8 and is rejected");
+    assert_eq!(
+        vessels.max_splits, default_max_splits,
+        "0 is outside 1 to 8 and is rejected"
+    );
     apply_connected_vessels_block(
         &mut vessels,
         &[assign("falloff", "-0.5"), assign("max_splits", "9")],
     );
     assert_eq!(vessels.falloff, 0.0);
-    assert_eq!(vessels.max_splits, 4);
+    assert_eq!(vessels.max_splits, default_max_splits);
 
     let mut vessels = VesselsConfig::default();
     apply_connected_vessels_block(
@@ -306,13 +320,13 @@ fn currents_block_lowers_every_key_clamping_and_rejecting() {
             assign("enabled", "true"),
             assign("direction", "down"),
             assign("strength", "32"),
-            assign("period", "14s"),
+            assign("period", "20s"),
         ],
     );
     assert!(currents.enabled);
     assert_eq!(currents.direction_degrees, 90.0);
     assert_eq!(currents.strength, 32.0);
-    assert_eq!(currents.period_ms, 14_000);
+    assert_eq!(currents.period_ms, 20_000);
 
     // Every cardinal spelling, upper case and surrounding spaces included.
     for (value, degrees) in [
@@ -365,7 +379,7 @@ fn currents_block_lowers_every_key_clamping_and_rejecting() {
     );
     assert_eq!(currents, CurrentsConfig::default());
     apply_currents_block(&mut currents, &[assign("period", "121s")]);
-    assert_eq!(currents.period_ms, 14_000);
+    assert_eq!(currents.period_ms, CurrentsConfig::default().period_ms);
 }
 
 #[test]
@@ -378,12 +392,12 @@ fn currents_block_ignores_unknown_keys_bad_later_values_and_foreign_entries() {
             assign("bogus", "1"),
             foreign_entry(),
             assign("direction", "left"),
-            assign("direction", "west"),
+            assign("direction", "south"),
             assign("direction", "banana"),
         ],
     );
     assert_eq!(currents.strength, 20.0);
-    assert_eq!(currents.direction_degrees, 180.0);
+    assert_eq!(currents.direction_degrees, 90.0);
 }
 
 #[test]
@@ -444,9 +458,12 @@ fn buoyancy_block_lowers_every_key_clamping_and_rejecting() {
     assert_eq!(buoyancy, BuoyancyConfig::default());
     apply_buoyancy_block(&mut buoyancy, &[assign("settle", "5001ms")]);
     assert_eq!(
-        buoyancy.settle_ms, 240,
+        buoyancy.settle_ms,
+        BuoyancyConfig::default().settle_ms,
         "settle above 5s is rejected, not clamped"
     );
+    apply_buoyancy_block(&mut buoyancy, &[assign("settle", "5s")]);
+    assert_eq!(buoyancy.settle_ms, 5_000);
 }
 
 #[test]
@@ -503,9 +520,15 @@ fn swim_block_lowers_every_key_clamping_and_rejecting() {
     assert_eq!(swim.neighbors, 1);
     apply_swim_block(&mut swim, &[assign("neighbors", "5")]);
     assert_eq!(swim.neighbors, 4);
-    apply_swim_block(&mut swim, &[assign("response", "0"), assign("snap_duration_ms", "2001")]);
+    apply_swim_block(
+        &mut swim,
+        &[assign("response", "0"), assign("snap_duration_ms", "2001")],
+    );
     assert_eq!(swim.response, 0.1);
-    assert_eq!(swim.snap_duration_ms, 2_000, "duration is capped, not rejected");
+    assert_eq!(
+        swim.snap_duration_ms, 2_000,
+        "duration is capped, not rejected"
+    );
     apply_swim_block(&mut swim, &[assign("response", "5")]);
     assert_eq!(swim.response, 4.0);
 

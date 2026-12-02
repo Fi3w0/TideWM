@@ -36,7 +36,10 @@ fn parse_master_orientation_accepts_the_four_exact_names() {
         parse_master_orientation("right"),
         Some(MasterOrientation::Right)
     );
-    assert_eq!(parse_master_orientation("top"), Some(MasterOrientation::Top));
+    assert_eq!(
+        parse_master_orientation("top"),
+        Some(MasterOrientation::Top)
+    );
     assert_eq!(
         parse_master_orientation("bottom"),
         Some(MasterOrientation::Bottom)
@@ -50,10 +53,7 @@ fn parse_master_orientation_accepts_the_four_exact_names() {
 #[test]
 fn parse_split_bias_accepts_the_three_exact_names() {
     assert_eq!(parse_split_bias("auto"), Some(SplitBias::Auto));
-    assert_eq!(
-        parse_split_bias("horizontal"),
-        Some(SplitBias::Horizontal)
-    );
+    assert_eq!(parse_split_bias("horizontal"), Some(SplitBias::Horizontal));
     assert_eq!(parse_split_bias("vertical"), Some(SplitBias::Vertical));
     assert_eq!(parse_split_bias("AUTO"), None);
     assert_eq!(parse_split_bias(" auto"), None);
@@ -85,11 +85,7 @@ fn parse_workspace_gaps_reads_numbers_and_resolves_names() {
     let mut names = HashMap::new();
     names.insert("web".to_string(), 3);
     let gaps = parse_workspace_gaps(
-        &[
-            "1 0".to_string(),
-            "web 16".to_string(),
-            "9\t24".to_string(),
-        ],
+        &["1 0".to_string(), "web 16".to_string(), "9\t24".to_string()],
         &names,
     );
     assert_eq!(gaps, HashMap::from([(1, 0), (3, 16), (9, 24)]));
@@ -116,13 +112,15 @@ fn parse_workspace_gaps_skips_malformed_entries() {
 fn parse_workspace_gaps_accepts_negative_and_last_duplicate_wins() {
     let gaps = parse_workspace_gaps(
         &[
-            "3 -4".to_string(),
+            "3 1".to_string(),
             "3 9".to_string(),
+            "4 -4".to_string(),
             "5 12".to_string(),
         ],
         &HashMap::new(),
     );
     assert_eq!(gaps.get(&3), Some(&9));
+    assert_eq!(gaps.get(&4), Some(&-4));
     assert_eq!(gaps.get(&5), Some(&12));
 }
 
@@ -146,11 +144,7 @@ fn parse_workspace_names_reads_number_then_alias() {
 
 #[test]
 fn parse_workspace_names_rejects_a_reversed_pair_and_an_empty_name() {
-    let names = parse_workspace_names(&[
-        "web 1".to_string(),
-        "3 ".to_string(),
-        "4".to_string(),
-    ]);
+    let names = parse_workspace_names(&["web 1".to_string(), "3 ".to_string(), "4".to_string()]);
     assert!(names.is_empty(), "{names:?}");
 }
 

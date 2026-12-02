@@ -46,10 +46,12 @@ fn parse_list_value_skips_empty_items_and_trims_the_whole_value() {
 #[test]
 fn parse_list_value_pins_nested_brackets_and_a_trailing_backslash() {
     // Neither case is special-cased: a nested bracket is just another
-    // character, and a quote consumed by a trailing backslash never closes
-    // the quote state.
+    // character, a quote consumed by a backslash never closes the quote
+    // state, and a lone trailing backslash at the end of a quoted item
+    // stops cleanly when `chars.next()` returns `None`.
     assert_eq!(items("[[a]]"), vec!["[a]"]);
     assert_eq!(items(r#"["a\"]"#), vec!["a\""]);
+    assert_eq!(items(r#"["a\]"#), vec!["a"]);
 }
 
 #[test]
@@ -173,7 +175,11 @@ fn set_bool_and_set_opt_bool_only_write_on_valid_input() {
     set_opt_bool(&mut opt, "opt", "false");
     assert_eq!(opt, Some(false));
     set_opt_bool(&mut opt, "opt", "maybe");
-    assert_eq!(opt, Some(false), "a bad value leaves the earlier one in place");
+    assert_eq!(
+        opt,
+        Some(false),
+        "a bad value leaves the earlier one in place"
+    );
     assert_eq!(
         {
             let mut none = None;

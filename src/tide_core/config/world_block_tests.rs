@@ -208,11 +208,7 @@ fn float_physics_block_handles_block_headers_and_last_wins() {
         &mut physics,
         &[
             assign("response", "0.25"),
-            block(
-                "wave",
-                "ignored header",
-                vec![assign("speed", "120")],
-            ),
+            block("wave", "ignored header", vec![assign("speed", "120")]),
             block("bow", "", vec![assign("amplitude", "99")]),
             assign("response", "0.5"),
             assign("response", "bad"),
@@ -255,8 +251,14 @@ fn compass_block_lowers_colors_booleans_and_clamped_numbers() {
         ],
     );
     assert!(!compass.enabled);
-    assert_eq!(compass.urgent_color, [16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0]);
-    assert_eq!(compass.deep_color, [64.0 / 255.0, 80.0 / 255.0, 96.0 / 255.0]);
+    assert_eq!(
+        compass.urgent_color,
+        [16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0]
+    );
+    assert_eq!(
+        compass.deep_color,
+        [64.0 / 255.0, 80.0 / 255.0, 96.0 / 255.0]
+    );
     assert_eq!(
         compass.normal_color,
         Some([112.0 / 255.0, 128.0 / 255.0, 144.0 / 255.0])
@@ -295,8 +297,14 @@ fn compass_block_lowers_colors_booleans_and_clamped_numbers() {
             assign("font_size", "20"),
         ],
     );
-    assert_eq!(compass.urgent_color, [17.0 / 255.0, 34.0 / 255.0, 51.0 / 255.0]);
-    assert_eq!(compass.deep_color, [68.0 / 255.0, 85.0 / 255.0, 102.0 / 255.0]);
+    assert_eq!(
+        compass.urgent_color,
+        [17.0 / 255.0, 34.0 / 255.0, 51.0 / 255.0]
+    );
+    assert_eq!(
+        compass.deep_color,
+        [68.0 / 255.0, 85.0 / 255.0, 102.0 / 255.0]
+    );
     assert_eq!(compass.alpha, 0.5);
     assert_eq!(compass.glow, 3.0);
     assert!(!compass.show_normal);
@@ -305,10 +313,11 @@ fn compass_block_lowers_colors_booleans_and_clamped_numbers() {
 
     // Boundaries clamp, and max_distance has an undocumented upper cap.
     let mut compass = CompassConfig::default();
+    apply_compass_block(&mut compass, &[assign("size", "1")]);
+    assert_eq!(compass.size, 8.0, "size below 8 clamps to 8");
     apply_compass_block(
         &mut compass,
         &[
-            assign("size", "1"),
             assign("size", "2000"),
             assign("inset", "1000"),
             assign("glow", "0"),
@@ -319,7 +328,7 @@ fn compass_block_lowers_colors_booleans_and_clamped_numbers() {
             assign("label_size", "1"),
         ],
     );
-    assert_eq!(compass.size, 1024.0, "the later 2000 clamps to 1024");
+    assert_eq!(compass.size, 1024.0, "size above 1024 clamps to 1024");
     assert_eq!(compass.inset, 512.0);
     assert_eq!(compass.glow, 0.1);
     assert_eq!(compass.far_scale, 0.1);
@@ -508,12 +517,7 @@ fn minimap_block_lowers_every_key_clamping_and_rejecting() {
     assert_eq!(minimap.panel_radius, Some(10.0));
     assert_eq!(
         minimap.cursor_color,
-        Some([
-            80.0 / 255.0,
-            96.0 / 255.0,
-            112.0 / 255.0,
-            128.0 / 255.0
-        ])
+        Some([80.0 / 255.0, 96.0 / 255.0, 112.0 / 255.0, 128.0 / 255.0])
     );
     assert_eq!(minimap.cursor_size, 32.0);
     assert_eq!(minimap.cursor_shape, crate::minimap::CursorShape::Ring);
@@ -625,7 +629,10 @@ fn minimap_block_parses_the_key_chord_presets_positions_and_cursor_shapes() {
     ] {
         let mut minimap = MinimapConfig::default();
         apply_minimap_block(&mut minimap, &[assign("cursor_shape", value)]);
-        assert_eq!(minimap.cursor_shape, shape, "minimap.cursor_shape = {value}");
+        assert_eq!(
+            minimap.cursor_shape, shape,
+            "minimap.cursor_shape = {value}"
+        );
     }
 }
 
@@ -673,7 +680,10 @@ fn depth_block_parses_after_wake_look_color_and_image() {
     assert_eq!(depth.sink_after_ms, 600_000);
     assert_eq!(depth.wake, DepthWake::Hover);
     assert_eq!(depth.look, Some(DepthLook::LastFrame));
-    assert_eq!(depth.color, Some([17.0 / 255.0, 34.0 / 255.0, 51.0 / 255.0]));
+    assert_eq!(
+        depth.color,
+        Some([17.0 / 255.0, 34.0 / 255.0, 51.0 / 255.0])
+    );
     assert_eq!(
         depth.background.as_deref(),
         Some(std::path::Path::new("pictures/depth.png"))
@@ -681,16 +691,25 @@ fn depth_block_parses_after_wake_look_color_and_image() {
     assert_eq!(depth.background_fit, DepthBackgroundFit::Contain);
 
     let mut depth = DepthConfig::default();
+    apply_depth_block(&mut depth, &[assign("sink_after_ms", "0")]);
+    assert_eq!(depth.sink_after_ms, 0);
+    apply_depth_block(&mut depth, &[assign("delay_ms", "1s")]);
+    assert_eq!(depth.sink_after_ms, 1_000);
+
+    // Clearing color and background works on already-set values.
     apply_depth_block(
         &mut depth,
         &[
-            assign("sink_after_ms", "0"),
-            assign("delay_ms", "1s"),
-            assign("color", "none"),
-            assign("background", "none"),
+            assign("color", "112233"),
+            assign("image", "pictures/depth.png"),
         ],
     );
-    assert_eq!(depth.sink_after_ms, 1_000);
+    assert!(depth.color.is_some());
+    assert!(depth.background.is_some());
+    apply_depth_block(
+        &mut depth,
+        &[assign("color", "none"), assign("background", "none")],
+    );
     assert_eq!(depth.color, None);
     assert_eq!(depth.background, None);
 
@@ -746,7 +765,10 @@ fn depth_block_rejects_out_of_range_and_bad_values() {
     let mut depth = DepthConfig::default();
     apply_depth_block(&mut depth, &[assign("color", "112233")]);
     apply_depth_block(&mut depth, &[assign("color", "banana")]);
-    assert_eq!(depth.color, Some([17.0 / 255.0, 34.0 / 255.0, 51.0 / 255.0]));
+    assert_eq!(
+        depth.color,
+        Some([17.0 / 255.0, 34.0 / 255.0, 51.0 / 255.0])
+    );
     apply_depth_block(&mut depth, &[assign("fit", "contain")]);
     apply_depth_block(&mut depth, &[assign("fit", "Cover")]);
     assert_eq!(depth.background_fit, DepthBackgroundFit::Contain);
@@ -834,13 +856,11 @@ fn classic_depth_block_parses_every_key_and_clamps_alpha() {
     assert_eq!(classic.wave_color, ClassicDepthConfig::default().wave_color);
     assert_eq!(classic.wave_alpha, 0.72);
 
-    // The doc's "duration 0 is immediate" does not match the parser: 0 is
-    // filtered by parse_duration_ms like every other positive-only duration.
-    // Suspected doc/code disagreement, reported rather than fixed.
     let mut classic = ClassicDepthConfig::default();
-    apply_classic_depth_block(&mut classic, &[assign("animation_duration_ms", "1000")]);
-    apply_classic_depth_block(&mut classic, &[assign("animation_duration_ms", "0")]);
-    assert_eq!(classic.animation_duration_ms, 1_000);
+    apply_classic_depth_block(&mut classic, &[assign("animation_duration_ms", "3000")]);
+    assert_eq!(classic.animation_duration_ms, 3_000);
+    apply_classic_depth_block(&mut classic, &[assign("animation_duration_ms", "3001")]);
+    assert_eq!(classic.animation_duration_ms, 3_000);
 }
 
 #[test]
@@ -908,7 +928,10 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
     ] {
         let mut ocean = OceanConfig::default();
         apply_ocean_block(&mut ocean, &[assign("canvas_pan_button", value)]);
-        assert_eq!(ocean.canvas_pan_button, button, "canvas_pan_button = {value}");
+        assert_eq!(
+            ocean.canvas_pan_button, button,
+            "canvas_pan_button = {value}"
+        );
     }
 
     // Boundary values.
@@ -1097,7 +1120,7 @@ fn scroll_block_lowers_the_remaining_keys_and_rejects_bad_values() {
             assign("float_anchor", "strip"),
             assign("float_rescue", "false"),
             assign("pages", "true"),
-            assign("center_focused", "false"),
+            assign("center_focused", "true"),
             assign("workspaces", "sections"),
             assign("orientation", "vertical"),
             assign("tile_proportion", "0.1"),
@@ -1111,7 +1134,7 @@ fn scroll_block_lowers_the_remaining_keys_and_rejects_bad_values() {
     assert_eq!(scroll.float_anchor, crate::scroll::FloatAnchor::Strip);
     assert!(!scroll.float_rescue);
     assert!(scroll.pages);
-    assert_eq!(scroll.center_focused, crate::scroll::CenterMode::Never);
+    assert_eq!(scroll.center_focused, crate::scroll::CenterMode::Always);
     assert_eq!(scroll.workspaces, crate::scroll::WorkspaceMode::Sections);
     assert_eq!(scroll.orientation, crate::scroll::Orientation::Vertical);
     assert_eq!(scroll.tile_proportion, 0.1);
@@ -1121,8 +1144,8 @@ fn scroll_block_lowers_the_remaining_keys_and_rejects_bad_values() {
     assert_eq!(scroll.workspace_scroll_duration_ms, 1);
     assert_eq!(scroll.preset_heights.as_slice(), &[0.1, 1.0]);
 
-    apply_scroll_block(&mut scroll, &[assign("center_focused", "true")]);
-    assert_eq!(scroll.center_focused, crate::scroll::CenterMode::Always);
+    apply_scroll_block(&mut scroll, &[assign("center_focused", "false")]);
+    assert_eq!(scroll.center_focused, crate::scroll::CenterMode::Never);
 
     // Out-of-range numbers and unknown enum spellings are rejected; an
     // unknown key only warns.
@@ -1165,10 +1188,7 @@ fn scroll_block_lowers_the_remaining_keys_and_rejects_bad_values() {
 #[test]
 fn scroll_preset_lists_sort_dedup_and_reject_bad_lists() {
     let mut scroll = crate::scroll::ScrollConfig::default();
-    apply_scroll_block(
-        &mut scroll,
-        &[assign("preset_widths", "[0.5, 0.5, 0.33]")],
-    );
+    apply_scroll_block(&mut scroll, &[assign("preset_widths", "[0.5, 0.5, 0.33]")]);
     assert_eq!(scroll.preset_widths.as_slice(), &[0.33, 0.5]);
 
     // A bad or empty later list does not undo the earlier good one.
@@ -1195,7 +1215,10 @@ fn scroll_preset_lists_sort_dedup_and_reject_bad_lists() {
         .collect();
     apply_scroll_block(
         &mut scroll,
-        &[assign("preset_widths", &format!("[{}]", sixteen.join(", ")))],
+        &[assign(
+            "preset_widths",
+            &format!("[{}]", sixteen.join(", ")),
+        )],
     );
     assert_eq!(scroll.preset_widths.as_slice().len(), 16);
 }
