@@ -15,30 +15,36 @@ Every TideWM release in full technical detail, newest first. For a short summary
   are unaffected, and an explicit `env { DISPLAY = ... }` still wins. The
   precedence rule is the already-covered `ChildEnv::lookup` order tested
   by `runtime_values_sit_between_the_config_and_the_process`.
-- `export_env_change` (`src/main.rs`) now builds its commands through
-  `env_change_tasks(&change) -> Vec<(&'static str, Vec<String>)>`, unit
-  tested without spawning helpers. A reload that removes `env { }` keys
-  still exports the new values first and runs
-  `systemctl --user unset-environment` last, but in between it now also
-  passes `KEY=` (empty value) for every removed key to
-  `dbus-update-activation-environment --systemd`, the same workaround the
-  startup cleanup uses for foreign compositor variables, because D-Bus has
-  no remove operation. Trade-off: a D-Bus-activated service that
+- `export_env_change` (`src/main.rs`) queues each reload's `env { }` change
+  to one long-lived `tidewm-session-environment` worker
+  (`start_env_export_worker`), so changes are published in reload order: an
+  older removal can no longer run after a newer re-add. The worker builds
+  its commands with `env_change_tasks(&change)`: new values go to
+  `dbus-update-activation-environment --systemd`, removed keys go to
+  `dbus-update-activation-environment KEY=` (empty value, no `--systemd`,
+  same as the startup cleanup of foreign compositor variables, because D-Bus
+  has no remove operation), then `systemctl --user unset-environment` removes
+  them from the systemd manager. Trade-off: a D-Bus-activated service that
   distinguishes an empty variable from an unset one reads an empty value
-  instead of absence; that matches what startup already does.
-  `DOCUMENTATION.md` now describes the split (systemd unset, D-Bus cleared
-  to empty) instead of claiming removed keys are unset in both.
+  instead of absence. Startup export still has its own worker. Tests:
+  `env_change_tasks_clear_removed_keys_in_dbus_and_systemd`,
+  `env_exports_run_in_reload_order_so_a_readded_key_wins`.
+  `DOCUMENTATION.md` describes the split (systemd unset, D-Bus cleared to
+  empty) instead of claiming removed keys are unset in both.
 - `xwayland::setup` now stops after the first timed-out satellite instead of
   retrying all 50 display numbers, so a wedged binary costs one
-  `READY_TIMEOUT` (5 s) instead of up to 250 s of startup. The timeout
-  error is the named constant `TIMED_OUT`, checked in the `Err` arm of the
-  display loop, and `wait_until_ready_for(child, display, timeout)` takes
-  the deadline as a parameter so tests can inject a short one;
-  `wait_until_ready` remains a one-line wrapper on `READY_TIMEOUT`. A child
-  that exits early (the raced-display case the loop exists for) still moves
-  on to the next display number. New unit tests in `src/xwayland.rs` spawn
-  `sleep` and `true` and assert the timeout kills and reaps the child while
-  an early exit reports a different reason.
+  `READY_TIMEOUT` (5 s) instead of up to 250 s of startup. The display loop
+  is `try_displays`, driven by an `Attempt` result (`Skip`, `Ready`,
+  `Failed`, `Stop`); `attempt_after_failure` maps the `TIMED_OUT` reason to
+  `Stop` and an early child exit to `Failed`, which still moves on to the
+  next display number (the raced-display case the loop exists for).
+  `wait_until_ready_for(child, socket, timeout)` takes the socket path and
+  deadline as parameters so tests use a private path and a short timeout;
+  `wait_until_ready` remains a wrapper on `/tmp/.X11-unix/X<n>` and
+  `READY_TIMEOUT`. Tests in `src/xwayland.rs` spawn `sleep` and `true` and
+  assert the timeout kills and reaps the child, that an early exit is not a
+  timeout, and that the loop attempts displays `[0, 1]` when display 0 exits
+  early and display 1 hangs.
 - Async flip handoff bookkeeping moved to `src/backend/async_handoff.rs`
   (`ScanoutHandoff<F, T>`, generic so it is unit tested without a DRM fd).
   It holds the in-flight async flip, the frame on screen and the frame
