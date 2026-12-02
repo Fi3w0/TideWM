@@ -1213,6 +1213,25 @@ Every TideWM release in full technical detail, newest first. For a short summary
   need that to avoid warning every frame). `clear_font_cache()` now runs
   once per `reload_config`, so a later-installed file loads. Test:
   `clear_font_cache_evicts_failed_load_fallback`.
+- `parse_duration_ms_including_zero` is used for `buoyancy.settle`,
+  `swim.snap_duration_ms`/`snap_ms`, `animations.interactive.half_life`/
+  `half-life` and `depth_deck.animation_duration_ms`. `parse_duration_ms`
+  filtered `0`, so the documented zero silently kept the default; all four
+  consumers already handle it (`buoyancy.rs`, `animation.rs`, `viscosity.rs`,
+  `groups_depth.rs`). Test:
+  `zero_is_accepted_for_durations_where_it_is_documented`.
+  A reload with `depth_deck.animation_duration_ms = 0` also drops a depth
+  sweep that was already running.
+- Color-parse warnings for `snap.preview_color`/`snap.color`,
+  `compass.urgent_color`, `compass.deep_color`, the three `minimap.*_color`
+  keys and `workspace_transition.color`/`foam_color` claimed `rgb(...)`
+  support. `parse_ripple_color` is hex-only (`decode_hex_rgb`), so the
+  messages now name only `#RRGGBB` or `RRGGBB`.
+- `apply_caustics_block` warned about space-separated integers for
+  `idle_fps`/`idle_after` and called the second key `idle_after_ms`. Lists
+  have been bracketed since the space-separated form was removed and the
+  key is `idle_after`; the messages now show `[30, 15, 10]` and
+  `[5m, 10m, 30m]`.
 
 ## 0.91.42: Direct scanout, group-tab effects, and Scroll fixes
 

@@ -2452,6 +2452,32 @@ fn buoyancy_block_parses_clamps_rules_and_matches_generated_defaults() {
 }
 
 #[test]
+fn zero_is_accepted_for_durations_where_it_is_documented() {
+    let entries = wave_entries(
+        "buoyancy {\n\
+             settle = 0ms\n\
+             }\n\
+             swim {\n\
+             snap_duration_ms = 0\n\
+             }\n\
+             animations {\n\
+             interactive {\n\
+             half_life = 0ms\n\
+             }\n\
+             }\n\
+             depth_deck {\n\
+             enabled = true\n\
+             animation_duration_ms = 0\n\
+             }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert_eq!(config.buoyancy.settle_ms, 0);
+    assert_eq!(config.swim.snap_duration_ms, 0);
+    assert_eq!(config.animations.interactive.half_life_ms, 0);
+    assert_eq!(config.classic_depth.animation_duration_ms, 0);
+}
+
+#[test]
 fn float_physics_block_parses_clamps_rules_and_matches_generated_defaults() {
     let entries = wave_entries(
         "physics {\n\

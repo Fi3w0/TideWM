@@ -1043,7 +1043,7 @@ fn apply_interactive_animation_block(cfg: &mut InteractiveAnimationConfig, body:
         };
         match key.as_str() {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "half_life" | "half-life" => match parse_duration_ms(value) {
+            "half_life" | "half-life" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 10_000 => cfg.half_life_ms = value,
                 _ => tracing::warn!(
                     value,
@@ -1404,7 +1404,7 @@ pub(super) fn apply_workspace_transition_block(
                 Some(color) => cfg.color = color,
                 None => tracing::warn!(
                     value,
-                    "Expected a transition hex color (RRGGBB, quoted #RRGGBB, or rgb(...)), ignoring"
+                    "Expected a transition hex color (RRGGBB or #RRGGBB), ignoring"
                 ),
             },
             "wave_size" | "size" => match value.parse::<f32>() {
@@ -1465,7 +1465,7 @@ pub(super) fn apply_workspace_transition_block(
                 Some(color) => cfg.foam_color = color,
                 None => tracing::warn!(
                     value,
-                    "Expected a foam hex color (RRGGBB, quoted #RRGGBB, or rgb(...)), ignoring"
+                    "Expected a foam hex color (RRGGBB or #RRGGBB), ignoring"
                 ),
             },
             "foam_size" => match value.parse::<f32>() {
