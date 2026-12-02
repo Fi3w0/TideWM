@@ -2063,6 +2063,7 @@ Per-workspace-number overrides — Hyprland's `workspace_rule` block. Matches by
 | Key | Type | Notes |
 | --- | --- | --- |
 | `workspace` | integer, required | The workspace number this rule applies to. A rule with no `workspace` never matches anything. |
+| `output` | string, optional | Connector name or `make model serial` description (same matching as `output { }` blocks, case-insensitive for descriptions). The workspace opens on this output when it is connected, and falls back to the focused output when disconnected. Also routes new windows with `rule { workspace = N }` (unless the window rule sets `output` or `pin_output`) and `move-to-workspace`. |
 | `layout` | `bsp` \| `master` \| `cascade` \| `floating` | Default tiling algorithm for this workspace number, on any output. Loses to an explicit runtime `layout:<algo>` action already applied to that specific (output, workspace) pair — that's the user actively choosing something right now, not the workspace's resting default. |
 | `border` | bool, or a `border { }` sub-block | Same shorthand/sub-block shape as `rule { border }` above. Acts as the base every matching `[[window_rule]]`'s own `border` builds on for a window living on this workspace, underneath the global `border { }` block. |
 | `rounding` | bool, radii, or a `rounding { }` sub-block | Same shape as `rule { rounding }`, same base-layer role as `border` above. |
@@ -2074,6 +2075,7 @@ Per-workspace-number overrides — Hyprland's `workspace_rule` block. Matches by
 ```
 workspace_rule {
     workspace = 8
+    output = "DP-2"
     layout = master
     on_created_empty = "discord"
     border {
@@ -2217,6 +2219,9 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `move-to-workspace:<N>` — move the focused window to workspace `N`. Under Ocean it warns and does nothing
 - `swap-workspaces:<output-name>` — swap this output's and the named output's active-workspace content
 - `workspace:<name>` / `move-to-workspace:<name>` — same two actions in Classic and Scroll, addressed by a `workspace_name` alias instead of a number (see below) — a workspace's real identity is always its number, this is just another way to spell it. Under Ocean, `workspace:<name>` opens the bookmark of that name and `move-to-workspace:<name>` warns and does nothing
+- `set-workspace-name:<name>` / `set-workspace-name <name>` (or `set-workspace-name --workspace <ref> <name>`) - Classic and Scroll only: rename the focused workspace (or the referenced workspace on the focused output) for the current session. Names must be non-empty, at most 64 bytes, and contain no control characters. Config `workspace_name` stays the default and wins again on config reload. Updates `ext-workspace-v1` and emits `workspace-changed`. In Ocean, IPC returns `"Ocean has no workspaces"`
+- `unset-workspace-name` (or `unset-workspace-name:<ref>` / `unset-workspace-name --workspace <ref>`) - Classic and Scroll only: clear a workspace's runtime or configured name for the rest of the session; config `workspace_name` returns on reload. In Ocean, IPC returns `"Ocean has no workspaces"`
+- `move-workspace-up` / `move-workspace-down` / `move-workspace-to-index:<n>` (or `move-workspace-to-index <n>`) - Classic and Scroll only: swap the active workspace's contents and number with its neighbor or 1-based target index on the same output. Windows (tiled, floating, grouped, parked Depth Deck entries), workspace names, layout overrides, master ratios, cascade state and independent Scroll strip offsets move together, and active focus follows the moved workspace. Emits `workspace-changed` and `window-changed` events and re-advertises `ext-workspace-v1`. Clamps at workspace 1 and ignores scratchpads. In Ocean, IPC returns `"Ocean has no workspaces"`
 
 **Ocean camera.** The `ocean-*` camera binds (pan, zoom, center-focused, bookmark, save-bookmark, dredge and surface) are skipped while Classic or Scroll is live. Key matching then continues, so another bind can still take the press, and otherwise it goes to the focused client unless a helper key consumes it. `resize-to-monitor` is not skipped, so its bind can match outside Ocean even though the action does nothing there. `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
 - `ocean-pan-left` / `ocean-pan-right` / `ocean-pan-up` / `ocean-pan-down` — glide only the current output camera by `ocean.camera_step` screen pixels
@@ -2322,6 +2327,7 @@ set.
 | `workspace` | integer | Workspace number. |
 | `active` | bool | True for the output's active workspace. |
 | `window_count` | integer | Tiled windows in the workspace plus floating windows tagged to it. |
+| `name` | string | Present when the workspace has a configured `workspace_name` or a session runtime name from `set-workspace-name`. |
 | `scratchpad` | string | Only for scratchpad workspaces. The configured name, or `""` for the unnamed scratchpad. |
 
 **`layers`**
