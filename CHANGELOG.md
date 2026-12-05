@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Skip offscreen framebuffer setup when a window or layer backdrop has no damage.
 - Trackpoints and trackballs can have their own libinput settings in `input { trackpoint { } }` and `input { trackball { } }` (same keys as `mouse { }`, applied on top of it). `input { device "<name>" { } }` also takes `scroll_method`. Nothing changes unless you set these keys.
 - `cursor { theme = "...", size = N }` sets the cursor theme and size for TideWM and every program it starts, without writing `XCURSOR_*` into `env { }`.
 - Classic and Scroll workspaces can now be renamed at runtime (`set-workspace-name`, `unset-workspace-name`, optionally targeting `--workspace <ref>`) for the current session; configured `workspace_name` entries stay the defaults and return on config reload.

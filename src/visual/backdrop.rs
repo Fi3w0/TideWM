@@ -143,27 +143,44 @@ impl BackdropCapture {
             })
             .collect();
 
-        let mut target = renderer
-            .bind(&mut self.texture)
-            .map_err(|err| tracing::warn!(%err, "Failed to bind backdrop capture target"))
+        let (damage, states) = self
+            .tracker
+            .damage_output(1, &translated)
+            .map_err(|err| tracing::warn!(%err, "Failed to track backdrop capture damage"))
             .ok()?;
-        // The persistent texture contains exactly the previous render.
-        match self.tracker.render_output(
-            renderer,
-            &mut target,
-            1,
-            &translated,
-            [0.0, 0.0, 0.0, 0.0],
-        ) {
-            Ok(result) => {
-                let rendered = result.damage.is_some();
+        if damage.is_none() {
+            return Some(false);
+        }
+
+        let clear = [0.0; 4];
+        let result = renderer.bind(&mut self.texture).map_err(|err| {
+            tracing::warn!(%err, "Failed to bind backdrop capture target");
+        });
+        let rendered = match result {
+            Ok(mut target) => {
+                // The preflight stored this update in the tracker's damage
+                // history. Age two includes it when drawing into the texture.
+                self.tracker
+                    .render_output_with_states(renderer, &mut target, 2, &translated, clear, states)
+                    .map(|result| result.damage.is_some())
+                    .map_err(|err| tracing::warn!(%err, "Failed to render backdrop capture frame"))
+            }
+            Err(()) => Err(()),
+        };
+        match rendered {
+            Ok(rendered) => {
                 if rendered {
                     self.version = self.version.wrapping_add(1);
                 }
                 Some(rendered)
             }
-            Err(err) => {
-                tracing::warn!(%err, "Failed to render backdrop capture frame");
+            Err(()) => {
+                // Damage was already consumed, so retry with a full redraw.
+                self.tracker = OutputDamageTracker::new(
+                    scaled_size(rect.size, scale),
+                    output_scale,
+                    Transform::Normal,
+                );
                 None
             }
         }
@@ -194,6 +211,12 @@ pub fn capture_once<E: RenderElement<GlesRenderer>>(
 
 #[cfg(test)]
 mod tests {
+    use smithay::backend::renderer::{
+        element::{solid::SolidColorRenderElement, Kind},
+        utils::CommitCounter,
+        ExportMem,
+    };
+
     use super::*;
 
     #[test]
@@ -211,6 +234,68 @@ mod tests {
     fn scale_below_one_is_clamped_to_native_size() {
         assert_eq!(scaled_size(Size::from((800, 600)), 0), (800, 600));
         assert_eq!(scaled_size(Size::from((800, 600)), -3), (800, 600));
+    }
+
+    #[test]
+    fn capture_preserves_pixels_outside_partial_damage_after_a_skip() {
+        let Some(mut renderer) = crate::shader_effect::software_renderer() else {
+            eprintln!("no software EGL device; skipping backdrop pixel readback");
+            return;
+        };
+        let rect = Rectangle::from_size((24, 16).into());
+        let background = SolidColorRenderElement::new(
+            Id::new(),
+            rect,
+            CommitCounter::default(),
+            [0.0, 0.0, 1.0, 1.0],
+            Kind::Unspecified,
+        );
+        let id = Id::new();
+        let tile = |commit, color| {
+            SolidColorRenderElement::new(
+                id.clone(),
+                Rectangle::new((2, 2).into(), (4, 4).into()),
+                CommitCounter::from(commit),
+                color,
+                Kind::Unspecified,
+            )
+        };
+        let mut backdrop = BackdropCapture::new(&mut renderer, rect.size, 1, 1.0).unwrap();
+        let red = [tile(1, [1.0, 0.0, 0.0, 1.0]), background.clone()];
+        assert_eq!(
+            backdrop.capture(&mut renderer, rect, &red, 1, 1.0),
+            Some(true)
+        );
+        assert_eq!(
+            backdrop.capture(&mut renderer, rect, &red, 1, 1.0),
+            Some(false)
+        );
+        assert_eq!(backdrop.version, 1);
+
+        let green = [tile(2, [0.0, 1.0, 0.0, 1.0]), background];
+        assert_eq!(
+            backdrop.capture(&mut renderer, rect, &green, 1, 1.0),
+            Some(true)
+        );
+        assert_eq!(
+            backdrop.capture(&mut renderer, rect, &green, 1, 1.0),
+            Some(false)
+        );
+        assert_eq!(backdrop.version, 2);
+
+        let size = backdrop.texture.size();
+        let target = renderer.bind(&mut backdrop.texture).unwrap();
+        let mapping = renderer
+            .copy_framebuffer(&target, Rectangle::from_size(size), Fourcc::Abgr8888)
+            .unwrap();
+        drop(target);
+        let pixels = renderer.map_texture(&mapping).unwrap();
+        let pixel = |x, y| {
+            let start = ((y * size.w + x) * 4) as usize;
+            &pixels[start..start + 4]
+        };
+        assert_eq!(pixel(3, 3), [0, 255, 0, 255]);
+        assert_eq!(pixel(15, 10), [0, 0, 255, 255]);
     }
 
     #[test]
