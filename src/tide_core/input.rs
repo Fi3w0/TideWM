@@ -1514,7 +1514,7 @@ impl Tide {
                 }
 
                 if self.udev_gpu.is_some() {
-                    self.request_redraw();
+                    self.request_pointer_motion_redraw(current_loc, pointer.current_location());
                 }
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
@@ -1548,7 +1548,7 @@ impl Tide {
                 }
 
                 let pointer = self.seat.get_pointer().unwrap();
-
+                let previous = pointer.current_location();
                 let under = self.surface_under(pos);
                 let hovered = under.as_ref().map(|(surface, _)| surface.clone());
                 self.send_pointer_motion(&pointer, under, pos, event.time());
@@ -1560,7 +1560,7 @@ impl Tide {
                 // marking every motion dirty there would just burn cycles
                 // recompositing a frame that looks identical either way.
                 if self.udev_gpu.is_some() {
-                    self.request_redraw();
+                    self.request_pointer_motion_redraw(previous, pointer.current_location());
                 }
             }
             InputEvent::PointerButton { event, .. } => {

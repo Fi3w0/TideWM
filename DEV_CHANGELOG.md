@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `state/cursor_redraw.rs` scopes native pointer-motion damage to the previous and current cursor footprints. The bound includes cursor-surface hotspots, themed frames and fractional-scale rounding. The two-output fixture checks local motion, seam overlap and clearing the old output after a jump.
 - `visual/backdrop.rs` checks damage before binding the capture texture. Damaged captures replay the preflight damage from Smithay's history and reset that history after a bind or render failure. An EGL readback test covers a partial update after an unchanged frame.
 - `config/devices.rs`, `tide_core/waves.rs`: `InputConfig::trackpoint` and `InputConfig::trackball` reuse `MouseConfig` and its lowering (`apply_mouse_block`); `trackpoint`, `trackball` and `cursor` are keyed blocks so include merging works as for `mouse`. `InputDeviceConfig::scroll_method` folds in config order like the other per-device fields.
 - `tide_core/input_pointer_class.rs` (new): `apply_pointer_class_config` runs `apply_mouse_config` for `mouse`, then for the pointing-stick or trackball block, chosen from udev `ID_INPUT_POINTINGSTICK`/`ID_INPUT_TRACKBALL` through `Device::udev_device` (one documented `unsafe` call, read once and dropped). It skips the udev lookup when both blocks are unset, so the default path is unchanged. Called from device registration and from `reapply_input_device_config`. `input_device_config.rs` applies the per-device `scroll_method` through `device_scroll_method`.

@@ -2,6 +2,8 @@
 //! environment settings with a process-stable fallback dot. Winit relies on
 //! the host compositor's cursor and does not render these elements.
 
+mod footprint;
+
 use std::{collections::HashMap, sync::OnceLock, time::Duration};
 
 use smithay::{
@@ -20,7 +22,7 @@ use xcursor::{
     CursorTheme,
 };
 
-const SIZE: i32 = 14;
+pub(crate) const FALLBACK_SIZE: i32 = 14;
 const RADIUS: f32 = 5.0;
 
 /// Process-stable fallback buffer, retaining lazy imports per renderer context.
@@ -28,18 +30,18 @@ fn fallback_glyph_buffer() -> &'static MemoryRenderBuffer {
     static BUFFER: OnceLock<MemoryRenderBuffer> = OnceLock::new();
 
     BUFFER.get_or_init(|| {
-        let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
-        let center = SIZE as f32 / 2.0;
+        let mut pixels = vec![0u8; (FALLBACK_SIZE * FALLBACK_SIZE * 4) as usize];
+        let center = FALLBACK_SIZE as f32 / 2.0;
 
-        for y in 0..SIZE {
-            for x in 0..SIZE {
+        for y in 0..FALLBACK_SIZE {
+            for x in 0..FALLBACK_SIZE {
                 let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
                 let dist = ((fx - center).powi(2) + (fy - center).powi(2)).sqrt();
                 let coverage = (RADIUS - dist + 0.5).clamp(0.0, 1.0);
                 if coverage <= 0.0 {
                     continue;
                 }
-                let i = ((y * SIZE + x) * 4) as usize;
+                let i = ((y * FALLBACK_SIZE + x) * 4) as usize;
                 let a = (255.0 * coverage) as u8;
                 // Fourcc::Argb8888 in memory (little-endian) is B, G, R, A.
                 pixels[i] = 255;
@@ -52,7 +54,7 @@ fn fallback_glyph_buffer() -> &'static MemoryRenderBuffer {
         MemoryRenderBuffer::from_slice(
             &pixels,
             Fourcc::Argb8888,
-            (SIZE, SIZE),
+            (FALLBACK_SIZE, FALLBACK_SIZE),
             1,
             Transform::Normal,
             None,

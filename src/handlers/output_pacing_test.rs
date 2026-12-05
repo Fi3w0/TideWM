@@ -281,3 +281,45 @@ fn buoyancy_does_not_rewake_its_own_output() {
     }
     buoyancy_requests_only_its_start();
 }
+
+#[test]
+fn cursor_motion_redraws_only_outputs_it_can_touch() {
+    if run_isolated(
+        "TIDEWM_OUTPUT_PACING_CURSOR_CHILD",
+        concat!(
+            module_path!(),
+            "::cursor_motion_redraws_only_outputs_it_can_touch"
+        ),
+        &format!("engine = classic\nwater_effects = false\n{BASE}"),
+    ) {
+        return;
+    }
+    let (mut fixture, first, second, _) = two_outputs();
+    fixture.state.input.cursor_theme = None;
+    for x in 200..264 {
+        fixture.state.request_pointer_motion_redraw(
+            (f64::from(x), 200.0).into(),
+            (f64::from(x + 1), 200.0).into(),
+        );
+        let requests = fixture.state.take_redraw_requests();
+        assert!(requests.includes(&first));
+        assert!(
+            !requests.includes(&second),
+            "unrelated output dirtied at x={x}"
+        );
+    }
+
+    // The fallback travels across the seam before its hotspot crosses it.
+    fixture
+        .state
+        .request_pointer_motion_redraw((980.0, 200.0).into(), (995.0, 200.0).into());
+    let requests = fixture.state.take_redraw_requests();
+    assert!(requests.includes(&first) && requests.includes(&second));
+
+    // Teleporting across the seam still clears the old cursor pixels.
+    fixture
+        .state
+        .request_pointer_motion_redraw((700.0, 200.0).into(), (1200.0, 200.0).into());
+    let requests = fixture.state.take_redraw_requests();
+    assert!(requests.includes(&first) && requests.includes(&second));
+}

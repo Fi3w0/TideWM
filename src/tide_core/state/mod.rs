@@ -1,6 +1,7 @@
 //! Central compositor state and cross-subsystem coordination.
 
 mod config_reload;
+mod cursor_redraw;
 mod depth_sleep;
 mod dpms;
 mod ebb;
