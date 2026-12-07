@@ -10,6 +10,7 @@ fn capture_protection_uses_weak_liveness_not_frame_ownership() {
         outputs: Default::default(),
         windows: Default::default(),
         registry,
+        chooser: Default::default(),
     };
     let target = FrameTarget::new(false);
     state.observe_target(&target);

@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `screencast { chooser_cmd = ... }` lets a shell or script pick the screen-share source instead of TideWM's own picker. The program gets the monitors and windows as JSON and answers with one JSON line. If it fails, times out or answers nonsense, TideWM logs it, shows a toast and opens its built-in picker, so sharing never gets stuck. Nothing changes unless you set the key. `tidectl chooser-test` checks a chooser without a compositor and `tidectl chooser-schema` prints the protocol schemas.
 - `rule { max_fps = N }` caps how often an unfocused window gets frame callbacks, from 1 to 1000 a second, so an app that redraws on every callback (a video, a music app, a browser) stops driving the output at full refresh rate. It is off unless you set it, and the focused window is never limited. Apps that pace themselves only through FIFO are not limited.
 - Limit native pointer-motion redraws to outputs the cursor can touch.
 - Skip offscreen framebuffer setup when a window or layer backdrop has no damage.

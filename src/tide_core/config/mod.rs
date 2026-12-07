@@ -22,6 +22,10 @@ mod ebb;
 use ebb::apply_ebb_block;
 pub use ebb::{EbbConfig, EbbMode};
 
+mod screencast;
+use screencast::apply_screencast_block;
+pub use screencast::ScreencastConfig;
+
 mod spatial;
 use spatial::{
     apply_buoyancy_block, apply_classic_depth_block, apply_compass_block,
@@ -370,6 +374,7 @@ pub struct Config {
     pub rescue_keybinds: Vec<Keybind>,
     pub input: InputConfig,
     pub xwayland: XwaylandConfig,
+    pub screencast: ScreencastConfig,
     pub spawn: Vec<String>,
     /// Global adaptive-sync default; a `output { }`'s own `adaptive_sync`
     /// beats it, same override shape `gaps`/`scale`/etc. already use. See
@@ -874,6 +879,7 @@ impl Config {
             rescue_keybinds,
             input: raw.input,
             xwayland: raw.xwayland,
+            screencast: raw.screencast,
             spawn: raw.spawn,
             outputs: raw.outputs,
             virtual_outputs: raw.virtual_outputs,
@@ -1362,6 +1368,7 @@ struct RawConfig {
     keybinds: HashMap<String, String>,
     input: InputConfig,
     xwayland: XwaylandConfig,
+    screencast: ScreencastConfig,
     spawn: Vec<String>,
     outputs: Vec<OutputConfig>,
     virtual_outputs: Vec<VirtualOutputConfig>,
@@ -1523,6 +1530,7 @@ impl Default for RawConfig {
             keybinds,
             input: InputConfig::default(),
             xwayland: XwaylandConfig::default(),
+            screencast: ScreencastConfig::default(),
             spawn: Vec::new(),
             outputs: Vec::new(),
             virtual_outputs: Vec::new(),
