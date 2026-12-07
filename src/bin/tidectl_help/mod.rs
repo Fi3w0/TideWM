@@ -30,6 +30,8 @@ QUERIES:
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
     screencasts         list live screencast sessions (requires the screencast feature)
+    overview [open|close|toggle]
+                        the live overview's state; with a word, open, close or toggle it
 
 DEPTH (live overrides; edit depth {} in config.wave to persist):
     tidectl depth set --enabled on --after-ms 300000 --wake click|hover
@@ -42,7 +44,7 @@ STREAMING:
                         ({"event": "...", "data": ...}) until TideWM exits.
                         Channel names: window, workspace, focus, urgent,
                         depth, config, layout, device, output, mode, engine,
-                        scroll, ebb, bell, screencast. No names subscribes to all. Use
+                        scroll, ebb, bell, screencast, overview. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
 DIAGNOSTICS:

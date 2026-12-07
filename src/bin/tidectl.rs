@@ -30,6 +30,7 @@ mod tidectl_diagnostics;
 mod tidectl_ebb;
 mod tidectl_help;
 mod tidectl_input;
+mod tidectl_overview;
 #[cfg(test)]
 mod tidectl_parse_tests;
 mod tidectl_perf;
@@ -746,6 +747,7 @@ const QUERIES: &[&str] = &[
     "binds",
     "depth",
     "screencasts",
+    "overview",
     "eval",
     "pick-window",
     "resolve-window",
@@ -886,6 +888,7 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "screencasts" if rest.is_empty() => Ok(json!({ "request": "screencasts" })),
         "screencasts" => Err("usage: tidectl screencasts [--json]".into()),
         "screencast" => tidectl_screencast::build_screencast_request(rest),
+        "overview" => tidectl_overview::build_overview_request(rest),
         "eval" if !rest.is_empty() => Ok(json!({
             "request": "eval",
             "expression": rest.join(" ")
@@ -1175,6 +1178,7 @@ fn print_response(command: &str, data: &Value) {
         "layers" => print_layers(data),
         "binds" => print_binds(data),
         "screencasts" => tidectl_screencast::print_screencasts(data),
+        "overview" => tidectl_overview::print_overview(data),
         "cursor-position" => println!("{}", format_cursor_position(data)),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
         "devices" => print_devices(data),

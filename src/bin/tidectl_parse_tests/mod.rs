@@ -92,6 +92,22 @@ fn screencasts_query_and_stop_shorthand_build_expected_requests() {
 }
 
 #[test]
+fn overview_queries_and_runs_the_overview_actions() {
+    assert_eq!(
+        build_request(&args(&["overview"])).unwrap(),
+        json!({ "request": "overview" })
+    );
+    assert_eq!(action_of(&["overview", "open"]), "overview-open");
+    assert_eq!(action_of(&["overview", "close"]), "overview-close");
+    assert_eq!(action_of(&["overview", "toggle"]), "toggle-overview");
+    assert!(build_request(&args(&["overview", "sideways"])).is_err());
+    assert!(build_request(&args(&["overview", "open", "now"])).is_err());
+    let mut query = args(&["overview", "--json"]);
+    assert!(take_trailing_json_flag(&mut query));
+    assert_eq!(query, args(&["overview"]));
+}
+
+#[test]
 fn load_config_requires_a_real_file() {
     let error = build_request(&args(&["load-config", "/nonexistent/file.wave"]))
         .expect_err("a missing config file must be rejected");
