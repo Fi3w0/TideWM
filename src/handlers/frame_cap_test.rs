@@ -4,10 +4,7 @@
 //! both ways, and a held-back request is always answered later.
 
 use super::pointer_fixture::{count, run_isolated, Fixture, NEXT_ID, SURFACE};
-use smithay::{
-    reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
-    utils::SERIAL_COUNTER,
-};
+use smithay::{reexports::wayland_server::protocol::wl_surface::WlSurface, utils::SERIAL_COUNTER};
 use std::time::{Duration, Instant};
 
 /// Matches every window, whatever its app ID, so the fixture client needs none.
@@ -220,7 +217,8 @@ fn subsurface_callbacks_follow_the_cap() {
     f.request(sub_compositor, 1, &[sub_surface, child, SURFACE], &[]);
     f.request(sub_surface, 5, &[], &[]); // set_desync
     f.request(SURFACE, 6, &[], &[]); // the parent's commit adopts the child
-                                     // A child with no buffer is unmapped and never gets callbacks.
+
+    // A child with no buffer is unmapped and never gets callbacks.
     let buffer = NEXT_ID + 4;
     f.request(5, 1, &[buffer, u32::MAX, 0, 0, u32::MAX], &[]);
     f.request(child, 1, &[buffer, 0, 0], &[]);

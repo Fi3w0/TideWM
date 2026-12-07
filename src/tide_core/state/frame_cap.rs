@@ -209,6 +209,8 @@ impl Tide {
 
     /// Answers every held-back window whose slot has come, and re-arms for
     /// the earliest one that is still waiting.
+    // `WlSurface` hashes by its object id, which never changes.
+    #[allow(clippy::mutable_key_type)]
     fn frame_cap_fire(&mut self) {
         let now = self.start_time.elapsed();
         let waiting = {
