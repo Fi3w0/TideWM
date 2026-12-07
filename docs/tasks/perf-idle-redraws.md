@@ -39,3 +39,10 @@ Evidence: `.hermes/worklogs/perf-2026-12-07/`.
   `perf/redraw-sources` to name it.
 - Fi3w0 approved `border.animation_fps`, default 60, 0 = refresh:
   `feat/border-animation-fps`.
+- 2026-12-08 native on 0.92.12 (normal config, 60 s, after relog): DP-4 189 fps,
+  sources firefox-bin 189/s and spotify 185/s (each commits every vblank; client
+  side), mpvpaper 63/s, abyssal-panel 44/s. HDMI 129 fps: border-only re-arms
+  fell from ~129/s to 7/s, but the border's 60 Hz wake (`udev.rs:1300`, 58/s)
+  and mpvpaper's ~63 fps do not line up, so they interleave into ~120 distinct
+  frames. 13.7% of a core, 82 MiB PSS. Next: let border steps ride on frames
+  that draw anyway (`perf/border-ride-along`).
