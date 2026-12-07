@@ -64,6 +64,7 @@ pub(super) const RULE_KEYS: &[&str] = &[
     "add_tag",
     "ripple",
     "clip_to_geometry",
+    "max_fps",
 ];
 
 /// Every key `lower_layer_rule_block_with` accepts.
@@ -402,6 +403,11 @@ pub struct WindowRule {
     /// discrete wheel-click (`v120`) counts. See the `PointerAxis` arm in
     /// `tide_core/input.rs`.
     pub scroll_factor: Option<f64>,
+    /// Caps `wl_surface.frame` callbacks for this window while it is
+    /// unfocused, in callbacks per second. Last matching rule wins; unset
+    /// means no cap. See `frame_cap` in the config module and
+    /// `state/frame_cap.rs` for the pacing itself.
+    pub max_fps: Option<u32>,
     /// Arbitrary string tags this rule requires (Hyprland's `tag:name`
     /// criterion, niri's marks): the rule matches when the window carries
     /// any tag listed here. Checked against the window's CURRENT tag set
@@ -1201,6 +1207,10 @@ pub(super) fn lower_window_rule_block_with(
                         "rule",
                         format!("scroll_factor {value:?} is not a non-negative number; ignored"),
                     ),
+                },
+                "max_fps" => match super::frame_cap::parse_max_fps(value) {
+                    Some(fps) => rule.max_fps = Some(fps),
+                    None => rule_warn(warnings, "rule", super::frame_cap::max_fps_warning(value)),
                 },
                 // List-shaped: `tag = ["work", "browser"]` on one line, or
                 // repeated `tag = "work"` lines both accumulate, same dual

@@ -11,6 +11,7 @@ mod ebb;
 mod ebb_trim;
 mod effects;
 mod focus;
+mod frame_cap;
 mod frame_tick;
 #[cfg(test)]
 pub(crate) use focus::previous_in_history;
@@ -298,6 +299,8 @@ pub struct Tide {
     // Smithay State
     pub compositor_state: CompositorState,
     pub(crate) commit_timing: crate::handlers::commit_timing::CommitTiming,
+    /// `rule { max_fps }` pacing of unfocused windows' frame callbacks.
+    pub(crate) frame_cap: std::cell::RefCell<frame_cap::FrameCap>,
     pub(crate) fifo: crate::handlers::fifo::Fifo,
     /// `wl_fixes`: lets a client explicitly destroy a `wl_registry` object,
     /// which newer GTK and Mesa use instead of leaking it until disconnect.

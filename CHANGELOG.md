@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `rule { max_fps = N }` caps how often an unfocused window gets frame callbacks, from 1 to 1000 a second, so an app that redraws on every callback (a video, a music app, a browser) stops driving the output at full refresh rate. It is off unless you set it, and the focused window is never limited. Apps that pace themselves only through FIFO are not limited.
 - Limit native pointer-motion redraws to outputs the cursor can touch.
 - Skip offscreen framebuffer setup when a window or layer backdrop has no damage.
 - Trackpoints and trackballs can have their own libinput settings in `input { trackpoint { } }` and `input { trackball { } }` (same keys as `mouse { }`, applied on top of it). `input { device "<name>" { } }` also takes `scroll_method`. Nothing changes unless you set these keys.
@@ -62,6 +63,12 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   this cuts the redraws to about a third. The gradient and pulse keep the
   same speed. Anything else animating on that monitor still draws at full
   rate, and client updates and input still show up at once.
+- The animated border no longer adds frames next to a busy monitor. When
+  a video wallpaper or another client already redraws the monitor at its
+  own rate, the border moves on those frames instead of waking the monitor
+  for its own step, so the two no longer interleave into about twice the
+  frames. The border speed and look are unchanged, and a monitor with only
+  the border still draws one frame per step.
 
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 

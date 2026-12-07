@@ -76,6 +76,7 @@ pub use decoration::{
     ShadowOverrides, TabPlacement, TabPosition, TabStyle, TabsConfig, ToastStyle, WaterGlassConfig,
 };
 
+mod frame_cap;
 mod rules;
 pub(crate) use rules::WindowMatchFacts;
 #[cfg(test)]
@@ -1081,6 +1082,9 @@ impl Config {
             }
             if rule.scroll_factor.is_some() {
                 effective.scroll_factor = rule.scroll_factor;
+            }
+            if rule.max_fps.is_some() {
+                effective.max_fps = rule.max_fps;
             }
             if !rule.add_tag.is_empty() {
                 effective.add_tag.extend(rule.add_tag.iter().cloned());

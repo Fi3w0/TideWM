@@ -295,6 +295,7 @@ impl Tide {
                     crate::export_env_change(env_change);
                 }
                 self.config = new_config;
+                self.frame_cap_reload();
                 if !self.config.tabs.frost {
                     self.clear_tab_frost();
                 }
