@@ -220,7 +220,7 @@ fn subsurface_callbacks_follow_the_cap() {
     f.request(sub_compositor, 1, &[sub_surface, child, SURFACE], &[]);
     f.request(sub_surface, 5, &[], &[]); // set_desync
     f.request(SURFACE, 6, &[], &[]); // the parent's commit adopts the child
-    // A child with no buffer is unmapped and never gets callbacks.
+                                     // A child with no buffer is unmapped and never gets callbacks.
     let buffer = NEXT_ID + 4;
     f.request(5, 1, &[buffer, u32::MAX, 0, 0, u32::MAX], &[]);
     f.request(child, 1, &[buffer, 0, 0], &[]);
@@ -278,7 +278,11 @@ fn hot_reload_applies_to_existing_windows() {
 
     // No rule yet: an unfocused window gets every frame.
     let renders = run(&mut f, &mut painter, Duration::from_millis(300));
-    assert!(painter.dones >= renders - 1, "{} of {renders}", painter.dones);
+    assert!(
+        painter.dones >= renders - 1,
+        "{} of {renders}",
+        painter.dones
+    );
 
     // The rule arrives on reload and caps the window already mapped.
     rewrite_config(&mut f, &format!("{CONFIG}{RULE}"));
@@ -294,7 +298,11 @@ fn hot_reload_applies_to_existing_windows() {
     rewrite_config(&mut f, CONFIG);
     painter.dones = 0;
     let renders = run(&mut f, &mut painter, Duration::from_millis(300));
-    assert!(painter.dones >= renders - 2, "{} of {renders}", painter.dones);
+    assert!(
+        painter.dones >= renders - 2,
+        "{} of {renders}",
+        painter.dones
+    );
 }
 
 #[test]

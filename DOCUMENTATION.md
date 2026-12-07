@@ -1949,6 +1949,7 @@ Dialogs float by themselves, with no rule. A window is a dialog when it names a 
 | `weight` | float, `0`–`1` | Per-app apparent weight for `buoyancy { }`. Last matching rule wins; unset falls back to `buoyancy.default_weight`; `0` opts the matched floater out. |
 | `depth` | bool | Per-app Depth exception. `false` keeps the window awake forever (never covered or slowed); `true` affirms the normal behavior. Last matching rule wins; unset falls back to `depth.enabled`. |
 | `ebb` | `off`, `low`, `balanced`, `aggressive` | Per-app cache-maintenance mode for this window’s rebuildable caches. `off` keeps them out of every Ebb pass; the other values change when its hidden caches become eligible. Last matching rule wins; unset falls back to `ebb.mode`. |
+| `max_fps` | integer, `1`-`1000` | Off unless set. Caps how often the window gets `wl_surface.frame` callbacks while it is unfocused, in callbacks per second, so a client that paints on every callback (a video player, a music app, a browser tab) stops waking the output at refresh rate. See the `max_fps` example below. The cap covers the whole surface tree, subsurfaces and popups included, and is measured in wall-clock time. The window that has keyboard focus always gets a callback on every frame, so gaining focus lifts the cap on the next frame and losing it applies the cap from then on. A request the cap holds back is never dropped: it stays queued and is answered at the next slot, even if the output has nothing else to draw. The rate rounds to the nearest output frame, so on a 180 Hz output `30` gives about 30 and `100` gives about 90. Last matching rule wins, and a rule cannot switch an earlier one off. A value outside `1`-`1000` or not a whole number is reported in the error panel with its file and line, and the option is ignored. Hot reload applies it to windows that are already open. Presentation feedback and `wp_commit_timing` are not changed. A client that paces itself only through `wp_fifo` waits for presentation, not for frame callbacks, so the cap does not limit it. When a layer-shell surface (a launcher, an overview) holds keyboard focus, no window is focused and every capped window follows its cap. |
 | `frost { }` | sub-block | Per-app overrides for every global frost field. Unspecified fields inherit the global block; multiple matching rules merge field by field. |
 | `shadow` | bool / `on`, `off`, `none` | Shorthand to enable or disable compositor shadows for matching windows. |
 | `shadow { }` | sub-block | Per-app overrides for every global shadow field. Unspecified fields inherit the global block; multiple matching rules merge field by field. |
@@ -2052,6 +2053,13 @@ rule {
     # Float every window except these two apps.
     app_id_not = [firefox, kitty]
     float = true
+}
+
+rule {
+    # Spotify redraws on every frame callback even while it sits unfocused;
+    # 30 a second is plenty. Focusing it lifts the cap on the next frame.
+    app_id = spotify
+    max_fps = 30
 }
 
 rule {

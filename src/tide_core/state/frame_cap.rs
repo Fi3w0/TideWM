@@ -6,10 +6,11 @@
 //! output stops waking for it. The compositor never drops a callback: a frame
 //! request the cap holds back stays queued on the surface, and a one-shot
 //! timer answers it at the next allowed slot even if nothing else redraws.
-//! Slots are wall-clock, measured from the last callback sent to the window
-//! and allowed one eighth of an interval early, so the rate rounds to the
-//! nearest output frame instead of the next one (60 on a 180 Hz output stays
-//! 60 and does not fall to 45).
+//! Slots are wall-clock, measured from the last callback sent to the window.
+//! A frame that renders anyway may answer one eighth of an interval early, so
+//! the rate rounds to the nearest output frame instead of the next one (60 on
+//! a 180 Hz output stays 60 and does not fall to 45). The timer waits the
+//! full interval.
 //!
 //! The cap applies to the whole surface tree, subsurfaces and popups
 //! included, because `Window::send_frame` answers all of them together.
@@ -142,7 +143,12 @@ impl Tide {
     /// Called by `send_window_frames` before it answers `window`. `false`
     /// means the cap holds this window's callbacks back now; they stay
     /// queued and the timer answers them at the next slot.
-    pub(crate) fn frame_cap_allows(&self, window: &Window, output: &Output, time: Duration) -> bool {
+    pub(crate) fn frame_cap_allows(
+        &self,
+        window: &Window,
+        output: &Output,
+        time: Duration,
+    ) -> bool {
         if !self.frame_cap_in_use() {
             return true;
         }
@@ -189,12 +195,12 @@ impl Tide {
         if let Some((token, _)) = state.timer.take() {
             self.loop_handle.remove(token);
         }
-        let inserted = self
-            .loop_handle
-            .insert_source(Timer::from_deadline(deadline), |_, _, tide| {
-                tide.frame_cap_fire();
-                TimeoutAction::Drop
-            });
+        let inserted =
+            self.loop_handle
+                .insert_source(Timer::from_deadline(deadline), |_, _, tide| {
+                    tide.frame_cap_fire();
+                    TimeoutAction::Drop
+                });
         match inserted {
             Ok(token) => state.timer = Some((token, deadline)),
             Err(err) => tracing::warn!(%err, "Failed to register the max_fps frame timer"),

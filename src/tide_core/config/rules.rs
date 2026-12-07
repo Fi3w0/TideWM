@@ -1210,11 +1210,7 @@ pub(super) fn lower_window_rule_block_with(
                 },
                 "max_fps" => match super::frame_cap::parse_max_fps(value) {
                     Some(fps) => rule.max_fps = Some(fps),
-                    None => rule_warn(
-                        warnings,
-                        "rule",
-                        super::frame_cap::max_fps_warning(value),
-                    ),
+                    None => rule_warn(warnings, "rule", super::frame_cap::max_fps_warning(value)),
                 },
                 // List-shaped: `tag = ["work", "browser"]` on one line, or
                 // repeated `tag = "work"` lines both accumulate, same dual

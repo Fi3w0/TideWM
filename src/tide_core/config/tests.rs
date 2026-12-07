@@ -5021,9 +5021,9 @@ fn rule_max_fps_validates_at_the_config_boundary_with_file_and_line() {
     for line in [7, 11] {
         let prefix = format!("{}:{line}: ", main.display());
         assert!(
-            warnings
-                .iter()
-                .any(|w| w.starts_with(&prefix) && w.contains("max_fps") && w.contains("1 to 1000")),
+            warnings.iter().any(|w| w.starts_with(&prefix)
+                && w.contains("max_fps")
+                && w.contains("1 to 1000")),
             "line {line}: {warnings:?}"
         );
     }
