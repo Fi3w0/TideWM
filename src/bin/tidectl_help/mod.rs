@@ -160,7 +160,9 @@ mod tests {
     fn help_lists_every_subscribe_channel() {
         let help = help_text();
         assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
-        assert!(help.contains("scroll, ebb, bell, screencast. No names subscribes to all."));
+        assert!(
+            help.contains("scroll, ebb, bell, screencast, overview. No names subscribes to all.")
+        );
         assert!(!help.contains("Event names:"));
         let listed = help
             .split("Channel names:")
@@ -183,6 +185,7 @@ mod tests {
             "ebb",
             "bell",
             "screencast",
+            "overview",
         ] {
             assert!(listed.contains(name), "{name}");
         }
