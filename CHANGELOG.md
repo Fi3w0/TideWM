@@ -62,6 +62,12 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   this cuts the redraws to about a third. The gradient and pulse keep the
   same speed. Anything else animating on that monitor still draws at full
   rate, and client updates and input still show up at once.
+- The animated border no longer adds frames next to a busy monitor. When
+  a video wallpaper or another client already redraws the monitor at its
+  own rate, the border moves on those frames instead of waking the monitor
+  for its own step, so the two no longer interleave into about twice the
+  frames. The border speed and look are unchanged, and a monitor with only
+  the border still draws one frame per step.
 
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 
