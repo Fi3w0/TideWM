@@ -629,7 +629,11 @@ impl Tide {
             &border,
             focused,
             urgent,
-            self.start_time.elapsed().as_secs_f32(),
+            self.border_time_secs(if border.animate {
+                border.animation_fps
+            } else {
+                0
+            }),
         ))
     }
 

@@ -438,6 +438,7 @@ impl Tide {
                     redraw_wakeup: None,
                     native_render_stats: HashMap::new(),
                     native_maintenance: Default::default(),
+                    border_pacing: Default::default(),
                 },
             },
             physics: FloatPhysicsState {

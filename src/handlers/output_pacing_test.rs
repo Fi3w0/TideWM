@@ -4,9 +4,7 @@
 //! either output's rate, and a ripple on the window names only its output.
 
 use super::pointer_fixture::{run_isolated, Fixture};
-use crate::backend::animation_pacing::{
-    advance_frame_clocks, maintenance_delay, OutputPacing, IDLE_MAINTENANCE,
-};
+use crate::backend::animation_pacing::{advance_frame_clocks, maintenance_delay, OutputPacing};
 use smithay::{
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -84,7 +82,23 @@ fn animated_border_paces_only_its_output() {
         .map(|output| OutputPacing::sample(&fixture.state, output, period(output), true))
         .collect();
     assert!(pacing[0].animating && !pacing[1].animating);
-    assert_eq!(maintenance_delay(true, &pacing), IDLE_MAINTENANCE);
+    // A border not drawn yet is due: the first output draws it itself.
+    assert_eq!(pacing[0].border, Some(Duration::ZERO));
+    assert_eq!(pacing[1].border, None);
+
+    // After its frame the border waits for its next step, below the
+    // retrace of neither output (`border.animation_fps` defaults to 60).
+    let placements = fixture.state.render_placements(&first).unwrap();
+    assert!(!fixture.state.output_rearms_frame(&first, &placements));
+    let pacing: Vec<OutputPacing> = [&first, &second]
+        .into_iter()
+        .map(|output| OutputPacing::sample(&fixture.state, output, period(output), true))
+        .collect();
+    assert!(!pacing[0].animating && !pacing[1].animating);
+    let step = pacing[0].border.expect("paced border");
+    assert!(step > Duration::ZERO && step <= Duration::from_micros(16_667));
+    assert_eq!(pacing[1].border, None);
+    assert_eq!(maintenance_delay(true, &pacing), step);
 
     // The clocks every wake advances ask the still output for nothing.
     for tick in 0..3 {

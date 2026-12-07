@@ -1,5 +1,7 @@
 //! Central compositor state and cross-subsystem coordination.
 
+mod border_pacing;
+pub(crate) use border_pacing::BorderPacing;
 mod config_reload;
 mod depth_sleep;
 mod ebb;

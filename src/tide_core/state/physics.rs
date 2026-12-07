@@ -1326,7 +1326,7 @@ impl Tide {
                             .window_buoyancy
                             .get(surface)
                             .is_some_and(crate::buoyancy::BuoyancyState::needs_frame)
-                        || self.surface_has_animated_border(surface)
+                        || self.border_frame_due(surface, &name)
                         || self.surface_has_glass_animation(surface)
                 })
             || self

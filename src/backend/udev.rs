@@ -1266,11 +1266,14 @@ pub fn init_udev(
                     output_refresh_period(output),
                     active,
                 );
-                // A due caustics frame, or an animation whose frame chain
-                // stopped (a failed queue leaves no VBlank or retry), needs
-                // one wake; the output re-arms itself from there.
+                // A due caustics frame or border step, or an animation whose
+                // frame chain stopped (a failed queue leaves no VBlank or
+                // retry), needs one wake; the output re-arms itself from
+                // there. A due step marks the surface dirty even while a
+                // frame is pending, so that frame's VBlank draws it.
                 let chain_idle = !surface.pending && surface.empty_frame_retry_pending.is_none();
                 if sample.caustics.is_some_and(|delay| delay.is_zero())
+                    || sample.border.is_some_and(|delay| delay.is_zero())
                     || (sample.animating && chain_idle)
                 {
                     state.request_output_redraw(output);
@@ -1279,7 +1282,10 @@ pub fn init_udev(
             }
             state.render.motion.native_maintenance.record_tick(
                 active,
-                pacing.iter().filter(|output| output.animating).count(),
+                pacing
+                    .iter()
+                    .filter(|output| output.animating || output.border.is_some())
+                    .count(),
             );
             TimeoutAction::ToDuration(animation_pacing::maintenance_delay(active, &pacing))
         })?;
@@ -2687,7 +2693,7 @@ fn render_surface(
                         state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
                         state.send_window_frames(output, state.start_time.elapsed(), placements);
                         state.has_active_animation();
-                        if state.output_has_active_animation(output, placements) {
+                        if state.output_rearms_frame(output, placements) {
                             surface.dirty = true;
                             sample.animation_rearm = true;
                         }
@@ -2726,7 +2732,7 @@ fn render_surface(
                         state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
                         state.send_window_frames(output, state.start_time.elapsed(), placements);
                         state.has_active_animation();
-                        if state.output_has_active_animation(output, placements) {
+                        if state.output_rearms_frame(output, placements) {
                             surface.dirty = true;
                             sample.animation_rearm = true;
                         }
@@ -3001,7 +3007,7 @@ fn render_surface(
     // redraw eventfd here would immediately retry an EmptyFrame and turn an
     // otherwise damage-free animation gate into a busy loop.
     state.has_active_animation();
-    if state.output_has_active_animation(output, placements) {
+    if state.output_rearms_frame(output, placements) {
         surface.dirty = true;
         sample.animation_rearm = true;
     }

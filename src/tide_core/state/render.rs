@@ -217,6 +217,8 @@ pub(crate) struct RenderMotionState {
     pub(super) redraw_wakeup: Option<smithay::reexports::calloop::ping::Ping>,
     pub(crate) native_render_stats: HashMap<Output, crate::backend::perf::OutputRenderStats>,
     pub(crate) native_maintenance: crate::backend::perf::MaintenanceStats,
+    /// Border animation steps per output (`border.animation_fps`).
+    pub(super) border_pacing: super::BorderPacing,
 }
 
 impl Tide {
