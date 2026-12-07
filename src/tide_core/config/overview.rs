@@ -65,6 +65,21 @@ pub struct OverviewConfig {
     /// How small a row is drawn, as a fraction of the screen.
     pub zoom: f32,
     pub curve: OverviewCurve,
+    /// Logical pixels between rows.
+    pub gap: i32,
+    /// Flat dim over the wallpaper behind the rows, `0` for none.
+    pub dim: f32,
+    /// Frame callback rate of cards for windows hidden on the real desktop,
+    /// `0` for the output's full rate.
+    pub live_fps: u32,
+    /// Cards beyond this many stop being live: they keep their last frame
+    /// and refresh about once a second.
+    pub max_live_cards: u32,
+    /// Draw a ring on the selected card even when borders are off.
+    pub selection_ring: bool,
+    /// Cut each row at its screen edge. Off lets a Scroll strip spill
+    /// sideways past the row, like niri's overview.
+    pub clip: bool,
 }
 
 impl Default for OverviewConfig {
@@ -74,6 +89,12 @@ impl Default for OverviewConfig {
             mode: OverviewMode::Rows,
             zoom: 0.5,
             curve: OverviewCurve::DEFAULT,
+            gap: 24,
+            dim: 0.45,
+            live_fps: 30,
+            max_live_cards: 32,
+            selection_ring: true,
+            clip: true,
         }
     }
 }
@@ -99,6 +120,25 @@ pub(super) fn apply_overview_block(cfg: &mut OverviewConfig, body: &[waves::Entr
                 Ok(curve) => cfg.curve = curve,
                 Err(reason) => tracing::warn!(value, reason, "Invalid overview.curve, ignoring"),
             },
+            "gap" => match value.parse::<i32>() {
+                Ok(gap) => cfg.gap = gap.clamp(0, 200),
+                Err(_) => tracing::warn!(value, "Expected overview.gap in pixels, ignoring"),
+            },
+            "dim" => {
+                if let Some(dim) = parse_f32_clamped(value, 0.0, 1.0, key) {
+                    cfg.dim = dim;
+                }
+            },
+            "live_fps" => match value.parse::<u32>() {
+                Ok(fps) => cfg.live_fps = fps.min(240),
+                Err(_) => tracing::warn!(value, "Expected overview.live_fps as a number, ignoring"),
+            },
+            "max_live_cards" => match value.parse::<u32>() {
+                Ok(count) => cfg.max_live_cards = count.clamp(1, 256),
+                Err(_) => tracing::warn!(value, "Expected overview.max_live_cards, ignoring"),
+            },
+            "selection_ring" => set_bool(&mut cfg.selection_ring, key, value),
+            "clip" => set_bool(&mut cfg.clip, key, value),
         });
     }
 }
@@ -133,7 +173,7 @@ mod tests {
 
     #[test]
     fn the_documented_defaults_parse_to_the_defaults() {
-        let written = "overview {\n live = false\n mode = rows\n zoom = 0.5\n curve = \"spring(1, 800, 56.6)\"\n}\n";
+        let written = "overview {\n live = false\n mode = rows\n zoom = 0.5\n curve = \"spring(1, 800, 56.6)\"\n gap = 24\n dim = 0.45\n live_fps = 30\n max_live_cards = 32\n selection_ring = true\n clip = true\n}\n";
         assert_eq!(lowered(written), OverviewConfig::default());
     }
 
@@ -152,6 +192,27 @@ mod tests {
                 damping: 44.8
             }
         );
+    }
+
+    #[test]
+    fn the_row_and_card_keys_parse_and_clamp() {
+        let config = lowered(
+            "overview {\n gap = 10\n dim = 0.2\n live_fps = 15\n max_live_cards = 8\n selection_ring = false\n clip = false\n}\n",
+        );
+        assert_eq!(config.gap, 10);
+        assert_eq!(config.dim, 0.2);
+        assert_eq!(config.live_fps, 15);
+        assert_eq!(config.max_live_cards, 8);
+        assert!(!config.selection_ring);
+        assert!(!config.clip);
+        let config = lowered(
+            "overview {\n gap = 9000\n dim = 3\n live_fps = 9000\n max_live_cards = 0\n}\n",
+        );
+        assert_eq!(config.gap, 200);
+        assert_eq!(config.dim, 1.0);
+        assert_eq!(config.live_fps, 240);
+        assert_eq!(config.max_live_cards, 1);
+        assert_eq!(lowered("overview {\n live_fps = 0\n}\n").live_fps, 0);
     }
 
     #[test]
