@@ -4,6 +4,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `config/frame_cap.rs` (new) validates `rule { max_fps }` (whole number, `1..=1000`); `WindowRule::max_fps` is last-match-wins in `resolve_window_rules`, and a bad value goes through `rule_warn`, so the warning carries file and line. `state/frame_cap.rs` (new) paces `send_window_frames`: for an unfocused window with a cap and a queued frame callback anywhere in its surface tree or popups, `frame_cap_allows` compares compositor time with the window's last callback time plus `1/N` (minus an eighth when a render is already drawing, so the rate rounds to the nearest output frame). A refused window keeps its callbacks queued on the surface (nothing is drained) and a calloop one-shot timer, armed for the full interval and shared by all held windows, answers it with `Window::send_frame`, skipping dead or hidden windows. Focus is read live; the resolved cap is cached per surface for 250 ms and cleared on `reload_config`. Presentation feedback, commit timing and FIFO are not touched, and a `wp_fifo`-only pacer is not limited. `handlers/frame_cap_test.rs`: rate and focus switching, timer answer with no render, subsurface callbacks, hot reload; config tests in `rule_lowering_tests.rs` and `tests.rs`.
 - `state/cursor_redraw.rs` scopes native pointer-motion damage to the previous and current cursor footprints. The bound includes cursor-surface hotspots, themed frames and fractional-scale rounding. The two-output fixture checks local motion, seam overlap and clearing the old output after a jump.
 - `visual/backdrop.rs` checks damage before binding the capture texture. Damaged captures replay the preflight damage from Smithay's history and reset that history after a bind or render failure. An EGL readback test covers a partial update after an unchanged frame.
 - `config/devices.rs`, `tide_core/waves.rs`: `InputConfig::trackpoint` and `InputConfig::trackball` reuse `MouseConfig` and its lowering (`apply_mouse_block`); `trackpoint`, `trackball` and `cursor` are keyed blocks so include merging works as for `mouse`. `InputDeviceConfig::scroll_method` folds in config order like the other per-device fields.
@@ -252,6 +253,23 @@ Every TideWM release in full technical detail, newest first. For a short summary
   pulse on, 20 s of `Compositing frame` trace lines): `animation_fps = 60` drew
   60.7 frames/s, `20` drew 20.3, `0` drew 71.6 (the debug build does not reach
   the host refresh).
+- `state/border_pacing.rs`: ride-along. `deadlines` now stores a `StepDeadline`
+  per output (`due`, `step`, `ridden`). `note_border_frame` marks the output
+  `ridden` when the frame was drawn before the previous deadline's `wake_at`,
+  that is by other damage (a client commit, a wallpaper video) and not by the
+  border wake. While a frame was ridden within the last two steps,
+  `wake_at` is `due + step - step / 16` instead of `due`, so a frame drawn in
+  that window advances the border and moves `due` on, and the border wake is
+  skipped. With no such frame the late wake draws the step. When the other
+  source stops, `ridden` ages out after two steps and the output wakes at each
+  step as before. `border_step_passed`, `border_frame_due` and
+  `border_step_delay` all read `wake_at`, so the udev maintenance timer, the
+  winit tick and the re-arm check stay consistent. The phase is still the
+  wall-clock quantized step, `animation_fps = 0` never has a deadline, and any
+  other animation keeps the full-rate chain. Test:
+  `border_rides_along_on_frames_other_damage_draws` in `output_pacing_test.rs`
+  (144 Hz chain, cap 60, 63 fps client): about 96 frames per second before,
+  63 to 64 after, and about 60 once the client stops.
 
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 

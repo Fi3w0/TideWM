@@ -5009,6 +5009,33 @@ fn unknown_block_and_rule_diagnostics_are_listed_once_on_reload() {
 }
 
 #[test]
+fn rule_max_fps_validates_at_the_config_boundary_with_file_and_line() {
+    let dir = TestDir::new("rule-max-fps");
+    let main = dir.write(
+        "config.wave",
+        "rule {\n    app_id = spotify\n    max_fps = 30\n}\nrule {\n    app_id = firefox\n    max_fps = 5000\n}\nrule {\n    app_id = kitty\n    max_fps = fast\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    let caps: Vec<_> = config.window_rules.iter().map(|r| r.max_fps).collect();
+    assert_eq!(caps, [Some(30), None, None], "bad values are ignored");
+    for line in [7, 11] {
+        let prefix = format!("{}:{line}: ", main.display());
+        assert!(
+            warnings.iter().any(|w| w.starts_with(&prefix)
+                && w.contains("max_fps")
+                && w.contains("1 to 1000")),
+            "line {line}: {warnings:?}"
+        );
+    }
+    assert_eq!(
+        warnings.iter().filter(|w| w.contains("max_fps")).count(),
+        2,
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn shipped_default_config_loads_without_logged_warnings() {
     // Through the full reload path, so warnings the section parsers only
     // log are counted too: a first boot must not open the warning panel.

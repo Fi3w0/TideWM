@@ -9,6 +9,14 @@
 //! consecutive frames move by whole steps. `animation_fps = 0` follows the
 //! output refresh rate and never paces. Anything else that animates keeps the
 //! output's full-rate chain; see `output_has_active_animation`.
+//!
+//! Frames that other damage draws already show the current step, so a border
+//! wake that lands next to them would only add a frame. An output that drew a
+//! frame before its border step was due (a client commit, say) is `ridden`:
+//! its next wake waits for most of the step, and a frame drawn in the
+//! meantime advances the border and moves the step on. Without such a frame
+//! the late wake draws the step itself. Once the other source stops, the
+//! output wakes at each step again.
 
 use std::{
     cell::Cell,
@@ -38,6 +46,39 @@ pub(crate) fn next_border_step(elapsed: Duration, fps: u32) -> Duration {
     Duration::from_nanos((step * NANOS).div_ceil(fps) as u64)
 }
 
+/// How many border steps a frame that other damage drew keeps its output
+/// riding, so a source slower than the border still counts.
+const RIDE_STEPS: u32 = 2;
+
+/// The border step an output waits for after its last frame.
+#[derive(Clone, Copy)]
+struct StepDeadline {
+    /// When the step after the last frame starts.
+    due: Instant,
+    /// Length of one step.
+    step: Duration,
+    /// Last frame drawn before the border wake, that is for another reason
+    /// than the border.
+    ridden: Option<Instant>,
+}
+
+impl StepDeadline {
+    fn is_ridden(&self, now: Instant) -> bool {
+        self.ridden
+            .is_some_and(|at| now.saturating_duration_since(at) < self.step * RIDE_STEPS)
+    }
+
+    /// When the border wakes the output: at the step, or when the step is
+    /// nearly over while other frames keep the output drawing.
+    fn wake_at(&self, now: Instant) -> Instant {
+        if self.is_ridden(now) {
+            self.due + self.step - self.step / 16
+        } else {
+            self.due
+        }
+    }
+}
+
 /// What the render paths remember about border steps.
 #[derive(Default)]
 pub(crate) struct BorderPacing {
@@ -45,7 +86,8 @@ pub(crate) struct BorderPacing {
     /// element is built from `&Tide`, hence the `Cell`.
     sample: Cell<Option<Duration>>,
     /// Per output, when the border step after its last frame is due.
-    deadlines: HashMap<String, Instant>,
+    /// The entry also records frames other damage drew.
+    deadlines: HashMap<String, StepDeadline>,
 }
 
 impl Tide {
@@ -86,12 +128,30 @@ impl Tide {
             .filter_map(|placed| placed.surface())
             .filter_map(|surface| self.animated_border_fps(surface))
             .filter(|fps| *fps > 0)
-            .map(|fps| next_border_step(sample, fps))
+            .map(|fps| (next_border_step(sample, fps), fps))
             .min();
+        let now = Instant::now();
         let deadlines = &mut self.render.motion.border_pacing.deadlines;
+        let previous = deadlines.get(&output.name()).copied();
         match next {
-            Some(next) => {
-                deadlines.insert(output.name(), self.start_time + next);
+            Some((next, fps)) => {
+                // A frame before the wake is another source's: the border
+                // rides along instead of adding its own.
+                let ridden = previous.and_then(|previous| {
+                    if now < previous.wake_at(now) {
+                        Some(now)
+                    } else {
+                        previous.ridden
+                    }
+                });
+                deadlines.insert(
+                    output.name(),
+                    StepDeadline {
+                        due: self.start_time + next,
+                        step: Duration::from_nanos((NANOS / u128::from(fps)) as u64),
+                        ridden,
+                    },
+                );
             }
             None => {
                 deadlines.remove(&output.name());
@@ -106,7 +166,10 @@ impl Tide {
             .border_pacing
             .deadlines
             .get(&output.name())
-            .is_some_and(|deadline| Instant::now() >= *deadline)
+            .is_some_and(|deadline| {
+                let now = Instant::now();
+                now >= deadline.wake_at(now)
+            })
     }
 
     /// Whether this animated border needs another frame on `output` now:
@@ -122,7 +185,10 @@ impl Tide {
                 .border_pacing
                 .deadlines
                 .get(output_name)
-                .is_none_or(|deadline| Instant::now() >= *deadline),
+                .is_none_or(|deadline| {
+                    let now = Instant::now();
+                    now >= deadline.wake_at(now)
+                }),
         }
     }
 
@@ -144,7 +210,8 @@ impl Tide {
                 .deadlines
                 .get(&output.name())
                 .map_or(Duration::ZERO, |deadline| {
-                    deadline.saturating_duration_since(Instant::now())
+                    let now = Instant::now();
+                    deadline.wake_at(now).saturating_duration_since(now)
                 })
         })
     }
