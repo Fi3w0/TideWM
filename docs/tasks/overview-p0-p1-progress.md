@@ -20,8 +20,7 @@
 - Full tests `--all-features --all-targets -- --test-threads=1`: passed
   (1518 + 73 + 9 + 9, 0 failed).
 - clippy `-D warnings`: passed.
-- Release build `--locked --release --all-features`: started last; see the
-  final report for its result. Re-run it if unsure.
+- Release build `--locked --release --all-features`: passed (2m 43s).
 - Lost-comments check: 0.
 
 ## Nested evidence (not native)
@@ -44,7 +43,7 @@ the 1.0 capture review are not run.
 
 ## Next steps
 
-1. Confirm the release build tail; merge P0 then P1 into the test line when
+1. Merge P0 then P1 into the test line when
    the coordinator says so (no push, no version bump was done).
 2. Fi3w0 native check: `! sudo emerge -1 gui-wm/tidewm`, relog, try
    `overview { live = true }`.
