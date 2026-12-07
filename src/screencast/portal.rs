@@ -363,6 +363,7 @@ impl Portal {
             .compositor
             .send(ScreencastEvent::PickSource {
                 source_types,
+                app_id: super::ipc::normalize_client_app(&app_id),
                 response: choice_tx,
             })
             .is_err()

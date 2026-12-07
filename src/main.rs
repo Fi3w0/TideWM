@@ -164,7 +164,7 @@ pub(crate) fn spawn(cmd: &str) -> std::io::Result<()> {
 
 /// Splits a spawn command into argv (see [`spawn`]). `None` for an
 /// unterminated quote or a trailing lone backslash.
-fn split_command(cmd: &str) -> Option<Vec<String>> {
+pub(crate) fn split_command(cmd: &str) -> Option<Vec<String>> {
     let mut args = Vec::new();
     let mut current = String::new();
     let mut in_arg = false;

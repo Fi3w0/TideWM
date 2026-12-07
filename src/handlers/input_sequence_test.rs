@@ -257,7 +257,7 @@ fn picker_ends_the_touch_sequence() {
 
     // Monitor plus window gives two choices, so the picker stays open.
     let (tx, _rx) = std::sync::mpsc::sync_channel(1);
-    fixture.state.open_screencast_picker(3, tx);
+    fixture.state.open_screencast_picker(3, None, tx);
     assert!(fixture.state.screencast_picker.is_some());
     let events = fixture.dispatch();
     assert_eq!(

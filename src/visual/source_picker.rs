@@ -29,13 +29,13 @@ use smithay::{
 };
 
 use crate::{
-    screencast::{ScreencastSource, SourceChoice},
+    screencast::{
+        chooser::{offer::build_choices, MONITOR, VIRTUAL, WINDOW},
+        SourceChoice,
+    },
     state::Tide,
 };
 
-const MONITOR: u32 = 1;
-const WINDOW: u32 = 2;
-const VIRTUAL: u32 = 4;
 const PANEL_WIDTH: i32 = 720;
 const ROW_HEIGHT: i32 = 60;
 const PAD: i32 = 22;
@@ -243,10 +243,12 @@ impl Tide {
     pub(crate) fn open_screencast_picker(
         &mut self,
         source_types: u32,
+        app_id: Option<String>,
         response: mpsc::SyncSender<Option<SourceChoice>>,
     ) {
         // Replacing a stale picker cancels its pending portal request.
         self.screencast_picker.take();
+        self.cancel_screencast_chooser();
         if !matches!(self.session_lock, crate::state::SessionLock::Unlocked) {
             let _ = response.send(None);
             return;
@@ -259,61 +261,13 @@ impl Tide {
             let _ = response.send(None);
             return;
         };
-        let Some(ui_geometry) = self.space.output_geometry(&ui_output) else {
-            let _ = response.send(None);
-            return;
-        };
 
-        let mut choices = Vec::new();
-        if source_types & MONITOR != 0 {
-            for output in self.space.outputs() {
-                let Some(mode) = output.current_mode() else {
-                    continue;
-                };
-                choices.push(SourceChoice {
-                    source: ScreencastSource::Output(output.name()),
-                    source_type: MONITOR,
-                    width: mode.size.w.max(1) as u32,
-                    height: mode.size.h.max(1) as u32,
-                    label: format!(
-                        "Monitor — {} ({}×{})",
-                        output.name(),
-                        mode.size.w,
-                        mode.size.h
-                    ),
-                });
-            }
-        }
-        if source_types & WINDOW != 0 {
-            for (surface, id) in &self.foreign_toplevel_numeric_ids {
-                // The size the stream negotiates must be the buffer a
-                // capture fills, popups and shadow margins included.
-                let Some(snapshot) = self.screencast_window_snapshot(surface) else {
-                    continue;
-                };
-                choices.push(SourceChoice {
-                    source: ScreencastSource::Window(*id),
-                    source_type: WINDOW,
-                    width: snapshot.width,
-                    height: snapshot.height,
-                    label: format!("Window — {}", crate::tab_strip::window_title(surface)),
-                });
-            }
-        }
-        if source_types & VIRTUAL != 0 {
-            // A virtual source is intentionally isolated from the physical
-            // source identity exposed to the requester. Until headless DRM
-            // outputs are available, its backing content mirrors the current
-            // output while still negotiating the portal's VIRTUAL type.
-            choices.push(SourceChoice {
-                source: ScreencastSource::Output(ui_output.name()),
-                source_type: VIRTUAL,
-                width: ui_mode.size.w.max(1) as u32,
-                height: ui_mode.size.h.max(1) as u32,
-                label: format!("Virtual display — {}×{}", ui_mode.size.w, ui_mode.size.h),
-            });
-        }
-
+        let mut choices = build_choices(
+            self,
+            source_types,
+            &ui_output,
+            (ui_mode.size.w, ui_mode.size.h),
+        );
         if choices.len() == 1 {
             let _ = response.send(choices.pop());
             return;
@@ -322,6 +276,34 @@ impl Tide {
             let _ = response.send(None);
             return;
         }
+        // An external chooser, when configured, takes the request. It hands
+        // it back here if it cannot run.
+        let Some(handoff) = self.start_screencast_chooser(source_types, app_id, choices, response)
+        else {
+            return;
+        };
+        self.show_builtin_screencast_picker(handoff.choices, handoff.response);
+    }
+
+    /// Shows the compositor's own picker for `choices` on the primary
+    /// output. Also the fallback when an external chooser fails, so it
+    /// checks the output and lock again: either may have changed since.
+    pub(crate) fn show_builtin_screencast_picker(
+        &mut self,
+        choices: Vec<SourceChoice>,
+        response: mpsc::SyncSender<Option<SourceChoice>>,
+    ) {
+        self.screencast_picker.take();
+        let ui_output = self
+            .primary_output()
+            .filter(|_| matches!(self.session_lock, crate::state::SessionLock::Unlocked));
+        let ui_geometry = ui_output
+            .as_ref()
+            .and_then(|output| self.space.output_geometry(output));
+        let (Some(ui_output), Some(ui_geometry)) = (ui_output, ui_geometry) else {
+            let _ = response.send(None);
+            return;
+        };
         self.screencast_picker = Some(SourcePicker::new(
             ui_output.name(),
             ui_geometry,
@@ -771,6 +753,7 @@ fn draw_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screencast::ScreencastSource;
 
     fn choices(count: usize) -> Vec<SourceChoice> {
         (0..count)

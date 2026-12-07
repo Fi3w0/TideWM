@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Fi3w0/TideWM/share/tidewm/chooser/response.schema.json",
+  "title": "TideWM screencast chooser response",
+  "description": "One JSON line on the chooser's stdout, at most 16 KiB, followed by exit status 0. A non-zero exit, a timeout, malformed JSON or a selection that was not offered makes TideWM show its built-in picker instead. To cancel, answer with cancelled set to true.",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "cancelled": { "type": "boolean", "description": "The user dismissed the chooser. Ends the request without a fallback." },
+    "selections": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "The chosen sources, one unless the request set multiple. Each must have been offered.",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["kind", "output"],
+            "properties": { "kind": { "const": "monitor" }, "output": { "type": "string" } }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "id"],
+            "properties": { "kind": { "const": "window" }, "id": { "type": "integer", "minimum": 1 } }
+          },
+          {
+            "type": "object",
+            "required": ["kind"],
+            "properties": { "kind": { "const": "virtual" } }
+          }
+        ]
+      }
+    },
+    "remember": { "type": "boolean", "description": "The remember toggle. Ignored until TideWM supports restore tokens." }
+  }
+}

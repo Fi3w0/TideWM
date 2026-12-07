@@ -17,6 +17,7 @@
 //! here. That channel is the only sanctioned way either thread affects
 //! compositor state.
 
+pub(crate) mod chooser;
 mod dbus;
 mod dbus_session;
 pub(crate) mod ipc;
@@ -145,6 +146,8 @@ pub enum ScreencastEvent {
     },
     PickSource {
         source_types: u32,
+        /// The requesting application, when the portal named one.
+        app_id: Option<String>,
         response: mpsc::SyncSender<Option<SourceChoice>>,
     },
     DmabufFrameRequested {
@@ -152,6 +155,11 @@ pub enum ScreencastEvent {
         dmabuf: smithay::backend::allocator::dmabuf::Dmabuf,
         draw_cursor: bool,
         done: mpsc::SyncSender<bool>,
+    },
+    /// An external chooser run ended; see `chooser`.
+    ChooserFinished {
+        token: u64,
+        result: chooser::Finished,
     },
     SessionStarted(ipc::ScreencastSessionInfo),
     SessionStopped(ipc::ScreencastSessionInfo),
@@ -164,6 +172,7 @@ pub struct ScreencastState {
     outputs: Arc<Mutex<Vec<OutputSnapshot>>>,
     windows: Arc<Mutex<HashMap<u64, WindowSnapshot>>>,
     registry: Arc<ipc::ScreencastRegistry>,
+    pub(crate) chooser: chooser::Slot,
 }
 
 impl ScreencastState {
@@ -240,6 +249,7 @@ impl ScreencastState {
             outputs: Arc::new(Mutex::new(Vec::new())),
             windows: Arc::new(Mutex::new(HashMap::new())),
             registry,
+            chooser: Default::default(),
         }
     }
 
@@ -360,8 +370,12 @@ pub fn init<'a>(
             },
             ScreencastEvent::PickSource {
                 source_types,
+                app_id,
                 response,
-            } => state.open_screencast_picker(source_types, response),
+            } => state.open_screencast_picker(source_types, app_id, response),
+            ScreencastEvent::ChooserFinished { token, result } => {
+                state.finish_screencast_chooser(token, result)
+            }
             ScreencastEvent::DmabufFrameRequested {
                 source,
                 dmabuf,
@@ -420,6 +434,7 @@ pub fn init<'a>(
         outputs: Arc::new(Mutex::new(Vec::new())),
         windows: Arc::new(Mutex::new(HashMap::new())),
         registry,
+        chooser: Default::default(),
     };
     state.refresh_outputs(outputs);
     dbus::spawn(
