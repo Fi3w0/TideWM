@@ -41,3 +41,14 @@ Abyssal knowledge in TideWM. Engine-specific parts stay in the engine modules.
 Phased plan: [overview-plan.md](overview-plan.md) (P0 seams, P1 live rows, P2 chrome,
 P3 backdrop, P4 Ocean lens, P5 drag, P6 spread, P7 chooser command, P8 restore
 tokens, P9 built-in picker, P10 app icons).
+
+## Decisions (Fi3w0, 2026-12-08, round 2)
+
+- Build P0 + P1 now, P7 (chooser command) in parallel. Fi3w0 tries P1
+  natively before the next overview phases.
+- Scroll rows: both styles, as an option: clipped to the screen (default, like
+  Umbriel) or spilling sideways (like niri).
+- Pinned windows show once, in the current workspace's row, with a pin mark.
+  Scratchpad windows are hidden. Depth Deck windows show as normal windows.
+- Chooser failure falls back to the built-in picker, with a log line and a
+  toast. The remember toggle defaults to on.
