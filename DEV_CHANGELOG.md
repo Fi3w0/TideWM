@@ -12,7 +12,7 @@ Every TideWM release in full technical detail, newest first. For a short summary
   location). Entries are searched linearly and compared without
   allocation, so only a new key allocates. Display keys are the app_id,
   `layer:<ns>`, `role:<role>` and `call:<file>:<line>`.
-- `state/redraw_requests.rs`: the redraw request functions moved out of
+- `state/render/redraw_requests.rs`: the redraw request functions moved out of
   `render.rs` with their comments. `request_redraw` and
   `request_output_redraw` are `#[track_caller]`; a global request records
   once for each output in `Space`. A commit records at its post-handling
@@ -22,13 +22,19 @@ Every TideWM release in full technical detail, newest first. For a short summary
   outputs that `request_surface_changes` newly marks, and not at all while
   a global request is already pending (the global's source shows instead).
   Subsurfaces count under their root's role or window.
-- `ipc.rs`: each `perf` output carries `redraw_sources` (cumulative), on
-  every backend, beside `native_render` (udev only). Dropped with the
-  output in `remove_layer_output`.
-- `bin/tidectl_perf_sources`: `tidectl perf` text prints per-output rates
-  and the top 8 sources per second over the window; `--json` adds
+- `redraw.rs`: the counters live in `RedrawRequests` beside the pending
+  damage. `take` moves only the damage, so the counters outlive it.
+  `perf_output.rs` (moved out of `perf_snapshot_json`) builds each `perf`
+  output and adds `redraw_sources` (cumulative) on every backend, beside
+  `native_render` (udev only). `forget_output_counters` drops both with
+  the output in `remove_layer_output`.
+- `bin/tidectl_perf/sources.rs`: `tidectl perf` text prints per-output
+  rates and the top 8 sources per second over the window; `--json` adds
   `redraw_sources_window` (counts over the window). Counters that went
-  backwards (a reconnected output) count their whole second value.
+  backwards (a reconnected output) count their whole second value. The
+  CPU% and summary code moved into `bin/tidectl_perf/mod.rs`. The
+  fixture tests are declared from `idle_redraw_test.rs`, so the new
+  code adds no lines to oversized files.
 - Tests: `handlers/redraw_sources_test.rs` (window app_id, unknown, caller
   lines, layer namespace through a real client), the bounded counter unit
   tests and the window-delta tests.

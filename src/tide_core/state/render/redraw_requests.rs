@@ -2,7 +2,7 @@
 //! request names its source (committing client, layer, surface role or the
 //! calling line) so `tidectl perf` can say what drives an output's frames.
 
-use std::{collections::HashMap, collections::HashSet, panic::Location};
+use std::{collections::HashSet, panic::Location};
 
 use smithay::{
     desktop::{layer_map_for_output, WindowSurfaceType},
@@ -11,23 +11,16 @@ use smithay::{
     wayland::compositor::get_role,
 };
 
-use super::{SessionLock, Tide};
-use crate::redraw_sources::{RedrawSource, RedrawSources};
-
-/// Counts one request from `source` against `output`. Only a new key
-/// allocates.
-fn record_redraw_source(
-    sources: &mut HashMap<Output, RedrawSources>,
-    output: &Output,
-    source: &RedrawSource<'_>,
-) {
-    match sources.get_mut(output) {
-        Some(sources) => sources.record(source),
-        None => sources.entry(output.clone()).or_default().record(source),
-    }
-}
+use super::super::{SessionLock, Tide};
+use crate::redraw_sources::RedrawSource;
 
 impl Tide {
+    /// Drops the render counters and redraw sources of a departing output.
+    pub(crate) fn forget_output_counters(&mut self, output: &Output) {
+        self.render.motion.native_render_stats.remove(output);
+        self.render.motion.redraw_requests.forget_sources(output);
+    }
+
     /// Marks that something changed and a frame needs to be composited.
     /// Backends should render only when this is true (or a toast is active)
     /// rather than redrawing every frame regardless of damage.
@@ -40,7 +33,10 @@ impl Tide {
     /// request counts once for every output it dirties.
     pub(crate) fn request_redraw_from(&mut self, source: &RedrawSource<'_>) {
         for output in self.space.outputs() {
-            record_redraw_source(&mut self.render.motion.redraw_sources, output, source);
+            self.render
+                .motion
+                .redraw_requests
+                .record_source(output, source);
         }
         self.request_redraw_uncounted();
     }
@@ -71,7 +67,10 @@ impl Tide {
         if !self.space.outputs().any(|mapped| mapped == output) {
             return;
         }
-        record_redraw_source(&mut self.render.motion.redraw_sources, output, source);
+        self.render
+            .motion
+            .redraw_requests
+            .record_source(output, source);
         self.request_output_redraw_uncounted(output);
     }
 
@@ -134,7 +133,10 @@ impl Tide {
     /// views, screen pins, and Classic floating overlap without an owner cache.
     #[allow(clippy::mutable_key_type)] // Bounded set of stable Wayland protocol identities.
     #[track_caller]
-    pub(super) fn request_surface_redraws(&mut self, surfaces: &HashSet<WlSurface>) {
+    pub(in crate::tide_core::state) fn request_surface_redraws(
+        &mut self,
+        surfaces: &HashSet<WlSurface>,
+    ) {
         let source = RedrawSource::Caller(Location::caller());
         self.request_surface_redraws_from(surfaces, Some(&source));
     }
@@ -167,7 +169,10 @@ impl Tide {
             ) {
                 requested = true;
                 if let Some(source) = source {
-                    record_redraw_source(&mut self.render.motion.redraw_sources, &output, source);
+                    self.render
+                        .motion
+                        .redraw_requests
+                        .record_source(&output, source);
                 }
             }
         }

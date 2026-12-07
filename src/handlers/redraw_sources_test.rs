@@ -3,7 +3,7 @@
 //! (layer surface) on the output that shows it, and an internal caller under
 //! its own source line.
 
-use super::pointer_fixture::{string, Fixture, NEXT_ID, SURFACE};
+use crate::handlers::pointer_fixture::{string, Fixture, NEXT_ID, SURFACE};
 use std::collections::BTreeMap;
 
 const TOPLEVEL: u32 = SURFACE + 2;
@@ -17,8 +17,8 @@ fn sources(fixture: &Fixture) -> BTreeMap<String, u64> {
         .state
         .render
         .motion
-        .redraw_sources
-        .get(output)
+        .redraw_requests
+        .sources_for(output)
         .map(|sources| sources.to_map())
         .unwrap_or_default()
 }
@@ -28,7 +28,13 @@ fn settle(fixture: &mut Fixture) {
         fixture.dispatch();
     }
     fixture.state.take_redraw_requests();
-    fixture.state.render.motion.redraw_sources.clear();
+    let output = fixture.state.space.outputs().next().cloned().unwrap();
+    fixture
+        .state
+        .render
+        .motion
+        .redraw_requests
+        .forget_sources(&output);
 }
 
 fn commit_with_damage(fixture: &mut Fixture, surface: u32) {
