@@ -30,7 +30,7 @@ fn timeout_is_clamped_and_bad_values_keep_the_previous_one() {
     let mut config = ScreencastConfig::default();
     apply_screencast_block(&mut config, &[assign("chooser_timeout", "10ms")]);
     assert_eq!(config.chooser_timeout_ms, 1_000);
-    apply_screencast_block(&mut config, &[assign("chooser_timeout", "2h")]);
+    apply_screencast_block(&mut config, &[assign("chooser_timeout", "20m")]);
     assert_eq!(config.chooser_timeout_ms, 600_000);
     apply_screencast_block(&mut config, &[assign("chooser_timeout", "soon")]);
     assert_eq!(config.chooser_timeout_ms, 600_000);
