@@ -1845,6 +1845,8 @@ mod windowed_fullscreen_tests;
 mod track_layout_tests;
 
 #[cfg(test)]
+mod border_fps_tests;
+#[cfg(test)]
 mod effect_block_tests;
 #[cfg(test)]
 mod rule_lowering_tests;

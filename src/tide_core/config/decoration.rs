@@ -466,6 +466,27 @@ pub enum BorderPlacement {
     Inside,
 }
 
+/// Default `border.animation_fps`.
+pub const BORDER_ANIMATION_FPS: u32 = 60;
+/// Largest accepted `border.animation_fps`.
+pub const BORDER_ANIMATION_FPS_MAX: u32 = 1000;
+
+/// Parses `border.animation_fps`: `0` follows the output refresh rate,
+/// `1` to [`BORDER_ANIMATION_FPS_MAX`] caps it. Anything else warns and
+/// leaves the value unset, so the default (or the outer scope) applies.
+fn parse_border_animation_fps(value: &str) -> Option<u32> {
+    match value.parse::<u32>() {
+        Ok(fps) if fps <= BORDER_ANIMATION_FPS_MAX => Some(fps),
+        _ => {
+            tracing::warn!(
+                value,
+                "Expected border.animation_fps from 0 (follow the refresh rate) to {BORDER_ANIMATION_FPS_MAX}, using the default"
+            );
+            None
+        }
+    }
+}
+
 /// Fixed-cost rounded border with independent focus-state gradients.
 #[derive(Debug, Clone)]
 pub struct BorderConfig {
@@ -491,6 +512,9 @@ pub struct BorderConfig {
     pub inactive_enabled: bool,
     /// Gradient rotation in degrees per second.
     pub animation_speed: f32,
+    /// Frame rate an animated border is drawn at, `0` for the output's
+    /// refresh rate. Gradient and pulse keep their wall-clock speed.
+    pub animation_fps: u32,
     /// Optional sine-wave brightness modulation.
     pub pulse_amount: f32,
     pub pulse_speed: f32,
@@ -523,6 +547,7 @@ impl Default for BorderConfig {
             animate_urgent: true,
             inactive_enabled: true,
             animation_speed: 28.0,
+            animation_fps: BORDER_ANIMATION_FPS,
             pulse_amount: 0.0,
             pulse_speed: 1.0,
             radius_offset: 0.0,
@@ -554,6 +579,7 @@ pub struct BorderOverrides {
     pub animate_urgent: Option<bool>,
     pub inactive_enabled: Option<bool>,
     pub animation_speed: Option<f32>,
+    pub animation_fps: Option<u32>,
     pub pulse_amount: Option<f32>,
     pub pulse_speed: Option<f32>,
     pub radius_offset: Option<f32>,
@@ -584,6 +610,7 @@ impl BorderOverrides {
             animate_urgent: other.animate_urgent.or(self.animate_urgent),
             inactive_enabled: other.inactive_enabled.or(self.inactive_enabled),
             animation_speed: other.animation_speed.or(self.animation_speed),
+            animation_fps: other.animation_fps.or(self.animation_fps),
             pulse_amount: other.pulse_amount.or(self.pulse_amount),
             pulse_speed: other.pulse_speed.or(self.pulse_speed),
             radius_offset: other.radius_offset.or(self.radius_offset),
@@ -614,6 +641,7 @@ impl BorderOverrides {
             animate_urgent: self.animate_urgent.unwrap_or(base.animate_urgent),
             inactive_enabled: self.inactive_enabled.unwrap_or(base.inactive_enabled),
             animation_speed: self.animation_speed.unwrap_or(base.animation_speed),
+            animation_fps: self.animation_fps.unwrap_or(base.animation_fps),
             pulse_amount: self.pulse_amount.unwrap_or(base.pulse_amount),
             pulse_speed: self.pulse_speed.unwrap_or(base.pulse_speed),
             radius_offset: self.radius_offset.unwrap_or(base.radius_offset),
@@ -1186,6 +1214,11 @@ pub(super) fn apply_border_override_block(cfg: &mut BorderOverrides, body: &[wav
             "animation_speed" | "rotation_speed" => {
                 cfg.animation_speed =
                     parse_f32_clamped(value, -720.0, 720.0, "border.animation_speed");
+            }
+            "animation_fps" => {
+                if let Some(fps) = parse_border_animation_fps(value) {
+                    cfg.animation_fps = Some(fps);
+                }
             }
             "pulse_amount" | "pulse" => {
                 cfg.pulse_amount = parse_f32_clamped(value, 0.0, 1.0, "border.pulse_amount");
