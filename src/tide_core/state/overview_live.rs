@@ -174,11 +174,12 @@ impl Tide {
         else {
             return;
         };
+        // Closing first marks the switch below as the overview's own.
+        self.begin_overview_close();
         self.switch_workspace_immediate(&output, workspace);
         if let Some(surface) = surface {
             self.focus_window(Some(surface), SERIAL_COUNTER.next_serial());
         }
-        self.begin_overview_close();
     }
 
     fn begin_overview_close(&mut self) {
@@ -205,9 +206,25 @@ impl Tide {
         };
         // A reload may have retuned the spring.
         overview.set_params(self.overview_spring_params());
+        overview.advance(Instant::now());
+        // Anything but a pick that switches workspaces under the rows ends
+        // them: the scene they show is no longer the desktop's.
+        let switched = !overview.closing
+            && (self
+                .spatial
+                .workspaces
+                .layout
+                .active_workspace(&overview.output)
+                != overview.desktop_workspace
+                || self
+                    .render
+                    .motion
+                    .pending_workspace_transitions
+                    .contains_key(&overview.output));
         let alive = self.output_by_name(&overview.output).is_some()
             && self.config.overview.live
             && self.live_overview_supported()
+            && !switched
             && matches!(self.session_lock, SessionLock::Unlocked);
         if !alive || overview.finished(Instant::now()) {
             self.live_overview = None;

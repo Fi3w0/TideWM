@@ -1016,6 +1016,11 @@ impl Tide {
         renderer: &mut GlesRenderer,
         output: &Output,
     ) -> Vec<crate::backend::udev::OutputRenderElements> {
+        // The overview draws windows as cards; a closing snapshot would
+        // linger over them at full size.
+        if self.live_overview_owns(output) {
+            return Vec::new();
+        }
         let output_scale = output.current_scale().fractional_scale();
         let scale = Scale::from(output_scale);
         let needs_cascade = self

@@ -24,6 +24,10 @@ pub(crate) struct LiveOverview {
     pub(crate) selected: Option<CardRef>,
     /// The workspace the selection sits in, even when that row has no card.
     pub(crate) workspace: u32,
+    /// The workspace the real desktop showed when the overview opened. A
+    /// different one while the overview is up means something else switched
+    /// workspaces, and the overview steps aside.
+    pub(crate) desktop_workspace: u32,
     pub(crate) hovered: Option<CardRef>,
     /// Set by a pointer move, cleared by a key: whichever spoke last owns
     /// the highlight, so a parked pointer does not fight the keyboard.
@@ -62,6 +66,7 @@ impl LiveOverview {
             closing: false,
             selected: None,
             workspace,
+            desktop_workspace: workspace,
             hovered: None,
             pointer_leads: false,
             animated,
@@ -116,6 +121,13 @@ impl LiveOverview {
             spring.set_params(params);
             cell.set(spring);
         }
+    }
+
+    /// Moves both springs to `now`, so `needs_frame` is true to the clock
+    /// even when no frame was drawn in between.
+    pub(crate) fn advance(&self, now: Instant) {
+        self.progress(now);
+        self.focus_row(now);
     }
 
     /// Whether either spring still wants frames.
