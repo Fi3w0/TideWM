@@ -437,6 +437,7 @@ impl Tide {
                     redraw_requests: crate::redraw::RedrawRequests::global(),
                     redraw_wakeup: None,
                     native_render_stats: HashMap::new(),
+                    redraw_sources: HashMap::new(),
                     native_maintenance: Default::default(),
                 },
             },

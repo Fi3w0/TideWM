@@ -381,6 +381,7 @@ impl Tide {
     /// `Space`, so disconnect must perform the cleanup first.
     pub(crate) fn remove_layer_output(&mut self, output: &Output) {
         self.render.motion.native_render_stats.remove(output);
+        self.render.motion.redraw_sources.remove(output);
         self.spatial
             .workspaces
             .layout

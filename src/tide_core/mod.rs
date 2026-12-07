@@ -18,6 +18,7 @@ pub(crate) mod output_defaults;
 pub(crate) mod output_layout;
 pub(crate) mod placement;
 pub(crate) mod redraw;
+pub(crate) mod redraw_sources;
 pub(crate) mod scroll;
 pub(crate) mod snap;
 pub(crate) mod state;

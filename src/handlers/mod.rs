@@ -525,6 +525,10 @@ mod input_config_test;
 mod kde_decoration_test;
 
 #[cfg(test)]
+#[path = "redraw_sources_test.rs"]
+mod redraw_sources_test;
+
+#[cfg(test)]
 #[path = "pick_color_test.rs"]
 mod pick_color_test;
 

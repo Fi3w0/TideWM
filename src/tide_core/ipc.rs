@@ -1863,6 +1863,7 @@ fn perf_snapshot_json(state: &mut Tide) -> serde_json::Value {
                 "scale": output.current_scale().fractional_scale(),
                 "transform": format!("{:?}", output.current_transform()),
                 "native_render": state.render.motion.native_render_stats.get(output),
+                "redraw_sources": state.render.motion.redraw_sources.get(output).map(crate::redraw_sources::RedrawSources::to_map).unwrap_or_default(),
             })
         })
         .collect();

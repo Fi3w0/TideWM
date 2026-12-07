@@ -179,7 +179,7 @@ impl CompositorHandler for Tide {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        self.request_surface_commit_redraw(&root);
+        self.request_surface_commit_predamage(&root);
         let committed_window = if !is_sync_subsurface(surface) {
             self.mapped_toplevel_window(&root)
         } else {
