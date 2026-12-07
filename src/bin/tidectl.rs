@@ -30,6 +30,7 @@ mod tidectl_diagnostics;
 mod tidectl_ebb;
 #[cfg(test)]
 mod tidectl_parse_tests;
+mod tidectl_perf_sources;
 
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -484,6 +485,7 @@ fn cmd_perf(socket: &Path, args: &[String], mut json_output: bool) -> ! {
 
     if json_output {
         let mut out = second;
+        tidectl_perf_sources::annotate_json(&first, &mut out);
         if let Some(obj) = out.as_object() {
             let mut obj = obj.clone();
             obj.insert("cpu_pct".into(), json!(cpu_pct));
@@ -492,7 +494,7 @@ fn cmd_perf(socket: &Path, args: &[String], mut json_output: bool) -> ! {
         }
         println!("{out}");
     } else {
-        print_perf_summary(&second, cpu_pct, wall);
+        print_perf_summary(&first, &second, cpu_pct, wall);
     }
     std::process::exit(0);
 }
@@ -513,7 +515,7 @@ fn cpu_percent(first: &Value, second: &Value, wall: Duration) -> Option<f64> {
     Some(delta_us as f64 / wall_us * 100.0)
 }
 
-fn print_perf_summary(snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
+fn print_perf_summary(first: &Value, snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
     let mib = |key: &str| {
         snap.get(key)
             .and_then(Value::as_u64)
@@ -644,6 +646,10 @@ fn print_perf_summary(snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
                 o.get("transform").and_then(Value::as_str).unwrap_or("?"),
                 async_note,
             );
+            let name = o.get("name").and_then(Value::as_str).unwrap_or("?");
+            for line in tidectl_perf_sources::text_lines(first, snap, name, wall.as_secs_f64()) {
+                println!("{line}");
+            }
         }
     }
     println!();
