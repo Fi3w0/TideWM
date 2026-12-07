@@ -4,6 +4,50 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Limit native pointer-motion redraws to outputs the cursor can touch.
+- Skip offscreen framebuffer setup when a window or layer backdrop has no damage.
+- Trackpoints and trackballs can have their own libinput settings in `input { trackpoint { } }` and `input { trackball { } }` (same keys as `mouse { }`, applied on top of it). `input { device "<name>" { } }` also takes `scroll_method`. Nothing changes unless you set these keys.
+- `cursor { theme = "...", size = N }` sets the cursor theme and size for TideWM and every program it starts, without writing `XCURSOR_*` into `env { }`.
+- Classic and Scroll workspaces can now be renamed at runtime (`set-workspace-name`, `unset-workspace-name`, optionally targeting `--workspace <ref>`) for the current session; configured `workspace_name` entries stay the defaults and return on config reload.
+- Classic and Scroll workspaces can now be reordered on the same monitor with `move-workspace-up`, `move-workspace-down` and `move-workspace-to-index <n>`, moving windows, names, layouts, Depth Deck entries and Scroll offsets together while updating IPC and `ext-workspace-v1`. In Ocean, all workspace rename and reorder actions return an IPC error (`Ocean has no workspaces`).
+- `workspace_rule { }` now accepts `output = "<name or description>"` (matching connector names or `make model serial` monitor descriptions like `output { }` blocks): the workspace opens on that output when connected and falls back to the focused output otherwise.
+- Config warnings show the source file and line when available. Misspelled
+  settings and blocks suggest the closest valid name in the warning panel,
+  `tidectl diagnostics`, and `TideWM --validate`.
+- Closing a laptop lid with an external display enabled moves windows and
+  workspaces off the built-in panel. Opening the lid brings the panel back.
+- Keyboard, pointer, or touch input wakes monitors put to sleep by a TideWM
+  power action. The waking key press is consumed.
+- The Depth artwork decoder reuses one thread when you change the image
+  instead of starting a new one each time, so it leaves less memory behind.
+- Apps can use the Wayland alpha modifier to set surface opacity.
+- Focused apps can request pointer warps within their own surface.
+- Wayland clients can schedule when a surface commit takes effect.
+- Wayland games can pace FIFO updates against display refreshes.
+- With Depth on, a window whose dialog has focus (a Save dialog, a file
+  picker) no longer falls asleep behind it.
+- In Ocean, bars that use ext-workspace (waybar's `ext/workspaces`) show no
+  workspaces, since Ocean has none, and clicking a stale one does nothing.
+  Bars can no longer switch workspaces while the screen is locked.
+- Taskbars can no longer close, maximize or fullscreen windows while the
+  screen is locked.
+- Wave config scripts are capped at 64 MiB of Lua memory, so a runaway
+  script fails with an error instead of eating the compositor's memory.
+- On a real session the Wayland seat now carries the system seat's name
+  (`seat0`) instead of `winit`.
+- With the `accessibility` feature, a screen reader no longer hears keys
+  typed on the lock screen, and it can no longer hold Ctrl or Alt back
+  from Ctrl+Alt+F<N> VT switching.
+- List input devices with `tidectl devices` and watch for additions and
+  removals with `tidectl subscribe device`.
+- Shells and scripts can now inspect and stop live screencasts over IPC:
+  `tidectl screencasts` (`--json`) lists active output and window casts with
+  target, client, start time, size, frame rate and cursor mode;
+  `tidectl screencast stop <id>` (action `screencast-stop:<id>`) stops a cast
+  cleanly through the same portal/Mutter teardown path; and
+  `tidectl subscribe screencast` streams `screencast-started` and
+  `screencast-stopped` events. Builds without `--features screencast` answer
+  `screencast support not built`.
 - An animated border no longer makes its monitor redraw on every refresh.
   The new `border { animation_fps }` option (default 60, `0` follows the
   monitor's refresh rate as before) draws the border animation at that

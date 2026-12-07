@@ -50,6 +50,10 @@ pub struct InputConfig {
     pub xkb_options: Option<String>,
     pub touchpad: TouchpadConfig,
     pub mouse: MouseConfig,
+    /// Applied after `mouse` to pointing sticks; same keys.
+    pub trackpoint: MouseConfig,
+    /// Applied after `mouse` to trackballs; same keys.
+    pub trackball: MouseConfig,
     /// Per-libinput-device overrides selected by the exact descriptive
     /// device name. Matching blocks fold in config order, so a later block
     /// can replace one field without repeating the other.
@@ -72,6 +76,8 @@ impl Default for InputConfig {
             xkb_options: None,
             touchpad: TouchpadConfig::default(),
             mouse: MouseConfig::default(),
+            trackpoint: MouseConfig::default(),
+            trackball: MouseConfig::default(),
             devices: Vec::new(),
         }
     }
@@ -116,6 +122,9 @@ impl InputDeviceConfig {
             if let Some(profile) = &device.accel_profile {
                 resolved.accel_profile = Some(profile.clone());
             }
+            if let Some(method) = &device.scroll_method {
+                resolved.scroll_method = Some(method.clone());
+            }
             if let Some(enabled) = device.natural_scroll {
                 resolved.natural_scroll = Some(enabled);
             }
@@ -148,6 +157,9 @@ pub struct InputDeviceConfig {
     /// (`mouse`, `touchpad`) apply first, then these fields win.
     pub accel_speed: Option<f64>,
     pub accel_profile: Option<String>,
+    /// `none`, `two-finger`, `edge` or `on-button-down`; libinput rejects
+    /// the ones the device cannot do and TideWM warns.
+    pub scroll_method: Option<String>,
     pub natural_scroll: Option<bool>,
     pub left_handed: Option<bool>,
     pub middle_emulation: Option<bool>,
@@ -161,7 +173,7 @@ pub struct InputDeviceConfig {
 /// unused there). Applied once per touchpad-capable device
 /// (`config_tap_finger_count() > 0`, the same "is this a touchpad" check
 /// sway/Hyprland use) when libinput reports it, see
-/// `input::apply_touchpad_config`.
+/// `input_device_config::apply_touchpad_config`.
 ///
 /// Every field is `Option`. Unset fields keep libinput's own default,
 /// except the three [`TouchpadConfig::tap_to_click`],
@@ -331,11 +343,7 @@ impl OutputConfig {
     /// serial containing spaces stays one field, and a connector-name
     /// block never matches a description by accident.
     pub fn matches(&self, connector: &str, make: &str, model: &str, serial: Option<&str>) -> bool {
-        if self.name == connector {
-            return true;
-        }
-        self.name
-            .eq_ignore_ascii_case(&format!("{make} {model} {}", serial.unwrap_or("Unknown")))
+        super::output_selector_matches(&self.name, connector, make, model, serial)
     }
 
     /// The block that applies to a monitor: the first one in config order
@@ -400,93 +408,6 @@ impl OutputTransformConfig {
     }
 }
 
-/// Which DRM device TideWM should use for its own GLES rendering and
-/// scanout. Paths may name either a primary (`cardN`) or render node; the
-/// backend resolves both to the same physical device.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GpuSelector {
-    Auto,
-    Path(PathBuf),
-    Vendor(GpuVendor),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GpuVendor {
-    Amd,
-    Nvidia,
-    Intel,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GpuConfig {
-    pub render: GpuSelector,
-    pub exclude: Vec<GpuSelector>,
-}
-
-impl Default for GpuConfig {
-    fn default() -> Self {
-        Self {
-            render: GpuSelector::Auto,
-            exclude: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct GpuConfigRaw {
-    render: String,
-    exclude: Vec<String>,
-}
-
-impl Default for GpuConfigRaw {
-    fn default() -> Self {
-        Self {
-            render: "auto".to_string(),
-            exclude: Vec::new(),
-        }
-    }
-}
-
-impl GpuConfig {
-    pub(super) fn from_raw(raw: GpuConfigRaw, warnings: &mut Vec<String>) -> Self {
-        let render = parse_gpu_selector(&raw.render, true).unwrap_or_else(|| {
-            warnings.push(format!(
-                "Invalid gpu.render {:?}; using auto (expected auto, /dev/dri/..., or vendor:amd|nvidia|intel)",
-                raw.render
-            ));
-            GpuSelector::Auto
-        });
-        let exclude = raw
-            .exclude
-            .into_iter()
-            .filter_map(|value| match parse_gpu_selector(&value, false) {
-                Some(selector) => Some(selector),
-                None => {
-                    warnings.push(format!(
-                        "Invalid gpu.exclude entry {value:?}; ignoring (expected /dev/dri/... or vendor:amd|nvidia|intel)"
-                    ));
-                    None
-                }
-            })
-            .collect();
-        Self { render, exclude }
-    }
-}
-
-fn parse_gpu_selector(value: &str, allow_auto: bool) -> Option<GpuSelector> {
-    let value = value.trim();
-    match value.to_ascii_lowercase().as_str() {
-        "auto" if allow_auto => Some(GpuSelector::Auto),
-        "vendor:amd" => Some(GpuSelector::Vendor(GpuVendor::Amd)),
-        "vendor:nvidia" => Some(GpuSelector::Vendor(GpuVendor::Nvidia)),
-        "vendor:intel" => Some(GpuSelector::Vendor(GpuVendor::Intel)),
-        _ => {
-            let path = PathBuf::from(value);
-            (path.is_absolute() && path.starts_with("/dev/dri")).then_some(GpuSelector::Path(path))
-        }
-    }
-}
-
 /// Parsed `switch_events { }` entries: one optional [`Action`] per lid /
 /// tablet-mode transition. Reaches the compositor through the same
 /// `Tide::run_action` every keybind and IPC `action` request uses, so
@@ -516,16 +437,24 @@ pub(super) struct SwitchEventsRaw {
 }
 
 impl SwitchEventsConfig {
+    #[cfg(test)]
     pub(super) fn from_raw(raw: SwitchEventsRaw) -> Self {
+        Self::from_raw_at(raw, &HashMap::new())
+    }
+
+    pub(super) fn from_raw_at(
+        raw: SwitchEventsRaw,
+        sources: &HashMap<String, waves::SourcePosition>,
+    ) -> Self {
+        let action = |key, value: Option<String>| {
+            let _source = warnings::at(sources.get(key));
+            value.as_deref().and_then(|value| device_action(key, value))
+        };
         Self {
-            lid_close: raw.lid_close.and_then(|s| device_action("lid_close", &s)),
-            lid_open: raw.lid_open.and_then(|s| device_action("lid_open", &s)),
-            tablet_mode_on: raw
-                .tablet_mode_on
-                .and_then(|s| device_action("tablet_mode_on", &s)),
-            tablet_mode_off: raw
-                .tablet_mode_off
-                .and_then(|s| device_action("tablet_mode_off", &s)),
+            lid_close: action("lid_close", raw.lid_close),
+            lid_open: action("lid_open", raw.lid_open),
+            tablet_mode_on: action("tablet_mode_on", raw.tablet_mode_on),
+            tablet_mode_off: action("tablet_mode_off", raw.tablet_mode_off),
         }
     }
 }
@@ -559,65 +488,54 @@ pub fn parse_mode_str(s: &str) -> Option<(i32, i32, Option<f64>)> {
     (w > 0 && h > 0).then_some((w, h, refresh))
 }
 
-pub(super) fn apply_gpu_block(gpu: &mut GpuConfigRaw, body: &[waves::Entry]) {
-    for entry in body {
-        let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `gpu` block, ignoring");
-            continue;
-        };
-        match key.as_str() {
-            "render" => gpu.render = value.clone(),
-            "exclude" => {
-                gpu.exclude = if value.trim() == "[]" {
-                    Vec::new()
-                } else if let Some(values) = parse_list_value(value) {
-                    values
-                } else {
-                    vec![value.clone()]
-                };
-            }
-            other => tracing::warn!(key = %other, "Unknown key in `gpu` block, ignoring"),
-        }
-    }
-}
-
 pub(super) fn apply_input_block(input: &mut InputConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         match entry {
-            waves::Entry::Assign(key, value) => match key.as_str() {
-                "repeat_delay" => set_i32(&mut input.repeat_delay, key, value),
-                "repeat_rate" => set_i32(&mut input.repeat_rate, key, value),
-                "focus_follows_mouse" => set_bool(&mut input.focus_follows_mouse, key, value),
-                "unfocus_on_empty" => set_bool(&mut input.unfocus_on_empty, key, value),
-                "track_layout" => match value.trim() {
-                    "global" => input.track_layout = TrackLayout::Global,
-                    "window" => input.track_layout = TrackLayout::Window,
-                    other => tracing::warn!(
-                        key,
-                        value = %other,
-                        "track_layout expects global or window, ignoring"
-                    ),
-                },
-                "numlock" => set_bool(&mut input.numlock, key, value),
-                "xkb_rules" => input.xkb_rules = value.clone(),
-                "xkb_model" => input.xkb_model = value.clone(),
-                "xkb_layout" => input.xkb_layout = value.clone(),
-                "xkb_variant" => input.xkb_variant = value.clone(),
-                "xkb_options" => input.xkb_options = Some(value.clone()),
-                other => tracing::warn!(key = %other, "Unknown key in `input` block, ignoring"),
-            },
+            waves::Entry::Assign(key, value) => {
+                warnings::match_names!(key.as_str(), "key", "input", {
+                    "repeat_delay" => set_i32(&mut input.repeat_delay, key, value),
+                    "repeat_rate" => set_i32(&mut input.repeat_rate, key, value),
+                    "focus_follows_mouse" => set_bool(&mut input.focus_follows_mouse, key, value),
+                    "unfocus_on_empty" => set_bool(&mut input.unfocus_on_empty, key, value),
+                    "track_layout" => match value.trim() {
+                        "global" => input.track_layout = TrackLayout::Global,
+                        "window" => input.track_layout = TrackLayout::Window,
+                        other => tracing::warn!(
+                            key,
+                            value = %other,
+                            "track_layout expects global or window, ignoring"
+                        ),
+                    },
+                    "numlock" => set_bool(&mut input.numlock, key, value),
+                    "xkb_rules" => input.xkb_rules = value.clone(),
+                    "xkb_model" => input.xkb_model = value.clone(),
+                    "xkb_layout" => input.xkb_layout = value.clone(),
+                    "xkb_variant" => input.xkb_variant = value.clone(),
+                    "xkb_options" => input.xkb_options = Some(value.clone()),
+                })
+            }
             waves::Entry::Block(keyword, _, touchpad_body) if keyword == "touchpad" => {
                 apply_touchpad_block(&mut input.touchpad, touchpad_body);
             }
             waves::Entry::Block(keyword, _, mouse_body) if keyword == "mouse" => {
                 apply_mouse_block(&mut input.mouse, mouse_body);
             }
+            waves::Entry::Block(keyword, _, stick_body) if keyword == "trackpoint" => {
+                apply_mouse_block(&mut input.trackpoint, stick_body);
+            }
+            waves::Entry::Block(keyword, _, ball_body) if keyword == "trackball" => {
+                apply_mouse_block(&mut input.trackball, ball_body);
+            }
             waves::Entry::Block(keyword, header, device_body) if keyword == "device" => {
                 if let Some(device) = lower_input_device_block(header, device_body) {
                     input.devices.push(device);
                 }
             }
-            _ => tracing::warn!("Unexpected entry in `input` block, ignoring"),
+            _ => warnings::unexpected_entry(
+                entry,
+                "input",
+                &["touchpad", "mouse", "trackpoint", "trackball", "device"],
+            ),
         }
     }
 }
@@ -633,7 +551,7 @@ fn lower_input_device_block(header: &str, body: &[waves::Entry]) -> Option<Input
         name: name.to_string(),
         ..Default::default()
     };
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
             tracing::warn!(
                 device = name,
@@ -641,14 +559,14 @@ fn lower_input_device_block(header: &str, body: &[waves::Entry]) -> Option<Input
             );
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "input.device", {
             "map_to_output" => {
                 if value.trim().is_empty() {
                     tracing::warn!(device = name, "map_to_output cannot be empty, ignoring");
                 } else {
                     device.map_to_output = Some(value.clone());
                 }
-            }
+            },
             "calibration_matrix" => match parse_calibration_matrix(value) {
                 Some(matrix) => device.calibration_matrix = Some(matrix),
                 None => tracing::warn!(
@@ -667,16 +585,12 @@ fn lower_input_device_block(header: &str, body: &[waves::Entry]) -> Option<Input
                 ),
             },
             "accel_profile" => device.accel_profile = Some(value.clone()),
+            "scroll_method" => device.scroll_method = Some(value.clone()),
             "natural_scroll" => set_opt_bool(&mut device.natural_scroll, key, value),
             "left_handed" => set_opt_bool(&mut device.left_handed, key, value),
             "middle_emulation" => set_opt_bool(&mut device.middle_emulation, key, value),
             "enabled" => set_opt_bool(&mut device.enabled, key, value),
-            other => tracing::warn!(
-                device = name,
-                key = %other,
-                "Unknown key in `input.device`, ignoring"
-            ),
-        }
+        });
     }
     Some(device)
 }
@@ -699,12 +613,12 @@ fn parse_calibration_matrix(value: &str) -> Option<[f32; 6]> {
 }
 
 pub(super) fn apply_touchpad_block(touchpad: &mut TouchpadConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `touchpad` block, ignoring");
+            warnings::unexpected_entry(entry, "touchpad", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "touchpad", {
             "tap_to_click" => set_opt_bool(&mut touchpad.tap_to_click, key, value),
             "tap_and_drag" => set_opt_bool(&mut touchpad.tap_and_drag, key, value),
             "drag_lock" => set_opt_bool(&mut touchpad.drag_lock, key, value),
@@ -747,31 +661,30 @@ pub(super) fn apply_touchpad_block(touchpad: &mut TouchpadConfig, body: &[waves:
             },
             "gesture_swipe_fingers" => {
                 set_gesture_fingers(&mut touchpad.gesture_swipe_fingers, key, value)
-            }
+            },
             "swipe_left" => touchpad.swipe_left = device_action(key, value),
             "swipe_right" => touchpad.swipe_right = device_action(key, value),
             "swipe_up" => touchpad.swipe_up = device_action(key, value),
             "swipe_down" => touchpad.swipe_down = device_action(key, value),
             "gesture_pinch_fingers" => {
                 set_gesture_fingers(&mut touchpad.gesture_pinch_fingers, key, value)
-            }
+            },
             "pinch_in" => touchpad.pinch_in = device_action(key, value),
             "pinch_out" => touchpad.pinch_out = device_action(key, value),
             "modifier_pan_fingers" => {
                 set_gesture_fingers(&mut touchpad.modifier_pan_fingers, key, value)
-            }
-            other => tracing::warn!(key = %other, "Unknown key in `touchpad` block, ignoring"),
-        }
+            },
+        });
     }
 }
 
 pub(super) fn apply_mouse_block(mouse: &mut MouseConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `mouse` block, ignoring");
+            warnings::unexpected_entry(entry, "mouse", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "mouse", {
             "natural_scroll" => set_opt_bool(&mut mouse.natural_scroll, key, value),
             "left_handed" => set_opt_bool(&mut mouse.left_handed, key, value),
             "middle_emulation" => set_opt_bool(&mut mouse.middle_emulation, key, value),
@@ -785,8 +698,7 @@ pub(super) fn apply_mouse_block(mouse: &mut MouseConfig, body: &[waves::Entry]) 
             },
             "accel_profile" => mouse.accel_profile = Some(value.clone()),
             "scroll_method" => mouse.scroll_method = Some(value.clone()),
-            other => tracing::warn!(key = %other, "Unknown key in `mouse` block, ignoring"),
-        }
+        });
     }
 }
 
@@ -811,17 +723,16 @@ fn set_gesture_fingers(field: &mut Option<u32>, key: &str, value: &str) {
 }
 
 pub(super) fn apply_xwayland_block(xwayland: &mut XwaylandConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `xwayland` block, ignoring");
+            warnings::unexpected_entry(entry, "xwayland", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "xwayland", {
             "enabled" => set_bool(&mut xwayland.enabled, key, value),
             "path" => xwayland.path = value.clone(),
             "pin_x11_scale" => set_bool(&mut xwayland.pin_x11_scale, key, value),
-            other => tracing::warn!(key = %other, "Unknown key in `xwayland` block, ignoring"),
-        }
+        });
     }
 }
 
@@ -829,18 +740,17 @@ pub(super) fn apply_switch_events_block(
     switch_events: &mut SwitchEventsRaw,
     body: &[waves::Entry],
 ) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `switch_events` block, ignoring");
+            warnings::unexpected_entry(entry, "switch_events", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "switch_events", {
             "lid_close" => switch_events.lid_close = Some(value.clone()),
             "lid_open" => switch_events.lid_open = Some(value.clone()),
             "tablet_mode_on" => switch_events.tablet_mode_on = Some(value.clone()),
             "tablet_mode_off" => switch_events.tablet_mode_off = Some(value.clone()),
-            other => tracing::warn!(key = %other, "Unknown key in `switch_events` block, ignoring"),
-        }
+        });
     }
 }
 
@@ -884,9 +794,9 @@ pub(super) fn lower_virtual_output_block(
         height: 1080,
         refresh: None,
     };
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!(name = %cfg.name, "Unexpected entry in `virtual_output` block, ignoring");
+            warnings::unexpected_entry(entry, "virtual_output", &[]);
             continue;
         };
         match key.as_str() {
@@ -898,10 +808,10 @@ pub(super) fn lower_virtual_output_block(
                 }
                 None => tracing::warn!(value, "Expected a mode like `1920x1080@60`, ignoring"),
             },
-            other => tracing::warn!(
-                key = %other,
-                "Unknown key in `virtual_output` block (scale/position/gaps go in an `output` block of the same name), ignoring"
-            ),
+            other => {
+                let hint = warnings::suggestion(other, &["mode"]);
+                tracing::warn!("Unknown key {other:?} in `virtual_output` block{hint} (scale/position/gaps go in an `output` of the same name), ignoring");
+            }
         }
     }
     Some(cfg)
@@ -912,12 +822,12 @@ pub(super) fn lower_output_block(header: &str, body: &[waves::Entry]) -> OutputC
         name: header.trim().to_string(),
         ..Default::default()
     };
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!(name = %cfg.name, "Unexpected entry in `output` block, ignoring");
+            warnings::unexpected_entry(entry, "output", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "output", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "mode" => cfg.mode = Some(value.clone()),
             "position" => match parse_position(value) {
@@ -944,8 +854,7 @@ pub(super) fn lower_output_block(header: &str, body: &[waves::Entry]) -> OutputC
                 ),
             },
             "allow_tearing" => set_opt_bool(&mut cfg.allow_tearing, key, value),
-            other => tracing::warn!(key = %other, "Unknown key in `output` block, ignoring"),
-        }
+        });
     }
     cfg
 }

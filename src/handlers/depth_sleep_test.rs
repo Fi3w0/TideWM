@@ -9,7 +9,7 @@ use super::pointer_fixture::{
 };
 use smithay::{
     backend::input::{ButtonState, InputEvent},
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
     utils::SERIAL_COUNTER,
     wayland::idle_inhibit::IdleInhibitHandler,
 };
@@ -286,6 +286,83 @@ fn depth_never_sleeps_busy_windows() {
         return;
     }
     busy_windows_never_sleep();
+}
+
+/// Maps a second toplevel at ids `id..id + 5` (surface, xdg_surface,
+/// toplevel, viewport, buffer) whose `xdg_toplevel.set_parent` is the
+/// fixture's window, the way a toolkit opens a modal dialog.
+fn map_dialog(f: &mut Fixture, id: u32) -> WlSurface {
+    f.request(3, 0, &[id], &[]);
+    f.request(4, 2, &[id + 1, id], &[]);
+    f.request(id + 1, 1, &[id + 2], &[]);
+    f.request(id + 2, 1, &[TOPLEVEL], &[]); // set_parent
+    f.request(6, 1, &[id + 3, id], &[]);
+    f.request(id + 3, 2, &[300, 200], &[]);
+    f.request(id, 6, &[], &[]);
+    let serial = f
+        .dispatch()
+        .into_iter()
+        .find_map(|(object, opcode, body)| {
+            (object == id + 1 && opcode == 0)
+                .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
+        })
+        .unwrap();
+    f.request(id + 1, 4, &[serial], &[]);
+    f.request(5, 1, &[id + 4, u32::MAX, 0, 0, u32::MAX], &[]);
+    f.request(id, 1, &[id + 4, 0, 0], &[]);
+    f.request(id, 6, &[], &[]);
+    f.dispatch();
+    f.state
+        .space
+        .elements()
+        .filter_map(|window| window.toplevel().map(|t| t.wl_surface().clone()))
+        .find(|surface| surface.id().protocol_id() == id)
+        .unwrap()
+}
+
+/// A modal dialog holding focus keeps its parent awake; with focus gone
+/// both sleep.
+fn focused_dialog_keeps_its_parent_awake() {
+    let (mut f, _) = Fixture::with_window_xdg(6);
+    let parent = window_surface(&f);
+    let dialog = map_dialog(&mut f, NEXT_ID);
+    assert_eq!(f.state.dialog_parent(&dialog), Some(parent.clone()));
+
+    f.state
+        .focus_window(Some(dialog.clone()), SERIAL_COUNTER.next_serial());
+    f.dispatch();
+    tick(&mut f);
+    assert!(!f.state.depth_asleep(&dialog), "focused dialog slept");
+    assert!(
+        !f.state.depth_asleep(&parent),
+        "parent of the focused dialog slept"
+    );
+
+    unfocus(&mut f);
+    tick(&mut f);
+    assert!(
+        f.state.depth_asleep(&dialog),
+        "unfocused dialog stayed awake"
+    );
+    assert!(
+        f.state.depth_asleep(&parent),
+        "unfocused parent stayed awake"
+    );
+}
+
+#[test]
+fn depth_keeps_the_parent_of_a_focused_dialog_awake() {
+    if run_isolated(
+        "TIDEWM_DEPTH_SLEEP_DIALOG_CHILD",
+        concat!(
+            module_path!(),
+            "::depth_keeps_the_parent_of_a_focused_dialog_awake"
+        ),
+        &format!("{CONFIG}depth {{\n enabled = true\n after = 0\n}}\n"),
+    ) {
+        return;
+    }
+    focused_dialog_keeps_its_parent_awake();
 }
 
 fn rule_depth_false_exempts_window() {

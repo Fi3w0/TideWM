@@ -133,7 +133,7 @@ fn virtual_outputs_join_and_leave_the_desktop() {
     let config_dir = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap());
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle

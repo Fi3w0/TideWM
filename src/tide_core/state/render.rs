@@ -1396,10 +1396,7 @@ impl Tide {
         // on_created_empty for this output's workspace numbers shouldn't
         // silently suppress the command if a different monitor is later
         // plugged into the same port and gets the same connector name.
-        self.spatial
-            .workspaces
-            .workspace_created_empty_fired
-            .retain(|(o, _)| o != output_name);
+        self.prune_workspace_output(output_name);
         if self
             .minimap_peek
             .as_ref()

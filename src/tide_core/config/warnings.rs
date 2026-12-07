@@ -10,17 +10,95 @@
 //! is inside `config`. Keybind parsing already pushes its own worded
 //! warnings, so `config::actions` is left out to avoid listing them twice.
 
-use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
+use std::{cell::RefCell, collections::HashSet, fmt::Write as _};
 
 use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;
 use tracing::subscriber::{Interest, Subscriber};
 use tracing::{span, Dispatch, Event, Level, Metadata};
 
-/// Most messages one load keeps. A config that repeats the same mistake
-/// thousands of times still gets a readable panel.
-const MAX_CAPTURED: usize = 64;
+/// Most messages one load keeps. Generous, so a long config still lists
+/// every distinct mistake, but a generated config that repeats mistakes
+/// thousands of times cannot grow the list without bound.
+const MAX_CAPTURED: usize = 512;
+
+use super::{
+    closest_match,
+    waves::{Entry, SourcePosition},
+};
+
+mod late_sources;
+pub(super) use late_sources::LateSources;
+
+thread_local! {
+    static SOURCE: RefCell<Option<SourcePosition>> = const { RefCell::new(None) };
+}
+
+/// Keeps the current entry's location available to lowering helpers and the
+/// tracing collector. Nested blocks restore their parent's location on exit.
+pub(super) struct SourceScope(Option<SourcePosition>);
+
+impl Drop for SourceScope {
+    fn drop(&mut self) {
+        SOURCE.with(|source| source.replace(self.0.take()));
+    }
+}
+
+pub(super) fn at(source: Option<&SourcePosition>) -> SourceScope {
+    SourceScope(SOURCE.with(|current| current.replace(source.cloned())))
+}
+
+pub(super) fn position() -> Option<SourcePosition> {
+    SOURCE.with(|source| source.borrow().clone())
+}
+
+pub(super) fn located(entries: &[Entry]) -> impl Iterator<Item = (&Entry, SourceScope)> {
+    entries
+        .iter()
+        .map(|entry| (entry.kind(), at(entry.source())))
+}
+
+pub(super) fn located_message(message: String) -> String {
+    SOURCE.with(|source| match source.borrow().as_ref() {
+        Some(source) => format!("{source}: {message}"),
+        None => message,
+    })
+}
+
+pub(super) fn suggestion(name: &str, candidates: &[&str]) -> String {
+    closest_match(name, candidates)
+        .map(|guess| format!(" (did you mean \"{guess}\"?)"))
+        .unwrap_or_default()
+}
+
+pub(super) fn unknown_name(name: &str, candidates: &[&str], kind: &str, section: &str) {
+    let hint = suggestion(name, candidates);
+    tracing::warn!("Unknown {kind} {name:?} in `{section}`{hint}, ignoring");
+}
+
+/// Keep suggestions in sync with the match arms that actually accept names.
+macro_rules! match_names {
+    ($name:expr, $kind:literal, $section:literal, {
+        $( $($known:literal)|+ => $body:expr, )*
+    }) => {{
+        match $name {
+            $( $($known)|+ => $body, )*
+            other => warnings::unknown_name(
+                other, &[$($($known),+),*], $kind, $section,
+            ),
+        }
+    }};
+}
+pub(super) use match_names;
+
+pub(super) fn unexpected_entry(entry: &Entry, section: &str, blocks: &[&str]) {
+    if let Entry::Block(name, ..) = entry {
+        unknown_name(name, blocks, "block", section);
+    } else {
+        tracing::warn!("Unexpected entry in `{section}` block, ignoring");
+    }
+}
 
 /// Log target for warnings a lowering step both logs and lists itself with
 /// [`report`]. It sits beside the `config` modules, not inside them, so
@@ -31,15 +109,25 @@ const REPORTED_TARGET: &str = "TideWM::config_report";
 /// worded diagnostics for the panel. Unlike a plain `tracing::warn!` in a
 /// `config` module this is never captured again.
 pub(super) fn report(list: &mut Vec<String>, message: String) {
+    let message = located_message(message);
     tracing::warn!(target: REPORTED_TARGET, "{message}");
     list.push(message);
+}
+
+pub(super) fn report_at(list: &mut Vec<String>, source: Option<&SourcePosition>, message: String) {
+    let _source = at(source);
+    report(list, message);
+}
+
+pub(super) fn push(list: &mut Vec<String>, message: String) {
+    list.push(located_message(message));
 }
 
 /// Runs `f` and returns what it produced plus the config warnings it
 /// logged, in order, without duplicates.
 pub(super) fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     let inner = tracing::dispatcher::get_default(Dispatch::clone);
-    let sink = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::new(Mutex::new(WarningList::default()));
     // Declared before `tee` so it drops after it, on return or unwind.
     let _restore = RestoreInterest;
     let tee = Dispatch::new(Tee {
@@ -48,7 +136,7 @@ pub(super) fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     });
     let value = tracing::dispatcher::with_default(&tee, f);
     drop(tee);
-    let warnings = std::mem::take(&mut *sink.lock().unwrap_or_else(|e| e.into_inner()));
+    let warnings = std::mem::take(&mut sink.lock().unwrap_or_else(|e| e.into_inner()).lines);
     (value, warnings)
 }
 
@@ -82,9 +170,15 @@ fn is_config_target(target: &str) -> bool {
     (rest.is_empty() || rest.starts_with("::")) && rest != "::actions"
 }
 
+#[derive(Default)]
+struct WarningList {
+    seen: HashSet<String>,
+    lines: Vec<String>,
+}
+
 struct Tee {
     inner: Dispatch,
-    sink: Arc<Mutex<Vec<String>>>,
+    sink: Arc<Mutex<WarningList>>,
 }
 
 impl Subscriber for Tee {
@@ -112,10 +206,10 @@ impl Subscriber for Tee {
         if is_config_warning(event.metadata()) {
             let mut line = Line::default();
             event.record(&mut line);
-            let text = line.finish();
+            let text = located_message(line.finish());
             let mut sink = self.sink.lock().unwrap_or_else(|e| e.into_inner());
-            if sink.len() < MAX_CAPTURED && !sink.contains(&text) {
-                sink.push(text);
+            if sink.lines.len() < MAX_CAPTURED && sink.seen.insert(text.clone()) {
+                sink.lines.push(text);
             }
         }
         if self.inner.enabled(event.metadata()) {
@@ -239,12 +333,12 @@ mod tests {
     }
 
     #[test]
-    fn caps_the_list() {
+    fn keeps_more_than_sixty_four_distinct_warnings() {
         let ((), warnings) = capture(|| {
-            for i in 0..MAX_CAPTURED + 10 {
+            for i in 0..74 {
                 tracing::warn!(i, "bad value");
             }
         });
-        assert_eq!(warnings.len(), MAX_CAPTURED);
+        assert_eq!(warnings.len(), 74);
     }
 }

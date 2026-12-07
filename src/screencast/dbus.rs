@@ -7,13 +7,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use futures_util::StreamExt;
 use zbus::interface;
 use zbus::message::Header;
-use zbus::names::{BusName, OwnedUniqueName, UniqueName};
+use zbus::names::{BusName, OwnedUniqueName};
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{NoneValue, OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
+use super::dbus_session::{
+    remove_abandoned_session, stop_mutter_stream, watch_disconnects, Stream,
+};
 use super::{pipewire_thread, OutputSnapshot, ScreencastEvent, ScreencastSource, WindowSnapshot};
 
 const MAX_SESSIONS: usize = 32;
@@ -36,7 +38,7 @@ fn take_stream_slot(slots: &AtomicUsize) -> bool {
 }
 
 #[derive(Default)]
-struct SessionRegistry {
+pub(super) struct SessionRegistry {
     by_owner: HashMap<OwnedUniqueName, HashSet<OwnedObjectPath>>,
 }
 
@@ -51,7 +53,7 @@ impl SessionRegistry {
         true
     }
 
-    fn remove(&mut self, owner: &OwnedUniqueName, path: &OwnedObjectPath) {
+    pub(super) fn remove(&mut self, owner: &OwnedUniqueName, path: &OwnedObjectPath) {
         let remove_owner = self.by_owner.get_mut(owner).is_some_and(|paths| {
             paths.remove(path);
             paths.is_empty()
@@ -61,7 +63,7 @@ impl SessionRegistry {
         }
     }
 
-    fn take_owner(&mut self, owner: &OwnedUniqueName) -> Vec<OwnedObjectPath> {
+    pub(super) fn take_owner(&mut self, owner: &OwnedUniqueName) -> Vec<OwnedObjectPath> {
         self.by_owner
             .remove(owner)
             .map(|paths| paths.into_iter().collect())
@@ -77,10 +79,11 @@ pub(super) fn spawn(
     outputs: Arc<Mutex<Vec<OutputSnapshot>>>,
     windows: Arc<Mutex<HashMap<u64, WindowSnapshot>>>,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
+    ipc_registry: Arc<super::ipc::ScreencastRegistry>,
 ) {
     if let Err(err) = std::thread::Builder::new()
         .name("screencast-dbus".into())
-        .spawn(move || run(outputs, windows, compositor))
+        .spawn(move || run(outputs, windows, compositor, ipc_registry))
     {
         tracing::warn!(%err, "Failed to spawn screencast DBus service thread");
     }
@@ -90,6 +93,7 @@ fn run(
     outputs: Arc<Mutex<Vec<OutputSnapshot>>>,
     windows: Arc<Mutex<HashMap<u64, WindowSnapshot>>>,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
+    ipc_registry: Arc<super::ipc::ScreencastRegistry>,
 ) {
     let sessions = Arc::new(Mutex::new(SessionRegistry::default()));
     let next_id = Arc::new(AtomicU64::new(1));
@@ -99,8 +103,10 @@ fn run(
         compositor: compositor.clone(),
         next_id: next_id.clone(),
         sessions: sessions.clone(),
+        ipc_registry: ipc_registry.clone(),
     };
-    let (portal_root, portal_sessions) = super::portal::Portal::new(outputs, compositor, next_id);
+    let (portal_root, portal_sessions) =
+        super::portal::Portal::new(outputs, compositor, next_id, ipc_registry);
 
     let connection = match zbus::blocking::connection::Builder::session()
         .and_then(|builder| builder.serve_at("/org/gnome/Mutter/ScreenCast", root))
@@ -150,7 +156,9 @@ fn run(
                     }
                 }
             }
-            if let Err(err) = super::portal::watch_disconnects(&portal_connection, portal_sessions).await {
+            if let Err(err) =
+                super::portal_session::watch_disconnects(&portal_connection, portal_sessions).await
+            {
                 tracing::warn!(%err, "Screencast portal disconnect watcher failed");
             }
         },
@@ -173,6 +181,7 @@ struct Mutter {
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     next_id: Arc<AtomicU64>,
     sessions: Arc<Mutex<SessionRegistry>>,
+    ipc_registry: Arc<super::ipc::ScreencastRegistry>,
 }
 
 #[interface(name = "org.gnome.Mutter.ScreenCast")]
@@ -209,6 +218,34 @@ impl Mutter {
                 "too many active screencast sessions".into(),
             ));
         }
+        let proxy = match zbus::fdo::DBusProxy::new(emitter.connection()).await {
+            Ok(proxy) => proxy,
+            Err(err) => {
+                self.sessions.lock().unwrap().remove(&owner, &path);
+                return Err(zbus::fdo::Error::Failed(err.to_string()));
+            }
+        };
+        let owner_alive = match proxy
+            .name_has_owner(BusName::Unique(owner.clone().into()))
+            .await
+        {
+            Ok(alive) => alive,
+            Err(err) => {
+                self.sessions.lock().unwrap().remove(&owner, &path);
+                return Err(zbus::fdo::Error::Failed(err.to_string()));
+            }
+        };
+        if !owner_alive {
+            self.sessions.lock().unwrap().remove(&owner, &path);
+            return Err(zbus::fdo::Error::Disconnected(
+                "screencast client disconnected while creating session".into(),
+            ));
+        }
+        let client_pid = proxy
+            .get_connection_unix_process_id(BusName::Unique(owner.clone().into()))
+            .await
+            .ok();
+        let client_app = client_pid.and_then(super::ipc::process_name_for_pid);
         let session = Session {
             outputs: self.outputs.clone(),
             windows: self.windows.clone(),
@@ -217,6 +254,9 @@ impl Mutter {
             owner: owner.clone(),
             path: path.clone(),
             registry: self.sessions.clone(),
+            ipc_registry: self.ipc_registry.clone(),
+            client_pid,
+            client_app,
             closed: AtomicBool::new(false),
             starting: AtomicBool::new(false),
             stream_slots: AtomicUsize::new(0),
@@ -231,26 +271,11 @@ impl Mutter {
             self.sessions.lock().unwrap().remove(&owner, &path);
             return Err(zbus::fdo::Error::Failed(err.to_string()));
         }
-        let proxy = match zbus::fdo::DBusProxy::new(emitter.connection()).await {
-            Ok(proxy) => proxy,
-            Err(err) => {
-                self.sessions.lock().unwrap().remove(&owner, &path);
-                remove_abandoned_session(emitter.connection(), &path).await;
-                return Err(zbus::fdo::Error::Failed(err.to_string()));
-            }
-        };
-        let owner_alive = match proxy
+        if !proxy
             .name_has_owner(BusName::Unique(owner.clone().into()))
             .await
+            .unwrap_or(false)
         {
-            Ok(alive) => alive,
-            Err(err) => {
-                self.sessions.lock().unwrap().remove(&owner, &path);
-                remove_abandoned_session(emitter.connection(), &path).await;
-                return Err(zbus::fdo::Error::Failed(err.to_string()));
-            }
-        };
-        if !owner_alive {
             self.sessions.lock().unwrap().remove(&owner, &path);
             remove_abandoned_session(emitter.connection(), &path).await;
             return Err(zbus::fdo::Error::Disconnected(
@@ -262,7 +287,7 @@ impl Mutter {
     }
 }
 
-struct Session {
+pub(super) struct Session {
     outputs: Arc<Mutex<Vec<OutputSnapshot>>>,
     windows: Arc<Mutex<HashMap<u64, WindowSnapshot>>>,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
@@ -270,14 +295,17 @@ struct Session {
     owner: OwnedUniqueName,
     path: OwnedObjectPath,
     registry: Arc<Mutex<SessionRegistry>>,
+    ipc_registry: Arc<super::ipc::ScreencastRegistry>,
+    client_pid: Option<u32>,
+    client_app: Option<String>,
     closed: AtomicBool,
     starting: AtomicBool,
     stream_slots: AtomicUsize,
     streams: Mutex<Vec<RecordedStream>>,
 }
 
-struct RecordedStream {
-    path: OwnedObjectPath,
+pub(super) struct RecordedStream {
+    pub(super) path: OwnedObjectPath,
     source: ScreencastSource,
     width: u32,
     height: u32,
@@ -296,11 +324,22 @@ impl Session {
         }
     }
 
-    fn close_and_take_streams(&self) -> Option<Vec<RecordedStream>> {
+    pub(super) fn close_and_take_streams(&self) -> Option<Vec<RecordedStream>> {
         if self.closed.swap(true, Ordering::AcqRel) {
             return None;
         }
         Some(self.streams.lock().unwrap().drain(..).collect())
+    }
+
+    pub(super) fn take_stream(&self, path: &OwnedObjectPath) -> (Option<RecordedStream>, bool) {
+        let mut streams = self.streams.lock().unwrap();
+        let removed = streams
+            .iter()
+            .position(|stream| &stream.path == path)
+            .map(|index| streams.remove(index));
+        let close_session =
+            removed.is_some() && streams.is_empty() && !self.closed.swap(true, Ordering::AcqRel);
+        (removed, close_session)
     }
 }
 
@@ -545,8 +584,16 @@ impl Session {
                     .map(|(path, source, width, height, draw_cursor)| {
                         let compositor = compositor.clone();
                         scope.spawn(move || {
-                            pipewire_thread::start(source, width, height, draw_cursor, compositor)
-                                .map(|(handle, node_id)| (path, handle, node_id))
+                            let exit_slot = super::ipc::ExitSlot::new();
+                            pipewire_thread::start(
+                                source,
+                                width,
+                                height,
+                                draw_cursor,
+                                compositor,
+                                exit_slot.clone(),
+                            )
+                            .map(|(handle, node_id)| (path, handle, node_id, exit_slot))
                         })
                     })
                     .collect();
@@ -574,17 +621,58 @@ impl Session {
         let additions = {
             let mut streams = self.streams.lock().unwrap();
             let mut signals = Vec::new();
-            for (path, handle, node_id) in started {
+            for (path, handle, node_id, exit_slot) in started {
                 let Some(stream) = streams.iter_mut().find(|stream| stream.path == path) else {
                     continue;
                 };
+                let alive = handle.alive_flag();
+                let info = super::ipc::ScreencastSessionInfo {
+                    id: 0,
+                    source: stream.source.clone(),
+                    window_app_id: None,
+                    client_pid: self.client_pid,
+                    client_app: self.client_app.clone(),
+                    started_at: super::ipc::now_unix_secs(),
+                    width: stream.width,
+                    height: stream.height,
+                    fps: Some(pipewire_thread::STREAM_FRAMERATE),
+                    draw_cursor: stream.cursor_mode != 0,
+                    node_id: Some(node_id),
+                };
                 stream.pipewire = Some(handle);
-                signals.push((path, node_id));
+                signals.push((path, node_id, info, alive, exit_slot));
             }
             signals
         };
 
-        for (path, node_id) in additions {
+        for (path, node_id, info, alive, exit_slot) in additions {
+            let conn = emitter.connection().clone();
+            let registry = self.registry.clone();
+            let owner = self.owner.clone();
+            let session_path = self.path.clone();
+            let stream_path = path.clone();
+            self.ipc_registry.track_live_stream(
+                info,
+                &alive,
+                &exit_slot,
+                Box::new(move || {
+                    let task_conn = conn.clone();
+                    let task = conn.executor().spawn(
+                        async move {
+                            stop_mutter_stream(
+                                &task_conn,
+                                &registry,
+                                &owner,
+                                &session_path,
+                                &stream_path,
+                            )
+                            .await;
+                        },
+                        "stop mutter screencast from IPC",
+                    );
+                    task.detach();
+                }),
+            );
             let stream_emitter = SignalEmitter::new(emitter.connection(), path)
                 .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
             Stream::pipe_wire_stream_added(&stream_emitter, node_id)
@@ -658,43 +746,7 @@ impl Session {
     }
 
     #[zbus(signal)]
-    async fn closed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
-}
-
-struct Stream {
-    width: i32,
-    height: i32,
-    cursor_mode: u32,
-}
-
-#[interface(name = "org.gnome.Mutter.ScreenCast.Stream")]
-impl Stream {
-    /// Only the `size` key: real Mutter's `Parameters` dict is documented
-    /// to carry more (`position`, `cursor-mode`, `mapping-id`...) but
-    /// `size` is the one every consumer actually needs before a stream
-    /// exists to negotiate PipeWire formats against, and the only one
-    /// this module has verified data for. Add the rest if a real client
-    /// turns out to require them.
-    #[zbus(property)]
-    fn parameters(&self) -> HashMap<String, OwnedValue> {
-        let mut params = HashMap::new();
-        params.insert(
-            "size".to_string(),
-            OwnedValue::try_from(Value::from((self.width, self.height)))
-                .expect("tuple of two i32s always converts to OwnedValue"),
-        );
-        params.insert(
-            "cursor-mode".to_string(),
-            OwnedValue::from(self.cursor_mode),
-        );
-        params
-    }
-
-    #[zbus(signal)]
-    async fn pipe_wire_stream_added(emitter: &SignalEmitter<'_>, node_id: u32) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn closed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+    pub(super) async fn closed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
 fn sender_of(header: &Header<'_>) -> zbus::fdo::Result<OwnedUniqueName> {
@@ -704,87 +756,6 @@ fn sender_of(header: &Header<'_>) -> zbus::fdo::Result<OwnedUniqueName> {
         .ok_or_else(|| zbus::fdo::Error::Failed("no sender on screencast DBus call".into()))
 }
 
-async fn watch_disconnects(
-    connection: &zbus::Connection,
-    sessions: Arc<Mutex<SessionRegistry>>,
-) -> zbus::Result<()> {
-    let proxy = zbus::fdo::DBusProxy::new(connection).await?;
-    let mut stream = proxy
-        .receive_name_owner_changed_with_args(&[(2, UniqueName::null_value())])
-        .await?;
-
-    while let Some(signal) = stream.next().await {
-        let args = signal.args()?;
-        let Some(name) = &**args.old_owner() else {
-            continue;
-        };
-        let owner = OwnedUniqueName::from(name.to_owned());
-        let paths = sessions.lock().unwrap().take_owner(&owner);
-        for path in paths {
-            remove_abandoned_session(connection, &path).await;
-        }
-    }
-    Ok(())
-}
-
-async fn remove_abandoned_session(connection: &zbus::Connection, path: &OwnedObjectPath) {
-    let object_server = connection.object_server();
-    let Ok(interface) = object_server.interface::<_, Session>(path).await else {
-        return;
-    };
-    let streams = {
-        let session = interface.get().await;
-        session.close_and_take_streams()
-    };
-    if let Some(streams) = streams {
-        for stream in streams {
-            let _ = object_server.remove::<Stream, _>(&stream.path).await;
-        }
-    }
-    let _ = object_server.remove::<Session, _>(path).await;
-    tracing::debug!(%path, "Removed abandoned screencast session");
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stream_slots_stop_at_the_session_limit() {
-        let slots = AtomicUsize::new(0);
-        for _ in 0..MAX_STREAMS_PER_SESSION {
-            assert!(take_stream_slot(&slots));
-        }
-        assert!(!take_stream_slot(&slots));
-        assert_eq!(slots.load(Ordering::Acquire), MAX_STREAMS_PER_SESSION);
-    }
-
-    #[test]
-    fn session_registry_enforces_global_and_per_client_limits_and_prunes() {
-        let mut registry = SessionRegistry::default();
-        let owner = OwnedUniqueName::try_from(":1.10").unwrap();
-        for id in 0..MAX_SESSIONS_PER_CLIENT {
-            let path = OwnedObjectPath::try_from(format!("/test/{id}")).unwrap();
-            assert!(registry.reserve(owner.clone(), path));
-        }
-        assert!(!registry.reserve(
-            owner.clone(),
-            OwnedObjectPath::try_from("/test/overflow").unwrap(),
-        ));
-
-        let removed = registry.take_owner(&owner);
-        assert_eq!(removed.len(), MAX_SESSIONS_PER_CLIENT);
-        assert!(registry.reserve(owner, OwnedObjectPath::try_from("/test/reused").unwrap(),));
-
-        let mut registry = SessionRegistry::default();
-        for id in 0..MAX_SESSIONS {
-            let owner = OwnedUniqueName::try_from(format!(":1.{}", id + 20)).unwrap();
-            let path = OwnedObjectPath::try_from(format!("/global/{id}")).unwrap();
-            assert!(registry.reserve(owner, path));
-        }
-        assert!(!registry.reserve(
-            OwnedUniqueName::try_from(":1.999").unwrap(),
-            OwnedObjectPath::try_from("/global/overflow").unwrap(),
-        ));
-    }
-}
+#[path = "dbus_tests.rs"]
+mod tests;

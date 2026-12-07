@@ -13,13 +13,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use futures_util::StreamExt;
 use zbus::interface;
 use zbus::message::Header;
-use zbus::names::{OwnedUniqueName, UniqueName};
+use zbus::names::OwnedUniqueName;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{NoneValue, OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+use super::portal_session::{close_portal_session, SessionObject};
 use super::{pipewire_thread, OutputSnapshot, ScreencastEvent};
 
 const MAX_PORTAL_SESSIONS: usize = 8;
@@ -33,7 +33,7 @@ const SOURCE_TYPES: u32 = SOURCE_TYPE_MONITOR | SOURCE_TYPE_WINDOW | SOURCE_TYPE
 const CURSOR_MODES: u32 = 1 | 2;
 
 pub(super) struct SessionEntry {
-    owner: OwnedUniqueName,
+    pub(super) owner: OwnedUniqueName,
     /// False while the path is only reserved in `SessionMap`; callers cannot
     /// use the session until object-server registration has succeeded.
     registered: AtomicBool,
@@ -43,11 +43,11 @@ pub(super) struct SessionEntry {
     stream: Mutex<PortalStreamState>,
 }
 
-struct PortalStream {
+pub(super) struct PortalStream {
     handle: pipewire_thread::StreamHandle,
 }
 
-enum PortalStreamState {
+pub(super) enum PortalStreamState {
     Idle,
     Starting,
     Active { stream: PortalStream },
@@ -55,14 +55,15 @@ enum PortalStreamState {
 }
 
 impl SessionEntry {
-    fn close(&self) {
+    pub(super) fn take_stream_and_close(&self) -> PortalStreamState {
+        let mut state = self.stream.lock().unwrap();
+        std::mem::replace(&mut *state, PortalStreamState::Closed)
+    }
+
+    pub(super) fn close(&self) {
         // Drop a live PipeWire handle after releasing the state mutex: its
         // destructor stops and joins the worker thread.
-        let previous = {
-            let mut state = self.stream.lock().unwrap();
-            std::mem::replace(&mut *state, PortalStreamState::Closed)
-        };
-        drop(previous);
+        drop(self.take_stream_and_close());
     }
 }
 
@@ -136,7 +137,7 @@ fn reserve_session(
     true
 }
 
-fn remove_session_if_same(
+pub(super) fn remove_session_if_same(
     sessions: &mut SessionMap,
     path: &OwnedObjectPath,
     expected: &Arc<SessionEntry>,
@@ -155,6 +156,7 @@ pub(super) struct Portal {
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     next_id: Arc<AtomicU64>,
     sessions: Arc<Mutex<SessionMap>>,
+    ipc_registry: Arc<super::ipc::ScreencastRegistry>,
 }
 
 impl Portal {
@@ -162,6 +164,7 @@ impl Portal {
         _outputs: Arc<Mutex<Vec<OutputSnapshot>>>,
         compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
         next_id: Arc<AtomicU64>,
+        ipc_registry: Arc<super::ipc::ScreencastRegistry>,
     ) -> (Self, Arc<Mutex<SessionMap>>) {
         let sessions = Arc::new(Mutex::new(HashMap::new()));
         (
@@ -169,13 +172,14 @@ impl Portal {
                 compositor,
                 next_id,
                 sessions: sessions.clone(),
+                ipc_registry,
             },
             sessions,
         )
     }
 }
 
-fn sender_of(header: &Header<'_>) -> zbus::fdo::Result<OwnedUniqueName> {
+pub(super) fn sender_of(header: &Header<'_>) -> zbus::fdo::Result<OwnedUniqueName> {
     header
         .sender()
         .map(|name| OwnedUniqueName::from(name.to_owned()))
@@ -328,14 +332,16 @@ impl Portal {
 
     /// `parent_window` is unused because the picker is compositor-owned rather
     /// than a separate desktop window that needs transient parenting.
+    #[allow(clippy::too_many_arguments)]
     async fn start(
         &self,
         _handle: OwnedObjectPath,
         session_handle: OwnedObjectPath,
-        _app_id: String,
+        app_id: String,
         _parent_window: String,
         _options: HashMap<String, OwnedValue>,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
         let Some(entry) = self.authorized_session(&session_handle, &header)? else {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
@@ -373,10 +379,20 @@ impl Portal {
         };
 
         let source = choice.source;
+        let source_for_info = source.clone();
         let compositor = self.compositor.clone();
         let (width, height) = (choice.width, choice.height);
+        let exit_slot = super::ipc::ExitSlot::new();
+        let exit_for_worker = exit_slot.clone();
         let started = blocking::unblock(move || {
-            pipewire_thread::start(source, width, height, draw_cursor, compositor)
+            pipewire_thread::start(
+                source,
+                width,
+                height,
+                draw_cursor,
+                compositor,
+                exit_for_worker,
+            )
         })
         .await;
 
@@ -388,12 +404,47 @@ impl Portal {
             }
         };
 
+        let alive = handle.alive_flag();
         if let Err(stream) = start_reservation.complete(PortalStream { handle }) {
             // The session was closed while the picker or PipeWire startup was
             // in flight. Dropping this handle stops the late worker.
             drop(stream);
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         }
+
+        let info = super::ipc::ScreencastSessionInfo {
+            id: 0,
+            source: source_for_info,
+            window_app_id: None,
+            client_pid: None,
+            client_app: super::ipc::normalize_client_app(&app_id),
+            started_at: super::ipc::now_unix_secs(),
+            width,
+            height,
+            fps: Some(pipewire_thread::STREAM_FRAMERATE),
+            draw_cursor,
+            node_id: Some(node_id),
+        };
+        let conn = emitter.connection().clone();
+        let sessions = self.sessions.clone();
+        let path = session_handle.clone();
+        let entry_for_stop = entry.clone();
+        self.ipc_registry.track_live_stream(
+            info,
+            &alive,
+            &exit_slot,
+            Box::new(move || {
+                let task_conn = conn.clone();
+                let task = conn.executor().spawn(
+                    async move {
+                        close_portal_session(&task_conn, &sessions, &path, &entry_for_stop, true)
+                            .await;
+                    },
+                    "stop portal screencast from IPC",
+                );
+                task.detach();
+            }),
+        );
 
         let mut stream_props: HashMap<String, OwnedValue> = HashMap::new();
         stream_props.insert(
@@ -438,162 +489,6 @@ impl Portal {
     }
 }
 
-/// Registered at the frontend-supplied `session_handle` path for every
-/// created session. `org.freedesktop.impl.portal.Session` (unlike
-/// `org.freedesktop.impl.portal.ScreenCast` above) is shared by every portal
-/// interface that has sessions, so this type intentionally doesn't know
-/// anything ScreenCast-specific beyond how to tear one down.
-struct SessionObject {
-    path: OwnedObjectPath,
-    sessions: Arc<Mutex<SessionMap>>,
-    entry: Arc<SessionEntry>,
-}
-
-#[interface(name = "org.freedesktop.impl.portal.Session")]
-impl SessionObject {
-    /// Lowercase per `org.freedesktop.impl.portal.Session.xml` -- see the
-    /// `Portal::version` doc comment above for why the case matters here.
-    #[zbus(property, name = "version")]
-    fn version(&self) -> u32 {
-        1
-    }
-
-    async fn close(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> zbus::fdo::Result<()> {
-        let caller = sender_of(&header)?;
-        if caller != self.entry.owner {
-            return Err(zbus::fdo::Error::AccessDenied(
-                "portal session belongs to another D-Bus client".into(),
-            ));
-        }
-
-        // Mark closed before unlinking so an in-flight Start cannot publish a
-        // worker after this call. Remove only this exact reservation; a stale
-        // object can never tear down a newer entry at the same path.
-        self.entry.close();
-        let mut sessions = self.sessions.lock().unwrap();
-        remove_session_if_same(&mut sessions, &self.path, &self.entry);
-        drop(sessions);
-
-        // Matches `dbus.rs`'s `Session::stop`: this method call holds the
-        // object server's read lock on `self`, so removing the interface
-        // from within the same call would deadlock. Deferring to a detached
-        // task lets this call return first.
-        let removal_connection = emitter.connection().clone();
-        let path = self.path.clone();
-        let task = emitter.connection().executor().spawn(
-            async move {
-                if let Err(err) = removal_connection
-                    .object_server()
-                    .remove::<SessionObject, _>(&path)
-                    .await
-                {
-                    tracing::debug!(%path, %err, "Portal screencast session was already removed");
-                }
-            },
-            "remove closed portal screencast session",
-        );
-        task.detach();
-        Ok(())
-    }
-}
-
-/// Spawned once alongside `dbus.rs`'s own Mutter-interface disconnect
-/// watcher, on the same connection. A second, independent
-/// `NameOwnerChanged` subscription is simpler and safer to reason about
-/// than threading this module's session map through the existing watcher's
-/// private state, at the cost of one extra lightweight signal subscription.
-pub(super) async fn watch_disconnects(
-    connection: &zbus::Connection,
-    sessions: Arc<Mutex<SessionMap>>,
-) -> zbus::Result<()> {
-    let proxy = zbus::fdo::DBusProxy::new(connection).await?;
-    let mut stream = proxy
-        .receive_name_owner_changed_with_args(&[(2, UniqueName::null_value())])
-        .await?;
-
-    while let Some(signal) = stream.next().await {
-        let args = signal.args()?;
-        let Some(name) = &**args.old_owner() else {
-            continue;
-        };
-        let owner = OwnedUniqueName::from(name.to_owned());
-        let stale: Vec<(OwnedObjectPath, Arc<SessionEntry>)> = {
-            let mut sessions = sessions.lock().unwrap();
-            let stale: Vec<_> = sessions
-                .iter()
-                .filter(|(_, entry)| entry.owner == owner)
-                .map(|(path, entry)| (path.clone(), entry.clone()))
-                .collect();
-            for (path, _) in &stale {
-                sessions.remove(path);
-            }
-            stale
-        };
-        for (path, entry) in stale {
-            entry.close();
-            let _ = connection
-                .object_server()
-                .remove::<SessionObject, _>(&path)
-                .await;
-            tracing::debug!(%path, "Removed abandoned portal screencast session");
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn session_entry() -> Arc<SessionEntry> {
-        Arc::new(SessionEntry {
-            owner: OwnedUniqueName::try_from(":1.42").unwrap(),
-            registered: AtomicBool::new(true),
-            draw_cursor: Mutex::new(Some(false)),
-            source_types: Mutex::new(Some(SOURCE_TYPE_MONITOR)),
-            stream: Mutex::new(PortalStreamState::Idle),
-        })
-    }
-
-    #[test]
-    fn start_reservation_is_exclusive_and_rolls_back() {
-        let entry = session_entry();
-        let first = StartReservation::begin(entry.clone()).expect("first start reserves");
-        assert!(StartReservation::begin(entry.clone()).is_none());
-
-        drop(first);
-        assert!(StartReservation::begin(entry).is_some());
-    }
-
-    #[test]
-    fn close_prevents_late_or_new_start() {
-        let entry = session_entry();
-        let in_flight = StartReservation::begin(entry.clone()).expect("start reserves");
-        entry.close();
-        drop(in_flight);
-
-        assert!(StartReservation::begin(entry).is_none());
-    }
-
-    #[test]
-    fn duplicate_path_reservation_does_not_replace_original() {
-        let path = OwnedObjectPath::try_from("/org/freedesktop/portal/session/test").unwrap();
-        let original = session_entry();
-        let duplicate = session_entry();
-        let mut sessions = SessionMap::new();
-        assert!(reserve_session(
-            &mut sessions,
-            path.clone(),
-            original.clone()
-        ));
-        let accepted = reserve_session(&mut sessions, path.clone(), duplicate.clone());
-
-        assert!(!accepted);
-        assert!(!remove_session_if_same(&mut sessions, &path, &duplicate));
-        assert!(Arc::ptr_eq(sessions.get(&path).unwrap(), &original));
-    }
-}
+#[path = "portal_tests.rs"]
+mod tests;

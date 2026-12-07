@@ -163,6 +163,19 @@ script {
 
 Same function, same semantics, one registry. A raw `script { }` body is not expanded, so `bind` there takes a resolved combo string (`SUPER+Q`), not `$mod`; Lua can build that string itself. The node form is sugar, not a second mechanism, the same way TideWM's IPC socket is the keybind mechanism reachable over a socket, not a second dispatch.
 
+### Display power settings
+
+```wave
+lid_close_disables_panel = true
+dpms_wake_on_input = true
+```
+
+Both settings are top-level booleans and default to `true`. On the native
+backend, closing a lid with an external display enabled disables the built-in
+panel, and opening it restores the configured mode. Keyboard, pointer or
+touch input wakes monitors blanked by a TideWM power action. The waking
+key press is consumed. See the [display power documentation](DOCUMENTATION.md#display-power).
+
 ## The rules that keep it clean
 
 1. A line is a node opener, a leaf, or a statement. Nothing else exists.
@@ -176,7 +189,7 @@ Same function, same semantics, one registry. A raw `script { }` body is not expa
 - **Hardware conditionals.** One config for every machine, via the `tide` query table: `tide.backend`, `tide.gpu.vendor`, `tide.outputs`.
 - **One palette.** Colors are values: `primary.darken(0.35)` and `primary.lighten(0.15)` derive a whole theme from one line.
 - **Loops and macros.** Nine workspace binds in three lines. Your own bind groups as `fn`.
-- **Reactive config.** `on "workspace-changed" { }` handlers, fed by the same event pipeline TideWM's IPC subscribe uses.
+- **Reactive config.** Wave runs handlers such as `on "workspace-changed" { }` from the same events as IPC subscriptions. The udev backend also fires `device-added` and `device-removed`. Use `tidectl devices --json` to inspect current input devices.
 - **Live everything.** Hot reload with a diff: the new file evaluates, only the changed sections apply, and a broken edit shows the error while the old config keeps running. `tidectl eval "tide.workspace"` evaluates an expression against the live session.
 
 ## Rough edges (honest notes)
@@ -187,10 +200,10 @@ Same function, same semantics, one registry. A raw `script { }` body is not expa
 - **`#` is a comment unless it starts a color.** `color = #8EDDFF` works, `# hello` is a comment. This is the one place the lexer looks ahead.
 - **Blocks are multi-line except when empty.** The earlier grammar allowed one-line blocks with a body; that form was removed because it made `key = value` ambiguous. An empty one-liner (`vessels { }`, `output eDP-1 { }`) is still allowed and unambiguous, and means "all defaults" for that block.
 - **Config Lua is sandboxed.** No file, network, or process access from expressions. Config evaluation is deterministic on purpose, because diffing the old and new configs is what makes hot reload safe. Anything that touches the machine goes through TideWM actions (`spawn:...`), never through Lua IO.
-- **Execution and output are bounded.** Each config chunk, event handler, and `tidectl eval` runs with its own instruction and wall-clock budget on the compositor thread. Includes are bounded by nesting depth, file count, aggregate source bytes, and generated entries. A handler can queue at most 256 actions, and `spawn()`/`action()` are unavailable outside an active handler. Eval results reject table cycles and stop at 64 levels, 10,000 values, or a 1 MiB JSON response instead of exhausting the compositor's stack or memory.
+- **Execution and output are bounded.** Each config chunk, event handler, and `tidectl eval` runs with its own instruction and wall-clock budget on the compositor thread, and the config Lua state has a fixed 64 MiB heap cap, so one huge allocation such as `string.rep("x", 2^31)` fails with a memory error instead of taking the compositor's memory (a large real config uses about 120 KiB). Includes are bounded by nesting depth, file count, aggregate source bytes, and generated entries. A handler can queue at most 256 actions, and `spawn()`/`action()` are unavailable outside an active handler. Eval results reject table cycles and stop at 64 levels, 10,000 values, or a 1 MiB JSON response instead of exhausting the compositor's stack or memory.
 - **A bare duration number is milliseconds.** `duration = 600` and `duration = 600ms` are the same value; the unit suffix is optional on a leaf assignment (it just isn't inferred inside an expression — see "Durations are values" below).
 - **Loops use `$i`.** A loop variable references through the same `$` in strings. It looks like a config variable and is not one, which is exactly why it uses the same marker.
-- **An unrecognized top-level key warns and is dropped, not applied.** A misspelled key gets a one-line "unknown config key" warning and its value never takes effect, so that field keeps its default. An unrecognized *block* whose body only sets keys that aren't valid at the top level is usually a Lua computation block like `theme { }`, so it stays silent; but a block whose name is close to a real one (`sway2` for `sway`) or was renamed (`corners`) warns with the correction, in the config panel and `tidectl diagnostics`.
+- **Misspelled settings and blocks produce warnings.** A close match gets a spelling hint in the config panel, `tidectl diagnostics`, and `TideWM --validate`. The warning names the source file and line when available, including for entries from an include. A block such as `theme { }` stays silent when it only defines computation fields and its name is far from known TideWM blocks. A renamed block such as `corners` gives its replacement name.
 
 ## The desugaring contract (for implementers)
 
@@ -261,7 +274,7 @@ Surface `[a, b]` lists emit as Lua table constructors and serialize back as the 
 
 ### Strings inside binds
 
-A bind action line is a bare token, a quoted string, or a full expression that evaluates to a string. `$wave(...)` splice works in all three.
+A bind action line is a bare token, a quoted string, or a full expression that evaluates to a string. `$wave(...)` splice works in all three. Actions with spaces or flags (such as `"set-workspace-name --workspace 2 web"`, `"move-workspace-to-index 3"`, or `"spawn:kitty --class term"`) should be quoted so spaces do not split the token; single-token forms like `move-workspace-up`, `unset-workspace-name`, and `move-workspace-to-index:3` work unquoted. Inside `workspace_rule { }`, quote `output = "Dell Inc. DELL U2720Q 8YJ0Q13"` when matching a monitor description with spaces.
 
 ### Comments
 

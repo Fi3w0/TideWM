@@ -28,8 +28,7 @@ use spatial::{
     apply_connected_vessels_block, apply_currents_block, apply_depth_block,
     apply_float_physics_block, apply_minimap_block, apply_ocean_block, apply_scroll_block,
     apply_snap_block, apply_sway_block, apply_swim_block, parse_layout_algorithm,
-    parse_master_orientation, parse_split_bias, parse_viscosity, parse_workspace_gaps,
-    parse_workspace_names,
+    parse_master_orientation, parse_split_bias, parse_viscosity,
 };
 pub use spatial::{
     BuoyancyConfig, ClassicDepthConfig, CompassConfig, CurrentsConfig, DepthBackgroundFit,
@@ -39,6 +38,11 @@ pub use spatial::{
 };
 #[cfg(test)]
 pub use spatial::{OceanBookmarkConfig, OceanPanButton, OceanReefConfig};
+
+#[cfg(test)]
+use workspace_settings::{parse_workspace_gaps, parse_workspace_names};
+mod workspace_settings;
+use workspace_settings::{parse_workspace_gaps_at, parse_workspace_names_at};
 
 mod animation;
 use animation::{
@@ -74,26 +78,32 @@ pub use decoration::{
 mod rules;
 pub(crate) use rules::WindowMatchFacts;
 #[cfg(test)]
-use rules::{lower_layer_rule_block, lower_window_rule_block, lower_workspace_rule_block};
-use rules::{
-    lower_layer_rule_block_with, lower_window_rule_block_with, lower_workspace_rule_block_with,
-};
-pub use rules::{GlassMode, LayerRule, TearingPolicy, WindowOpacity, WindowRule, WorkspaceRule};
+use rules::{lower_layer_rule_block, lower_window_rule_block};
+use rules::{lower_layer_rule_block_with, lower_window_rule_block_with};
+pub use rules::{GlassMode, LayerRule, TearingPolicy, WindowOpacity, WindowRule};
+#[cfg(test)]
+use workspace_rules::lower_workspace_rule_block;
+use workspace_rules::lower_workspace_rule_block_with;
+pub use workspace_rules::WorkspaceRule;
 
 mod devices;
 #[cfg(test)]
 use devices::apply_touchpad_block;
 pub(crate) use devices::valid_virtual_output_name;
 use devices::{
-    apply_gpu_block, apply_input_block, apply_switch_events_block, apply_xwayland_block,
-    lower_output_block, lower_virtual_output_block, parse_adaptive_sync, parse_position,
-    GpuConfigRaw, SwitchEventsRaw,
+    apply_input_block, apply_switch_events_block, apply_xwayland_block, lower_output_block,
+    lower_virtual_output_block, parse_adaptive_sync, parse_position, SwitchEventsRaw,
 };
 pub use devices::{
-    parse_mode_str, AdaptiveSync, GpuConfig, GpuSelector, GpuVendor, InputConfig,
-    InputDeviceConfig, MouseConfig, OutputConfig, SwitchEventsConfig, TouchpadConfig, TrackLayout,
-    VirtualOutputConfig, XwaylandConfig,
+    parse_mode_str, AdaptiveSync, InputConfig, InputDeviceConfig, MouseConfig, OutputConfig,
+    SwitchEventsConfig, TouchpadConfig, TrackLayout, VirtualOutputConfig, XwaylandConfig,
 };
+
+mod cursor;
+use cursor::{apply_cursor_block, CursorConfig};
+mod gpu;
+use gpu::{apply_gpu_block, GpuConfigRaw};
+pub use gpu::{GpuConfig, GpuSelector, GpuVendor};
 
 mod shaders;
 pub(crate) use shaders::expand_shader_sources;
@@ -101,14 +111,26 @@ use shaders::{apply_shaders_block, lower_shader_block};
 pub use shaders::{ShaderAssignment, ShaderDefinition, ShaderStage};
 
 mod actions;
+mod workspace_actions;
+mod workspace_rules;
 #[cfg(test)]
 use actions::is_depth_action;
 use actions::{depth_action_enabled, parse_keybind, parse_modifiers, parse_simple_chord};
 pub(crate) use actions::{is_ocean_action, parse_action, valid_scratchpad_name};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
+#[cfg(test)]
+use workspace_actions::MAX_WORKSPACE_NAME_BYTES;
+use workspace_actions::{
+    apply_workspace_rule_output, merge_workspace_rule, parse_workspace_action, parse_workspace_ref,
+};
+pub(crate) use workspace_actions::{output_selector_matches, valid_workspace_name};
 
+mod lower;
 mod values;
 mod warnings;
+#[cfg(test)]
+use lower::apply_top_level_assign;
+use lower::lower_entries;
 pub(crate) use values::validate_env_entry;
 use values::{
     closest_match, decode_hex_rgb, list_items, parse_bool, parse_duration_list, parse_duration_ms,
@@ -360,6 +382,8 @@ pub struct Config {
     /// the legacy DRM cursor ioctl instead of leaving async flips for a
     /// synchronous frame. On by default; a switch for drivers that misbehave.
     pub async_cursor_move: bool,
+    pub lid_close_disables_panel: bool,
+    pub dpms_wake_on_input: bool,
     pub outputs: Vec<OutputConfig>,
     /// `virtual_output` blocks: compositor-only outputs created at startup
     /// and reconciled on reload.
@@ -643,13 +667,17 @@ impl Config {
     /// see `parse_keybind`. Empty when nothing needs a second look.
     fn from_raw(mut raw: RawConfig) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
+        let sources = &raw.warning_sources;
         let ocean_selected = raw.spatial_engine.trim().eq_ignore_ascii_case("ocean");
         let classic_depth_enabled = raw.classic_depth.enabled;
         let ocean_depth_enabled = raw.ocean.depth_enabled;
         let keybinds = raw
             .keybinds
             .iter()
-            .filter_map(|(combo, action)| parse_keybind(combo, action, true, &mut warnings))
+            .filter_map(|(combo, action)| {
+                let _source = warnings::at(sources.bind(None, combo));
+                parse_keybind(combo, action, true, &mut warnings)
+            })
             .filter(|bind| {
                 depth_action_enabled(
                     &bind.action,
@@ -666,6 +694,7 @@ impl Config {
                 let parsed = binds
                     .iter()
                     .filter_map(|(combo, action)| {
+                        let _source = warnings::at(sources.bind(Some(name), combo));
                         parse_keybind(combo, action, false, &mut warnings)
                     })
                     .filter(|bind| {
@@ -682,34 +711,42 @@ impl Config {
             .collect();
 
         let default_layout = parse_layout_algorithm(&raw.default_layout).unwrap_or_else(|| {
+            let _source = sources.setting("layout");
             if !raw.default_layout.is_empty() {
                 tracing::warn!(value = %raw.default_layout, "Unknown layout, using bsp");
             }
             LayoutAlgorithm::Bsp
         });
         let adaptive_sync = parse_adaptive_sync(&raw.adaptive_sync).unwrap_or_else(|| {
+            let _source = sources.setting("adaptive_sync");
             if !raw.adaptive_sync.is_empty() {
                 tracing::warn!(value = %raw.adaptive_sync, "Unknown adaptive_sync, using off");
             }
             AdaptiveSync::Off
         });
         let master_orientation = parse_master_orientation(&raw.master_orientation).unwrap_or_else(|| {
+            let _source = sources.setting("master_side");
             if !raw.master_orientation.is_empty() {
                 tracing::warn!(value = %raw.master_orientation, "Unknown master_orientation, using left");
             }
             MasterOrientation::Left
         });
         let bsp_split_bias = parse_split_bias(&raw.bsp_split_bias).unwrap_or_else(|| {
+            let _source = sources.setting("split_bias");
             if !raw.bsp_split_bias.is_empty() {
                 tracing::warn!(value = %raw.bsp_split_bias, "Unknown bsp_split_bias, using auto");
             }
             SplitBias::Auto
         });
         let pointer_modifier = parse_modifiers(&raw.pointer_modifier).unwrap_or_else(|| {
-            warnings.push(format!(
-                "Invalid drag_modifier \"{}\"; using Super",
-                raw.pointer_modifier
-            ));
+            let _source = sources.setting("drag_modifier");
+            warnings::report(
+                &mut warnings,
+                format!(
+                    "Invalid drag_modifier \"{}\"; using Super",
+                    raw.pointer_modifier
+                ),
+            );
             Mods {
                 logo: true,
                 ..Default::default()
@@ -720,12 +757,21 @@ impl Config {
             "ocean" | "canvas" => SpatialEngine::Ocean,
             "scroll" => SpatialEngine::Scroll,
             other => {
-                warnings.push(format!("Invalid spatial_engine \"{other}\"; using classic"));
+                let _source = sources.setting("engine");
+                warnings::report(
+                    &mut warnings,
+                    format!("Invalid spatial_engine \"{other}\"; using classic"),
+                );
                 SpatialEngine::Classic
             }
         };
-        let workspace_names = parse_workspace_names(&raw.workspace_names);
-        let workspace_gaps = parse_workspace_gaps(&raw.workspace_gaps, &workspace_names);
+        let workspace_names =
+            parse_workspace_names_at(&raw.workspace_names, &sources.workspace_names);
+        let workspace_gaps = parse_workspace_gaps_at(
+            &raw.workspace_gaps,
+            &workspace_names,
+            &sources.workspace_gaps,
+        );
         let rescue_keybinds = RawConfig::default()
             .keybinds
             .iter()
@@ -735,17 +781,29 @@ impl Config {
         warnings.append(&mut raw.shader_warnings);
         warnings.append(&mut raw.ebb_warnings);
         warnings.append(&mut raw.lowering_warnings);
-        let env = raw
+        let mut env: HashMap<String, String> = raw
             .env
             .into_iter()
             .filter_map(|(key, value)| match validate_env_entry(&key, &value) {
                 Ok(()) => Some((key, value)),
                 Err(reason) => {
-                    warnings.push(format!("Invalid env key {key:?}: {reason}; entry ignored"));
+                    let _source = warnings::at(sources.env.get(&key));
+                    warnings::report(
+                        &mut warnings,
+                        format!("Invalid env key {key:?}: {reason}; entry ignored"),
+                    );
                     None
                 }
             })
             .collect();
+        // `cursor { }` is shorthand for the matching `env { }` entries and
+        // wins over them.
+        env.extend(
+            raw.cursor
+                .env_entries()
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value)),
+        );
 
         let config = Self {
             loaded_entries: Vec::new(),
@@ -806,6 +864,8 @@ impl Config {
             adaptive_sync,
             allow_tearing: raw.allow_tearing,
             async_cursor_move: raw.async_cursor_move,
+            lid_close_disables_panel: raw.lid_close_disables_panel,
+            dpms_wake_on_input: raw.dpms_wake_on_input,
             master_orientation,
             bsp_split_bias,
             pseudo_tile_scale: raw.pseudo_tile_scale.clamp(0.05, 1.0),
@@ -816,8 +876,11 @@ impl Config {
             spawn: raw.spawn,
             outputs: raw.outputs,
             virtual_outputs: raw.virtual_outputs,
-            gpu: GpuConfig::from_raw(raw.gpu, &mut warnings),
-            switch_events: SwitchEventsConfig::from_raw(raw.switch_events),
+            gpu: GpuConfig::from_raw(raw.gpu, &sources.gpu, &mut warnings),
+            switch_events: SwitchEventsConfig::from_raw_at(
+                raw.switch_events,
+                &sources.switch_events,
+            ),
             window_rules: raw.window_rules,
             layer_rules: raw.layer_rules,
             workspace_rules: raw.workspace_rules,
@@ -1170,29 +1233,8 @@ impl Config {
     pub(crate) fn resolve_workspace_rule(&self, workspace: u32) -> WorkspaceRule {
         let mut effective = WorkspaceRule::default();
         for rule in &self.workspace_rules {
-            if rule.workspace != Some(workspace) {
-                continue;
-            }
-            if rule.layout.is_some() {
-                effective.layout = rule.layout;
-            }
-            if rule.border.is_some() {
-                effective.border = rule.border.clone();
-            }
-            if rule.rounding.is_some() {
-                effective.rounding = rule.rounding.clone();
-            }
-            if rule.shadow.is_some() {
-                effective.shadow = rule.shadow.clone();
-            }
-            if rule.snap.is_some() {
-                effective.snap = rule.snap;
-            }
-            if rule.shader.is_some() {
-                effective.shader = rule.shader.clone();
-            }
-            if rule.on_created_empty.is_some() {
-                effective.on_created_empty = rule.on_created_empty.clone();
+            if rule.workspace == Some(workspace) {
+                merge_workspace_rule(&mut effective, rule);
             }
         }
         effective
@@ -1228,6 +1270,7 @@ struct RawConfig {
     /// `from_raw`'s diagnostics, so they reach the compositor error panel
     /// and `tidectl diagnostics` rather than only the log.
     lowering_warnings: Vec<String>,
+    warning_sources: warnings::LateSources,
     /// `super`, `alt`, `ctrl`, `shift`, or a `+`-joined combination.
     /// Resolved after Waves variable substitution in `Config::from_raw`.
     pointer_modifier: String,
@@ -1292,6 +1335,8 @@ struct RawConfig {
     adaptive_sync: String,
     allow_tearing: bool,
     async_cursor_move: bool,
+    lid_close_disables_panel: bool,
+    dpms_wake_on_input: bool,
     /// `"left"`/`"right"`/`"top"`/`"bottom"`, resolved via
     /// `parse_master_orientation` -- same raw-string-then-resolve shape as
     /// `default_layout` just above, for the same reason.
@@ -1323,6 +1368,7 @@ struct RawConfig {
     workspace_rules: Vec<WorkspaceRule>,
     modes: HashMap<String, HashMap<String, String>>,
     env: HashMap<String, String>,
+    cursor: CursorConfig,
 }
 
 impl Default for RawConfig {
@@ -1412,6 +1458,7 @@ impl Default for RawConfig {
             ebb: EbbConfig::default(),
             ebb_warnings: Vec::new(),
             lowering_warnings: Vec::new(),
+            warning_sources: warnings::LateSources::default(),
             pointer_modifier: "super".to_string(),
             backdrop_capture_scale: 1,
             // Deliberately false, not true: a real config.wave always ships
@@ -1462,6 +1509,8 @@ impl Default for RawConfig {
             adaptive_sync: String::new(),
             allow_tearing: false,
             async_cursor_move: true,
+            lid_close_disables_panel: true,
+            dpms_wake_on_input: true,
             master_orientation: String::new(),
             bsp_split_bias: String::new(),
             workspace_names: Vec::new(),
@@ -1480,334 +1529,7 @@ impl Default for RawConfig {
             workspace_rules: Vec::new(),
             modes,
             env: HashMap::new(),
-        }
-    }
-}
-
-/// Lowers a fully-merged Waves entry list into a `RawConfig`, starting
-/// from its defaults and overwriting whatever was actually present.
-/// Unknown keys/blocks warn and are ignored rather than failing the whole
-/// config (a typo shouldn't take down a working session).
-fn lower_entries(entries: &[waves::Entry]) -> RawConfig {
-    let mut raw = RawConfig::default();
-    // A parsed Waves file is authoritative. Defaults belong in the
-    // generated default file and the explicit rescue layer, never merged
-    // invisibly underneath a user's bindings.
-    raw.keybinds.clear();
-    raw.modes.clear();
-    for entry in entries {
-        match entry {
-            waves::Entry::VarDef(_, _) => {
-                // Variables are resolved by the Wave engine at emit time;
-                // the entry exists for the model and merge policy only.
-            }
-            waves::Entry::Bind(combo, action) => {
-                raw.keybinds.insert(combo.clone(), action.clone());
-            }
-            // Already resolved away by `waves::resolve` before this ever runs.
-            waves::Entry::Include(_) => {}
-            // Handlers live as live Lua functions in the session state
-            // (`_handlers`, registered by the `_on` environment
-            // function); the entry exists for the model and diagnostics.
-            waves::Entry::Handler(_, _) => {}
-            waves::Entry::Assign(key, value) => apply_top_level_assign(&mut raw, key, value),
-            waves::Entry::Block(keyword, header, body) => {
-                apply_top_level_block(&mut raw, keyword, header, body)
-            }
-        }
-    }
-    raw
-}
-
-/// Every key `apply_top_level_assign` accepts, aliases included. One list
-/// so `is_known_top_level_key` and the unknown-key diagnostic's
-/// "did you mean" hint can never drift apart.
-const TOP_LEVEL_KEYS: &[&str] = &[
-    "terminal",
-    "engine",
-    "drag_modifier",
-    "welcome_hint",
-    "reload_toast",
-    "water_effects",
-    "builtin_wallpaper",
-    "viscosity",
-    "backdrop_capture_scale",
-    "cursor_always_visible",
-    "hardware_cursor",
-    "cursor_hide_after",
-    "auto_back_and_forth",
-    "workspace_count",
-    "workspace_name",
-    "gaps",
-    "workspace_gaps",
-    "layout",
-    "adaptive_sync",
-    "vrr",
-    "variable_refresh_rate",
-    "allow_tearing",
-    "async_cursor_move",
-    "master_side",
-    "split_bias",
-    "pseudo_tile_scale",
-    "spawn",
-];
-
-/// Every block keyword `apply_top_level_block` dispatches on, aliases
-/// like `tab_bar`/`groupbar` included. Feeds the unknown-block
-/// "did you mean" hint.
-const TOP_LEVEL_BLOCKS: &[&str] = &[
-    "ebb",
-    "ebb_advanced",
-    "input",
-    "xwayland",
-    "transition",
-    "snap",
-    "shaders",
-    "shader",
-    "vessels",
-    "sway",
-    "physics",
-    "currents",
-    "buoyancy",
-    "swim",
-    "compass",
-    "minimap",
-    "ocean",
-    "scroll",
-    "animations",
-    "cascade",
-    "depth",
-    "depth_deck",
-    "frost",
-    "glass",
-    "caustics",
-    "shadow",
-    "rounding",
-    "border",
-    "tabs",
-    "tab_bar",
-    "groupbar",
-    "popup",
-    "ripple",
-    "ripple_preset",
-    "output",
-    "virtual_output",
-    "gpu",
-    "rule",
-    "layer_rule",
-    "workspace_rule",
-    "mode",
-    "env",
-    "switch_events",
-];
-
-/// Blocks that moved to a new name: a stale config is told the
-/// replacement instead of a generic unknown-block warning.
-const RENAMED_BLOCKS: &[(&str, &str)] = &[("classic_depth", "depth_deck"), ("corners", "rounding")];
-
-/// Is `key` a recognized top-level config key (see
-/// `apply_top_level_assign`)? Used to tell a computation block like
-/// `theme { }` (whose keys are unknown on purpose) apart from a typo'd
-/// real block.
-fn is_known_top_level_key(key: &str) -> bool {
-    TOP_LEVEL_KEYS.contains(&key)
-}
-
-fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str) {
-    match key {
-        "terminal" => raw.terminal = value.to_string(),
-        "engine" => raw.spatial_engine = value.to_string(),
-        "drag_modifier" => raw.pointer_modifier = value.to_string(),
-        "welcome_hint" => set_bool(&mut raw.show_welcome_hint, key, value),
-        "reload_toast" => set_bool(&mut raw.show_config_reload_toast, key, value),
-        "water_effects" => set_bool(&mut raw.water_effects, key, value),
-        "builtin_wallpaper" => set_bool(&mut raw.builtin_wallpaper, key, value),
-        "viscosity" => match parse_viscosity(value) {
-            Some(value) => raw.viscosity = value,
-            None => tracing::warn!(value, "Expected finite viscosity from 0.0 to 4.0, ignoring"),
-        },
-        "backdrop_capture_scale" => set_i32(&mut raw.backdrop_capture_scale, key, value),
-        "hardware_cursor" => set_bool(&mut raw.hardware_cursor, key, value),
-        "cursor_always_visible" => set_bool(&mut raw.cursor_always_visible, key, value),
-        "cursor_hide_after" => {
-            // `0` is documented as "never hide", so zero must parse.
-            if let Some(ms) = parse_duration_ms_including_zero(value) {
-                raw.cursor_hide_after_ms = ms as i32;
-            } else {
-                tracing::warn!(
-                    value,
-                    "Expected a duration like 2s or 2000ms for cursor_hide_after, ignoring"
-                );
-            }
-        }
-        "auto_back_and_forth" => set_bool(&mut raw.workspace_auto_back_and_forth, key, value),
-        "workspace_count" => match value.parse::<u32>() {
-            Ok(0) => raw.workspace_count = None,
-            Ok(n @ 1..=64) => raw.workspace_count = Some(n),
-            Ok(_) => tracing::warn!(
-                value,
-                "workspace_count must be 0 (off) or 1 to 64, ignoring"
-            ),
-            Err(err) => tracing::warn!(value, %err, "Expected an integer, ignoring"),
-        },
-        "gaps" => set_i32(&mut raw.gaps, key, value),
-        "layout" => raw.default_layout = value.to_string(),
-        "adaptive_sync" | "vrr" | "variable_refresh_rate" => raw.adaptive_sync = value.to_string(),
-        "allow_tearing" => set_bool(&mut raw.allow_tearing, key, value),
-        "async_cursor_move" => set_bool(&mut raw.async_cursor_move, key, value),
-        "master_side" => raw.master_orientation = value.to_string(),
-        "split_bias" => raw.bsp_split_bias = value.to_string(),
-        "workspace_name" => raw.workspace_names.push(value.to_string()),
-        "workspace_gaps" => raw.workspace_gaps.push(value.to_string()),
-        "pseudo_tile_scale" => set_f64(&mut raw.pseudo_tile_scale, key, value),
-        // List-shaped, not scalar -- accumulates because `waves::merge_into`
-        // already let every occurrence of this one key through instead of
-        // deduping to the last (see `waves::assign_is_multi`).
-        "spawn" => match parse_list_value(value) {
-            Some(items) => raw.spawn.extend(items),
-            None => raw.spawn.push(value.to_string()),
-        },
-        other => {
-            let hint = closest_match(other, TOP_LEVEL_KEYS)
-                .map(|guess| format!(" (did you mean \"{guess}\"?)"))
-                .unwrap_or_default();
-            warnings::report(
-                &mut raw.lowering_warnings,
-                format!("Unknown config key \"{other}\"{hint}; ignored"),
-            );
-        }
-    }
-}
-
-fn apply_top_level_block(raw: &mut RawConfig, keyword: &str, header: &str, body: &[waves::Entry]) {
-    match keyword {
-        "ebb" => apply_ebb_block(raw, body, false),
-        "ebb_advanced" => apply_ebb_block(raw, body, true),
-        "input" => apply_input_block(&mut raw.input, body),
-        "xwayland" => apply_xwayland_block(&mut raw.xwayland, body),
-        "transition" => apply_workspace_transition_block(&mut raw.workspace_transition, body),
-        "snap" => apply_snap_block(&mut raw.snap, body),
-        "shaders" => apply_shaders_block(raw, body),
-        "shader" => lower_shader_block(raw, header, body),
-        "vessels" => apply_connected_vessels_block(&mut raw.vessels, body),
-        "sway" => apply_sway_block(&mut raw.sway, body),
-        "physics" => apply_float_physics_block(&mut raw.float_physics, body),
-        "currents" => apply_currents_block(&mut raw.currents, body),
-        "buoyancy" => apply_buoyancy_block(&mut raw.buoyancy, body),
-        "swim" => apply_swim_block(&mut raw.swim, body),
-        "compass" => apply_compass_block(&mut raw.compass, body),
-        "minimap" => apply_minimap_block(&mut raw.minimap, body),
-        "ocean" => apply_ocean_block(&mut raw.ocean, body),
-        "scroll" => apply_scroll_block(&mut raw.scroll, body),
-        "animations" => apply_animations_block(&mut raw.animations, body),
-        "cascade" => apply_cascade_liquid_block(&mut raw.cascade, body),
-        "depth" => apply_depth_block(&mut raw.depth, body),
-        "depth_deck" => apply_classic_depth_block(&mut raw.classic_depth, body),
-        "frost" => apply_frost_block(&mut raw.frost, body),
-        "glass" => apply_water_glass_block(&mut raw.water_glass, body),
-        "caustics" => apply_caustics_block(&mut raw.caustics, body),
-        "shadow" => apply_shadow_block(&mut raw.shadow, body),
-        "rounding" => apply_rounding_block(&mut raw.rounding, body),
-        "border" => apply_border_block(&mut raw.border, body),
-        "tabs" | "tab_bar" | "groupbar" => decoration::apply_tabs_block(&mut raw.tabs, body),
-        "popup" => apply_popup_block(&mut raw.popup, body),
-        "ripple" => apply_ripple_block(&mut raw.ripple, body),
-        "ripple_preset" => {
-            let name = header.trim().to_lowercase();
-            if !valid_ripple_preset_name(&name) {
-                tracing::warn!(
-                    header,
-                    "A `ripple_preset` block needs an alphanumeric, dash, or underscore name"
-                );
-                return;
-            }
-            let preset = raw.ripple_presets.entry(name).or_default();
-            apply_ripple_block(preset, body);
-        }
-        "output" => raw.outputs.push(lower_output_block(header, body)),
-        "virtual_output" => {
-            if let Some(cfg) = lower_virtual_output_block(header, body) {
-                // Last definition of a name wins, like other keyed blocks.
-                raw.virtual_outputs
-                    .retain(|existing| existing.name != cfg.name);
-                raw.virtual_outputs.push(cfg);
-            }
-        }
-        "gpu" => apply_gpu_block(&mut raw.gpu, body),
-        "rule" => raw.window_rules.push(lower_window_rule_block_with(
-            body,
-            &mut raw.lowering_warnings,
-        )),
-        "layer_rule" => raw.layer_rules.push(lower_layer_rule_block_with(
-            body,
-            &mut raw.lowering_warnings,
-        )),
-        "workspace_rule" => raw.workspace_rules.push(lower_workspace_rule_block_with(
-            body,
-            &mut raw.lowering_warnings,
-        )),
-        "mode" => {
-            let name = header.trim();
-            if name.is_empty() {
-                tracing::warn!("`mode` block needs a name, ignoring");
-                return;
-            }
-            let binds = raw.modes.entry(name.to_string()).or_default();
-            for entry in body {
-                match entry {
-                    waves::Entry::Bind(combo, action) => {
-                        binds.insert(combo.clone(), action.clone());
-                    }
-                    _ => tracing::warn!(
-                        name,
-                        "A `mode` block may only contain `bind` statements, ignoring an entry"
-                    ),
-                }
-            }
-        }
-        "env" => {
-            for entry in body {
-                match entry {
-                    waves::Entry::Assign(key, value) => {
-                        raw.env.insert(key.clone(), value.clone());
-                    }
-                    _ => tracing::warn!("An `env` block may only contain `key = value` assignments, ignoring an entry"),
-                }
-            }
-        }
-        "switch_events" => apply_switch_events_block(&mut raw.switch_events, body),
-        other => {
-            // A computation block (the Wave palette's `theme { }`) has no
-            // config meaning: its values feed expressions through section
-            // globals, so it is silently ignored. A block that tries to
-            // set known keys is a real typo and still warns. A name close
-            // to a real block, or one that was renamed, warns even with a
-            // computation-looking body: near misses are far more likely a
-            // typo than a palette section.
-            let computation_only = body.iter().all(|entry| {
-                matches!(entry, waves::Entry::Assign(key, _) if !is_known_top_level_key(key))
-                    || matches!(entry, waves::Entry::Block(k, _, _) if k == other)
-            });
-            if let Some((old, new)) = RENAMED_BLOCKS.iter().find(|(old, _)| *old == other) {
-                warnings::report(
-                    &mut raw.lowering_warnings,
-                    format!(
-                        "Config block \"{old}\" is not accepted at the top level; use \"{new}\""
-                    ),
-                );
-            } else if let Some(guess) = closest_match(other, TOP_LEVEL_BLOCKS) {
-                warnings::report(
-                    &mut raw.lowering_warnings,
-                    format!(
-                        "Unknown config block \"{other}\" (did you mean \"{guess}\"?); ignored"
-                    ),
-                );
-            } else if !computation_only {
-                warnings::report(
-                    &mut raw.lowering_warnings,
-                    format!("Unknown config block \"{other}\"; ignored"),
-                );
-            }
+            cursor: CursorConfig::default(),
         }
     }
 }
@@ -1820,6 +1542,8 @@ mod diagnostic_tests;
 mod input_tests;
 #[cfg(test)]
 mod output_match_tests;
+#[cfg(test)]
+mod pointer_class_tests;
 #[cfg(test)]
 mod rule_match_tests;
 
@@ -1852,5 +1576,7 @@ mod rule_lowering_tests;
 mod spatial_parse_tests;
 #[cfg(test)]
 mod value_helper_tests;
+#[cfg(test)]
+mod workspace_action_tests;
 #[cfg(test)]
 mod world_block_tests;
