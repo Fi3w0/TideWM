@@ -49,8 +49,14 @@ pub(crate) struct BorderPacing {
 }
 
 impl Tide {
-    /// The clock an animated border at `fps` samples now, in seconds.
-    pub(crate) fn border_time_secs(&self, fps: u32) -> f32 {
+    /// The clock `border` samples now, in seconds. A border that does not
+    /// animate has no steps and reads the plain clock.
+    pub(crate) fn border_time_secs(&self, border: &crate::config::BorderConfig) -> f32 {
+        let fps = if border.animate {
+            border.animation_fps
+        } else {
+            0
+        };
         let elapsed = self.start_time.elapsed();
         if fps > 0 {
             let sample = &self.render.motion.border_pacing.sample;

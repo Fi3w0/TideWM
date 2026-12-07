@@ -299,14 +299,9 @@ pub fn init_winit(
             }
 
             for entry in &mut outputs {
-                // A border paced below the refresh rate draws on its own step.
-                if state.border_step_passed(&entry.output)
-                    || state
-                        .caustics_redraw_delay_for_output(&entry.output)
-                        .is_some_and(|delay| delay.is_zero())
-                {
-                    entry.dirty = true;
-                }
+                entry.dirty |= state.border_step_passed(&entry.output)
+                    || (state.caustics_redraw_delay_for_output(&entry.output))
+                        .is_some_and(|delay| delay.is_zero());
                 if !entry.dirty {
                     continue;
                 }

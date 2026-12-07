@@ -1,8 +1,9 @@
 //! Central compositor state and cross-subsystem coordination.
 
 mod border_pacing;
-pub(crate) use border_pacing::BorderPacing;
 mod config_reload;
+mod engine_names;
+use engine_names::{engine_name, tide_workspace_value};
 mod depth_sleep;
 mod ebb;
 mod ebb_trim;
@@ -22,6 +23,7 @@ pub(crate) mod output_heads;
 mod output_lifecycle;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
 mod physics;
+mod redraw_requests;
 mod render;
 #[cfg(test)]
 pub(crate) use render::RENDER_PLACEMENTS_CALLS;
@@ -832,14 +834,6 @@ struct IpcSeenState {
     scroll: HashMap<String, u64>,
 }
 
-fn engine_name(engine: crate::config::SpatialEngine) -> &'static str {
-    match engine {
-        crate::config::SpatialEngine::Classic => "classic",
-        crate::config::SpatialEngine::Ocean => "ocean",
-        crate::config::SpatialEngine::Scroll => "scroll",
-    }
-}
-
 pub struct GroupMember {
     pub ui_node_id: u64,
     pub surface: WlSurface,
@@ -1551,13 +1545,6 @@ pub(crate) fn nearest_point_in_output_rects(
 
 fn stable_output_by_name<'a>(outputs: impl Iterator<Item = &'a Output>) -> Option<&'a Output> {
     outputs.min_by(|left, right| left.name().cmp(&right.name()))
-}
-
-fn tide_workspace_value(engine: crate::config::SpatialEngine, first_workspace: Option<u32>) -> i64 {
-    match (engine.ownership(), first_workspace) {
-        (crate::config::SpatialOwnership::Workspaces, Some(workspace)) => i64::from(workspace),
-        _ => 0,
-    }
 }
 
 #[cfg(test)]

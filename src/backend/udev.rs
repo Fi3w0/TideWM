@@ -1266,27 +1266,20 @@ pub fn init_udev(
                     output_refresh_period(output),
                     active,
                 );
-                // A due caustics frame or border step, or an animation whose
-                // frame chain stopped (a failed queue leaves no VBlank or
-                // retry), needs one wake; the output re-arms itself from
-                // there. A due step marks the surface dirty even while a
-                // frame is pending, so that frame's VBlank draws it.
+                // A due caustics frame, or an animation whose frame chain
+                // stopped (a failed queue leaves no VBlank or retry), needs
+                // one wake; the output re-arms itself from there.
                 let chain_idle = !surface.pending && surface.empty_frame_retry_pending.is_none();
-                if sample.caustics.is_some_and(|delay| delay.is_zero())
-                    || sample.border.is_some_and(|delay| delay.is_zero())
-                    || (sample.animating && chain_idle)
-                {
+                if sample.needs_wake(chain_idle) {
                     state.request_output_redraw(output);
                 }
                 pacing.push(sample);
             }
-            state.render.motion.native_maintenance.record_tick(
-                active,
-                pacing
-                    .iter()
-                    .filter(|output| output.animating || output.border.is_some())
-                    .count(),
-            );
+            state
+                .render
+                .motion
+                .native_maintenance
+                .record_tick(active, animation_pacing::animating_outputs(&pacing));
             TimeoutAction::ToDuration(animation_pacing::maintenance_delay(active, &pacing))
         })?;
 

@@ -32,6 +32,22 @@ pub(crate) struct OutputPacing {
 }
 
 impl OutputPacing {
+    /// This output's scene holds an animation: its own frame chain carries
+    /// it, or a border steps on its own schedule.
+    pub(crate) fn shows_animation(&self) -> bool {
+        self.animating || self.border.is_some()
+    }
+
+    /// The timer owes this output one redraw wake: a due caustics frame or
+    /// border step, or an animation whose frame chain stopped. A due step
+    /// marks the surface dirty even while a frame is pending, so that
+    /// frame's VBlank draws it.
+    pub(crate) fn needs_wake(&self, chain_idle: bool) -> bool {
+        self.caustics.is_some_and(|delay| delay.is_zero())
+            || self.border.is_some_and(|delay| delay.is_zero())
+            || (self.animating && chain_idle)
+    }
+
     /// Samples `output` after the timer pruned finished animations.
     /// `animation_active` is the global answer; when it is `false`, no
     /// output can animate and the placement walk is skipped.
@@ -57,6 +73,14 @@ impl OutputPacing {
             border,
         }
     }
+}
+
+/// How many of `outputs` show an animation, for the maintenance statistics.
+pub(crate) fn animating_outputs(outputs: &[OutputPacing]) -> usize {
+    outputs
+        .iter()
+        .filter(|output| output.shows_animation())
+        .count()
 }
 
 /// Delay until the next maintenance tick. Outputs that animate pace
@@ -85,11 +109,7 @@ pub(crate) fn maintenance_delay(animation_active: bool, outputs: &[OutputPacing]
             _ => {}
         }
     }
-    if animation_active
-        && !outputs
-            .iter()
-            .any(|output| output.animating || output.border.is_some())
-    {
+    if animation_active && !outputs.iter().any(OutputPacing::shows_animation) {
         // Animation that no output shows (a hidden workspace, a window on a
         // dark output) still advances in wall-clock time. The slowest live
         // retrace keeps it stepping without outpacing any output.

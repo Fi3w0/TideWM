@@ -1,5 +1,10 @@
 use super::*;
 
+mod border_fps;
+mod shadow_offset;
+use border_fps::{parse_border_animation_fps, BORDER_ANIMATION_FPS};
+use shadow_offset::parse_shadow_offset;
+
 /// How the water-glass refraction distortion moves over time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlassAnimation {
@@ -464,27 +469,6 @@ pub enum BorderPlacement {
     Outside,
     Center,
     Inside,
-}
-
-/// Default `border.animation_fps`.
-pub const BORDER_ANIMATION_FPS: u32 = 60;
-/// Largest accepted `border.animation_fps`.
-pub const BORDER_ANIMATION_FPS_MAX: u32 = 1000;
-
-/// Parses `border.animation_fps`: `0` follows the output refresh rate,
-/// `1` to [`BORDER_ANIMATION_FPS_MAX`] caps it. Anything else warns and
-/// leaves the value unset, so the default (or the outer scope) applies.
-fn parse_border_animation_fps(value: &str) -> Option<u32> {
-    match value.parse::<u32>() {
-        Ok(fps) if fps <= BORDER_ANIMATION_FPS_MAX => Some(fps),
-        _ => {
-            tracing::warn!(
-                value,
-                "Expected border.animation_fps from 0 (follow the refresh rate) to {BORDER_ANIMATION_FPS_MAX}, using the default"
-            );
-            None
-        }
-    }
 }
 
 /// Fixed-cost rounded border with independent focus-state gradients.
@@ -1025,26 +1009,6 @@ pub(super) fn apply_shadow_override_block(cfg: &mut ShadowOverrides, body: &[wav
             other => tracing::warn!(key = %other, "Unknown key in `shadow` block, ignoring"),
         }
     }
-}
-
-fn parse_shadow_offset(value: &str) -> Option<(f32, f32)> {
-    let trimmed = value
-        .trim()
-        .trim_start_matches(['{', '[', '('])
-        .trim_end_matches(['}', ']', ')']);
-    let parts: Vec<&str> = if trimmed.contains('x') {
-        trimmed.splitn(2, 'x').collect()
-    } else if trimmed.contains(',') {
-        trimmed.splitn(2, ',').collect()
-    } else {
-        trimmed.split_whitespace().collect()
-    };
-    if parts.len() != 2 {
-        return None;
-    }
-    let x = parts[0].trim().parse::<f32>().ok()?;
-    let y = parts[1].trim().parse::<f32>().ok()?;
-    (x.is_finite() && y.is_finite()).then_some((x.clamp(-512.0, 512.0), y.clamp(-512.0, 512.0)))
 }
 
 pub(super) fn apply_rounding_block(cfg: &mut RoundingConfig, body: &[waves::Entry]) {

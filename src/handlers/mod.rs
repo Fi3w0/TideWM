@@ -541,10 +541,6 @@ mod output_description_test;
 mod output_pacing_test;
 
 #[cfg(test)]
-#[path = "border_pacing_test.rs"]
-mod border_pacing_test;
-
-#[cfg(test)]
 #[path = "actions_small_test.rs"]
 mod actions_small_test;
 
