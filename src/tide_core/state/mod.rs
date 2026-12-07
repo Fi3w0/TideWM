@@ -31,6 +31,7 @@ pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
 pub(crate) mod output_heads;
 mod output_lifecycle;
 pub(crate) mod output_modes;
+mod overview_cards;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
 mod physics;
 mod render;
