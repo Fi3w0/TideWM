@@ -213,3 +213,6 @@ fn camera_glide_does_not_rewake_a_settling_floater() {
         );
     }
 }
+
+#[path = "redraw_sources_test.rs"]
+mod redraw_sources_test;

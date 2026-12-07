@@ -48,6 +48,13 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   `tidectl subscribe screencast` streams `screencast-started` and
   `screencast-stopped` events. Builds without `--features screencast` answer
   `screencast support not built`.
+- `tidectl perf` now names what makes each output draw frames. Under every
+  output it prints the frame, redraw request and empty frame rates and the
+  busiest sources per second: a window by its app id, a layer surface as
+  `layer:<namespace>`, other surfaces as `role:<name>`, and TideWM's own
+  code as `call:<file>:<line>`. `tidectl perf --json` carries the same
+  counts, so a busy output with nothing on screen can be traced to the
+  client or code behind it. Works in nested sessions too.
 
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 

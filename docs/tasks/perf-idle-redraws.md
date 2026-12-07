@@ -1,0 +1,41 @@
+# Idle redraws
+
+Branch `perf/idle-redraws` off `test/integration-2026-12-02`. Started 2026-12-07.
+
+## Goal
+
+An idle desktop with effects off renders 0 frames/s and wakes each output at
+most once per second (TODO › 1.0 acceptance › Efficiency). With effects on, only
+outputs that animate render, and one output's animation does not wake others.
+
+Covers TODO items: "Idle empty-frame wakeup (native audit 2026-11-09)",
+"Global animation timer cadence", M-51 remainder.
+
+## Plan
+
+1. Native baseline over 60 s with `tidectl perf --json` (read-only, live session).
+2. Find which counter tracks the empty frames (`redraw_requests`,
+   `animation_rearms`, `estimated_vblank_idle`), following the decision table in
+   `.hermes/worklogs/oc-2026-12-01/glm3-idle-frames.md`.
+3. Fix the source; add a regression test; four gates; nested smoke.
+4. Fi3w0 installs and relogs; repeat the native measurement.
+
+## Decisions (Fi3w0, 2026-12-07)
+
+- Optimization first, then the overview and portal picker looks (Umbriel WM reference).
+- Native relog after each fix, measured before moving on.
+
+## Log
+
+Evidence: `.hermes/worklogs/perf-2026-12-07/`.
+
+- 2026-12-07 live baseline (normal config, 60 s): DP-4 189 fps (border animation
+  re-arms every frame), HDMI 79 fps (video wallpaper), 12.8% of a core, ~0.35 ms
+  CPU per frame. Empty frames 0 to 0.3/s: the 16-20/s finding does not reproduce.
+- 2026-12-07 effects-off native run (session-only config copy, wallpapers paused,
+  100 s, restored after): HDMI 23.5 fps, DP-4 still 186.6 fps with 340.8 redraw
+  requests/s, `animation_active` false. A client on DP-4 (Spotify, Firefox,
+  Vesktop or the Abyssal panel) commits at about refresh rate. Next:
+  `perf/redraw-sources` to name it.
+- Fi3w0 approved `border.animation_fps`, default 60, 0 = refresh:
+  `feat/border-animation-fps`.

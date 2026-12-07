@@ -2756,6 +2756,28 @@ ticks). The timer wakes about once a second while every animation is on
 screen, and at the slowest output's refresh only for animation no output
 shows. Nested sessions report `native_maintenance: null`.
 
+Redraw sources name what asked each output for frames. Every `perf` output has
+`redraw_sources`, cumulative counts of redraw requests by source, on native
+and nested sessions. A window commit is keyed by the app id (the title when
+there is none, `unknown` when neither is set), a layer surface commit by
+`layer:<namespace>`, any other surface by `role:<role>` (`cursor_image`,
+`xdg_popup`, `dnd_icon`, lock surfaces, a subsurface by its root), and
+TideWM's own redraw calls by `call:<file>:<line>`. A request that dirties every
+output counts once for each. Each output keeps 32 keys; further sources count
+under `other`. A commit counts once, and a window commit does not count while a
+request for every output is already pending. `tidectl perf` prints each
+output's frame, redraw request and empty frame rates and its busiest sources
+per second over the window. `--json` adds `redraw_sources_window` (counts over
+the window) to each output. To compare two snapshots taken some time apart:
+
+```sh
+tidectl perf --json -w 0.1 > a.json; sleep 60; tidectl perf --json -w 0.1 > b.json
+jq -n --slurpfile a a.json --slurpfile b b.json '$b[0].outputs[] | . as $o
+  | ($a[0].outputs[] | select(.name == $o.name) | .redraw_sources) as $before
+  | {output: .name, delta: (.redraw_sources | with_entries(.value -= ($before[.key] // 0))
+     | with_entries(select(.value > 0)))}'
+```
+
 **Diagnostics.** Two host-side commands run entirely outside the socket, so they work even when TideWM won't start:
 
 - `tidectl doctor` runs a quick health check battery (compositor reachability, build profile, config warnings, PipeWire, xdg-desktop-portal, GPU, XWayland, journal errors, core dumps, compositor memory) and prints one `PASS`/`WARN`/`FAIL`/`SKIP` line per check. Exit code 0 = nothing wrong, 1 = warnings, 2 = failures. `tidectl doctor --json` emits the same checks as machine-readable JSON.
