@@ -575,6 +575,10 @@ mod pointer_lock_test;
 mod pointer_refresh_test;
 
 #[cfg(test)]
+#[path = "frame_throttle_test.rs"]
+mod frame_throttle_test;
+
+#[cfg(test)]
 #[path = "pointer_wheel_test.rs"]
 mod pointer_wheel_test;
 

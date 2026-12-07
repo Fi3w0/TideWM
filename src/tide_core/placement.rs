@@ -7,6 +7,8 @@
 //! records from world rectangles and per-output cameras without teaching the
 //! renderer about reefs, bookmarks, or workspace ownership.
 
+use std::time::Duration;
+
 use smithay::{
     desktop::Window,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -94,6 +96,9 @@ pub(crate) struct PlacedWindow {
     pub(crate) content_sizing: ContentSizing,
     pub(crate) kind: PlacementKind,
     pub(crate) stack: PlacementStack,
+    /// Smallest gap between frame callbacks sent to this window while this
+    /// placement is on screen. `None` answers every frame, as always.
+    pub(crate) frame_throttle: Option<Duration>,
     /// Factor applied to border width, corner radii and shadow geometry, so
     /// decoration shrinks with a scaled placement instead of staying at full
     /// size around a small window. `1.0` leaves decoration untouched.
@@ -114,6 +119,7 @@ impl PlacedWindow {
             content_sizing: ContentSizing::Committed,
             kind: PlacementKind::Tiled,
             stack: PlacementStack::Normal,
+            frame_throttle: None,
             decoration_scale: 1.0,
             animate_lifecycle: true,
         }
@@ -129,6 +135,7 @@ impl PlacedWindow {
             content_sizing: ContentSizing::FitPlacement,
             kind: PlacementKind::Tiled,
             stack: PlacementStack::Normal,
+            frame_throttle: None,
             decoration_scale: 1.0,
             animate_lifecycle: true,
         }
@@ -156,6 +163,13 @@ impl PlacedWindow {
 
     pub(crate) fn with_stack(mut self, stack: PlacementStack) -> Self {
         self.stack = stack;
+        self
+    }
+
+    // Consumed by the live overview scene, which lands in the next phase.
+    #[allow(dead_code)]
+    pub(crate) fn with_frame_throttle(mut self, throttle: Option<Duration>) -> Self {
+        self.frame_throttle = throttle;
         self
     }
 
