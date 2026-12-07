@@ -71,20 +71,12 @@ use super::{
 };
 
 use smithay::{
-    input::keyboard::{KeyboardHandle, XkbConfig},
+    input::keyboard::XkbConfig,
     reexports::{calloop::EventLoop, wayland_server::Display},
 };
 
-/// Turns Num Lock on from the first frame when `input { numlock = true }`.
-/// Startup only, like niri; a config reload leaves the current state alone.
-fn apply_startup_numlock(keyboard: &KeyboardHandle<Tide>, enabled: bool) {
-    if !enabled {
-        return;
-    }
-    let mut modifier_state = keyboard.modifier_state();
-    modifier_state.num_lock = true;
-    keyboard.set_modifier_state(modifier_state);
-}
+mod numlock;
+use numlock::apply_startup_numlock;
 
 impl Tide {
     pub fn new(
@@ -443,6 +435,7 @@ impl Tide {
                     redraw_wakeup: None,
                     native_render_stats: HashMap::new(),
                     native_maintenance: Default::default(),
+                    border_pacing: Default::default(),
                 },
             },
             physics: FloatPhysicsState {

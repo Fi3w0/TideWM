@@ -1,5 +1,10 @@
 use super::*;
 
+mod border_fps;
+mod shadow_offset;
+use border_fps::{parse_border_animation_fps, BORDER_ANIMATION_FPS};
+use shadow_offset::parse_shadow_offset;
+
 /// How the water-glass refraction distortion moves over time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlassAnimation {
@@ -491,6 +496,9 @@ pub struct BorderConfig {
     pub inactive_enabled: bool,
     /// Gradient rotation in degrees per second.
     pub animation_speed: f32,
+    /// Frame rate an animated border is drawn at, `0` for the output's
+    /// refresh rate. Gradient and pulse keep their wall-clock speed.
+    pub animation_fps: u32,
     /// Optional sine-wave brightness modulation.
     pub pulse_amount: f32,
     pub pulse_speed: f32,
@@ -523,6 +531,7 @@ impl Default for BorderConfig {
             animate_urgent: true,
             inactive_enabled: true,
             animation_speed: 28.0,
+            animation_fps: BORDER_ANIMATION_FPS,
             pulse_amount: 0.0,
             pulse_speed: 1.0,
             radius_offset: 0.0,
@@ -554,6 +563,7 @@ pub struct BorderOverrides {
     pub animate_urgent: Option<bool>,
     pub inactive_enabled: Option<bool>,
     pub animation_speed: Option<f32>,
+    pub animation_fps: Option<u32>,
     pub pulse_amount: Option<f32>,
     pub pulse_speed: Option<f32>,
     pub radius_offset: Option<f32>,
@@ -584,6 +594,7 @@ impl BorderOverrides {
             animate_urgent: other.animate_urgent.or(self.animate_urgent),
             inactive_enabled: other.inactive_enabled.or(self.inactive_enabled),
             animation_speed: other.animation_speed.or(self.animation_speed),
+            animation_fps: other.animation_fps.or(self.animation_fps),
             pulse_amount: other.pulse_amount.or(self.pulse_amount),
             pulse_speed: other.pulse_speed.or(self.pulse_speed),
             radius_offset: other.radius_offset.or(self.radius_offset),
@@ -614,6 +625,7 @@ impl BorderOverrides {
             animate_urgent: self.animate_urgent.unwrap_or(base.animate_urgent),
             inactive_enabled: self.inactive_enabled.unwrap_or(base.inactive_enabled),
             animation_speed: self.animation_speed.unwrap_or(base.animation_speed),
+            animation_fps: self.animation_fps.unwrap_or(base.animation_fps),
             pulse_amount: self.pulse_amount.unwrap_or(base.pulse_amount),
             pulse_speed: self.pulse_speed.unwrap_or(base.pulse_speed),
             radius_offset: self.radius_offset.unwrap_or(base.radius_offset),
@@ -995,26 +1007,6 @@ pub(super) fn apply_shadow_override_block(cfg: &mut ShadowOverrides, body: &[wav
     }
 }
 
-fn parse_shadow_offset(value: &str) -> Option<(f32, f32)> {
-    let trimmed = value
-        .trim()
-        .trim_start_matches(['{', '[', '('])
-        .trim_end_matches(['}', ']', ')']);
-    let parts: Vec<&str> = if trimmed.contains('x') {
-        trimmed.splitn(2, 'x').collect()
-    } else if trimmed.contains(',') {
-        trimmed.splitn(2, ',').collect()
-    } else {
-        trimmed.split_whitespace().collect()
-    };
-    if parts.len() != 2 {
-        return None;
-    }
-    let x = parts[0].trim().parse::<f32>().ok()?;
-    let y = parts[1].trim().parse::<f32>().ok()?;
-    (x.is_finite() && y.is_finite()).then_some((x.clamp(-512.0, 512.0), y.clamp(-512.0, 512.0)))
-}
-
 pub(super) fn apply_rounding_block(cfg: &mut RoundingConfig, body: &[waves::Entry]) {
     let mut overrides = RoundingOverrides::default();
     apply_rounding_override_block(&mut overrides, body);
@@ -1181,6 +1173,11 @@ pub(super) fn apply_border_override_block(cfg: &mut BorderOverrides, body: &[wav
             "animation_speed" | "rotation_speed" => {
                 cfg.animation_speed =
                     parse_f32_clamped(value, -720.0, 720.0, "border.animation_speed");
+            },
+            "animation_fps" => {
+                if let Some(fps) = parse_border_animation_fps(value) {
+                    cfg.animation_fps = Some(fps);
+                }
             },
             "pulse_amount" | "pulse" => {
                 cfg.pulse_amount = parse_f32_clamped(value, 0.0, 1.0, "border.pulse_amount");

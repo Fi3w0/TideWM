@@ -629,7 +629,7 @@ impl Tide {
             &border,
             focused,
             urgent,
-            self.start_time.elapsed().as_secs_f32(),
+            self.border_time_secs(&border),
         ))
     }
 

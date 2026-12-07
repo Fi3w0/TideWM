@@ -1296,17 +1296,16 @@ pub fn init_udev(
                 // stopped (a failed queue leaves no VBlank or retry), needs
                 // one wake; the output re-arms itself from there.
                 let chain_idle = !surface.pending && surface.empty_frame_retry_pending.is_none();
-                if sample.caustics.is_some_and(|delay| delay.is_zero())
-                    || (sample.animating && chain_idle)
-                {
+                if sample.needs_wake(chain_idle) {
                     state.request_output_redraw(output);
                 }
                 pacing.push(sample);
             }
-            state.render.motion.native_maintenance.record_tick(
-                active,
-                pacing.iter().filter(|output| output.animating).count(),
-            );
+            state
+                .render
+                .motion
+                .native_maintenance
+                .record_tick(active, animation_pacing::animating_outputs(&pacing));
             TimeoutAction::ToDuration(animation_pacing::maintenance_delay(active, &pacing))
         })?;
 
@@ -2648,7 +2647,7 @@ fn render_surface(
                         state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
                         state.send_window_frames(output, state.start_time.elapsed(), placements);
                         state.has_active_animation();
-                        if state.output_has_active_animation(output, placements) {
+                        if state.output_rearms_frame(output, placements) {
                             surface.dirty = true;
                             sample.animation_rearm = true;
                         }
@@ -2690,7 +2689,7 @@ fn render_surface(
                         state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
                         state.send_window_frames(output, state.start_time.elapsed(), placements);
                         state.has_active_animation();
-                        if state.output_has_active_animation(output, placements) {
+                        if state.output_rearms_frame(output, placements) {
                             surface.dirty = true;
                             sample.animation_rearm = true;
                         }
@@ -2967,7 +2966,7 @@ fn render_surface(
     // redraw eventfd here would immediately retry an EmptyFrame and turn an
     // otherwise damage-free animation gate into a busy loop.
     state.has_active_animation();
-    if state.output_has_active_animation(output, placements) {
+    if state.output_rearms_frame(output, placements) {
         surface.dirty = true;
         sample.animation_rearm = true;
     }

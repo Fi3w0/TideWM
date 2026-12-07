@@ -1209,7 +1209,7 @@ Inside `rule { }` and `workspace_rule { }`, `corners { }` is accepted as an alia
 
 ### `border { }`
 
-Draws a fixed-cost rounded border immediately above its window. Equal start/end colors produce a solid border; different colors produce a linear gradient. Active, inactive, and urgent states have independent gradients and opacity. Rotation/pulse animation is opt-in because an animated border intentionally keeps its visible output redrawing. Animation continuation and floating physics updates are scoped to each output's render scene. Shared views and overlapping floating windows can still redraw multiple outputs.
+Draws a fixed-cost rounded border immediately above its window. Equal start/end colors produce a solid border; different colors produce a linear gradient. Active, inactive, and urgent states have independent gradients and opacity. Rotation/pulse animation is opt-in because an animated border keeps its visible output redrawing, at `animation_fps` frames per second (60 by default) when the border is the only thing animating there. Animation continuation and floating physics updates are scoped to each output's render scene. Shared views and overlapping floating windows can still redraw multiple outputs.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -1227,6 +1227,7 @@ Draws a fixed-cost rounded border immediately above its window. Equal start/end 
 | `animate_urgent` | bool | `true` | Allows motion in the urgent state. |
 | `inactive_enabled` | bool | `true` | Shows the inactive border. `focus_only = true` disables it while keeping focused/urgent borders. |
 | `animation_speed` | degrees/second | `28` | Signed rotation speed. |
+| `animation_fps` | integer, `0`–`1000` | `60` | Frame rate an animated border is drawn at. `0` follows the output's refresh rate. Rotation and pulse keep the same speed in wall-clock time and are only drawn in fewer steps. Applies to focused, inactive and urgent borders. Only an output whose sole animation is a border is paced: anything else animating there (ripples, transitions, window motion, glass, caustics, toasts) keeps its full-rate frames, and client damage and input still render immediately. A value above the refresh rate behaves like the refresh rate. Out of range values warn and keep the default. Hot-reloadable. |
 | `pulse_amount` | float, `0`–`1` | `0` | Brightness/alpha modulation depth. |
 | `pulse_speed` | cycles/second | `1` | Pulse frequency. |
 | `radius_offset` | float | `0` | Expands or contracts border rounding relative to window rounding. |
@@ -1251,6 +1252,7 @@ border {
     animate_urgent = true
     inactive_enabled = true
     animation_speed = 45
+    animation_fps = 60
     pulse_amount = 0.12
     pulse_speed = 1.2
 }

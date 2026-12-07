@@ -99,12 +99,13 @@ pub(crate) fn finish_nested_frame(
         state.send_lock_frames(output, state.start_time.elapsed());
         state.send_dnd_icon_frames(output, state.start_time.elapsed());
         // The animation check itself stops while the session is locked.
-        return state.output_has_active_animation(output, drawn);
+        return state.output_rearms_frame(output, drawn);
     }
     let switched_scene = switch_queued.then(|| state.render_placements(output).unwrap_or_default());
     let scene = switched_scene.as_deref().unwrap_or(drawn);
     state.send_window_frames(output, state.start_time.elapsed(), scene);
     state.send_layer_frames(output, state.start_time.elapsed(), render_states);
+    state.note_border_frame(output, drawn);
     state.output_has_active_animation(output, scene)
 }
 
@@ -298,12 +299,9 @@ pub fn init_winit(
             }
 
             for entry in &mut outputs {
-                if state
-                    .caustics_redraw_delay_for_output(&entry.output)
-                    .is_some_and(|delay| delay.is_zero())
-                {
-                    entry.dirty = true;
-                }
+                entry.dirty |= state.border_step_passed(&entry.output)
+                    || (state.caustics_redraw_delay_for_output(&entry.output))
+                        .is_some_and(|delay| delay.is_zero());
                 if !entry.dirty {
                     continue;
                 }

@@ -211,6 +211,47 @@ Every TideWM release in full technical detail, newest first. For a short summary
 - Tests: `handlers/redraw_sources_test.rs` (window app_id, unknown, caller
   lines, layer namespace through a real client), the bounded counter unit
   tests and the window-delta tests.
+- `config/decoration.rs`: `border.animation_fps` (`BorderConfig::animation_fps`,
+  default `BORDER_ANIMATION_FPS` = 60; `0` follows the refresh rate; accepted
+  `0..=1000`, anything else warns and leaves the field unset so the default or
+  the outer scope applies). Part of `BorderOverrides`, so a `rule { border { } }`
+  can override it. Tests in `config/border_fps_tests.rs`.
+- `state/border_pacing.rs` (new): `BorderPacing` holds, per output name, the
+  `Instant` of the next border step, plus a `Cell` with the earliest border
+  clock sampled since the last frame. `window_border_element` samples
+  `border_time_secs(fps)`, the wall-clock `start_time.elapsed()` quantized to
+  whole `1/fps` steps (`quantize_border_time`), so a frame drawn early for
+  other damage shows the phase of the current step and frames at the cap move
+  by whole steps; the gradient angle and the pulse both read that clock.
+  `note_border_frame` runs at the end of every frame (`output_rearms_frame` on
+  udev's three render tails, `finish_nested_frame` on winit) and stores
+  `start_time + next_border_step(sample, fps)` for the output, or clears it
+  when the drawn scene has no paced animated border.
+- `physics.rs`: `output_has_active_animation` asks `border_frame_due` instead of
+  `surface_has_animated_border`. A border with `animation_fps = 0` is due
+  always (today's behavior); a paced border is due once its output's stored step
+  has passed, or when the output has no stored step yet. Every other predicate is
+  unchanged, so any other animation on the output keeps the `surface.dirty`
+  re-arm and full rate. `has_active_animation` (global) still reports
+  `animated_borders_possible`.
+- `backend/animation_pacing.rs`: `OutputPacing::border` is the time to the
+  output's next border step when its scene holds a paced animated border
+  (`ZERO` when due). `maintenance_delay` wakes at that deadline for an output
+  with nothing else animating (a due step waits one retrace, like caustics) and
+  no longer treats such an output as showing "unseen" animation, which would
+  have stepped the timer at the slowest refresh. The udev maintenance tick
+  requests a redraw of an output whose border step is due, even while a frame is
+  pending (the VBlank then draws it). The winit tick marks an output dirty
+  when `border_step_passed`.
+- Tests: `handlers/border_pacing_test.rs` simulates a 180 Hz frame chain
+  (cap 60 draws about 60 frames per second, cap 0 draws every retrace, a ripple
+  restores the full rate and the paced rate returns once it ends, the clock is a
+  whole step); `output_pacing_test.rs` now draws a frame before asking the timer
+  for its delay; unit tests for the quantizer and `maintenance_delay`.
+- Nested check (debug build, 144 Hz host, one focused kitty, animate = true,
+  pulse on, 20 s of `Compositing frame` trace lines): `animation_fps = 60` drew
+  60.7 frames/s, `20` drew 20.3, `0` drew 71.6 (the debug build does not reach
+  the host refresh).
 
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 

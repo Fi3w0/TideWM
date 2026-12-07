@@ -4,9 +4,7 @@
 //! either output's rate, and a ripple on the window names only its output.
 
 use super::pointer_fixture::{run_isolated, Fixture, TestMotion, TestMouse, NEXT_ID, WL_POINTER};
-use crate::backend::animation_pacing::{
-    advance_frame_clocks, maintenance_delay, OutputPacing, IDLE_MAINTENANCE,
-};
+use crate::backend::animation_pacing::{advance_frame_clocks, maintenance_delay, OutputPacing};
 use smithay::{
     backend::input::InputEvent,
     input::pointer::CursorImageStatus,
@@ -14,7 +12,7 @@ use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::SERIAL_COUNTER,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Longer than the 100ms gates on the Depth and urgent-pulse clocks.
 const TICK: Duration = Duration::from_millis(110);
@@ -86,7 +84,23 @@ fn animated_border_paces_only_its_output() {
         .map(|output| OutputPacing::sample(&fixture.state, output, period(output), true))
         .collect();
     assert!(pacing[0].animating && !pacing[1].animating);
-    assert_eq!(maintenance_delay(true, &pacing), IDLE_MAINTENANCE);
+    // A border not drawn yet is due: the first output draws it itself.
+    assert_eq!(pacing[0].border, Some(Duration::ZERO));
+    assert_eq!(pacing[1].border, None);
+
+    // After its frame the border waits for its next step, below the
+    // retrace of neither output (`border.animation_fps` defaults to 60).
+    let placements = fixture.state.render_placements(&first).unwrap();
+    assert!(!fixture.state.output_rearms_frame(&first, &placements));
+    let pacing: Vec<OutputPacing> = [&first, &second]
+        .into_iter()
+        .map(|output| OutputPacing::sample(&fixture.state, output, period(output), true))
+        .collect();
+    assert!(!pacing[0].animating && !pacing[1].animating);
+    let step = pacing[0].border.expect("paced border");
+    assert!(step > Duration::ZERO && step <= Duration::from_micros(16_667));
+    assert_eq!(pacing[1].border, None);
+    assert_eq!(maintenance_delay(true, &pacing), step);
 
     // The clocks every wake advances ask the still output for nothing.
     for tick in 0..3 {
@@ -393,4 +407,177 @@ fn client_cursor_spill_repaints_fractional_output_and_hidden_cursor_skips_both()
         .request_pointer_motion_redraw((900.0, 200.0).into(), (1100.0, 200.0).into());
     let requests = fixture.state.take_redraw_requests();
     assert!(!requests.includes(&first) && !requests.includes(&second));
+}
+
+// `border.animation_fps` paces an output whose only animation is a border.
+// A native-style frame chain is simulated at a 180 Hz retrace: a frame is
+// drawn when the previous one left the output animating (the `dirty`
+// re-arm of `render_surface`) or when the border step the previous frame
+// scheduled has passed (the maintenance timer and the winit tick).
+
+const RETRACE: Duration = Duration::from_micros(5_556);
+
+fn border_cap_config(water: bool, fps: u32) -> String {
+    format!(
+        "engine = classic\nwater_effects = {water}\nborder {{\n animate = true\n animation_fps = {fps}\n}}\n{BASE}"
+    )
+}
+
+fn settled_border_fixture() -> (Fixture, Output) {
+    let (mut fixture, _) = Fixture::with_window();
+    for _ in 0..3 {
+        fixture.dispatch();
+    }
+    fixture.state.refresh_space();
+    fixture.state.render.motion.ripples.clear();
+    fixture.state.take_redraw_requests();
+    let output = fixture.state.space.outputs().next().cloned().unwrap();
+    (fixture, output)
+}
+
+/// Frames drawn and retraces passed over `duration`.
+fn run_chain(fixture: &mut Fixture, output: &Output, duration: Duration) -> (u32, u32) {
+    let start = Instant::now();
+    let mut next = start;
+    let (mut frames, mut retraces) = (0, 0);
+    let mut dirty = true;
+    while start.elapsed() < duration {
+        next += RETRACE;
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        retraces += 1;
+        let state = &mut fixture.state;
+        state.has_active_animation();
+        if dirty || state.border_step_passed(output) {
+            let placements = state.render_placements(output).unwrap();
+            state.border_time_secs(&state.config.border);
+            frames += 1;
+            dirty = state.output_rearms_frame(output, &placements);
+        }
+    }
+    (frames, retraces)
+}
+
+fn capped_border_rearms_at_the_cap() {
+    let (mut fixture, output) = settled_border_fixture();
+    assert_eq!(fixture.state.config.border.animation_fps, 60);
+    let (frames, retraces) = run_chain(&mut fixture, &output, Duration::from_secs(1));
+    assert!(retraces > 120, "retraces {retraces}");
+    assert!(
+        (45..=66).contains(&frames),
+        "{frames} frames over {retraces} retraces at a cap of 60"
+    );
+}
+
+#[test]
+fn border_only_output_rearms_at_the_cap() {
+    if run_isolated(
+        "TIDEWM_BORDER_PACING_CAP_CHILD",
+        concat!(module_path!(), "::border_only_output_rearms_at_the_cap"),
+        &border_cap_config(false, 60),
+    ) {
+        return;
+    }
+    capped_border_rearms_at_the_cap();
+}
+
+fn zero_follows_the_refresh_rate() {
+    let (mut fixture, output) = settled_border_fixture();
+    assert_eq!(fixture.state.config.border.animation_fps, 0);
+    let (frames, retraces) = run_chain(&mut fixture, &output, Duration::from_millis(400));
+    assert_eq!(frames, retraces, "every retrace draws a frame");
+}
+
+#[test]
+fn zero_cap_draws_every_retrace() {
+    if run_isolated(
+        "TIDEWM_BORDER_PACING_ZERO_CHILD",
+        concat!(module_path!(), "::zero_cap_draws_every_retrace"),
+        &border_cap_config(false, 0),
+    ) {
+        return;
+    }
+    zero_follows_the_refresh_rate();
+}
+
+fn ripple_restores_the_full_rate() {
+    let (mut fixture, output) = settled_border_fixture();
+    let surface = fixture
+        .state
+        .space
+        .elements()
+        .next()
+        .and_then(|window| window.toplevel().map(|t| t.wl_surface().clone()))
+        .unwrap();
+    // Paced first: the border alone does not re-arm every retrace.
+    let (frames, retraces) = run_chain(&mut fixture, &output, Duration::from_millis(300));
+    assert!(
+        frames * 2 < retraces,
+        "{frames} frames, {retraces} retraces"
+    );
+
+    fixture
+        .state
+        .spawn_ripple(&surface, crate::config::RippleTrigger::Map);
+    fixture.state.take_redraw_requests();
+    let (frames, retraces) = run_chain(&mut fixture, &output, Duration::from_millis(150));
+    assert_eq!(frames, retraces, "a ripple keeps the output's own chain");
+
+    fixture.state.render.motion.ripples.clear();
+    fixture.state.has_active_animation();
+    let (frames, retraces) = run_chain(&mut fixture, &output, Duration::from_millis(300));
+    assert!(
+        frames * 2 < retraces,
+        "{frames} frames, {retraces} retraces"
+    );
+}
+
+#[test]
+fn ripple_on_a_paced_border_output_restores_the_full_rate() {
+    if run_isolated(
+        "TIDEWM_BORDER_PACING_RIPPLE_CHILD",
+        concat!(
+            module_path!(),
+            "::ripple_on_a_paced_border_output_restores_the_full_rate"
+        ),
+        &border_cap_config(true, 60),
+    ) {
+        return;
+    }
+    ripple_restores_the_full_rate();
+}
+
+fn quantized_clock_moves_in_whole_steps() {
+    let (fixture, _) = settled_border_fixture();
+    let border = crate::config::BorderConfig {
+        animate: true,
+        animation_fps: 20,
+        ..Default::default()
+    };
+    let step = 1.0 / 20.0;
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(5));
+        let clock = f64::from(fixture.state.border_time_secs(&border));
+        let steps = clock / step;
+        assert!(
+            (steps - steps.round()).abs() < 1e-3,
+            "clock {clock} is not a whole 1/20 s step"
+        );
+        seen.push(steps.round() as i64);
+    }
+    // Wall-clock time still advances, one step at a time.
+    assert!(seen.windows(2).all(|pair| pair[1] - pair[0] <= 1));
+    assert!(seen.last() > seen.first(), "{seen:?}");
+}
+
+#[test]
+fn border_clock_is_quantized_to_whole_steps() {
+    if run_isolated(
+        "TIDEWM_BORDER_PACING_CLOCK_CHILD",
+        concat!(module_path!(), "::border_clock_is_quantized_to_whole_steps"),
+        &border_cap_config(false, 60),
+    ) {
+        return;
+    }
+    quantized_clock_moves_in_whole_steps();
 }

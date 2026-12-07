@@ -25,9 +25,29 @@ pub(crate) struct OutputPacing {
     pub animating: bool,
     /// Time until this output's next scheduled caustics frame.
     pub caustics: Option<Duration>,
+    /// Time until the next step of a border paced by `border.animation_fps`
+    /// in this output's scene; `ZERO` when it is due. The output re-arms
+    /// itself only at the refresh rate, so this paces a border-only output.
+    pub border: Option<Duration>,
 }
 
 impl OutputPacing {
+    /// This output's scene holds an animation: its own frame chain carries
+    /// it, or a border steps on its own schedule.
+    pub(crate) fn shows_animation(&self) -> bool {
+        self.animating || self.border.is_some()
+    }
+
+    /// The timer owes this output one redraw wake: a due caustics frame or
+    /// border step, or an animation whose frame chain stopped. A due step
+    /// marks the surface dirty even while a frame is pending, so that
+    /// frame's VBlank draws it.
+    pub(crate) fn needs_wake(&self, chain_idle: bool) -> bool {
+        self.caustics.is_some_and(|delay| delay.is_zero())
+            || self.border.is_some_and(|delay| delay.is_zero())
+            || (self.animating && chain_idle)
+    }
+
     /// Samples `output` after the timer pruned finished animations.
     /// `animation_active` is the global answer; when it is `false`, no
     /// output can animate and the placement walk is skipped.
@@ -37,16 +57,30 @@ impl OutputPacing {
         period: Duration,
         animation_active: bool,
     ) -> Self {
-        let animating = animation_active
-            && state
-                .render_placements(output)
-                .is_some_and(|placements| state.output_has_active_animation(output, &placements));
+        let placements = animation_active
+            .then(|| state.render_placements(output))
+            .flatten();
+        let animating = placements
+            .as_deref()
+            .is_some_and(|placements| state.output_has_active_animation(output, placements));
+        let border = placements
+            .as_deref()
+            .and_then(|placements| state.border_step_delay(output, placements));
         Self {
             period,
             animating,
             caustics: state.caustics_redraw_delay_for_output(output),
+            border,
         }
     }
+}
+
+/// How many of `outputs` show an animation, for the maintenance statistics.
+pub(crate) fn animating_outputs(outputs: &[OutputPacing]) -> usize {
+    outputs
+        .iter()
+        .filter(|output| output.shows_animation())
+        .count()
 }
 
 /// Delay until the next maintenance tick. Outputs that animate pace
@@ -65,7 +99,17 @@ pub(crate) fn maintenance_delay(animation_active: bool, outputs: &[OutputPacing]
             });
         }
     }
-    if animation_active && !outputs.iter().any(|output| output.animating) {
+    for output in outputs {
+        // A border-only output draws on its border's steps, not on retraces.
+        // A due step is drawn by the output; the step after it is known one
+        // retrace later. An output with another animation re-arms itself.
+        match output.border {
+            Some(delay) if delay.is_zero() => next = next.min(output.period),
+            Some(delay) if !output.animating => next = next.min(delay),
+            _ => {}
+        }
+    }
+    if animation_active && !outputs.iter().any(OutputPacing::shows_animation) {
         // Animation that no output shows (a hidden workspace, a window on a
         // dark output) still advances in wall-clock time. The slowest live
         // retrace keeps it stepping without outpacing any output.
@@ -109,6 +153,7 @@ mod tests {
             period: Duration::from_micros(period_us),
             animating,
             caustics,
+            border: None,
         }
     }
 
@@ -170,5 +215,26 @@ mod tests {
             output(16_667, true, Some(Duration::ZERO)),
         ];
         assert_eq!(maintenance_delay(true, &due), Duration::from_micros(16_667));
+    }
+
+    #[test]
+    fn a_border_paced_output_wakes_the_timer_at_its_next_step() {
+        let mut paced = output(5_555, false, None);
+        paced.border = Some(Duration::from_millis(12));
+        let outputs = [paced, output(16_667, false, None)];
+        // The border is shown, so no slowest-retrace stepping either.
+        assert_eq!(maintenance_delay(true, &outputs), Duration::from_millis(12));
+        // A due step is drawn by the output; the timer waits one retrace.
+        let mut due = output(5_555, true, None);
+        due.border = Some(Duration::ZERO);
+        assert_eq!(
+            maintenance_delay(true, &[due]),
+            Duration::from_micros(5_555)
+        );
+        // Another animation on the output keeps its full-rate chain, so the
+        // border deadline adds no wake of its own.
+        let mut busy = output(5_555, true, None);
+        busy.border = Some(Duration::from_millis(12));
+        assert_eq!(maintenance_delay(true, &[busy]), IDLE_MAINTENANCE);
     }
 }

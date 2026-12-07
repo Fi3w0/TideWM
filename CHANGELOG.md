@@ -55,6 +55,13 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
   code as `call:<file>:<line>`. `tidectl perf --json` carries the same
   counts, so a busy output with nothing on screen can be traced to the
   client or code behind it. Works in nested sessions too.
+- An animated border no longer makes its monitor redraw on every refresh.
+  The new `border { animation_fps }` option (default 60, `0` follows the
+  monitor's refresh rate as before) draws the border animation at that
+  rate. On a 180 Hz monitor with only a focused animated border on screen
+  this cuts the redraws to about a third. The gradient and pulse keep the
+  same speed. Anything else animating on that monitor still draws at full
+  rate, and client updates and input still show up at once.
 
 ## 0.92.0 · 2026-12-02: Config diagnostics, monitor identity, IPC queries and new actions
 
