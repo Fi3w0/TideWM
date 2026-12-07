@@ -11,9 +11,6 @@
 //! regimes. Critical damping and anything heavier never overshoot the
 //! target when the spring starts at rest.
 
-// The live overview session that drives this spring comes in the next phase.
-#![allow(dead_code)]
-
 use std::time::{Duration, Instant};
 
 /// Mass, stiffness and damping of a spring. Validated by the config layer
@@ -73,10 +70,13 @@ impl SpringState {
         self.position
     }
 
+    // Read by the swipe gestures, which arrive after the click-and-key overview.
+    #[allow(dead_code)]
     pub(crate) fn velocity(&self) -> f64 {
         self.velocity
     }
 
+    #[allow(dead_code)]
     pub(crate) fn target(&self) -> f64 {
         self.target
     }
@@ -94,6 +94,8 @@ impl SpringState {
     }
 
     /// Hands the spring a speed, as a swipe release does.
+    // Swipe gestures arrive after the click-and-key overview.
+    #[allow(dead_code)]
     pub(crate) fn kick(&mut self, velocity: f64, now: Instant) {
         self.advance(now);
         self.velocity = velocity;
@@ -109,6 +111,8 @@ impl SpringState {
         self.last = None;
     }
 
+    // Swipe gestures arrive after the click-and-key overview.
+    #[allow(dead_code)]
     /// Sets the position directly, as a finger drag does, and keeps the
     /// spring from running until it is released.
     pub(crate) fn set_position(&mut self, position: f64) {
