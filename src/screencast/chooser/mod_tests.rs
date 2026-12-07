@@ -15,6 +15,13 @@ const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = fa
 animations {\n enabled = false\n}\n";
 const ALL_TYPES: u32 = MONITOR | WINDOW | VIRTUAL;
 
+/// The portal's response channel and, when a chooser took the request, the
+/// channel its worker reports on.
+type Started = (
+    Receiver<Option<SourceChoice>>,
+    Option<Receiver<(u64, Finished)>>,
+);
+
 struct Harness {
     fixture: Fixture,
     dir: std::path::PathBuf,
@@ -42,13 +49,7 @@ impl Harness {
     /// Starts a chooser running `script` for a request offering everything.
     /// Returns the portal's response channel and the channel the worker
     /// reports on; `None` for the second when no chooser took the request.
-    fn start(
-        &mut self,
-        script: &str,
-    ) -> (
-        Receiver<Option<SourceChoice>>,
-        Option<Receiver<(u64, Finished)>>,
-    ) {
+    fn start(&mut self, script: &str) -> Started {
         self.runs += 1;
         let path = self.dir.join(format!("chooser-{}.sh", self.runs));
         let script = script.replace("$REQUEST", &self.request_path().display().to_string());
