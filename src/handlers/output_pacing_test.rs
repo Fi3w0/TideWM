@@ -437,15 +437,34 @@ fn settled_border_fixture() -> (Fixture, Output) {
 
 /// Frames drawn and retraces passed over `duration`.
 fn run_chain(fixture: &mut Fixture, output: &Output, duration: Duration) -> (u32, u32) {
+    run_chain_at(fixture, output, duration, RETRACE, None)
+}
+
+/// `run_chain` at another retrace, with an independent client that damages
+/// the output every `damage` (its frame is drawn at the next retrace).
+fn run_chain_at(
+    fixture: &mut Fixture,
+    output: &Output,
+    duration: Duration,
+    retrace: Duration,
+    damage: Option<Duration>,
+) -> (u32, u32) {
     let start = Instant::now();
     let mut next = start;
+    let mut next_damage = start;
     let (mut frames, mut retraces) = (0, 0);
     let mut dirty = true;
     while start.elapsed() < duration {
-        next += RETRACE;
+        next += retrace;
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
         retraces += 1;
         let state = &mut fixture.state;
+        if let Some(damage) = damage {
+            while next_damage <= Instant::now() {
+                dirty = true;
+                next_damage += damage;
+            }
+        }
         state.has_active_animation();
         if dirty || state.border_step_passed(output) {
             let placements = state.render_placements(output).unwrap();
@@ -580,4 +599,58 @@ fn border_clock_is_quantized_to_whole_steps() {
         return;
     }
     quantized_clock_moves_in_whole_steps();
+}
+
+fn border_rides_along_with_other_damage() {
+    let (mut fixture, output) = settled_border_fixture();
+    let retrace = Duration::from_micros(6_944);
+    let second = Duration::from_secs(1);
+    let (alone, retraces) = run_chain_at(&mut fixture, &output, second, retrace, None);
+    assert!(retraces > 130, "retraces {retraces}");
+    assert!((45..=66).contains(&alone), "{alone} frames alone");
+
+    // A client committing at about 63 fps: the output draws about as many
+    // frames as the faster of the two sources, not the sum (about 120).
+    let client = Duration::from_micros(15_873);
+    run_chain_at(
+        &mut fixture,
+        &output,
+        Duration::from_millis(200),
+        retrace,
+        Some(client),
+    );
+    let (shared, _) = run_chain_at(&mut fixture, &output, second, retrace, Some(client));
+    assert!(
+        (55..=72).contains(&shared),
+        "{shared} frames with a 63 fps client and a 60 fps border"
+    );
+
+    // Once the client stops, the output returns to a frame per border step.
+    run_chain_at(
+        &mut fixture,
+        &output,
+        Duration::from_millis(200),
+        retrace,
+        None,
+    );
+    let (after, _) = run_chain_at(&mut fixture, &output, second, retrace, None);
+    assert!(
+        (45..=66).contains(&after),
+        "{after} frames after the client"
+    );
+}
+
+#[test]
+fn border_rides_along_on_frames_other_damage_draws() {
+    if run_isolated(
+        "TIDEWM_BORDER_PACING_RIDE_CHILD",
+        concat!(
+            module_path!(),
+            "::border_rides_along_on_frames_other_damage_draws"
+        ),
+        &border_cap_config(false, 60),
+    ) {
+        return;
+    }
+    border_rides_along_with_other_damage();
 }
