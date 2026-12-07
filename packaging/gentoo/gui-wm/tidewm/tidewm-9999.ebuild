@@ -84,6 +84,13 @@ src_install() {
 		doins share/xdg-desktop-portal/tidewm.portal
 		insinto /usr/share/xdg-desktop-portal
 		doins share/xdg-desktop-portal/tidewm-portals.conf
+
+		insinto /usr/share/tidewm/chooser
+		doins share/tidewm/chooser/request.schema.json share/tidewm/chooser/response.schema.json
+		insinto /usr/share/tidewm/chooser/examples
+		doins share/tidewm/chooser/examples/sample-request.json
+		exeinto /usr/share/tidewm/chooser/examples
+		doexe share/tidewm/chooser/examples/dmenu-chooser.py
 	fi
 
 	insinto /usr/share/tidewm/nvidia
