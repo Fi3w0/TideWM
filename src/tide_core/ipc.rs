@@ -1884,22 +1884,7 @@ fn perf_snapshot_json(state: &mut Tide) -> serde_json::Value {
     let outputs: Vec<serde_json::Value> = state
         .space
         .outputs()
-        .map(|output| {
-            let mode = output.current_mode();
-            let refresh_mhz = mode.map(|m| m.refresh).unwrap_or(0);
-            let logical = state.space.output_geometry(output);
-            json!({
-                "name": output.name(),
-                "logical_width": logical.map(|g| g.size.w).unwrap_or(0),
-                "logical_height": logical.map(|g| g.size.h).unwrap_or(0),
-                "mode_width": mode.map(|m| m.size.w).unwrap_or(0),
-                "mode_height": mode.map(|m| m.size.h).unwrap_or(0),
-                "refresh_hz": if refresh_mhz > 0 { refresh_mhz as f64 / 1000.0 } else { 0.0 },
-                "scale": output.current_scale().fractional_scale(),
-                "transform": format!("{:?}", output.current_transform()),
-                "native_render": state.render.motion.native_render_stats.get(output),
-            })
-        })
+        .map(|output| super::perf_output::output_json(state, output))
         .collect();
     let visible_windows = state.space.elements().count();
     let TextureEstimate {

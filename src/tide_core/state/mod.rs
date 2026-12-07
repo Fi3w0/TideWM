@@ -33,7 +33,6 @@ mod output_lifecycle;
 pub(crate) mod output_modes;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
 mod physics;
-mod redraw_requests;
 mod render;
 #[cfg(test)]
 pub(crate) use render::RENDER_PLACEMENTS_CALLS;

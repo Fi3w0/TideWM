@@ -21,6 +21,8 @@ use smithay::{
 
 use super::{SessionLock, SnapPreview, Tide};
 
+mod redraw_requests;
+
 /// Render-side state, grouped so GPU resources, per-window render
 /// properties and animation/redraw state each have one owner (plan
 /// step 8d).
@@ -210,7 +212,7 @@ pub(crate) struct RenderMotionState {
     /// One bounded analytical fill while a Classic floating drag is inside
     /// a configured edge/corner snap zone. Dropped on every grab teardown.
     pub(crate) snap_preview: Option<SnapPreview>,
-    pub(super) redraw_requests: crate::redraw::RedrawRequests,
+    pub(crate) redraw_requests: crate::redraw::RedrawRequests,
     /// Optional backend wake-up used by native DRM to propagate damage as
     /// an event instead of waiting for a fixed polling interval. The winit
     /// backend keeps its host-refresh timer and leaves this unset.

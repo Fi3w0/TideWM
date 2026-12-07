@@ -177,6 +177,40 @@ Every TideWM release in full technical detail, newest first. For a short summary
     inline tests of `ipc.rs`, `screencast/mod.rs`, `dbus.rs`, `portal.rs` and
     `pipewire_thread.rs` to `*_tests.rs` files. No behavior changed in the
     moved code.
+- `tide_core/redraw_sources.rs`: `RedrawSources`, one bounded counter map
+  per output (32 keys, then `other`) of redraw requests by source.
+  `RedrawSource` is Window (app_id, then title, then `unknown`), Layer
+  (namespace), Role (the surface role of a root that is neither window nor
+  layer: cursor, popup, lock, dnd icon) or Caller (`#[track_caller]`
+  location). Entries are searched linearly and compared without
+  allocation, so only a new key allocates. Display keys are the app_id,
+  `layer:<ns>`, `role:<role>` and `call:<file>:<line>`.
+- `state/render/redraw_requests.rs`: the redraw request functions moved out of
+  `render.rs` with their comments. `request_redraw` and
+  `request_output_redraw` are `#[track_caller]`; a global request records
+  once for each output in `Space`. A commit records at its post-handling
+  `request_surface_commit_redraw`; the pre-handling
+  `request_surface_commit_predamage` damages the same outputs without
+  counting, so one commit shows once. A window commit is recorded only for
+  outputs that `request_surface_changes` newly marks, and not at all while
+  a global request is already pending (the global's source shows instead).
+  Subsurfaces count under their root's role or window.
+- `redraw.rs`: the counters live in `RedrawRequests` beside the pending
+  damage. `take` moves only the damage, so the counters outlive it.
+  `perf_output.rs` (moved out of `perf_snapshot_json`) builds each `perf`
+  output and adds `redraw_sources` (cumulative) on every backend, beside
+  `native_render` (udev only). `forget_output_counters` drops both with
+  the output in `remove_layer_output`.
+- `bin/tidectl_perf/sources.rs`: `tidectl perf` text prints per-output
+  rates and the top 8 sources per second over the window; `--json` adds
+  `redraw_sources_window` (counts over the window). Counters that went
+  backwards (a reconnected output) count their whole second value. The
+  CPU% and summary code moved into `bin/tidectl_perf/mod.rs`. The
+  fixture tests are declared from `idle_redraw_test.rs`, so the new
+  code adds no lines to oversized files.
+- Tests: `handlers/redraw_sources_test.rs` (window app_id, unknown, caller
+  lines, layer namespace through a real client), the bounded counter unit
+  tests and the window-delta tests.
 - `config/decoration.rs`: `border.animation_fps` (`BorderConfig::animation_fps`,
   default `BORDER_ANIMATION_FPS` = 60; `0` follows the refresh rate; accepted
   `0..=1000`, anything else warns and leaves the field unset so the default or
