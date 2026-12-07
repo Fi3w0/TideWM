@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "virtual_output_action.rs"]
+mod virtual_output_action;
+
 /// A parsed, ready-to-match keybind: which modifiers must be held, which base
 /// (unshifted) key symbol triggers it, and what it does.
 #[derive(Debug, Clone)]
@@ -332,6 +335,18 @@ pub enum Action {
     /// output's. No default keybind -- output names are machine-specific
     /// (see `output { }`), so there's nothing sensible to bind out of the box.
     SwapWorkspacesWithOutput(String),
+    /// Session-only runtime workspace rename (config `workspace_name` wins again on reload).
+    SetWorkspaceName {
+        workspace: Option<WorkspaceRef>,
+        name: String,
+    },
+    UnsetWorkspaceName {
+        workspace: Option<WorkspaceRef>,
+    },
+    /// Swap the active workspace with its neighbor or target index on the same output.
+    MoveWorkspaceUp,
+    MoveWorkspaceDown,
+    MoveWorkspaceToIndex(u32),
     /// Switches which keybind table is consulted (sway/Hyprland's "mode"
     /// idea): a temporary layer of binds on top of the top-level binds,
     /// entered by name and left active until an explicit `exit-mode`
@@ -410,6 +425,8 @@ pub enum Action {
     /// carrying it on repeated presses. No-op if no mapped window carries
     /// the tag. See `Tide::toggle_tag`.
     ToggleTag(String),
+    /// Stops one active screencast session by its numeric IPC id.
+    ScreencastStop(u64),
     Quit,
 }
 
@@ -500,36 +517,36 @@ pub(super) fn parse_keybind(
         }
     }
 
+    let mut skip = |msg| {
+        warnings::push(warnings, msg);
+        None
+    };
     let Some(key_name) = ordinary_keys.pop() else {
-        warnings.push(format!("Keybind \"{combo}\" has no key, skipped"));
-        return None;
+        return skip(format!("Keybind \"{combo}\" has no key, skipped"));
     };
     let keysym = xkb::keysym_from_name(&key_name, xkb::KEYSYM_CASE_INSENSITIVE);
     if keysym.raw() == 0 {
         tracing::warn!(key = %key_name, combo, "Unknown key name in keybind, skipping");
-        warnings.push(format!(
+        return skip(format!(
             "Unknown key \"{key_name}\" in keybind \"{combo}\", skipped"
         ));
-        return None;
     }
     let mut held_keysyms = Vec::with_capacity(ordinary_keys.len());
     for held_name in ordinary_keys {
         let held = xkb::keysym_from_name(&held_name, xkb::KEYSYM_CASE_INSENSITIVE);
         if held.raw() == 0 {
-            warnings.push(format!(
+            return skip(format!(
                 "Unknown helper key \"{held_name}\" in keybind \"{combo}\", skipped"
             ));
-            return None;
         }
         held_keysyms.push(held);
     }
 
     let action_text = action.to_string();
     let Some(action) = parse_action(action) else {
-        warnings.push(format!(
+        return skip(format!(
             "Unknown action \"{action}\" for keybind \"{combo}\", skipped"
         ));
-        return None;
     };
 
     if lint_footguns
@@ -621,6 +638,9 @@ pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
 /// string syntax used in binds, so anything a keybind can trigger is
 /// IPC-addressable for free, including actions added by later phases.
 pub(crate) fn parse_action(action: &str) -> Option<Action> {
+    if let Some(parsed) = parse_workspace_action(action) {
+        return Some(parsed);
+    }
     if let Some(name) = action.strip_prefix("move-workspace-to-monitor:") {
         return (!name.trim().is_empty())
             .then(|| Action::MoveWorkspaceToMonitorNamed(name.trim().to_string()));
@@ -634,7 +654,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
             .then(|| Action::MoveWindowToMonitorNamed(name.trim().to_string()));
     }
     if let Some(rest) = action.strip_prefix("create-virtual-output:") {
-        return parse_create_virtual_output(rest);
+        return virtual_output_action::parse_create_virtual_output(rest);
     }
     if let Some(name) = action.strip_prefix("remove-virtual-output:") {
         let name = name.trim();
@@ -767,6 +787,17 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     }
     if let Some(name) = action.strip_prefix("toggle-tag:") {
         return (!name.trim().is_empty()).then(|| Action::ToggleTag(name.trim().to_string()));
+    }
+    if let Some(id) = action
+        .strip_prefix("screencast-stop:")
+        .or_else(|| action.strip_prefix("screencast-stop "))
+    {
+        return id
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map(Action::ScreencastStop);
     }
     match action {
         "move-workspace-to-monitor-left" => Some(Action::MoveWorkspaceToMonitor(Direction::Left)),
@@ -932,47 +963,4 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
             None
         }
     }
-}
-
-/// The `N` in `"workspace:N"`/`"move-to-workspace:N"` -- a plain number
-/// parses as-is, anything else is deferred as a `workspace_name` alias to
-/// resolve later (`Tide::resolve_workspace_ref`), since parsing here
-/// has no `Config` to check a name against yet.
-fn parse_workspace_ref(n: &str) -> WorkspaceRef {
-    match n.parse::<u32>() {
-        Ok(n) => WorkspaceRef::Number(n),
-        Err(_) => WorkspaceRef::Name(n.to_string()),
-    }
-}
-
-/// `create-virtual-output:<mode>` or `create-virtual-output:<name>:<mode>`,
-/// where `<mode>` is `1920x1080` or `1920x1080@60`.
-fn parse_create_virtual_output(rest: &str) -> Option<Action> {
-    let (name, mode) = match rest.split_once(':') {
-        Some((name, mode)) => {
-            let name = name.trim();
-            if !crate::config::valid_virtual_output_name(name) {
-                return None;
-            }
-            (Some(name.to_string()), mode)
-        }
-        None => (None, rest),
-    };
-    let (width, height, refresh) = crate::config::parse_mode_str(mode.trim())?;
-    let refresh_mhz = match refresh {
-        Some(hz) => {
-            let mhz = (hz * 1000.0).round();
-            if !(1.0..=f64::from(u32::MAX)).contains(&mhz) {
-                return None;
-            }
-            Some(mhz as u32)
-        }
-        None => None,
-    };
-    Some(Action::CreateVirtualOutput {
-        name,
-        width,
-        height,
-        refresh_mhz,
-    })
 }

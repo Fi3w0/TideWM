@@ -4,6 +4,179 @@ Every TideWM release in full technical detail, newest first. For a short summary
 
 ## Unreleased
 
+- `state/cursor_redraw.rs` scopes native pointer-motion damage to the previous and current cursor footprints. The bound includes cursor-surface hotspots, themed frames and fractional-scale rounding. The two-output fixture checks local motion, seam overlap and clearing the old output after a jump.
+- `visual/backdrop.rs` checks damage before binding the capture texture. Damaged captures replay the preflight damage from Smithay's history and reset that history after a bind or render failure. An EGL readback test covers a partial update after an unchanged frame.
+- `config/devices.rs`, `tide_core/waves.rs`: `InputConfig::trackpoint` and `InputConfig::trackball` reuse `MouseConfig` and its lowering (`apply_mouse_block`); `trackpoint`, `trackball` and `cursor` are keyed blocks so include merging works as for `mouse`. `InputDeviceConfig::scroll_method` folds in config order like the other per-device fields.
+- `tide_core/input_pointer_class.rs` (new): `apply_pointer_class_config` runs `apply_mouse_config` for `mouse`, then for the pointing-stick or trackball block, chosen from udev `ID_INPUT_POINTINGSTICK`/`ID_INPUT_TRACKBALL` through `Device::udev_device` (one documented `unsafe` call, read once and dropped). It skips the udev lookup when both blocks are unset, so the default path is unchanged. Called from device registration and from `reapply_input_device_config`. `input_device_config.rs` applies the per-device `scroll_method` through `device_scroll_method`.
+- `config/cursor.rs` (new): `CursorConfig` (`theme` rejects empty, `/`, `=` and NUL and over 255 bytes; `size` is 1..=512). `Config::from_raw` folds it into `Config::env` as `XCURSOR_THEME`/`XCURSOR_SIZE`, replacing explicit `env { }` entries, so startup (`apply_user_env`), the session environment export, child spawning and the live cursor reload on `XCURSOR_*` changes all work with no extra path.
+- Tests: `config/pointer_class_tests.rs`, `config/cursor.rs`, `input_pointer_class.rs`, `input_device_config.rs`. libinput devices cannot be faked, so the apply functions are covered through their pure helpers (flavour choice, block selection, scroll-method parsing).
+- `config/workspace_actions.rs`, `config/actions.rs`, `config/rules.rs`, `config/devices.rs`: added `Action::SetWorkspaceName`, `Action::UnsetWorkspaceName`, `Action::MoveWorkspaceUp`, `Action::MoveWorkspaceDown`, `Action::MoveWorkspaceToIndex`, plus `WorkspaceRule::output` and shared `output_selector_matches` (used by both `OutputConfig::matches` and `workspace_rule { output }`). Runtime workspace names are bounded to 64 bytes and reject empty/whitespace-only strings and control characters before trimming.
+- `state/workspace_names.rs`, `state/workspace.rs`, `state/config_reload.rs`, `handlers/ext_workspace.rs`, `handlers/ext_workspace/sync.rs`, `ipc.rs`, `bin/tidectl.rs`: added session-only per-`(output, workspace)` name overrides (`WorkspaceState::workspace_name_overrides`, capped at 256 entries, cleared on `reload_config` and output disconnect). `resolve_workspace_name_on`, `workspaces` JSON (`name` field), `ext-workspace-v1` (live `name` event updates), accessibility snapshots, and Classic-to-Ocean migration all read the effective workspace name. Ocean refuses all five new actions over IPC with `"Ocean has no workspaces"`.
+- `layout_swap.rs`, `scroll/strips.rs`, `state/workspace_reorder.rs`: added same-output workspace swap (`Layouts::swap_workspaces_on_output`, `ScrollState::swap_strips`, `Tide::move_workspace_step`, `Tide::move_workspace_to_index`) moving tiled trees, floating tags, parked Depth Deck entries, tab groups, swallowed windows, `on_created_empty` flags, previous-workspace history, workspace names, layout algorithms/master ratios/cascade state, and independent Scroll strip views together, then emitting `workspace-changed`/`window-changed` and refreshing `ext-workspace-v1`.
+- `state/workspace_output.rs`, `handlers/xdg_shell.rs`, `input.rs`: wired `workspace_rule { output = "<name or description>" }` through `Tide::output_matching_selector` and `Tide::workspace_rule_output` for `workspace:<ref>`, `move-to-workspace:<ref>` (including cross-output single-window transfer), and new windows matching `rule { workspace = N }`, falling back to the focused output when the target output is disconnected.
+- `config/workspace_rules.rs` (new, `WorkspaceRule` and its lowering moved out of `rules.rs`) and `bin/tidectl_help/mod.rs` (new, the `tidectl --help` text and its tests moved out of `tidectl.rs`, now listing the new workspace commands) keep the ratcheted files from growing.
+- Tests: `tide_core/config/workspace_action_tests.rs` and `handlers/workspace_actions_test.rs`.
+- Wave maps Lua registrations back to their original file and line, including
+  nested and included entries. Include merging preserves the position of the
+  surviving value, and reload diffs compare config values independently of
+  their positions.
+- Config lowering attaches those positions to collected and directly
+  reported warnings. Keys and block names get section-specific edit-distance
+  suggestions through `closest_match` (distance up to 2 or a third of the
+  name length, and a wrong-case name now suggests the right case). The
+  warning collector keeps up to 512 distinct diagnostics instead of 64.
+  Lowering code moved into `config/lower.rs`, `config/workspace_settings.rs`
+  and `config/shaders/lowering.rs` to keep the size ratchet.
+- udev identifies internal panels from DRM connector types (eDP, LVDS and
+  DSI). Lid policy reuses the output-management disable path and restores
+  only panels it disabled, using the current Wave output block for mode
+  selection. It also checks for a usable panel after hotplug, config reload
+  and VT resume.
+- DPMS tracks the origin of each power-off. Input wakes outputs powered off
+  by `power-off-monitors` or `toggle-dpms`, preserving the session lock.
+  Virtual keyboard and pointer events (matched by backend type) never wake.
+  The waking key and its release are consumed before XKB. Pointer and
+  touch events continue through normal dispatch.
+- `visual/depth_background.rs`: the artwork decoder is one lazily started,
+  long-lived `depth-artwork` thread instead of a thread per asset, so its
+  malloc arena (which glibc cannot trim) is reused across reselections and
+  reloads. A single pending-request slot coalesces rapid reselections; a reset
+  drops the result receiver and sends `Cancel`, which frees GIF state. The
+  per-asset decode gate and cancel flag are gone because one thread already
+  serialises decodes. Stills no longer round-trip their encoded bytes through
+  an `Arc<[u8]>` copy (only GIFs keep them to loop) and the source is dropped
+  as soon as its frame is produced. Frames are still decoded at full source
+  size: a display-size downscale was left out because it cannot be airtight
+  (windows spanning outputs, Ocean zoom, later mode or scale changes) and
+  would change how the artwork is sampled.
+- Register `wp_alpha_modifier_v1` for every client. Smithay applies the
+  committed multiplier to each surface render element. Route cursors with
+  changed opacity through composition so the DRM cursor-plane cache cannot
+  reuse pixels from before a multiplier-only commit.
+- Register `wp_pointer_warp_v1` for every client, since it only acts on the
+  client's own focused surface. Check the pointer resource, current focus,
+  enter serial, surface bounds and destination hit before dispatching
+  motion. Active pointer constraints take precedence.
+- Register `wp_commit_timing_manager_v1` for every client. The pinned
+  Smithay stores the raw timestamp fields, so the pre-commit hook ignores
+  malformed ones and over-budget ones (256 per client, 2048 total). It also
+  ignores targets more than one second ahead, so a commit is never parked.
+  The rest wait on monotonic calloop timers, whose expiry wakes the Smithay
+  client transaction queue even when no output is painting, on both
+  backends. Dropping the client from inside a commit hook is avoided.
+- Register `wp_fifo_manager_v1` for every client, since Flatpak games need
+  it. Match applied barriers to visible native frames and signal on DRM
+  VBlank or estimated VBlank for an unchanged frame. Winit signals after
+  the nested frame tick. Hidden, unpowered and disconnected surfaces
+  progress through the backend tick fallback.
+- Move `ClientState` and `trusted_client` to `state/client.rs`, the Wayland
+  socket setup to `state/wayland_socket.rs`, the security-context handler
+  to `handlers/security_context.rs` and the fullscreen scanout label to
+  `backend/udev_scanout_label.rs`, to keep the ratcheted files from growing.
+- `state/depth_sleep.rs`: `depth_busy_windows` now also returns
+  `depth_focus_chain`, the focused window and every `dialog_parent` above
+  it (`xdg_toplevel.set_parent` or an xdg-foreign import; xwayland-satellite
+  maps X11 `WM_TRANSIENT_FOR` onto `set_parent`, so X11 dialogs are
+  covered). A repeated surface ends the walk, so a parent cycle cannot
+  loop. Before, Depth slept an editor while its modal Save dialog held
+  focus. Test: `handlers/depth_sleep_test.rs`
+  `depth_keeps_the_parent_of_a_focused_dialog_awake`.
+- `handlers/ext_workspace.rs`: Ocean has no workspaces, so
+  `refresh_ext_workspaces` advertises none while Ocean owns the layout
+  (the IPC `workspaces` query already answered `[]` there), and
+  `migrate_spatial_engine` already re-advertises on every engine switch.
+  The check sits in the ext-workspace refresh, not in
+  `advertised_workspaces`, because `state/workspace.rs` is on the
+  archcheck size ratchet and IPC gates Ocean itself.
+  `apply_ext_workspace_activation` returns early under Ocean (a client can
+  still hold a handle from before the switch) and while
+  `activation_blocked()` (session locking or locked, or an exclusive
+  layer), then runs `Action::SwitchWorkspaceOn(output, Number(n))` through
+  `run_action`, the entry keybinds and IPC use, instead of calling
+  `switch_workspace` directly. The inline tests moved to
+  `handlers/ext_workspace_tests.rs`, with two new ones: an Ocean switch
+  empties every group and a stale activation leaves the active workspace
+  alone, and a locked session ignores an activation that works once
+  unlocked. Audit finding 4 (gemini-code-audit-2026-11-30).
+- `handlers/wlr_foreign_toplevel_lock.rs` (new): `close`,
+  `set_maximized`/`unset_maximized` and `set_fullscreen`/`unset_fullscreen`
+  are dropped while `session_lock` is not `Unlocked`. `activate` was
+  already refused by `activate_toplevel`; minimize is a no-op. IPC
+  `action` stays allowed while locked on purpose: the socket is `0600`, so
+  a caller is the session owner, the same trust niri gives its socket; the
+  doc comment on `ipc::run_ipc_action` says so. Inline tests moved to
+  `handlers/wlr_foreign_toplevel_tests.rs`, plus a raw-protocol test that
+  binds the manager, locks, and checks that no `xdg_toplevel.close`,
+  maximize or fullscreen reaches the window.
+- `tide_core/wave_lua.rs` (new, split out of `wave.rs` with the text-only
+  loaders): `new_lua` calls `Lua::set_memory_limit(LUA_MEMORY_LIMIT)`,
+  64 MiB, an internal constant with no config key. It covers the session
+  VM, staged reloads, `tidectl eval`, `on` handlers and the test
+  `evaluate`, which all come from `new_lua`. The instruction budget never
+  counted allocation, so `string.rep("x", 2^31)` was one instruction and
+  2 GiB. Measured on a copy of a large real config (17 KiB of Wave over
+  five files): 19 KiB for the empty state, 117 KiB after loading, 48 KiB
+  after a full GC, so the cap is over 500 times the real need. Test:
+  `config_lua_memory_is_capped` (a 512 MiB `string.rep` fails, the state
+  stays usable). Audit finding 2c.
+- `backend/seat.rs` (new): the `wl_seat` is named after libseat's
+  `session.seat()` on the native backend and `winit` only when nested, as
+  niri does. `main.rs` opens the libseat session before `Tide::new` so
+  the seat is created with the right name; `Tide::new` takes the seat
+  name, and `udev::init_udev` takes the already opened session. The
+  smallvil comments around the seat creation went with it. Audit D3.
+- `accessibility/lock_gate.rs` (new): `process_key_gated` skips the
+  KeyboardMonitor while the session is not `Unlocked`: no `KeyEvent` is
+  queued and the key passes (fail open, like the DBus backpressure path),
+  so a lock-screen password never streams to a watcher. A release behind
+  the lock drops the suppressed-key and recipient records, so a key
+  grabbed before locking is not treated as held after unlocking. This
+  also stops Orca shortcuts on the lock screen, the trade-off the audit
+  named. `accessibility/dbus.rs`: `SetKeyGrabs` drops `Control_L/R` and
+  `Alt_L/R` from the bare-modifier list, because a grabbed modifier's
+  first press skips XKB and would break Ctrl+Alt+F<N>. A client that
+  grabs a full keystroke or the whole keyboard can still swallow the VT
+  key itself. Inline tests moved to `accessibility/tests.rs`, with tests
+  for both. Audit finding 1.
+- `devices` query and `device` subscription channel (`device-added`,
+  `device-removed`); the IPC revision stays 1 because both are additive. The
+  query reads live libinput settings and resolved output mappings from the
+  tracked udev seat, or returns two name-and-type entries under winit.
+  Additions emit after configuration and mapping. Removals carry the final
+  device snapshot and emit after the device leaves the list.
+- Screencast session IPC (`src/screencast/ipc.rs`, `portal_session.rs`,
+  `dbus_session.rs`, `tide_core/ipc.rs`, `config/actions.rs`,
+  `bin/tidectl_screencast/mod.rs`):
+  - Added a thread-safe `ScreencastRegistry` shared between the DBus/PipeWire
+    threads and the compositor main thread, plus `ExitSlot` wired into
+    `pipewire_thread::start`'s `MarkStopped` drop hook with `SeqCst` liveness
+    coordination so streams unregister cleanly on client close, D-Bus
+    disconnect, PipeWire exit or IPC stop without double-emitting events.
+  - Added the `screencasts` IPC query (`Request::Screencasts`,
+    `tidectl screencasts [--json]`) returning `id`, `kind`, `target` (output
+    name or `window_id` + live `app_id`), `client` (`pid`, `app`),
+    `started_at`, `size`, `fps`, `cursor_mode` and `node_id`. Default builds
+    without `--features screencast` compile cleanly and answer
+    `screencast support not built`.
+  - Added `Action::ScreencastStop(u64)` (`screencast-stop:<id>` /
+    `screencast-stop <id>`, `tidectl screencast stop <id>`), shared by
+    keybinds and IPC. IPC returns `unknown screencast id: <id>` for missing
+    ids and tears down active streams asynchronously through
+    `close_portal_session` (emitting `org.freedesktop.impl.portal.Session.Closed`
+    and removing the D-Bus object) or `stop_mutter_stream` (emitting
+    `Stream.Closed` and closing empty sessions).
+  - Added `EventKind::Screencast` (`screencast` subscribe channel) with
+    `IpcEvent::ScreencastStarted` (`screencast-started`) and
+    `IpcEvent::ScreencastStopped` (`screencast-stopped`), plus `tidectl`
+    completions and unit tests covering fake sessions, IPC query/stop/events,
+    action/CLI parsing and default-feature behavior.
+  - Kept the ratcheted files from growing: the Mutter `Stream` object and
+    disconnect cleanup moved to `screencast/dbus_session.rs`, the portal
+    `Session` object and cleanup to `screencast/portal_session.rs`,
+    `parse_create_virtual_output` to `config/virtual_output_action.rs`, and the
+    inline tests of `ipc.rs`, `screencast/mod.rs`, `dbus.rs`, `portal.rs` and
+    `pipewire_thread.rs` to `*_tests.rs` files. No behavior changed in the
+    moved code.
 - `tide_core/redraw_sources.rs`: `RedrawSources`, one bounded counter map
   per output (32 keys, then `other`) of redraw requests by source.
   `RedrawSource` is Window (app_id, then title, then `unknown`), Layer

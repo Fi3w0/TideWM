@@ -28,6 +28,8 @@ use crate::config::{LayoutAlgorithm, MasterOrientation, SplitBias};
 
 #[path = "layout_scroll.rs"]
 mod scroll_policy;
+#[path = "layout_swap.rs"]
+mod swap;
 
 #[derive(Clone)]
 enum Node {
@@ -564,54 +566,6 @@ impl Layouts {
         if changed {
             self.bump_topology_revision();
         }
-    }
-
-    /// Move a complete tree into an empty slot, retaining its split shape
-    /// and per-window Scroll metadata. Slot selection also accounts for
-    /// floating/deck residents in the compositor before calling here.
-    pub(crate) fn move_workspace_to(
-        &mut self,
-        from: &str,
-        workspace: u32,
-        to: &str,
-        target: u32,
-    ) -> bool {
-        if from == to || self.window_count(to, target) != 0 {
-            return false;
-        }
-        let source = (from.to_string(), workspace);
-        let destination = (to.to_string(), target);
-        let algorithm = self.algorithm(from, workspace);
-        let explicit_algorithm = self.algorithms.remove(&source);
-        let ratio = self.master_ratio.remove(&source);
-        let cascade = self.cascade_state.remove(&source);
-        self.cascade_state.remove(&destination);
-        self.trees.remove(&destination);
-        if let Some(tree) = self.trees.remove(&source).filter(|tree| !tree.is_empty()) {
-            index_tree_owners(&mut self.owners, to, target, &tree);
-            self.trees.insert(destination.clone(), tree);
-        }
-        self.algorithms.remove(&destination);
-        self.master_ratio.remove(&destination);
-        let inherited_target = self
-            .workspace_algorithm_overrides
-            .get(&target)
-            .copied()
-            .unwrap_or(self.default_algorithm);
-        if explicit_algorithm.is_some() || algorithm != inherited_target {
-            self.algorithms.insert(destination.clone(), algorithm);
-        }
-        if let Some(ratio) = ratio {
-            self.master_ratio.insert(destination.clone(), ratio);
-        }
-        if let Some(cascade) = cascade {
-            self.cascade_state.insert(destination, cascade);
-        }
-        if self.scroll_key(workspace) != 0 && self.scroll_key(target) != 0 {
-            self.scroll.move_strip(from, workspace, to, target);
-        }
-        self.bump_topology_revision();
-        true
     }
 
     /// Removes the window backed by `surface` from whichever tree holds it.

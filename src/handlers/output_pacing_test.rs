@@ -3,11 +3,13 @@
 //! the first output re-arming, the maintenance timer does not tick at
 //! either output's rate, and a ripple on the window names only its output.
 
-use super::pointer_fixture::{run_isolated, Fixture};
+use super::pointer_fixture::{run_isolated, Fixture, TestMotion, TestMouse, NEXT_ID, WL_POINTER};
 use crate::backend::animation_pacing::{
     advance_frame_clocks, maintenance_delay, OutputPacing, IDLE_MAINTENANCE,
 };
 use smithay::{
+    backend::input::InputEvent,
+    input::pointer::CursorImageStatus,
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::SERIAL_COUNTER,
@@ -280,4 +282,115 @@ fn buoyancy_does_not_rewake_its_own_output() {
         return;
     }
     buoyancy_requests_only_its_start();
+}
+
+#[test]
+fn cursor_motion_redraws_only_outputs_it_can_touch() {
+    if run_isolated(
+        "TIDEWM_OUTPUT_PACING_CURSOR_CHILD",
+        concat!(
+            module_path!(),
+            "::cursor_motion_redraws_only_outputs_it_can_touch"
+        ),
+        &format!("engine = classic\nwater_effects = false\n{BASE}"),
+    ) {
+        return;
+    }
+    let (mut fixture, first, second, _) = two_outputs();
+    fixture.state.input.cursor_theme = None;
+    for x in 200..264 {
+        fixture.state.request_pointer_motion_redraw(
+            (f64::from(x), 200.0).into(),
+            (f64::from(x + 1), 200.0).into(),
+        );
+        let requests = fixture.state.take_redraw_requests();
+        assert!(requests.includes(&first));
+        assert!(
+            !requests.includes(&second),
+            "unrelated output dirtied at x={x}"
+        );
+    }
+
+    // The fallback travels across the seam before its hotspot crosses it.
+    fixture
+        .state
+        .request_pointer_motion_redraw((980.0, 200.0).into(), (995.0, 200.0).into());
+    let requests = fixture.state.take_redraw_requests();
+    assert!(requests.includes(&first) && requests.includes(&second));
+
+    // Teleporting across the seam still clears the old cursor pixels.
+    fixture
+        .state
+        .request_pointer_motion_redraw((700.0, 200.0).into(), (1200.0, 200.0).into());
+    let requests = fixture.state.take_redraw_requests();
+    assert!(requests.includes(&first) && requests.includes(&second));
+}
+
+#[test]
+fn client_cursor_spill_repaints_fractional_output_and_hidden_cursor_skips_both() {
+    if run_isolated(
+        "TIDEWM_OUTPUT_PACING_CLIENT_CURSOR_CHILD",
+        concat!(
+            module_path!(),
+            "::client_cursor_spill_repaints_fractional_output_and_hidden_cursor_skips_both"
+        ),
+        &format!("engine = classic\nwater_effects = false\n{BASE}"),
+    ) {
+        return;
+    }
+    let (mut fixture, first, second, _) = two_outputs();
+    second.change_current_state(None, None, Some(Scale::Fractional(1.25)), None);
+
+    let pointer = fixture.state.seat.get_pointer().unwrap();
+    let start = pointer.current_location();
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerMotion {
+            event: TestMotion(400.0 - start.x, 200.0 - start.y),
+        });
+    fixture.dispatch();
+    let enter = u32::from(
+        pointer
+            .last_enter()
+            .expect("pointer entered the mapped client"),
+    );
+    let (cursor, viewport, buffer) = (NEXT_ID, NEXT_ID + 1, NEXT_ID + 2);
+    fixture.request(3, 0, &[cursor], &[]);
+    fixture.request(WL_POINTER, 0, &[enter, cursor, 15, 4], &[]);
+    fixture.request(6, 1, &[viewport, cursor], &[]);
+    fixture.request(viewport, 2, &[160, 40], &[]);
+    fixture.request(5, 1, &[buffer, u32::MAX, 0, u32::MAX, u32::MAX], &[]);
+    fixture.request(cursor, 1, &[buffer, 0, 0], &[]);
+    fixture.request(cursor, 6, &[], &[]);
+    fixture.dispatch();
+    assert!(matches!(
+        fixture.state.input.cursor_status,
+        CursorImageStatus::Surface(_)
+    ));
+    fixture.state.take_redraw_requests();
+
+    fixture
+        .state
+        .request_pointer_motion_redraw((400.0, 200.0).into(), (440.0, 200.0).into());
+    let requests = fixture.state.take_redraw_requests();
+    assert!(requests.includes(&first));
+    assert!(!requests.includes(&second));
+
+    // The hotspot stays on the first output while the image itself spills
+    // over the seam. A location-only check would miss the second output.
+    fixture
+        .state
+        .request_pointer_motion_redraw((800.0, 200.0).into(), (900.0, 200.0).into());
+    let requests = fixture.state.take_redraw_requests();
+    assert!(requests.includes(&first) && requests.includes(&second));
+
+    fixture.request(WL_POINTER, 0, &[enter, 0, 0, 0], &[]);
+    fixture.dispatch();
+    assert_eq!(fixture.state.input.cursor_status, CursorImageStatus::Hidden);
+    fixture.state.take_redraw_requests();
+    fixture
+        .state
+        .request_pointer_motion_redraw((900.0, 200.0).into(), (1100.0, 200.0).into());
+    let requests = fixture.state.take_redraw_requests();
+    assert!(!requests.includes(&first) && !requests.includes(&second));
 }

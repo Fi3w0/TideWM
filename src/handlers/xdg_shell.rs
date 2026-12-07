@@ -1315,9 +1315,7 @@ impl Tide {
                 if let Some(name) = rule.pin_output.as_deref() {
                     self.output_by_name(name)
                 } else {
-                    rule.output
-                        .as_deref()
-                        .and_then(|name| self.initial_rule_output(name))
+                    self.rule_output_or_workspace(rule.output.as_deref(), rule.workspace)
                 }
             })
             .or_else(|| {

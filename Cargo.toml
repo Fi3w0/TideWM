@@ -1,6 +1,6 @@
 [package]
 name = "tidewm"
-version = "0.92.0"
+version = "0.92.10"
 edition = "2021"
 license = "GPL-3.0-or-later"
 # Floor: Smithay (since upstream 62ec78db) and mlua 0.12 both require Rust
@@ -45,7 +45,7 @@ wayland-protocols-wlr = "0.3.12"
 # already in the tree through wayland-protocols, same version.
 wayland-scanner = "0.31.10"
 # Screencasting only (org.gnome.Mutter.ScreenCast over DBus + PipeWire
-# monitor/window streaming, see AGENT.md's "Screencasting" section) --
+# monitor/window streaming, see TECHNICAL_REPORT.md) --
 # optional and default-off to keep these native/runtime dependencies out of
 # a minimal build. Versions match niri's known-good pins.
 zbus = { version = "5.13.2", optional = true }
@@ -104,7 +104,7 @@ features = [
 [features]
 # Off by default: pulls in the project's first async runtime (zbus) and
 # PipeWire threads talking back to the single-threaded compositor over
-# calloop channels). See AGENT.md's "Screencasting" section.
+# calloop channels). See TECHNICAL_REPORT.md.
 screencast = [
     "dep:zbus",
     "dep:async-io",
@@ -115,8 +115,8 @@ screencast = [
 # Off by default, same reasoning as `screencast` (pulls in zbus/async-io) --
 # deliberately its own flag, not bundled with `screencast`, so enabling
 # accessibility doesn't also drag in PipeWire/`libclang`. Implements
-# `org.freedesktop.a11y.KeyboardMonitor` (see AGENT.md's "Accessibility"
-# section) so a screen reader (Orca) can grab/watch keys system-wide --
+# `org.freedesktop.a11y.KeyboardMonitor` (see DOCUMENTATION.md)
+# so a screen reader (Orca) can grab/watch keys system-wide --
 # Wayland's per-client input isolation otherwise makes that impossible.
 accessibility = [
     "dep:zbus",

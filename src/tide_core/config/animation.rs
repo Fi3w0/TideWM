@@ -885,10 +885,13 @@ pub(super) fn apply_animations_block(cfg: &mut WindowAnimationsConfig, body: &[w
     // Presets establish a complete baseline first, regardless of where the
     // assignment appears in the block. Every explicit setting below then
     // remains an override, which is much less surprising while live-tuning.
-    if let Some(preset) = body.iter().rev().find_map(|entry| match entry {
-        waves::Entry::Assign(key, value) if key == "preset" => Some(value.as_str()),
+    if let Some((preset, source)) = body.iter().rev().find_map(|entry| match entry.kind() {
+        waves::Entry::Assign(key, value) if key == "preset" => {
+            Some((value.as_str(), entry.source()))
+        }
         _ => None,
     }) {
+        let _source = warnings::at(source);
         match preset
             .trim()
             .to_ascii_lowercase()
@@ -911,87 +914,81 @@ pub(super) fn apply_animations_block(cfg: &mut WindowAnimationsConfig, body: &[w
         }
     }
 
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         match entry {
-            waves::Entry::Assign(key, value) => match key.as_str() {
-                "preset" => {}
-                "enabled" => match parse_bool(value) {
-                    Some(value) => cfg.enabled = value,
-                    None => tracing::warn!(
-                        value,
-                        "Expected `true` or `false` for animations.enabled, ignoring"
-                    ),
-                },
-                "slowdown" | "speed_scale" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() && value > 0.0 => {
-                        cfg.slowdown = value.clamp(0.1, 10.0)
-                    }
-                    _ => tracing::warn!(
-                        value,
-                        "Expected animations.slowdown from 0.1 to 10, ignoring"
-                    ),
-                },
-                "max_closing_snapshots" | "max-close-snapshots" => match value.parse::<usize>() {
-                    Ok(value) if value <= 4096 => cfg.max_closing_snapshots = value,
-                    _ => tracing::warn!(
-                        value,
-                        "Expected max_closing_snapshots from 0 to 4096, ignoring"
-                    ),
-                },
-                "close_snapshot_output_budget" | "close-snapshot-output-budget" => {
-                    match value.parse::<f32>() {
-                        Ok(value) if value.is_finite() && (0.0..=16.0).contains(&value) => {
-                            cfg.close_snapshot_output_budget = value
+            waves::Entry::Assign(key, value) => {
+                warnings::match_names!(key.as_str(), "key", "animations", {
+                    "preset" => {},
+                    "enabled" => match parse_bool(value) {
+                        Some(value) => cfg.enabled = value,
+                        None => tracing::warn!(
+                            value,
+                            "Expected `true` or `false` for animations.enabled, ignoring"
+                        ),
+                    },
+                    "slowdown" | "speed_scale" => match value.parse::<f32>() {
+                        Ok(value) if value.is_finite() && value > 0.0 => {
+                            cfg.slowdown = value.clamp(0.1, 10.0)
                         }
                         _ => tracing::warn!(
                             value,
-                            "Expected close_snapshot_output_budget from 0 to 16, ignoring"
+                            "Expected animations.slowdown from 0.1 to 10, ignoring"
                         ),
-                    }
-                }
-                other => tracing::warn!(
-                    key = %other,
-                    "Unknown assignment in `animations` block, ignoring"
-                ),
-            },
+                    },
+                    "max_closing_snapshots" | "max-close-snapshots" => match value.parse::<usize>() {
+                        Ok(value) if value <= 4096 => cfg.max_closing_snapshots = value,
+                        _ => tracing::warn!(
+                            value,
+                            "Expected max_closing_snapshots from 0 to 4096, ignoring"
+                        ),
+                    },
+                    "close_snapshot_output_budget" | "close-snapshot-output-budget" => {
+                        match value.parse::<f32>() {
+                            Ok(value) if value.is_finite() && (0.0..=16.0).contains(&value) => {
+                                cfg.close_snapshot_output_budget = value
+                            }
+                            _ => tracing::warn!(
+                                value,
+                                "Expected close_snapshot_output_budget from 0 to 16, ignoring"
+                            ),
+                        }
+                    },
+                })
+            }
             waves::Entry::Block(keyword, header, child) => {
                 if !header.trim().is_empty() {
                     tracing::warn!(header, "Animation sub-block headers are ignored");
                 }
-                match keyword.as_str() {
+                warnings::match_names!(keyword.as_str(), "block", "animations", {
                     "open" | "window_open" | "window-open" => {
                         apply_window_animation_block(&mut cfg.open, child)
-                    }
+                    },
                     "close" | "window_close" | "window-close" => {
                         apply_window_animation_block(&mut cfg.close, child)
-                    }
+                    },
                     "move" | "movement" | "window_movement" | "window-movement" => {
                         apply_window_animation_block(&mut cfg.movement, child)
-                    }
+                    },
                     "workspace" | "workspaces" => {
                         apply_workspace_animation_block(&mut cfg.workspace, child)
-                    }
+                    },
                     "interactive" | "drag" | "resize" => {
                         apply_interactive_animation_block(&mut cfg.interactive, child)
-                    }
-                    other => tracing::warn!(
-                        block = %other,
-                        "Unknown animation sub-block, ignoring"
-                    ),
-                }
+                    },
+                });
             }
-            _ => tracing::warn!("Unexpected entry in `animations` block, ignoring"),
+            _ => warnings::unexpected_entry(entry, "animations", &[]),
         }
     }
 }
 
 fn apply_workspace_animation_block(cfg: &mut WorkspaceAnimationConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
             tracing::warn!("Workspace animation blocks contain assignments only, ignoring entry");
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "animations.workspace", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "style" | "effect" => {
                 match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
@@ -1003,7 +1000,7 @@ fn apply_workspace_animation_block(cfg: &mut WorkspaceAnimationConfig, body: &[w
                         "Expected workspace style slide, slide-fade, or fade, ignoring"
                     ),
                 }
-            }
+            },
             "duration" => match parse_duration_ms(value) {
                 Some(value) if (1..=10_000).contains(&value) => cfg.duration_ms = value,
                 _ => tracing::warn!(
@@ -1030,18 +1027,17 @@ fn apply_workspace_animation_block(cfg: &mut WorkspaceAnimationConfig, body: &[w
                     "Expected workspace travel from 0 to 1 of the live output width, ignoring"
                 ),
             },
-            other => tracing::warn!(key = %other, "Unknown workspace animation setting, ignoring"),
-        }
+        });
     }
 }
 
 fn apply_interactive_animation_block(cfg: &mut InteractiveAnimationConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
             tracing::warn!("Interactive animation blocks contain assignments only, ignoring entry");
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "animations.interactive", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "half_life" | "half-life" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 10_000 => cfg.half_life_ms = value,
@@ -1050,20 +1046,17 @@ fn apply_interactive_animation_block(cfg: &mut InteractiveAnimationConfig, body:
                     "Expected interactive half_life from 0 to 10000ms, ignoring"
                 ),
             },
-            other => {
-                tracing::warn!(key = %other, "Unknown interactive animation setting, ignoring")
-            }
-        }
+        });
     }
 }
 
 fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
             tracing::warn!("Animation sub-blocks contain assignments only, ignoring entry");
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "animations window", {
             "enabled" => match parse_bool(value) {
                 Some(value) => cfg.enabled = value,
                 None => tracing::warn!(
@@ -1117,7 +1110,7 @@ fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::
                         ),
                     },
                 }
-            }
+            },
             "offset" | "travel" => match parse_position(value) {
                 Some(value) => cfg.offset = value,
                 None => tracing::warn!(value, "Expected animation offset as <x>x<y>, ignoring"),
@@ -1145,7 +1138,7 @@ fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::
                         "Expected animation origin offset, nearest-edge, top, right, bottom, or left, ignoring"
                     ),
                 }
-            }
+            },
             "effect" | "motion" => {
                 match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
                     "glide" | "none" => cfg.effect = WindowAnimationEffect::Glide,
@@ -1156,7 +1149,7 @@ fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::
                         "Expected animation effect glide, tide, or wave, ignoring"
                     ),
                 }
-            }
+            },
             "wave_amplitude" | "amplitude" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() => cfg.wave_amplitude = value.clamp(0.0, 512.0),
                 _ => tracing::warn!(
@@ -1172,11 +1165,7 @@ fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::
                 Ok(value) if value.is_finite() => cfg.wave_decay = value.clamp(0.0, 8.0),
                 _ => tracing::warn!(value, "Expected wave_decay from 0 to 8, ignoring"),
             },
-            other => tracing::warn!(
-                key = %other,
-                "Unknown animation setting, ignoring"
-            ),
-        }
+        });
     }
 }
 
@@ -1261,12 +1250,12 @@ pub(super) fn apply_cascade_liquid_block(cfg: &mut CascadeLiquidConfig, body: &[
         }
     }
 
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `cascade` block, ignoring");
+            warnings::unexpected_entry(entry, "cascade", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "cascade", {
             "pour" => match preset(value) {
                 Some(value) => cfg.pour = value,
                 None => tracing::warn!(
@@ -1303,8 +1292,7 @@ pub(super) fn apply_cascade_liquid_block(cfg: &mut CascadeLiquidConfig, body: &[
                     "Expected one of: linear cubic-out cubic-in-out quad-out exp-out, ignoring"
                 ),
             },
-            other => tracing::warn!(key = %other, "Unknown key in `cascade` block, ignoring"),
-        }
+        });
     }
 }
 
@@ -1312,12 +1300,12 @@ pub(super) fn apply_workspace_transition_block(
     cfg: &mut WorkspaceTransitionConfig,
     body: &[waves::Entry],
 ) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `workspace_transition` block, ignoring");
+            warnings::unexpected_entry(entry, "transition", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "transition", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "style" => match value.as_str() {
                 "water" => cfg.style = WorkspaceTransitionStyle::Water,
@@ -1365,7 +1353,7 @@ pub(super) fn apply_workspace_transition_block(
             },
             "workspace_motion" | "move_workspaces" => {
                 set_bool(&mut cfg.workspace_motion, key, value)
-            }
+            },
             "workspace_motion_delay" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 5000 => cfg.workspace_motion_delay_ms = value,
                 _ => tracing::warn!(
@@ -1504,11 +1492,7 @@ pub(super) fn apply_workspace_transition_block(
                     "Expected workspace_transition.turbulence from 0 to 2, ignoring"
                 ),
             },
-            other => tracing::warn!(
-                key = %other,
-                "Unknown key in `workspace_transition` block, ignoring"
-            ),
-        }
+        });
     }
 }
 
@@ -1518,12 +1502,12 @@ pub(super) fn apply_workspace_transition_block(
 /// stashing it on the rule). Empty fields stay `None`, which is what
 /// `merge_over` later reads as "inherit from the layer below."
 pub(super) fn apply_ripple_block(cfg: &mut RippleConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `ripple` block, ignoring");
+            warnings::unexpected_entry(entry, "ripple", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "ripple", {
             "enabled" => match parse_bool(value) {
                 Some(v) => cfg.enabled = Some(v),
                 None => tracing::warn!(value, "Expected `true` or `false` for ripple.enabled, ignoring"),
@@ -1569,7 +1553,7 @@ pub(super) fn apply_ripple_block(cfg: &mut RippleConfig, body: &[waves::Entry]) 
                         "Expected a positive integer for ripple.urgent_repeat_interval_ms, ignoring"
                     ),
                 }
-            }
+            },
             "shape" | "shapes" | "form" => match parse_shapes(value) {
                 Some(shapes) if !shapes.is_empty() => {
                     cfg.shapes = shapes;
@@ -1589,7 +1573,7 @@ pub(super) fn apply_ripple_block(cfg: &mut RippleConfig, body: &[waves::Entry]) 
                         "Expected a hex color for ripple.secondary_color, ignoring"
                     ),
                 }
-            }
+            },
             "peak_radius" | "radius" => match value.parse::<f32>() {
                 Ok(v) if v.is_finite() && v > 0.0 => cfg.peak_radius = Some(v),
                 _ => tracing::warn!(value, "Expected a positive number for ripple.peak_radius, ignoring"),
@@ -1602,7 +1586,7 @@ pub(super) fn apply_ripple_block(cfg: &mut RippleConfig, body: &[waves::Entry]) 
                         "Expected fixed, window, width, height, min, or max for ripple.size_mode, ignoring"
                     ),
                 }
-            }
+            },
             "size_scale" | "radius_scale" | "window_scale" => match value.parse::<f32>() {
                 Ok(v) if v.is_finite() && v > 0.0 => {
                     cfg.size_scale = Some(v.clamp(0.01, 8.0))
@@ -1675,8 +1659,7 @@ pub(super) fn apply_ripple_block(cfg: &mut RippleConfig, body: &[waves::Entry]) 
                 Some(triggers) if !triggers.is_empty() => cfg.triggers = triggers,
                 _ => tracing::warn!(value, "Expected one or more of: map focus urgent, ignoring"),
             },
-            other => tracing::warn!(key = %other, "Unknown key in `ripple` block, ignoring"),
-        }
+        });
     }
 }
 

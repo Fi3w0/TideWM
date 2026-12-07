@@ -1,5 +1,5 @@
 //! Ebb settings live with their lowering and diagnostics.
-use super::{values::parse_duration_ms_including_zero, RawConfig};
+use super::{values::parse_duration_ms_including_zero, warnings, RawConfig};
 use crate::waves::Entry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -48,10 +48,12 @@ fn parse_size(value: &str) -> Option<u64> {
 }
 
 pub(super) fn apply_ebb_block(raw: &mut RawConfig, body: &[Entry], advanced: bool) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let Entry::Assign(key, value) = entry else {
-            raw.ebb_warnings
-                .push("Ebb accepts settings, not nested blocks".into());
+            warnings::report(
+                &mut raw.ebb_warnings,
+                "Ebb accepts settings, not nested blocks".into(),
+            );
             continue;
         };
         let invalid = || format!("Invalid Ebb setting {key} = {value}; keeping previous value");
@@ -64,7 +66,7 @@ pub(super) fn apply_ebb_block(raw: &mut RawConfig, body: &[Entry], advanced: boo
                 "low" => config.mode = EbbMode::Low,
                 "balanced" => config.mode = EbbMode::Balanced,
                 "aggressive" => config.mode = EbbMode::Aggressive,
-                _ => raw.ebb_warnings.push(invalid()),
+                _ => warnings::report(&mut raw.ebb_warnings, invalid()),
             },
             (false, "ram_cap" | "cache_cap" | "vram_cap") => {
                 if let Some(bytes) = parse_size(value).filter(|bytes| *bytes > 0) {
@@ -74,19 +76,22 @@ pub(super) fn apply_ebb_block(raw: &mut RawConfig, body: &[Entry], advanced: boo
                         _ => config.vram_cap = Some(bytes),
                     }
                 } else {
-                    raw.ebb_warnings.push(invalid());
+                    warnings::report(&mut raw.ebb_warnings, invalid());
                 }
             }
             (false, "check_every") => match duration(10_000, 600_000) {
                 Some(ms) => {
                     config.check_every_ms = ms;
                     if parse_duration_ms_including_zero(value) != Some(ms) {
-                        raw.ebb_warnings.push(format!(
+                        warnings::report(
+                            &mut raw.ebb_warnings,
+                            format!(
                             "Ebb check_every = {value} clamped to {ms}ms (10s minimum, 10m maximum)"
-                        ));
+                        ),
+                        );
                     }
                 }
-                None => raw.ebb_warnings.push(invalid()),
+                None => warnings::report(&mut raw.ebb_warnings, invalid()),
             },
             (true, "light_after" | "away_after" | "pass_budget" | "leak_window") => {
                 let (min, max) = match key.as_str() {
@@ -102,19 +107,38 @@ pub(super) fn apply_ebb_block(raw: &mut RawConfig, body: &[Entry], advanced: boo
                         _ => config.leak_window_ms = ms,
                     }
                     if parse_duration_ms_including_zero(value) != Some(ms) {
-                        raw.ebb_warnings
-                            .push(format!("Ebb {key} = {value} clamped to {ms}ms"));
+                        warnings::report(
+                            &mut raw.ebb_warnings,
+                            format!("Ebb {key} = {value} clamped to {ms}ms"),
+                        );
                     }
                 } else {
-                    raw.ebb_warnings.push(invalid());
+                    warnings::report(&mut raw.ebb_warnings, invalid());
                 }
             }
             (true, "toast") => match value.as_str() {
                 "true" => config.toast = true,
                 "false" => config.toast = false,
-                _ => raw.ebb_warnings.push(invalid()),
+                _ => warnings::report(&mut raw.ebb_warnings, invalid()),
             },
-            _ => raw.ebb_warnings.push(format!("Unknown Ebb setting {key}")),
+            _ => {
+                let allowed: &[&str] = if advanced {
+                    &[
+                        "light_after",
+                        "away_after",
+                        "pass_budget",
+                        "leak_window",
+                        "toast",
+                    ]
+                } else {
+                    &["mode", "ram_cap", "cache_cap", "vram_cap", "check_every"]
+                };
+                let hint = warnings::suggestion(key, allowed);
+                warnings::report(
+                    &mut raw.ebb_warnings,
+                    format!("Unknown Ebb setting {key}{hint}"),
+                );
+            }
         }
     }
 }

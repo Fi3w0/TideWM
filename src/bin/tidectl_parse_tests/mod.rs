@@ -16,6 +16,17 @@ fn action_of(words: &[&str]) -> String {
 }
 
 #[test]
+fn devices_accepts_a_trailing_json_flag_and_no_arguments() {
+    let mut command = args(&["devices", "--json"]);
+    assert!(take_trailing_json_flag(&mut command));
+    assert_eq!(
+        build_request(&command).unwrap(),
+        json!({"request": "devices"})
+    );
+    assert!(build_request(&args(&["devices", "pointer"])).is_err());
+}
+
+#[test]
 fn workspace_shorthands_build_action_strings() {
     for (words, expected) in [
         (&["workspace", "3"][..], "workspace:3"),
@@ -25,6 +36,20 @@ fn workspace_shorthands_build_action_strings() {
         (&["swap-workspaces", "DP-2"][..], "swap-workspaces:DP-2"),
         (&["mode", "nav"][..], "mode:nav"),
         (&["engine", "ocean"][..], "engine:ocean"),
+        (
+            &["set-workspace-name", "--workspace", "2", "web"][..],
+            "set-workspace-name --workspace 2 web",
+        ),
+        (
+            &["set-workspace-name", "my", "name"][..],
+            "set-workspace-name my name",
+        ),
+        (&["unset-workspace-name"][..], "unset-workspace-name"),
+        (&["move-workspace-up"][..], "move-workspace-up"),
+        (
+            &["move-workspace-to-index", "3"][..],
+            "move-workspace-to-index 3",
+        ),
     ] {
         assert_eq!(action_of(words), expected, "{words:?}");
     }
@@ -48,6 +73,22 @@ fn incomplete_shorthands_fall_through_to_a_passthrough_action() {
 #[test]
 fn reload_maps_to_the_reload_config_action() {
     assert_eq!(action_of(&["reload"]), "reload-config");
+}
+
+#[test]
+fn screencasts_query_and_stop_shorthand_build_expected_requests() {
+    assert_eq!(
+        build_request(&args(&["screencasts"])).unwrap(),
+        json!({ "request": "screencasts" })
+    );
+    assert!(build_request(&args(&["screencasts", "extra"])).is_err());
+    let mut query = args(&["screencasts", "--json"]);
+    assert!(take_trailing_json_flag(&mut query));
+    assert_eq!(query, args(&["screencasts"]));
+    assert_eq!(action_of(&["screencast", "stop", "5"]), "screencast-stop:5");
+    assert_eq!(action_of(&["screencast-stop", "5"]), "screencast-stop 5");
+    assert!(build_request(&args(&["screencast", "stop", "0"])).is_err());
+    assert!(build_request(&args(&["screencast"])).is_err());
 }
 
 #[test]

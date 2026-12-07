@@ -59,6 +59,8 @@ use smithay::reexports::wayland_server::{
 
 use crate::Tide;
 
+mod sync;
+
 /// Cap on queued `activate` requests per manager between two `commit`s. A
 /// client can send as many as it likes before committing; this only stops a
 /// hostile one from growing the list without bound.
@@ -80,6 +82,7 @@ fn queue_activation(pending: &mut Vec<(String, u32)>, entry: (String, u32)) -> b
 
 struct TrackedWorkspace {
     number: u32,
+    name: String,
     instances: Vec<(Client, ExtWorkspaceHandleV1)>,
     active: bool,
 }
@@ -144,6 +147,7 @@ impl ExtWorkspaceState {
         group_handle: &ExtWorkspaceGroupHandleV1,
         output_name: &str,
         number: u32,
+        name: &str,
         active: bool,
     ) -> Option<ExtWorkspaceHandleV1> {
         let ws_handle = client
@@ -154,7 +158,7 @@ impl ExtWorkspaceState {
             )
             .ok()?;
         manager.workspace(&ws_handle);
-        ws_handle.name(number.to_string());
+        ws_handle.name(name.to_string());
         ws_handle.state(if active {
             ext_workspace_handle_v1::State::Active
         } else {
@@ -164,158 +168,6 @@ impl ExtWorkspaceState {
         group_handle.workspace_enter(&ws_handle);
         Some(ws_handle)
     }
-
-    /// Diffs tracked groups/workspaces against `desired` -- one entry per
-    /// live output, each carrying its workspace numbers and which one is
-    /// active -- and pushes exactly the changes to every bound manager,
-    /// finishing with one `done()` per manager if anything changed at all.
-    /// Mirrors `WlrOutputManagementState::refresh`'s per-output diff shape,
-    /// generalized one level for workspaces-within-a-group. Called from
-    /// output add/remove, workspace switch, and config reload (see
-    /// `Tide::refresh_ext_workspaces` below).
-    pub fn refresh(&mut self, dh: &DisplayHandle, desired: &[(String, Vec<(u32, bool)>)]) {
-        let mut changed = false;
-
-        // Remove groups for outputs no longer live.
-        let mut i = 0;
-        while i < self.groups.len() {
-            if desired
-                .iter()
-                .any(|(name, _)| *name == self.groups[i].output_name)
-            {
-                i += 1;
-                continue;
-            }
-            changed = true;
-            let group = self.groups.remove(i);
-            for workspace in &group.workspaces {
-                for (_, instance) in &workspace.instances {
-                    instance.removed();
-                }
-            }
-            for (_, instance) in &group.instances {
-                instance.removed();
-            }
-        }
-
-        // Add groups for newly live outputs; their workspaces are filled
-        // in by the per-group loop below, which runs for every group
-        // whether just-added or pre-existing.
-        for (output_name, _) in desired {
-            if self.groups.iter().any(|g| &g.output_name == output_name) {
-                continue;
-            }
-            changed = true;
-            let mut group = TrackedGroup {
-                output_name: output_name.clone(),
-                instances: Vec::new(),
-                workspaces: Vec::new(),
-            };
-            for (client, manager) in &self.managers {
-                if let Some(group_handle) = Self::create_group(dh, client, manager) {
-                    group.instances.push((client.clone(), group_handle));
-                }
-            }
-            self.groups.push(group);
-        }
-
-        // Diff workspaces within each surviving/new group.
-        for (output_name, workspaces) in desired {
-            let Some(group_idx) = self
-                .groups
-                .iter()
-                .position(|g| &g.output_name == output_name)
-            else {
-                continue;
-            };
-
-            // Remove workspaces no longer present.
-            let mut wi = 0;
-            while wi < self.groups[group_idx].workspaces.len() {
-                let number = self.groups[group_idx].workspaces[wi].number;
-                if workspaces.iter().any(|(n, _)| *n == number) {
-                    wi += 1;
-                    continue;
-                }
-                changed = true;
-                let tracked = self.groups[group_idx].workspaces.remove(wi);
-                for (client, instance) in &tracked.instances {
-                    if let Some((_, group_instance)) = self.groups[group_idx]
-                        .instances
-                        .iter()
-                        .find(|(c, _)| c == client)
-                    {
-                        group_instance.workspace_leave(instance);
-                    }
-                    instance.removed();
-                }
-            }
-
-            // Add workspaces newly present.
-            for (number, active) in workspaces {
-                if self.groups[group_idx]
-                    .workspaces
-                    .iter()
-                    .any(|w| w.number == *number)
-                {
-                    continue;
-                }
-                changed = true;
-                let mut tracked = TrackedWorkspace {
-                    number: *number,
-                    instances: Vec::new(),
-                    active: *active,
-                };
-                let group_instances = self.groups[group_idx].instances.clone();
-                for (client, group_instance) in &group_instances {
-                    let Some((_, manager)) = self.managers.iter().find(|(c, _)| c == client) else {
-                        continue;
-                    };
-                    if let Some(ws_handle) = Self::create_workspace(
-                        dh,
-                        client,
-                        manager,
-                        group_instance,
-                        output_name,
-                        *number,
-                        *active,
-                    ) {
-                        tracked.instances.push((client.clone(), ws_handle));
-                    }
-                }
-                self.groups[group_idx].workspaces.push(tracked);
-            }
-
-            // Update the active bit on survivors whose state changed.
-            for (number, active) in workspaces {
-                let Some(tracked) = self.groups[group_idx]
-                    .workspaces
-                    .iter_mut()
-                    .find(|w| w.number == *number)
-                else {
-                    continue;
-                };
-                if tracked.active == *active {
-                    continue;
-                }
-                changed = true;
-                tracked.active = *active;
-                for (_, instance) in &tracked.instances {
-                    instance.state(if *active {
-                        ext_workspace_handle_v1::State::Active
-                    } else {
-                        ext_workspace_handle_v1::State::empty()
-                    });
-                }
-            }
-        }
-
-        if changed {
-            for (_, manager) in &self.managers {
-                manager.done();
-            }
-        }
-    }
 }
 
 impl Tide {
@@ -324,9 +176,12 @@ impl Tide {
     /// add/remove (both backends, next to the existing
     /// `refresh_output_heads` calls), `apply_workspace_switch`,
     /// and `reload_config` (a live `workspace_count` change should show up
-    /// immediately, same as everything else hot-reloadable).
+    /// immediately, same as everything else hot-reloadable). Ocean has no
+    /// workspaces, so it advertises none; the engine switch calls this too.
+    /// Workspace rename and reorder call it as well.
     pub(crate) fn refresh_ext_workspaces(&mut self) {
-        let desired: Vec<(String, Vec<(u32, bool)>)> = self
+        let ocean = self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean;
+        let desired: Vec<(String, Vec<sync::DesiredWorkspace>)> = self
             .space
             .outputs()
             .map(|output| output.name())
@@ -335,7 +190,15 @@ impl Tide {
                 let workspaces = self
                     .advertised_workspaces(&name)
                     .into_iter()
-                    .map(|number| (number, number == active))
+                    .filter(|_| !ocean)
+                    .map(|number| sync::DesiredWorkspace {
+                        number,
+                        name: self
+                            .workspace_name(&name, number)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| number.to_string()),
+                        active: number == active,
+                    })
                     .collect();
                 (name, workspaces)
             })
@@ -345,16 +208,20 @@ impl Tide {
     }
 
     /// Applies one `ext-workspace-v1` activation. `activate` only queues it;
-    /// the manager's `commit` is what calls this, in request order.
+    /// the manager's `commit` is what calls this, in request order. Ocean
+    /// has no workspaces (it advertises none, so a handle here is stale),
+    /// and a locked session or exclusive layer refuses the switch. The rest
+    /// goes through the same action keybinds and IPC run.
     fn apply_ext_workspace_activation(&mut self, output_name: &str, workspace: u32) {
-        let output = self
-            .space
-            .outputs()
-            .find(|o| o.name() == output_name)
-            .cloned();
-        if let Some(output) = output {
-            self.switch_workspace(&output, workspace);
+        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
+            || self.activation_blocked()
+        {
+            return;
         }
+        self.run_action(crate::config::Action::SwitchWorkspaceOn(
+            output_name.to_owned(),
+            crate::config::WorkspaceRef::Number(workspace),
+        ));
     }
 }
 
@@ -384,6 +251,7 @@ impl GlobalDispatch<ExtWorkspaceManagerV1, ()> for Tide {
                     &group_handle,
                     &group.output_name,
                     workspace.number,
+                    &workspace.name,
                     workspace.active,
                 ) {
                     workspace.instances.push((client.clone(), ws_handle));
@@ -536,223 +404,5 @@ impl Dispatch<ExtWorkspaceHandleV1, (ObjectId, String, u32)> for Tide {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{queue_activation, MAX_PENDING_ACTIVATIONS};
-    use crate::handlers::pointer_fixture::{run_isolated, string, Fixture, NEXT_ID};
-
-    fn entry(output: &str, workspace: u32) -> (String, u32) {
-        (output.to_string(), workspace)
-    }
-
-    #[test]
-    fn activations_are_applied_in_the_order_they_arrived() {
-        let mut pending = Vec::new();
-        assert!(queue_activation(&mut pending, entry("DP-1", 2)));
-        assert!(queue_activation(&mut pending, entry("HDMI-A-1", 1)));
-        assert!(queue_activation(&mut pending, entry("DP-2", 3)));
-        assert_eq!(
-            pending,
-            vec![entry("DP-1", 2), entry("HDMI-A-1", 1), entry("DP-2", 3)]
-        );
-    }
-
-    #[test]
-    fn a_later_activation_for_an_output_replaces_the_earlier_one() {
-        let mut pending = Vec::new();
-        assert!(queue_activation(&mut pending, entry("DP-1", 2)));
-        assert!(queue_activation(&mut pending, entry("HDMI-A-1", 1)));
-        assert!(queue_activation(&mut pending, entry("DP-1", 3)));
-        assert_eq!(pending, vec![entry("HDMI-A-1", 1), entry("DP-1", 3)]);
-    }
-
-    #[test]
-    fn a_batch_is_capped_and_the_overflow_is_dropped() {
-        let mut pending = Vec::new();
-        for output in 0..MAX_PENDING_ACTIVATIONS {
-            assert!(queue_activation(
-                &mut pending,
-                entry(&format!("out-{output}"), 1)
-            ));
-        }
-        assert_eq!(pending.len(), MAX_PENDING_ACTIVATIONS);
-        assert!(!queue_activation(&mut pending, entry("one-more", 1)));
-        assert_eq!(pending.len(), MAX_PENDING_ACTIVATIONS);
-        // An output already in the batch can still change its target.
-        assert!(queue_activation(&mut pending, entry("out-0", 2)));
-        assert_eq!(pending.len(), MAX_PENDING_ACTIVATIONS);
-        assert_eq!(pending.last(), Some(&entry("out-0", 2)));
-    }
-
-    const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nworkspace_count = 4\nauto_back_and_forth = true\nanimations {\n enabled = false\n}\n";
-    const OUTPUT: &str = "pointer-output";
-
-    fn wire_string(body: &[u8]) -> String {
-        let length = u32::from_ne_bytes(body[..4].try_into().unwrap()) as usize;
-        String::from_utf8(body[4..4 + length - 1].to_vec()).unwrap()
-    }
-
-    /// Binds a fresh `ext_workspace_manager_v1` as client object `id` through
-    /// the registry at `registry`, and returns each workspace's handle as
-    /// `(name, object id)`.
-    fn bind_manager(
-        fixture: &mut Fixture,
-        registry: u32,
-        name: u32,
-        id: u32,
-    ) -> Vec<(String, u32)> {
-        let mut tail = string("ext_workspace_manager_v1");
-        tail.extend_from_slice(&1u32.to_ne_bytes());
-        tail.extend_from_slice(&id.to_ne_bytes());
-        fixture.request(registry, 0, &[name], &tail);
-        let events = fixture.dispatch();
-        // `workspace` (opcode 1) announces each handle; the handle's own
-        // `name` (opcode 1) event follows.
-        let handles: Vec<u32> = events
-            .iter()
-            .filter(|(object, opcode, _)| (*object, *opcode) == (id, 1))
-            .map(|(_, _, body)| u32::from_ne_bytes(body[..4].try_into().unwrap()))
-            .collect();
-        handles
-            .into_iter()
-            .map(|handle| {
-                let name = events
-                    .iter()
-                    .find(|(object, opcode, _)| (*object, *opcode) == (handle, 1))
-                    .map(|(_, _, body)| wire_string(body))
-                    .expect("every workspace handle is named");
-                (name, handle)
-            })
-            .collect()
-    }
-
-    fn handle(handles: &[(String, u32)], name: &str) -> u32 {
-        handles
-            .iter()
-            .find(|(candidate, _)| candidate == name)
-            .unwrap_or_else(|| panic!("workspace {name} not advertised: {handles:?}"))
-            .1
-    }
-
-    /// A client with a registry at `NEXT_ID` and the manager global's name.
-    fn registry_with_manager(fixture: &mut Fixture) -> (u32, u32) {
-        fixture.state.refresh_ext_workspaces();
-        fixture.request(1, 1, &[NEXT_ID], &[]);
-        let name = fixture
-            .dispatch()
-            .into_iter()
-            .find_map(|(object, opcode, body)| {
-                ((object, opcode) == (NEXT_ID, 0)
-                    && wire_string(&body[4..]) == "ext_workspace_manager_v1")
-                    .then(|| u32::from_ne_bytes(body[..4].try_into().unwrap()))
-            })
-            .expect("ext_workspace_manager_v1 is advertised");
-        (NEXT_ID, name)
-    }
-
-    fn active_workspace(fixture: &Fixture) -> u32 {
-        fixture
-            .state
-            .spatial
-            .workspaces
-            .layout
-            .active_workspace(OUTPUT)
-    }
-
-    #[test]
-    fn activate_waits_for_commit_and_stop_drops_the_batch() {
-        if run_isolated(
-            "TIDEWM_TEST_EXT_WORKSPACE_COMMIT",
-            concat!(
-                module_path!(),
-                "::activate_waits_for_commit_and_stop_drops_the_batch"
-            ),
-            CONFIG,
-        ) {
-            return;
-        }
-        let (mut fixture, _) = Fixture::with_window();
-        let (registry, name) = registry_with_manager(&mut fixture);
-        let manager = registry + 1;
-        let handles = bind_manager(&mut fixture, registry, name, manager);
-        assert_eq!(active_workspace(&fixture), 1);
-
-        // Two activations for the same output: the last one
-        // wins, and nothing happens before the commit.
-        fixture.request(handle(&handles, "2"), 1, &[], &[]);
-        fixture.request(handle(&handles, "3"), 1, &[], &[]);
-        fixture.dispatch();
-        assert_eq!(
-            active_workspace(&fixture),
-            1,
-            "activate alone must not switch workspaces"
-        );
-        fixture.request(manager, 0, &[], &[]); // commit
-        fixture.dispatch();
-        assert_eq!(active_workspace(&fixture), 3, "commit applies the batch");
-
-        // A stopped manager's queued batch is dropped, never applied.
-        fixture.request(handle(&handles, "4"), 1, &[], &[]);
-        fixture.dispatch();
-        fixture.request(manager, 1, &[], &[]); // stop
-        fixture.dispatch();
-        assert_eq!(active_workspace(&fixture), 3);
-        assert!(fixture.state.ext_workspace_state.pending.is_empty());
-        assert!(fixture.state.ext_workspace_state.managers.is_empty());
-    }
-
-    #[test]
-    fn a_repeated_activate_does_not_bounce_back_with_auto_back_and_forth() {
-        if run_isolated(
-            "TIDEWM_TEST_EXT_WORKSPACE_REPEAT",
-            concat!(
-                module_path!(),
-                "::a_repeated_activate_does_not_bounce_back_with_auto_back_and_forth"
-            ),
-            CONFIG,
-        ) {
-            return;
-        }
-        let (mut fixture, _) = Fixture::with_window();
-        let (registry, name) = registry_with_manager(&mut fixture);
-        let manager = registry + 1;
-        let handles = bind_manager(&mut fixture, registry, name, manager);
-
-        fixture.request(handle(&handles, "2"), 1, &[], &[]);
-        fixture.request(handle(&handles, "2"), 1, &[], &[]);
-        fixture.request(manager, 0, &[], &[]);
-        fixture.dispatch();
-        assert_eq!(active_workspace(&fixture), 2);
-    }
-
-    #[test]
-    fn each_manager_commits_its_own_activations() {
-        if run_isolated(
-            "TIDEWM_TEST_EXT_WORKSPACE_TWO_MANAGERS",
-            concat!(module_path!(), "::each_manager_commits_its_own_activations"),
-            CONFIG,
-        ) {
-            return;
-        }
-        let (mut fixture, _) = Fixture::with_window();
-        let (registry, name) = registry_with_manager(&mut fixture);
-        let first = registry + 1;
-        let second = registry + 2;
-        let _first_handles = bind_manager(&mut fixture, registry, name, first);
-        let second_handles = bind_manager(&mut fixture, registry, name, second);
-
-        // The same client's second manager owns its handles: activating one
-        // and committing that manager switches, even with the first live.
-        fixture.request(handle(&second_handles, "2"), 1, &[], &[]);
-        fixture.request(second, 0, &[], &[]);
-        fixture.dispatch();
-        assert_eq!(active_workspace(&fixture), 2);
-
-        // Stopping the first manager leaves the second fully working.
-        fixture.request(first, 1, &[], &[]);
-        fixture.dispatch();
-        fixture.request(handle(&second_handles, "3"), 1, &[], &[]);
-        fixture.request(second, 0, &[], &[]);
-        fixture.dispatch();
-        assert_eq!(active_workspace(&fixture), 3);
-    }
-}
+#[path = "ext_workspace_tests.rs"]
+mod tests;

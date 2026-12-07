@@ -20,6 +20,7 @@ use super::{
 /// Workspace-owned window placement: layout trees, floating tags, pins,
 /// scratchpads and the Classic Depth Deck (plan step 8c). Lives in
 /// `SpatialState::workspaces`.
+#[derive(Default)]
 pub struct WorkspaceState {
     pub(crate) layout: Layouts,
     /// (output, workspace) tag for every *floating* window. Tiled windows
@@ -87,6 +88,9 @@ pub struct WorkspaceState {
     /// Structural parked-window state for Classic workspaces. This remains
     /// empty unless the opt-in `classic_depth` feature is used.
     pub(crate) classic_depth: crate::classic_depth::ClassicDepthDeck,
+    /// Session-only per-(output, workspace) name overrides (`Some(name)` sets a
+    /// runtime name; `None` clears a config `workspace_name`). Cleared on reload.
+    pub(crate) workspace_name_overrides: HashMap<(String, u32), Option<String>>,
 }
 
 /// Fiw's transfer rule: keep the number if vacant, otherwise choose the
@@ -594,16 +598,8 @@ impl Tide {
     /// unknown name, the same "bad input, log and no-op" convention an
     /// invalid numeric workspace used before names existed.
     pub(crate) fn resolve_workspace_ref(&self, r: &WorkspaceRef) -> Option<u32> {
-        match r {
-            WorkspaceRef::Number(n) => Some(*n),
-            WorkspaceRef::Name(name) => {
-                let resolved = self.config.workspace_names.get(name).copied();
-                if resolved.is_none() {
-                    tracing::warn!(name, "Unknown workspace name, ignoring");
-                }
-                resolved
-            }
-        }
+        let output = self.primary_output().map(|o| o.name());
+        self.resolve_workspace_ref_on(output.as_deref(), r)
     }
 
     /// Workspace numbers shared by IPC and ext-workspace: populated and active

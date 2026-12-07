@@ -738,6 +738,20 @@ fn async_cursor_move_defaults_on_and_can_be_switched_off() {
 }
 
 #[test]
+fn display_power_options_default_on_and_accept_false() {
+    let defaults = parse_default_config();
+    assert!(defaults.lid_close_disables_panel);
+    assert!(defaults.dpms_wake_on_input);
+
+    let off = Config::from_raw(lower_entries(&wave_entries(
+        "lid_close_disables_panel = false\ndpms_wake_on_input = false\n",
+    )))
+    .0;
+    assert!(!off.lid_close_disables_panel);
+    assert!(!off.dpms_wake_on_input);
+}
+
+#[test]
 fn allow_tearing_parses_global_output_and_rule_policies() {
     let default = parse_default_config();
     assert!(!default.allow_tearing);
@@ -1246,6 +1260,8 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         adaptive_sync: AdaptiveSync::Off,
         allow_tearing: false,
         async_cursor_move: true,
+        lid_close_disables_panel: true,
+        dpms_wake_on_input: true,
         master_orientation: MasterOrientation::Left,
         bsp_split_bias: SplitBias::Auto,
         pseudo_tile_scale: 0.7,
@@ -4954,7 +4970,9 @@ fn logged_config_warnings_reach_the_warning_list() {
     assert!(
         warnings
             .iter()
-            .any(|w| w.starts_with("Expected a shadow RGBA color") && w.contains("not-a-color")),
+            .any(|w| w.starts_with(&format!("{}:2: ", main.display()))
+                && w.contains("Expected a shadow RGBA color")
+                && w.contains("not-a-color")),
         "{warnings:?}"
     );
     assert!(
@@ -5015,14 +5033,15 @@ fn unknown_gesture_and_switch_actions_reach_the_warning_list() {
     let (_, config, warnings) =
         Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
     assert!(config.switch_events.lid_close.is_none());
-    for (key, action) in [
-        ("swipe_left", "not-an-action"),
-        ("lid_close", "also-not-an-action"),
+    for (line, key, action) in [
+        (3, "swipe_left", "not-an-action"),
+        (7, "lid_close", "also-not-an-action"),
     ] {
+        let prefix = format!("{}:{line}: Unknown action", main.display());
         assert!(
             warnings
                 .iter()
-                .any(|w| w.starts_with("Unknown action") && w.contains(key) && w.contains(action)),
+                .any(|w| w.starts_with(&prefix) && w.contains(key) && w.contains(action)),
             "{key}: {warnings:?}"
         );
     }

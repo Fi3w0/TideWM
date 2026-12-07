@@ -13,6 +13,7 @@ mod pnp_ids;
 mod pnp_vendors;
 pub(crate) mod presentation;
 mod scene;
+pub mod seat;
 mod session;
 pub mod udev;
 mod vrr_commit;
