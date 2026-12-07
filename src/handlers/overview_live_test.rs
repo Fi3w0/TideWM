@@ -9,6 +9,9 @@ use smithay::{
     utils::Point,
 };
 
+#[path = "overview_scene_test.rs"]
+mod overview_scene_test;
+
 pub(super) const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\n\
 gaps = 0\nanimations {\n enabled = false\n}\noverview {\n live = true\n}\n";
 pub(super) const OUTPUT: &str = "pointer-output";
@@ -316,4 +319,67 @@ fn a_session_lock_refuses_and_hides_the_overview() {
     assert!(!f.state.live_overview_owns(&output));
     f.state.has_active_animation();
     assert!(f.state.live_overview.is_none());
+}
+
+#[test]
+fn subscribers_hear_the_overview_open_move_and_close_in_order() {
+    if isolated(
+        "TIDEWM_OVERVIEW_EVENTS_CHILD",
+        "subscribers_hear_the_overview_open_move_and_close_in_order",
+    ) {
+        return;
+    }
+    use std::io::{Read, Write};
+    let (mut f, _) = Fixture::with_window();
+    let windows = populate(&mut f);
+    let _ipc = crate::ipc::init(&mut f.event_loop).unwrap();
+    let mut subscriber =
+        std::os::unix::net::UnixStream::connect(crate::session_env::get("TIDEWM_SOCKET").unwrap())
+            .unwrap();
+    subscriber
+        .write_all(b"{\"request\":\"subscribe\",\"events\":[\"overview\"]}\n")
+        .unwrap();
+    subscriber.set_nonblocking(true).unwrap();
+    for _ in 0..8 {
+        f.dispatch();
+        if !f.state.ipc.subscribers.is_empty() {
+            break;
+        }
+    }
+    let drain = |subscriber: &mut std::os::unix::net::UnixStream| {
+        let mut bytes = Vec::new();
+        match subscriber.read_to_end(&mut bytes) {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            other => panic!("unexpected subscriber read: {other:?}"),
+        }
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|line| line.get("event").is_some())
+            .collect::<Vec<_>>()
+    };
+    drain(&mut subscriber);
+
+    action(&mut f, "overview-open");
+    key(&mut f, Keysym::Down);
+    key(&mut f, Keysym::Return);
+    let events = drain(&mut subscriber);
+    let story: Vec<(String, bool, String)> = events
+        .iter()
+        .map(|event| {
+            assert_eq!(event["event"], "overview-changed");
+            (
+                event["data"]["phase"].as_str().unwrap().to_string(),
+                event["data"]["open"].as_bool().unwrap(),
+                event["data"]["selected"].to_string(),
+            )
+        })
+        .collect();
+    let phases: Vec<&str> = story.iter().map(|(phase, _, _)| phase.as_str()).collect();
+    assert_eq!(phases, ["open", "open", "closing", "closed"], "{story:?}");
+    assert_eq!(story[0].2, id(&f, &windows[1]).to_string());
+    assert_eq!(story[1].2, id(&f, &windows[2]).to_string());
+    assert!(story[2].1 && !story[3].1);
+    drop(subscriber);
 }
