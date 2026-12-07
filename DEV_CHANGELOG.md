@@ -252,6 +252,23 @@ Every TideWM release in full technical detail, newest first. For a short summary
   pulse on, 20 s of `Compositing frame` trace lines): `animation_fps = 60` drew
   60.7 frames/s, `20` drew 20.3, `0` drew 71.6 (the debug build does not reach
   the host refresh).
+- `state/border_pacing.rs`: ride-along. `deadlines` now stores a `StepDeadline`
+  per output (`due`, `step`, `ridden`). `note_border_frame` marks the output
+  `ridden` when the frame was drawn before the previous deadline's `wake_at`,
+  that is by other damage (a client commit, a wallpaper video) and not by the
+  border wake. While a frame was ridden within the last two steps,
+  `wake_at` is `due + step - step / 16` instead of `due`, so a frame drawn in
+  that window advances the border and moves `due` on, and the border wake is
+  skipped. With no such frame the late wake draws the step. When the other
+  source stops, `ridden` ages out after two steps and the output wakes at each
+  step as before. `border_step_passed`, `border_frame_due` and
+  `border_step_delay` all read `wake_at`, so the udev maintenance timer, the
+  winit tick and the re-arm check stay consistent. The phase is still the
+  wall-clock quantized step, `animation_fps = 0` never has a deadline, and any
+  other animation keeps the full-rate chain. Test:
+  `border_rides_along_on_frames_other_damage_draws` in `output_pacing_test.rs`
+  (144 Hz chain, cap 60, 63 fps client): about 96 frames per second before,
+  63 to 64 after, and about 60 once the client stops.
 
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 
