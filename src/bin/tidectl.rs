@@ -25,6 +25,7 @@
 //! A bar widget runs it as a persistent process and parses stdout instead
 //! of polling the one-shot queries -- instant updates, no busy loop.
 
+mod tidectl_chooser;
 mod tidectl_completions;
 mod tidectl_diagnostics;
 mod tidectl_ebb;
@@ -146,6 +147,14 @@ fn main() {
                 None => fail("usage: tidectl completions bash|zsh|fish"),
             }
         }
+        "chooser-schema" => match tidectl_chooser::schema(&args[1..]) {
+            Ok(text) => return print!("{text}"),
+            Err(message) => fail(&message),
+        },
+        "chooser-test" => match tidectl_chooser::run_test(&args[1..]) {
+            Ok(report) => return println!("{report}"),
+            Err(message) => fail(&message),
+        },
         "doctor" => {
             let json_output =
                 parse_doctor_args(&args[1..], json_output).unwrap_or_else(|message| fail(&message));
