@@ -28,3 +28,14 @@ Covers TODO items: "Idle empty-frame wakeup (native audit 2026-11-09)",
 ## Log
 
 Evidence: `.hermes/worklogs/perf-2026-12-07/`.
+
+- 2026-12-07 live baseline (normal config, 60 s): DP-4 189 fps (border animation
+  re-arms every frame), HDMI 79 fps (video wallpaper), 12.8% of a core, ~0.35 ms
+  CPU per frame. Empty frames 0 to 0.3/s: the 16-20/s finding does not reproduce.
+- 2026-12-07 effects-off native run (session-only config copy, wallpapers paused,
+  100 s, restored after): HDMI 23.5 fps, DP-4 still 186.6 fps with 340.8 redraw
+  requests/s, `animation_active` false. A client on DP-4 (Spotify, Firefox,
+  Vesktop or the Abyssal panel) commits at about refresh rate. Next:
+  `perf/redraw-sources` to name it.
+- Fi3w0 approved `border.animation_fps`, default 60, 0 = refresh:
+  `feat/border-animation-fps`.
