@@ -47,3 +47,25 @@ fn duplicate_path_reservation_does_not_replace_original() {
     assert!(!remove_session_if_same(&mut sessions, &path, &duplicate));
     assert!(Arc::ptr_eq(sessions.get(&path).unwrap(), &original));
 }
+
+#[test]
+fn portal_interfaces_introspect_as_well_formed_xml() {
+    use crate::tide_core::dbus_introspection_test::assert_introspection_well_formed;
+
+    let (sender, _source) = smithay::reexports::calloop::channel::channel();
+    let registry = Arc::new(crate::screencast::ipc::ScreencastRegistry::new(
+        sender.clone(),
+    ));
+    let (portal, sessions) = Portal::new(
+        Arc::new(Mutex::new(Vec::new())),
+        sender,
+        Arc::new(AtomicU64::new(1)),
+        registry,
+    );
+    assert_introspection_well_formed(&portal);
+    assert_introspection_well_formed(&SessionObject {
+        path: OwnedObjectPath::try_from("/org/freedesktop/portal/session/test").unwrap(),
+        sessions,
+        entry: session_entry(),
+    });
+}

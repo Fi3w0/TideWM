@@ -186,13 +186,13 @@ struct Mutter {
 
 #[interface(name = "org.gnome.Mutter.ScreenCast")]
 impl Mutter {
-    /// Present mainly so a real portal client never sees `UnknownProperty`
-    /// on a `Get` for it -- some clients read this before deciding whether
-    /// to proceed at all, so an absent property risks rejecting the whole
-    /// backend before `CreateSession` is ever tried, which is worse than
-    /// reporting a best-effort number. The value itself (matching recent
-    /// Mutter releases at the time of writing) is not cross-checked
-    /// against Mutter's own source -- see the module doc's honesty note.
+    // Present mainly so a real portal client never sees `UnknownProperty`
+    // on a `Get` for it -- some clients read this before deciding whether
+    // to proceed at all, so an absent property risks rejecting the whole
+    // backend before `CreateSession` is ever tried, which is worse than
+    // reporting a best-effort number. The value itself (matching recent
+    // Mutter releases at the time of writing) is not cross-checked
+    // against Mutter's own source -- see the module doc's honesty note.
     #[zbus(property)]
     fn version(&self) -> i32 {
         4

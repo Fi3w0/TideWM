@@ -201,22 +201,22 @@ impl Portal {
         CURSOR_MODES
     }
 
-    /// Claims support for interface version 3 (adds `source_type` to each
-    /// stream, which `start` below sets) -- not the current upstream version
-    /// 6, since `restore_data`/`persist_mode`/`mapping_id`/`pipewire-serial`
-    /// (versions 4-6) aren't implemented. Claiming a version this backend
-    /// doesn't back would invite a frontend to rely on fields that never
-    /// arrive.
-    ///
-    /// `name = "version"` matters: `org.freedesktop.impl.portal.ScreenCast.xml`
-    /// declares this one property lowercase (unlike `AvailableCursorModes`/
-    /// `AvailableSourceTypes`, which are PascalCase), and zbus's default
-    /// PascalCase-ing would otherwise export it as `Version`. xdg-desktop-portal's
-    /// frontend does a case-sensitive lookup for `version` to decide whether the
-    /// backend is new enough to bother mirroring `AvailableCursorModes` at all --
-    /// get the case wrong and that lookup silently reads 0, so it never binds
-    /// `AvailableCursorModes` and every client's requested cursor mode reads back
-    /// as unavailable, forever, with no error anywhere on TideWM's side to see.
+    // Claims support for interface version 3 (adds `source_type` to each
+    // stream, which `start` below sets) -- not the current upstream version
+    // 6, since `restore_data`/`persist_mode`/`mapping_id`/`pipewire-serial`
+    // (versions 4-6) aren't implemented. Claiming a version this backend
+    // doesn't back would invite a frontend to rely on fields that never
+    // arrive.
+    //
+    // `name = "version"` matters: `org.freedesktop.impl.portal.ScreenCast.xml`
+    // declares this one property lowercase (unlike `AvailableCursorModes`/
+    // `AvailableSourceTypes`, which are PascalCase), and zbus's default
+    // PascalCase-ing would otherwise export it as `Version`. xdg-desktop-portal's
+    // frontend does a case-sensitive lookup for `version` to decide whether the
+    // backend is new enough to bother mirroring `AvailableCursorModes` at all --
+    // get the case wrong and that lookup silently reads 0, so it never binds
+    // `AvailableCursorModes` and every client's requested cursor mode reads back
+    // as unavailable, forever, with no error anywhere on TideWM's side to see.
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
         3
@@ -291,10 +291,10 @@ impl Portal {
         Ok((RESPONSE_SUCCESS, results))
     }
 
-    /// Honors the portal source-type bitmask and `cursor_mode`.
-    /// `multiple`, `restore_data`, and `persist_mode` are read by no one --
-    /// this backend never offers more than one stream and never persists,
-    /// so there is nothing to do with them.
+    // Honors the portal source-type bitmask and `cursor_mode`.
+    // `multiple`, `restore_data`, and `persist_mode` are read by no one --
+    // this backend never offers more than one stream and never persists,
+    // so there is nothing to do with them.
     async fn select_sources(
         &self,
         _handle: OwnedObjectPath,
