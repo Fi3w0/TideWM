@@ -545,7 +545,9 @@ impl Tide {
     /// Send frame callbacks only to windows which this output actually
     /// rendered. `placements` is that frame's scene from `render_placements`.
     /// A window asleep under Depth gets none here; the Depth tick trickles
-    /// it one per second instead (`send_depth_sleep_frames`).
+    /// it one per second instead (`send_depth_sleep_frames`). An unfocused
+    /// window under `rule { max_fps }` is answered at its cap instead
+    /// (`frame_cap_allows`).
     pub(crate) fn send_window_frames(
         &self,
         output: &Output,
@@ -557,6 +559,9 @@ impl Tide {
                 .surface()
                 .is_some_and(|surface| self.depth_asleep(surface))
             {
+                continue;
+            }
+            if !self.frame_cap_allows(&placement.window, output, time) {
                 continue;
             }
             placement
