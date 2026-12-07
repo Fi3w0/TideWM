@@ -237,8 +237,9 @@ impl Tide {
     }
 
     fn toast_chooser_failure(&mut self) {
-        if self.toast.is_some() || !matches!(self.session_lock, crate::state::SessionLock::Unlocked)
-        {
+        // The failure replaces any toast on screen: it explains why the
+        // picker that follows is not the one the user configured.
+        if !matches!(self.session_lock, crate::state::SessionLock::Unlocked) {
             return;
         }
         self.toast = crate::toast::Toast::new(
