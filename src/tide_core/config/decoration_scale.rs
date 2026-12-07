@@ -65,9 +65,11 @@ mod tests {
 
     #[test]
     fn border_width_and_radius_scale_linearly() {
-        let mut border = BorderConfig::default();
-        border.width = 4.0;
-        border.radius_offset = 2.0;
+        let border = BorderConfig {
+            width: 4.0,
+            radius_offset: 2.0,
+            ..BorderConfig::default()
+        };
         let scaled = border.scaled(0.5);
         assert_eq!(scaled.width, 2.0);
         assert_eq!(scaled.radius_offset, 1.0);
@@ -77,8 +79,10 @@ mod tests {
 
     #[test]
     fn rounding_radii_scale_and_keep_the_shape() {
-        let mut rounding = RoundingConfig::default();
-        rounding.radii = [12.0, 8.0, 4.0, 0.0];
+        let rounding = RoundingConfig {
+            radii: [12.0, 8.0, 4.0, 0.0],
+            ..RoundingConfig::default()
+        };
         let scaled = rounding.scaled(0.25);
         assert_eq!(scaled.radii, [3.0, 2.0, 1.0, 0.0]);
         assert_eq!(scaled.power, rounding.power);
@@ -87,11 +91,13 @@ mod tests {
 
     #[test]
     fn shadow_geometry_scales_but_color_and_opacity_do_not() {
-        let mut shadow = ShadowConfig::default();
-        shadow.softness = 32.0;
-        shadow.spread = -4.0;
-        shadow.offset = (0.0, 10.0);
-        shadow.corner_radius = 12.0;
+        let shadow = ShadowConfig {
+            softness: 32.0,
+            spread: -4.0,
+            offset: (0.0, 10.0),
+            corner_radius: 12.0,
+            ..ShadowConfig::default()
+        };
         let scaled = shadow.scaled(0.5);
         assert_eq!(scaled.softness, 16.0);
         assert_eq!(scaled.spread, -2.0);
@@ -107,8 +113,10 @@ mod tests {
     /// count as the proportional full-size one at every fractional scale.
     #[test]
     fn scaled_borders_round_to_whole_physical_pixels_at_fractional_scales() {
-        let mut border = BorderConfig::default();
-        border.width = 4.0;
+        let border = BorderConfig {
+            width: 4.0,
+            ..BorderConfig::default()
+        };
         for (output_scale, zoom, expected) in [
             (1.25, 0.5, 3.0),
             (1.5, 0.5, 3.0),
