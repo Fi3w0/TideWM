@@ -20,6 +20,7 @@ pub(crate) mod media_activity;
 pub(crate) mod ocean;
 pub(crate) mod output_defaults;
 pub(crate) mod output_layout;
+pub(crate) mod overview;
 pub(crate) mod perf_output;
 pub(crate) mod placement;
 pub(crate) mod redraw;

@@ -1231,6 +1231,7 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         swim: SwimConfig::default(),
         compass: CompassConfig::default(),
         minimap: MinimapConfig::default(),
+        overview: OverviewConfig::default(),
         animations: WindowAnimationsConfig::default(),
         cascade: CascadeLiquidConfig::default(),
         workspace_transition: WorkspaceTransitionConfig::default(),
