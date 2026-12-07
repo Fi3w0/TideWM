@@ -325,14 +325,22 @@ impl Tide {
         &self,
         placement: &crate::placement::PlacedWindow,
     ) -> crate::window_animation::VisualSample {
-        let mut sample = self.base_window_visual_sample(placement.surface());
+        // A scaled placement (the live overview card) keeps animation offsets
+        // out: they are real pixels and would not scale with the window.
+        let mut sample = if placement.animate_lifecycle {
+            self.base_window_visual_sample(placement.surface())
+        } else {
+            crate::window_animation::VisualSample::default()
+        };
         // Ocean's interactive viscosity is sampled in world coordinates,
         // while this shared renderer consumes view pixels. The ordinary
         // placement already applies the camera transform to `rect`; apply
         // the same transform to the temporary viscosity correction or a
         // zoomed-out drag makes the window grow and a zoomed-in drag makes it
         // shrink for the duration of the grab.
-        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+        if placement.animate_lifecycle
+            && self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
+        {
             if let Some(surface) = placement.surface() {
                 if let Some(viscosity) = self.physics.window_viscosity.get(surface) {
                     if let Some(window) = self.mapped_toplevel_window(surface) {
@@ -725,6 +733,7 @@ impl Tide {
                         rounded_program.cloned(),
                         entry.is_floating(),
                         entry.is_fullscreen(),
+                        entry.decoration_scale,
                     );
                     result.extend(popups);
                     // A group's tabs sit above its own window and below

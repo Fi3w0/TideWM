@@ -10,7 +10,7 @@
 use smithay::{
     desktop::Window,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, Rectangle},
+    utils::{Logical, Point, Rectangle, Size},
 };
 
 /// Whether a placement is part of the spatial engine's authoritative scene or
@@ -55,6 +55,27 @@ pub(crate) fn translated_rect(
     rect
 }
 
+/// Maps `rect` through a uniform scale about `origin` (`origin + p * scale`),
+/// rounding each edge once. Adjacent rectangles keep sharing their edge, so
+/// scaled tiles never open a one pixel seam.
+// Consumed by `PlacedWindow::transformed`, itself waiting for the overview scene.
+#[allow(dead_code)]
+pub(crate) fn scaled_rect(
+    rect: Rectangle<i32, Logical>,
+    scale: f64,
+    origin: Point<f64, Logical>,
+) -> Rectangle<i32, Logical> {
+    let edge = |from: i32, shift: f64| (shift + f64::from(from) * scale).round() as i32;
+    let left = edge(rect.loc.x, origin.x);
+    let top = edge(rect.loc.y, origin.y);
+    let right = edge(rect.loc.x + rect.size.w, origin.x);
+    let bottom = edge(rect.loc.y + rect.size.h, origin.y);
+    Rectangle::new(
+        Point::from((left, top)),
+        Size::from(((right - left).max(1), (bottom - top).max(1))),
+    )
+}
+
 /// One window positioned in an output's model-neutral render scene.
 ///
 /// `rect` remains in global logical coordinates, matching Smithay `Space` and
@@ -73,6 +94,13 @@ pub(crate) struct PlacedWindow {
     pub(crate) content_sizing: ContentSizing,
     pub(crate) kind: PlacementKind,
     pub(crate) stack: PlacementStack,
+    /// Factor applied to border width, corner radii and shadow geometry, so
+    /// decoration shrinks with a scaled placement instead of staying at full
+    /// size around a small window. `1.0` leaves decoration untouched.
+    pub(crate) decoration_scale: f64,
+    /// Whether open, move and physics animations offset this placement.
+    /// Those offsets are in real pixels, so a scaled placement turns them off.
+    pub(crate) animate_lifecycle: bool,
 }
 
 impl PlacedWindow {
@@ -86,6 +114,8 @@ impl PlacedWindow {
             content_sizing: ContentSizing::Committed,
             kind: PlacementKind::Tiled,
             stack: PlacementStack::Normal,
+            decoration_scale: 1.0,
+            animate_lifecycle: true,
         }
     }
 
@@ -99,6 +129,8 @@ impl PlacedWindow {
             content_sizing: ContentSizing::FitPlacement,
             kind: PlacementKind::Tiled,
             stack: PlacementStack::Normal,
+            decoration_scale: 1.0,
+            animate_lifecycle: true,
         }
     }
 
@@ -127,6 +159,35 @@ impl PlacedWindow {
         self
     }
 
+    // Consumed by the live overview scene, which lands in the next phase.
+    #[allow(dead_code)]
+    pub(crate) fn with_decoration_scale(mut self, scale: f64) -> Self {
+        self.decoration_scale = scale.clamp(0.01, 16.0);
+        self
+    }
+
+    // Consumed by the live overview scene, which lands in the next phase.
+    #[allow(dead_code)]
+    pub(crate) fn without_lifecycle_animation(mut self) -> Self {
+        self.animate_lifecycle = false;
+        self
+    }
+
+    /// Maps this placement through a uniform scale about `origin`: a model
+    /// point `p` lands on `origin + p * scale`. Each edge is rounded once, so
+    /// tiles that shared an edge before still share it, at any scale. The
+    /// view scale and the decoration scale follow, which keeps borders,
+    /// radii and shadows in proportion with the window.
+    // Consumed by the live overview scene, which lands in the next phase.
+    #[allow(dead_code)]
+    pub(crate) fn transformed(mut self, scale: f64, origin: Point<f64, Logical>) -> Self {
+        self.rect = scaled_rect(self.rect, scale, origin);
+        self.view_offset = Point::from((self.view_offset.x * scale, self.view_offset.y * scale));
+        self.view_scale = (self.view_scale * scale).max(0.05);
+        self.decoration_scale = (self.decoration_scale * scale).clamp(0.01, 16.0);
+        self
+    }
+
     pub(crate) fn surface(&self) -> Option<&WlSurface> {
         self.window.toplevel().map(|toplevel| toplevel.wl_surface())
     }
@@ -151,7 +212,6 @@ impl PlacedWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smithay::utils::Size;
 
     #[test]
     fn translated_rect_rounds_the_shared_view_transform_once() {
@@ -166,5 +226,31 @@ mod tests {
     fn zero_view_transform_preserves_the_spatial_rect() {
         let rect = Rectangle::new(Point::from((-20, 5)), Size::from((80, 60)));
         assert_eq!(translated_rect(rect, Point::from((0.0, 0.0))), rect);
+    }
+
+    #[test]
+    fn scaled_tiles_keep_sharing_their_edges_at_fractional_scales() {
+        // Two tiles that touch at x = 333 and no gap between them.
+        let left = Rectangle::new(Point::from((0, 0)), Size::from((333, 200)));
+        let right = Rectangle::new(Point::from((333, 0)), Size::from((667, 200)));
+        for scale in [0.5, 0.375, 0.3, 1.0 / 3.0, 0.625, 0.7] {
+            let origin = Point::from((13.4, 7.7));
+            let a = scaled_rect(left, scale, origin);
+            let b = scaled_rect(right, scale, origin);
+            assert_eq!(a.loc.x + a.size.w, b.loc.x, "seam at scale {scale}");
+        }
+    }
+
+    #[test]
+    fn scaled_rect_at_unit_scale_is_the_identity() {
+        let rect = Rectangle::new(Point::from((-20, 5)), Size::from((81, 63)));
+        assert_eq!(scaled_rect(rect, 1.0, Point::from((0.0, 0.0))), rect);
+    }
+
+    #[test]
+    fn scaled_rect_never_collapses_below_one_pixel() {
+        let rect = Rectangle::new(Point::from((10, 10)), Size::from((2, 2)));
+        let scaled = scaled_rect(rect, 0.1, Point::from((0.0, 0.0)));
+        assert!(scaled.size.w >= 1 && scaled.size.h >= 1);
     }
 }

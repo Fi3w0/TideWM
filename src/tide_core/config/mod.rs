@@ -63,6 +63,7 @@ pub use animation::{
 };
 
 mod decoration;
+pub(crate) mod decoration_scale;
 use decoration::{
     apply_border_block, apply_border_override_block, apply_caustics_block, apply_frost_block,
     apply_frost_override_block, apply_popup_block, apply_rounding_block,

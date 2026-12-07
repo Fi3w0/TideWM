@@ -34,6 +34,7 @@ pub(crate) mod output_modes;
 mod overview_cards;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
 mod physics;
+mod placement_decoration;
 mod render;
 #[cfg(test)]
 pub(crate) use render::RENDER_PLACEMENTS_CALLS;
@@ -42,6 +43,7 @@ mod session;
 mod spatial;
 mod visible_stack;
 mod wayland_socket;
+mod window_surface;
 pub(crate) use visible_stack::VisibleSurface;
 mod workspace;
 mod workspace_names;
