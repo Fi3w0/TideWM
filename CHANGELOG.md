@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- `rule { max_fps = N }` caps how often an unfocused window gets frame callbacks, from 1 to 1000 a second, so an app that redraws on every callback (a video, a music app, a browser) stops driving the output at full refresh rate. It is off unless you set it, and the focused window is never limited. Apps that pace themselves only through FIFO are not limited.
 - Limit native pointer-motion redraws to outputs the cursor can touch.
 - Skip offscreen framebuffer setup when a window or layer backdrop has no damage.
 - Trackpoints and trackballs can have their own libinput settings in `input { trackpoint { } }` and `input { trackball { } }` (same keys as `mouse { }`, applied on top of it). `input { device "<name>" { } }` also takes `scroll_method`. Nothing changes unless you set these keys.
