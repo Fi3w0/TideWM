@@ -2,6 +2,37 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- `tide_core/redraw_sources.rs`: `RedrawSources`, one bounded counter map
+  per output (32 keys, then `other`) of redraw requests by source.
+  `RedrawSource` is Window (app_id, then title, then `unknown`), Layer
+  (namespace), Role (the surface role of a root that is neither window nor
+  layer: cursor, popup, lock, dnd icon) or Caller (`#[track_caller]`
+  location). Entries are searched linearly and compared without
+  allocation, so only a new key allocates. Display keys are the app_id,
+  `layer:<ns>`, `role:<role>` and `call:<file>:<line>`.
+- `state/redraw_requests.rs`: the redraw request functions moved out of
+  `render.rs` with their comments. `request_redraw` and
+  `request_output_redraw` are `#[track_caller]`; a global request records
+  once for each output in `Space`. A commit records at its post-handling
+  `request_surface_commit_redraw`; the pre-handling
+  `request_surface_commit_predamage` damages the same outputs without
+  counting, so one commit shows once. A window commit is recorded only for
+  outputs that `request_surface_changes` newly marks, and not at all while
+  a global request is already pending (the global's source shows instead).
+  Subsurfaces count under their root's role or window.
+- `ipc.rs`: each `perf` output carries `redraw_sources` (cumulative), on
+  every backend, beside `native_render` (udev only). Dropped with the
+  output in `remove_layer_output`.
+- `bin/tidectl_perf_sources`: `tidectl perf` text prints per-output rates
+  and the top 8 sources per second over the window; `--json` adds
+  `redraw_sources_window` (counts over the window). Counters that went
+  backwards (a reconnected output) count their whole second value.
+- Tests: `handlers/redraw_sources_test.rs` (window app_id, unknown, caller
+  lines, layer namespace through a real client), the bounded counter unit
+  tests and the window-delta tests.
+
 ## 0.92.0: Config diagnostics, monitor identity, IPC queries and new actions
 
 - `state/focus.rs`: `refocus_after_hide` now skips windows whose owning
