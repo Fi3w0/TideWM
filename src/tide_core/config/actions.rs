@@ -369,6 +369,11 @@ pub enum Action {
     /// grid of every workspace on the current output. See `overview.rs`,
     /// `Tide::toggle_overview`.
     ToggleOverview,
+    /// Opens the overview. With `overview { live = true }` that is the live
+    /// rows; otherwise the schematic overview, if it is not already open.
+    OverviewOpen,
+    /// Closes the overview back to the current workspace.
+    OverviewClose,
     /// Parks the focused ordinary tiled window in its Classic workspace's
     /// Depth Deck. No-op unless `classic_depth.enabled` is true.
     SinkWindow,
@@ -824,6 +829,8 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "master-grow" => Some(Action::GrowMaster),
         "master-shrink" => Some(Action::ShrinkMaster),
         "toggle-overview" => Some(Action::ToggleOverview),
+        "overview-open" => Some(Action::OverviewOpen),
+        "overview-close" => Some(Action::OverviewClose),
         "sink-window" => Some(Action::SinkWindow),
         "dive" => Some(Action::Dive),
         "depth-next" => Some(Action::DepthNext),

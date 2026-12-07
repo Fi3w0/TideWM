@@ -46,6 +46,19 @@ pub(crate) enum PlacementStack {
     Fullscreen,
 }
 
+/// How an overview card is marked. Outside the overview every placement is
+/// `Plain` and keeps whatever focus decoration the window really has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum CardEmphasis {
+    #[default]
+    Plain,
+    /// The card the keyboard or a click will pick: it wears the active
+    /// border whatever the real focus is.
+    Selected,
+    /// The card under the pointer: a faint version of the active border.
+    Hovered,
+}
+
 /// Applies a fractional camera/view translation at the final logical-pixel
 /// boundary. Shared by compositor-owned chrome which follows a placement but
 /// does not consume the full window animation sample.
@@ -60,8 +73,6 @@ pub(crate) fn translated_rect(
 /// Maps `rect` through a uniform scale about `origin` (`origin + p * scale`),
 /// rounding each edge once. Adjacent rectangles keep sharing their edge, so
 /// scaled tiles never open a one pixel seam.
-// Consumed by `PlacedWindow::transformed`, itself waiting for the overview scene.
-#[allow(dead_code)]
 pub(crate) fn scaled_rect(
     rect: Rectangle<i32, Logical>,
     scale: f64,
@@ -106,6 +117,14 @@ pub(crate) struct PlacedWindow {
     /// Whether open, move and physics animations offset this placement.
     /// Those offsets are in real pixels, so a scaled placement turns them off.
     pub(crate) animate_lifecycle: bool,
+    /// Overview marking. `Some` also means the real keyboard focus no longer
+    /// decides this window's border: the overview does.
+    pub(crate) emphasis: Option<CardEmphasis>,
+    /// Logical rectangle, in output coordinates, the window is cut to. `None`
+    /// draws the whole window.
+    pub(crate) clip: Option<Rectangle<i32, Logical>>,
+    /// Draw the overview's pin mark on this window's card.
+    pub(crate) pin_mark: bool,
 }
 
 impl PlacedWindow {
@@ -122,6 +141,9 @@ impl PlacedWindow {
             frame_throttle: None,
             decoration_scale: 1.0,
             animate_lifecycle: true,
+            emphasis: None,
+            clip: None,
+            pin_mark: false,
         }
     }
 
@@ -138,6 +160,9 @@ impl PlacedWindow {
             frame_throttle: None,
             decoration_scale: 1.0,
             animate_lifecycle: true,
+            emphasis: None,
+            clip: None,
+            pin_mark: false,
         }
     }
 
@@ -166,22 +191,11 @@ impl PlacedWindow {
         self
     }
 
-    // Consumed by the live overview scene, which lands in the next phase.
-    #[allow(dead_code)]
     pub(crate) fn with_frame_throttle(mut self, throttle: Option<Duration>) -> Self {
         self.frame_throttle = throttle;
         self
     }
 
-    // Consumed by the live overview scene, which lands in the next phase.
-    #[allow(dead_code)]
-    pub(crate) fn with_decoration_scale(mut self, scale: f64) -> Self {
-        self.decoration_scale = scale.clamp(0.01, 16.0);
-        self
-    }
-
-    // Consumed by the live overview scene, which lands in the next phase.
-    #[allow(dead_code)]
     pub(crate) fn without_lifecycle_animation(mut self) -> Self {
         self.animate_lifecycle = false;
         self
@@ -192,13 +206,26 @@ impl PlacedWindow {
     /// tiles that shared an edge before still share it, at any scale. The
     /// view scale and the decoration scale follow, which keeps borders,
     /// radii and shadows in proportion with the window.
-    // Consumed by the live overview scene, which lands in the next phase.
-    #[allow(dead_code)]
     pub(crate) fn transformed(mut self, scale: f64, origin: Point<f64, Logical>) -> Self {
         self.rect = scaled_rect(self.rect, scale, origin);
         self.view_offset = Point::from((self.view_offset.x * scale, self.view_offset.y * scale));
         self.view_scale = (self.view_scale * scale).max(0.05);
         self.decoration_scale = (self.decoration_scale * scale).clamp(0.01, 16.0);
+        self
+    }
+
+    pub(crate) fn with_emphasis(mut self, emphasis: CardEmphasis) -> Self {
+        self.emphasis = Some(emphasis);
+        self
+    }
+
+    pub(crate) fn with_pin_mark(mut self, pin_mark: bool) -> Self {
+        self.pin_mark = pin_mark;
+        self
+    }
+
+    pub(crate) fn with_clip(mut self, clip: Option<Rectangle<i32, Logical>>) -> Self {
+        self.clip = clip;
         self
     }
 

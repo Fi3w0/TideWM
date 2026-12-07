@@ -33,8 +33,16 @@ pub(crate) mod output_heads;
 mod output_lifecycle;
 pub(crate) mod output_modes;
 mod overview_cards;
+mod overview_decoration;
+mod overview_dim;
+mod overview_input;
+mod overview_live;
+mod overview_marks;
+mod overview_report;
+mod overview_scene;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
 mod physics;
+mod physics_prune;
 mod placement_decoration;
 mod render;
 #[cfg(test)]
@@ -262,6 +270,9 @@ pub struct Tide {
     /// otherwise. Built once when toggled on, not rebuilt every frame --
     /// see `toggle_overview`.
     pub overview: Option<crate::overview::Overview>,
+    /// The live workspace overview (`overview { live = true }`), `Some`
+    /// from the moment it opens until its close zoom has landed.
+    pub(crate) live_overview: Option<crate::tide_core::overview::session::LiveOverview>,
     /// `Some` while the whole-world minimap (`minimap.rs`) is being held
     /// open on the output that triggered it. Built once at peek-open, not
     /// rebuilt per frame -- see `open_minimap_peek`/`close_minimap_peek`.

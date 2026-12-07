@@ -535,6 +535,7 @@ impl Tide {
 
     pub(super) fn borders_possible(&self) -> bool {
         self.config.border.enabled
+            || (self.live_overview.is_some() && self.config.overview.selection_ring)
             || self.config.window_rules.iter().any(|rule| {
                 rule.border
                     .as_ref()

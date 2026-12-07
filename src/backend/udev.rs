@@ -174,6 +174,13 @@ smithay::backend::renderer::element::render_elements! {
     AnimatedSurface = smithay::backend::renderer::element::utils::RescaleRenderElement<
         WaylandSurfaceRenderElement<GlesRenderer>
     >,
+    /// A scaled overview card cut to the edge of its row. Plain surfaces only:
+    /// the rounding shader assumes it draws the whole element.
+    CroppedSurface = smithay::backend::renderer::element::utils::CropRenderElement<
+        smithay::backend::renderer::element::utils::RescaleRenderElement<
+            WaylandSurfaceRenderElement<GlesRenderer>
+        >
+    >,
     /// Rounded main surface with the same allocation-free resize transform.
     AnimatedRoundedSurface = super::presentation::SurfaceRenderIdentity<smithay::backend::renderer::element::utils::RescaleRenderElement<
         crate::decoration::RoundedSurfaceElement

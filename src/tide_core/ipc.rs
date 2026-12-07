@@ -184,6 +184,8 @@ enum Request {
     EbbStats,
     /// Active screencast sessions (requires the `screencast` feature).
     Screencasts,
+    /// The live overview's state: open or not, phase, selection and rows.
+    Overview,
     /// Answers with the window under the next left click. The reply waits
     /// for that click, Escape, another button or the timeout.
     PickWindow {
@@ -318,10 +320,13 @@ pub(crate) enum EventKind {
     Bell,
     /// `screencast-started`, `screencast-stopped`.
     Screencast,
+    /// `overview-changed`: the overview opened, closed, started to close, or
+    /// moved its selection.
+    Overview,
 }
 
 impl EventKind {
-    const ALL: [EventKind; 15] = [
+    const ALL: [EventKind; 16] = [
         EventKind::Window,
         EventKind::Workspace,
         EventKind::Focus,
@@ -337,6 +342,7 @@ impl EventKind {
         EventKind::Ebb,
         EventKind::Bell,
         EventKind::Screencast,
+        EventKind::Overview,
     ];
 
     /// Lowercase kebab string used in the ack and in the `events` array of
@@ -360,6 +366,7 @@ impl EventKind {
             EventKind::Ebb => "ebb",
             EventKind::Bell => "bell",
             EventKind::Screencast => "screencast",
+            EventKind::Overview => "overview",
         }
     }
 }
@@ -472,6 +479,9 @@ pub(crate) enum IpcEvent {
     ScreencastStopped {
         data: serde_json::Value,
     },
+    /// The live overview opened, started to close, closed, or moved its
+    /// selection. The payload is the `overview` query's answer.
+    OverviewChanged,
 }
 
 impl IpcEvent {
@@ -501,6 +511,7 @@ impl IpcEvent {
             IpcEvent::ScreencastStarted { .. } | IpcEvent::ScreencastStopped { .. } => {
                 EventKind::Screencast
             }
+            IpcEvent::OverviewChanged => EventKind::Overview,
         }
     }
 
@@ -532,6 +543,7 @@ impl IpcEvent {
             IpcEvent::SystemBell { .. } => "system-bell",
             IpcEvent::ScreencastStarted { .. } => "screencast-started",
             IpcEvent::ScreencastStopped { .. } => "screencast-stopped",
+            IpcEvent::OverviewChanged => "overview-changed",
         }
     }
 
@@ -619,6 +631,7 @@ impl IpcEvent {
             IpcEvent::ScreencastStarted { data } | IpcEvent::ScreencastStopped { data } => {
                 data.clone()
             }
+            IpcEvent::OverviewChanged => state.overview_report(),
         };
         let mut line = serde_json::to_vec(&json!({ "event": self.event_name(), "data": data }))
             .unwrap_or_else(|_| b"{\"event\":\"error\",\"data\":null}\n".to_vec());
@@ -1260,6 +1273,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
         }
         Request::Perf => json!({ "ok": true, "data": perf_snapshot_json(state) }),
         Request::Screencasts => screencasts_response(state),
+        Request::Overview => json!({ "ok": true, "data": state.overview_report() }),
         // Subscribe is intercepted upstream in `register_connection` before
         // `response_payload` ever runs, since handling it requires the
         // connection's stream (not available here). Reaching this arm means
@@ -1330,6 +1344,14 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
     }
     if let config::Action::ScreencastStop(id) = action {
         return state.stop_screencast(id);
+    }
+    match action {
+        config::Action::OverviewOpen => return state.open_overview().map_err(str::to_string),
+        config::Action::OverviewClose => {
+            state.close_overview();
+            return Ok(());
+        }
+        _ => {}
     }
     if let config::Action::SetEngine(target) = action {
         return state

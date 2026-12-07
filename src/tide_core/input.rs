@@ -1204,6 +1204,16 @@ impl Tide {
                             return FilterResult::Intercept(());
                         }
 
+                        // The live overview is modal for plain keys: arrows
+                        // and Tab move the selection, Enter picks, Escape
+                        // closes. Chords with Ctrl, Alt or Logo fall through
+                        // to the keybind table.
+                        if data.live_overview.is_some()
+                            && data.handle_overview_key(keysym, *modifiers)
+                        {
+                            return FilterResult::Intercept(());
+                        }
+
                         // Hold-to-peek the whole-world minimap (spatial
                         // roadmap S5's other half, alongside the compass).
                         // Unlike every entry in `table` below, a chord
@@ -1323,6 +1333,18 @@ impl Tide {
                     if self.udev_gpu.is_some() {
                         self.request_redraw();
                     }
+                    return;
+                }
+
+                // The live overview is modal too: the cursor moves and the
+                // card under it lights up, and no client sees the pointer.
+                if self.live_overview.is_some() {
+                    let pointer = self.seat.get_pointer().unwrap();
+                    let new_loc = self.clamp_input_device_position(
+                        &device,
+                        pointer.current_location() + event.delta(),
+                    );
+                    self.overview_pointer_motion(new_loc, event.time());
                     return;
                 }
 
@@ -1528,6 +1550,11 @@ impl Tide {
                     return;
                 };
 
+                if self.live_overview.is_some() {
+                    self.overview_pointer_motion(pos, event.time());
+                    return;
+                }
+
                 if self.minimap_peek.is_some() {
                     let pointer = self.seat.get_pointer().unwrap();
                     self.update_minimap_pointer(pos);
@@ -1609,6 +1636,22 @@ impl Tide {
                     if button_state == ButtonState::Pressed {
                         let loc = self.seat.get_pointer().unwrap().current_location();
                         self.handle_screencast_picker_button((loc.x, loc.y));
+                    }
+                    return;
+                }
+
+                // The live overview takes the press: a card picks its
+                // window, an empty row its workspace, outside the rows
+                // closes. The release is swallowed with it.
+                if self.live_overview.is_some() {
+                    if button_state == ButtonState::Pressed {
+                        self.input.suppressed_pointer_buttons.insert(button);
+                        let location = self.seat.get_pointer().unwrap().current_location();
+                        if button == BTN_LEFT {
+                            self.overview_click(location);
+                        } else {
+                            self.close_overview();
+                        }
                     }
                     return;
                 }
@@ -2197,7 +2240,13 @@ impl Tide {
                 if self.screencast_picker.is_some() {
                     return;
                 }
-                if self.minimap_peek.is_some() {
+                if self.live_overview.is_some() {
+                    if let Some(location) = self.touch_location(&event) {
+                        self.overview_click(location);
+                    }
+                    return;
+                }
+                if self.minimap_peek.is_some() || self.live_overview.is_some() {
                     return;
                 }
                 let Some(touch) = self.seat.get_touch() else {
@@ -2250,7 +2299,7 @@ impl Tide {
                 if self.screencast_picker.is_some() {
                     return;
                 }
-                if self.minimap_peek.is_some() {
+                if self.minimap_peek.is_some() || self.live_overview.is_some() {
                     return;
                 }
                 let Some(touch) = self.seat.get_touch() else {
@@ -2280,7 +2329,7 @@ impl Tide {
                 if self.screencast_picker.is_some() {
                     return;
                 }
-                if self.minimap_peek.is_some() {
+                if self.minimap_peek.is_some() || self.live_overview.is_some() {
                     return;
                 }
                 let Some(touch) = self.seat.get_touch() else {
@@ -2415,7 +2464,7 @@ impl Tide {
                 if self.screencast_picker.is_some() && !lift {
                     return;
                 }
-                if self.minimap_peek.is_some() && !lift {
+                if (self.minimap_peek.is_some() || self.live_overview.is_some()) && !lift {
                     return;
                 }
                 let tool = self.seat.tablet_seat().get_tool(&event.tool());
@@ -2517,6 +2566,11 @@ impl Tide {
                 });
                 let horizontal_amount_discrete = event.amount_v120(Axis::Horizontal);
                 let vertical_amount_discrete = event.amount_v120(Axis::Vertical);
+
+                if self.live_overview.is_some() {
+                    self.overview_wheel(vertical_amount);
+                    return;
+                }
 
                 if matches!(self.session_lock, SessionLock::Unlocked)
                     && self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
@@ -3542,6 +3596,12 @@ impl Tide {
             Action::ToggleOverview => {
                 self.toggle_overview();
             }
+            Action::OverviewOpen => {
+                if let Err(reason) = self.open_overview() {
+                    tracing::debug!(reason, "overview-open refused");
+                }
+            }
+            Action::OverviewClose => self.close_overview(),
             Action::SinkWindow => {
                 if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
                     if !self.config.ocean.depth_enabled {

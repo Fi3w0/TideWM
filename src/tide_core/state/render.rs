@@ -555,6 +555,11 @@ impl Tide {
     ) -> Option<Vec<crate::placement::PlacedWindow>> {
         #[cfg(test)]
         RENDER_PLACEMENTS_CALLS.with(|calls| calls.set(calls.get() + 1));
+        if self.live_overview_owns(output) {
+            return self
+                .overview_scene_now(output)
+                .map(|scene| scene.placements);
+        }
         match self.spatial.engine.ownership() {
             crate::config::SpatialOwnership::Workspaces => self.classic_render_placements(output),
             crate::config::SpatialOwnership::Ocean => {
@@ -734,6 +739,7 @@ impl Tide {
                         entry.is_floating(),
                         entry.is_fullscreen(),
                         entry.decoration_scale,
+                        entry.clip,
                     );
                     result.extend(popups);
                     // A group's tabs sit above its own window and below
@@ -896,6 +902,7 @@ impl Tide {
                 ));
             }
         }
+        result.extend(self.overview_pin_marks(output, placements));
         append_windows(
             self,
             renderer,
@@ -919,6 +926,7 @@ impl Tide {
         // cover them -- exactly what happened when these were spliced after
         // `space_elements` by the backends.
         result.extend(backdrop);
+        result.extend(self.overview_dim_element(output));
         append_layers(
             self,
             renderer,

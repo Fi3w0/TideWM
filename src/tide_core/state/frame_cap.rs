@@ -129,7 +129,7 @@ impl Tide {
     /// Whether a held-back window is still shown, so the timer should
     /// answer it: mapped on the desktop or drawn as an overview card.
     fn frame_cap_wanted(&self, surface: &WlSurface) -> bool {
-        surface.is_alive() && self.window_is_visible(surface)
+        surface.is_alive() && (self.window_is_visible(surface) || self.overview_shows(surface))
     }
 
     /// The window's cap as a minimum gap between callbacks, or `None` while

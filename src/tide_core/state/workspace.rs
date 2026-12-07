@@ -1999,6 +1999,10 @@ impl Tide {
     /// with changes made while it's open, so there's nothing to cache
     /// across frames the way `tab_strip_elements` caches per group.
     pub fn toggle_overview(&mut self) {
+        if self.config.overview.live && self.live_overview_supported() {
+            self.toggle_live_overview();
+            return;
+        }
         self.close_depth_deck();
         if self.overview.take().is_some() {
             self.request_redraw();

@@ -579,6 +579,10 @@ mod pointer_refresh_test;
 mod frame_throttle_test;
 
 #[cfg(test)]
+#[path = "overview_live_test.rs"]
+mod overview_live_test;
+
+#[cfg(test)]
 #[path = "pointer_wheel_test.rs"]
 mod pointer_wheel_test;
 

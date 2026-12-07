@@ -2,7 +2,11 @@
 
 use smithay::{
     backend::renderer::{
-        element::{surface::render_elements_from_surface_tree, utils::RescaleRenderElement, Kind},
+        element::{
+            surface::render_elements_from_surface_tree,
+            utils::{CropRenderElement, RescaleRenderElement},
+            Kind,
+        },
         gles::{GlesRenderer, GlesTexProgram},
     },
     desktop::{space::SpaceRenderElements, PopupManager, Window},
@@ -30,6 +34,7 @@ impl Tide {
         floating: bool,
         fullscreen: bool,
         decoration_scale: f64,
+        crop: Option<Rectangle<i32, Logical>>,
     ) -> (
         Vec<crate::backend::udev::OutputRenderElements>,
         Vec<crate::backend::udev::OutputRenderElements>,
@@ -111,11 +116,31 @@ impl Tide {
                     .insert(surface.clone(), snapshot);
             }
         }
+        // An overview card cut to its row: output-local physical pixels.
+        let crop = crop
+            .filter(|_| resize_active)
+            .zip(self.space.output_geometry(output))
+            .map(|(crop, output_geo)| {
+                Rectangle::new(crop.loc - output_geo.loc, crop.size)
+                    .to_physical_precise_round(output_scale)
+            });
         let mut main = Vec::with_capacity(raw_main.len());
         let saturation = self.depth_saturation(surface);
         let desaturate = saturation < 1.0;
         for element in raw_main {
             let surface_id = smithay::backend::renderer::element::Element::id(&element).clone();
+            if let Some(crop) = crop {
+                if let Some(cropped) = CropRenderElement::from_element(
+                    RescaleRenderElement::from_element(element, physical_anchor, resize_scale),
+                    scale,
+                    crop,
+                ) {
+                    main.push(crate::backend::udev::OutputRenderElements::CroppedSurface(
+                        cropped,
+                    ));
+                }
+                continue;
+            }
             if let (true, Some(program)) = (
                 clip || cascade.is_some() || desaturate,
                 rounded_program.clone(),

@@ -22,6 +22,10 @@ impl Tide {
         program: GlesPixelProgram,
         visual: crate::window_animation::VisualSample,
     ) -> Option<crate::decoration::BorderElement> {
+        // A card cut to its row has no whole edge to put a border on.
+        if placement.clip.is_some() {
+            return None;
+        }
         let window = &placement.window;
         let floating = placement.is_floating();
         let fullscreen = placement.is_fullscreen();
@@ -31,6 +35,7 @@ impl Tide {
         if !crate::config::decoration_scale::is_identity(placement.decoration_scale) {
             border = border.scaled(placement.decoration_scale);
         }
+        border = self.card_border_config(border, placement);
         border.opacity *= visual.opacity;
         border.inactive_opacity *= visual.opacity;
         border.urgent_opacity *= visual.opacity;
@@ -38,10 +43,12 @@ impl Tide {
         // border as a magnet-style highlight -- no real focus change, no
         // new render element, just the existing per-window border reused
         // for a different reason while the drag hint names this surface.
-        let focused = matches!(
-            &self.input.keyboard_focus,
-            KeyboardFocusTarget::Window(focused) if focused == surface
-        ) || self.spatial.ocean.drag_hint() == Some(surface);
+        let focused = self.card_border_focus(placement).unwrap_or_else(|| {
+            matches!(
+                &self.input.keyboard_focus,
+                KeyboardFocusTarget::Window(focused) if focused == surface
+            ) || self.spatial.ocean.drag_hint() == Some(surface)
+        });
         let urgent = self.urgent.contains(surface);
         if !border.enabled
             || border.width <= 0.0
@@ -92,6 +99,9 @@ impl Tide {
         program: GlesPixelProgram,
         visual: crate::window_animation::VisualSample,
     ) -> Option<crate::shadow::ShadowElement> {
+        if placement.clip.is_some() {
+            return None;
+        }
         let window = &placement.window;
         let floating = placement.is_floating();
         let fullscreen = placement.is_fullscreen();
