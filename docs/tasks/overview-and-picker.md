@@ -38,5 +38,6 @@ Abyssal knowledge in TideWM. Engine-specific parts stay in the engine modules.
 
 ## Plan
 
-Pending: implementation plan mapped onto the current code (overview.rs,
-minimap, screencast picker chain, portal), phased, for Fi3w0's OK.
+Phased plan: [overview-plan.md](overview-plan.md) (P0 seams, P1 live rows, P2 chrome,
+P3 backdrop, P4 Ocean lens, P5 drag, P6 spread, P7 chooser command, P8 restore
+tokens, P9 built-in picker, P10 app icons).
