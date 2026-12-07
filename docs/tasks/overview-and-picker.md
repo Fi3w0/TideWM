@@ -1,0 +1,42 @@
+# Live overview and screencast picker
+
+Started 2026-12-08. Visual reference: Umbriel (MIT, reference only, no code
+reuse), brief in `.hermes/worklogs/design-2026-12-07/umbriel-reference.md`.
+Replaces TODO Later › Layer 5, Design-pending › Workspace overview look and
+Portal picker UI, Pre-1.0 › Interactive live overview.
+
+## Decisions (Fi3w0, 2026-12-08)
+
+Overview
+- Both modes: workspace rows (main overview: live scaled rows per workspace,
+  drag windows between rows and monitors, drop in a gap to create a workspace)
+  and a flat window spread (separate action). In Ocean the canvas zooms out
+  instead.
+- Drawn by TideWM (live zoom from the real desktop), plus IPC: overview
+  open/close/state and events so shells can react.
+- Motion: critically damped spring zoom, no overshoot, touchpad swipe velocity
+  carries into it; respects the animations off switch.
+- Card chrome: title pill, number badge (number keys pick), close button, app
+  icon. Each adjustable, each with its own config switch.
+- Background: blurred, tinted dim wallpaper; rows show the scaled wallpaper.
+  Off falls back to dim only.
+- Selection: the user's active border on the selected card, a faint version on
+  hover.
+
+Picker
+- Portal runs a configurable chooser command (JSON in, JSON out) so Abyssal can
+  draw it. Without one, a built-in fallback.
+- Built-in fallback: centred dialog, Screens | Windows tabs, 3-column preview
+  card grid (title, size), check mark on selection, a remember toggle (portal
+  restore token), Cancel and Share. Abyssal style: monospace, square corners,
+  hairline borders.
+
+## Rules
+
+Each effect has its own switch and default; core works with effects off. No
+Abyssal knowledge in TideWM. Engine-specific parts stay in the engine modules.
+
+## Plan
+
+Pending: implementation plan mapped onto the current code (overview.rs,
+minimap, screencast picker chain, portal), phased, for Fi3w0's OK.
