@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- A live workspace overview for Classic and Scroll, off by default. Set `overview { live = true }` and `toggle-overview` zooms the desktop out into one row per workspace, drawn from the real windows, so a video or terminal on another workspace keeps moving. Click a card, or use the arrow keys, Tab and Enter, to switch to that workspace and focus the window; Escape closes it. The selected card wears your active border and the one under the pointer a faint version of it. Scroll rows can be cut at the screen edge (the default) or spill sideways with `overview { clip = false }`. `tidectl overview`, `overview-open`, `overview-close` and an `overview-changed` event let scripts and shells follow it. With `live = false`, and under Ocean, `toggle-overview` keeps opening the schematic grid as before.
 - `rule { max_fps = N }` caps how often an unfocused window gets frame callbacks, from 1 to 1000 a second, so an app that redraws on every callback (a video, a music app, a browser) stops driving the output at full refresh rate. It is off unless you set it, and the focused window is never limited. Apps that pace themselves only through FIFO are not limited.
 - Limit native pointer-motion redraws to outputs the cursor can touch.
 - Skip offscreen framebuffer setup when a window or layer backdrop has no damage.
