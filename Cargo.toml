@@ -101,6 +101,11 @@ features = [
     "desktop",
 ]
 
+[dev-dependencies]
+# Strict XML parsing of the D-Bus introspection data (src/dbus_introspection_test.rs);
+# already in the tree through wayland-scanner, same version.
+quick-xml = "0.39.4"
+
 [features]
 # Off by default: pulls in the project's first async runtime (zbus) and
 # PipeWire threads talking back to the single-threaded compositor over

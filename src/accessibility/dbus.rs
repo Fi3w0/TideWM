@@ -367,4 +367,13 @@ mod tests {
             std::collections::HashSet::from([Keysym::Insert])
         );
     }
+
+    #[test]
+    fn keyboard_monitor_introspect_as_well_formed_xml() {
+        crate::tide_core::dbus_introspection_test::assert_introspection_well_formed(
+            &KeyboardMonitor {
+                grabs: Arc::new(Mutex::new(KeyboardGrabs::default())),
+            },
+        );
+    }
 }

@@ -2458,6 +2458,7 @@ dependencies = [
  "notify",
  "pipewire",
  "png",
+ "quick-xml",
  "regex",
  "serde",
  "serde_json",
