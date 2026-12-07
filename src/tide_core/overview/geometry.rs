@@ -127,11 +127,15 @@ mod tests {
 
     #[test]
     fn a_stack_that_fits_is_centered_and_ignores_focus() {
-        let layout = layout(2, 0);
+        // Two rows at 0.4 are 432 tall each, 888 with the gap: they fit.
+        let layout = RowLayout {
+            zoom: 0.4,
+            ..layout(2, 0)
+        };
         let near = layout.transform(0, 0.0, 1.0);
         let far = layout.transform(0, 1.0, 1.0);
         assert_eq!(near.origin.y, far.origin.y);
-        let total = 2.0 * 540.0 + 24.0;
+        let total = 2.0 * 432.0 + 24.0;
         assert_eq!(near.origin.y, (1080.0 - total) / 2.0);
     }
 
