@@ -1827,7 +1827,7 @@ input {
 
 #### Touchscreen rotation
 
-TideWM does not turn touch coordinates when an output has a `transform`: `map_to_output` only scales the touch into that output's rectangle, and the position then goes through libinput's calibration matrix. A touchscreen on a rotated output (a tablet or convertible held sideways, or a panel mounted rotated) therefore needs `calibration_matrix` set to match. Rotation was tested on a ThinkPad touchscreen and works.
+TideWM does not turn touch coordinates when an output has a `transform`: `map_to_output` only scales the touch into that output's rectangle, and the position then goes through libinput's calibration matrix. A touchscreen on a rotated output (a tablet or convertible held sideways, or a panel mounted rotated) therefore needs `calibration_matrix` set to match. Touch works on a ThinkPad touchscreen; rotated use depends on `calibration_matrix` (or a udev-provided `LIBINPUT_CALIBRATION_MATRIX`) and is not yet verified on hardware.
 
 Find the touchscreen's exact name with `tidectl devices`, then set the matrix for the rotation you want. These are libinput's standard matrices:
 
