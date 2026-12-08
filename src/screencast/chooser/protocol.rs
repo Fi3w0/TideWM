@@ -67,9 +67,8 @@ pub struct App {
 }
 
 /// Whether the choice can be remembered across sessions, and the toggle
-/// default a chooser should show. TideWM offers no restore yet, so
-/// `supported` is false and a chooser should hide its toggle. The field is
-/// part of version 1 so restore tokens can land without a protocol bump.
+/// default a chooser should show. When `supported` is false
+/// (`screencast { restore = false }`), a chooser should hide its toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Remember {
     pub supported: bool,
@@ -154,8 +153,8 @@ pub struct Response {
     pub cancelled: bool,
     #[serde(default)]
     pub selections: Vec<Selection>,
-    /// The state of the chooser's remember toggle. Read and ignored until
-    /// TideWM supports restore tokens.
+    /// The state of the chooser's remember toggle. When present, overrides
+    /// `screencast.remember_default` for portal restore tokens.
     #[serde(default)]
     pub remember: Option<bool>,
 }
@@ -164,7 +163,10 @@ pub struct Response {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Cancelled,
-    Selected(Vec<Selection>),
+    Selected {
+        selections: Vec<Selection>,
+        remember: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,7 +278,10 @@ pub fn validate(request: &Request, response: Response) -> Result<Verdict, Respon
             chosen.push(selection);
         }
     }
-    Ok(Verdict::Selected(chosen))
+    Ok(Verdict::Selected {
+        selections: chosen,
+        remember: response.remember,
+    })
 }
 
 /// A selection as a short phrase for a log line. Output names and ids are

@@ -12,8 +12,11 @@ use super::protocol::{
     WindowInfo, PROTOCOL_VERSION, REQUEST_TYPE,
 };
 use crate::{
-    screencast::{ScreencastSource, SourceChoice},
-    state::Tide,
+    screencast::{
+        restore::{MonitorIdentity, RestoreTarget},
+        ScreencastSource, SourceChoice,
+    },
+    state::{output_heads::output_serial, Tide},
 };
 
 /// The portal's source type bits (`AvailableSourceTypes`).
@@ -30,6 +33,8 @@ pub(crate) fn build_choices(
     ui_output: &Output,
     ui_size: (i32, i32),
 ) -> Vec<SourceChoice> {
+    let restore = state.config.screencast.restore;
+    let remember = state.config.screencast.remember_default;
     let mut choices = Vec::new();
     if source_types & MONITOR != 0 {
         for output in state.space.outputs() {
@@ -47,6 +52,8 @@ pub(crate) fn build_choices(
                     mode.size.w,
                     mode.size.h
                 ),
+                identity: restore.then(|| monitor_identity(output)).flatten(),
+                remember,
             });
         }
     }
@@ -57,12 +64,18 @@ pub(crate) fn build_choices(
             let Some(snapshot) = state.screencast_window_snapshot(surface) else {
                 continue;
             };
+            let identity = restore
+                .then(|| state.toplevel_identity(surface).0)
+                .flatten()
+                .and_then(|app_id| RestoreTarget::window(&app_id));
             choices.push(SourceChoice {
                 source: ScreencastSource::Window(*id),
                 source_type: WINDOW,
                 width: snapshot.width,
                 height: snapshot.height,
                 label: format!("Window — {}", crate::tab_strip::window_title(surface)),
+                identity,
+                remember,
             });
         }
     }
@@ -77,9 +90,23 @@ pub(crate) fn build_choices(
             width: ui_size.0.max(1) as u32,
             height: ui_size.1.max(1) as u32,
             label: format!("Virtual display — {}×{}", ui_size.0, ui_size.1),
+            identity: restore.then_some(RestoreTarget::Virtual),
+            remember,
         });
     }
     choices
+}
+
+fn monitor_identity(output: &Output) -> Option<RestoreTarget> {
+    let physical = output.physical_properties();
+    let serial = output_serial(output);
+    MonitorIdentity::from_raw(
+        &output.name(),
+        &physical.make,
+        &physical.model,
+        serial.as_deref(),
+    )
+    .map(RestoreTarget::Monitor)
 }
 
 /// Describes `choices` to a chooser. `app_id` is the requesting application
@@ -149,10 +176,9 @@ pub(crate) fn build_request(
         // The portal backend streams one source per session.
         multiple: false,
         cursor_modes: vec![CursorMode::Hidden, CursorMode::Embedded],
-        // Restore tokens are not implemented; see `Remember`.
         remember: Remember {
-            supported: false,
-            default: false,
+            supported: state.config.screencast.restore,
+            default: state.config.screencast.remember_default,
         },
         preselect,
         timeout_ms: state.config.screencast.chooser_timeout_ms,

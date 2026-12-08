@@ -213,13 +213,19 @@ impl Tide {
                 let _ = response.send(None);
                 return;
             }
-            Finished::Verdict(Verdict::Selected(selections)) => {
+            Finished::Verdict(Verdict::Selected {
+                selections,
+                remember,
+            }) => {
                 let choice = selections
                     .first()
                     .and_then(|selection| offer::choice_for(&choices, selection))
                     .cloned();
                 match choice {
-                    Some(choice) => {
+                    Some(mut choice) => {
+                        if let Some(remember) = remember {
+                            choice.remember = remember;
+                        }
                         let _ = response.send(Some(choice));
                         return;
                     }

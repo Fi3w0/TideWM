@@ -103,7 +103,7 @@ fn judge(request: &Request, line: &str) -> Result<String, String> {
         .map_err(|err| format!("{err}; TideWM would show its built-in picker"))?;
     Ok(match verdict {
         Verdict::Cancelled => "ok: cancelled, TideWM ends the request".to_string(),
-        Verdict::Selected(selections) => {
+        Verdict::Selected { selections, .. } => {
             let first = selections.first().map(describe).unwrap_or_default();
             format!("ok: TideWM would share {first}")
         }
