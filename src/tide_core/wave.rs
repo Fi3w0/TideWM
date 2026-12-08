@@ -15,7 +15,9 @@ use std::{
 
 use mlua::{FromLua, Function, HookTriggers, Lua, Value, Variadic, VmState};
 
-use super::wave_fmt::wave_inline::{expand_inline_block, is_reserved_word as is_reserved};
+use super::wave_fmt::wave_inline::{
+    expand_inline_block, has_stray_close, is_reserved_word as is_reserved,
+};
 use super::wave_fmt::{strip_block_comments, strip_line_comment};
 
 use super::waves::Entry;
@@ -997,6 +999,12 @@ fn emit_body(
 
         // -- leaves -------------------------------------------------------------
         if let Some((key, value)) = split_leaf(line) {
+            if has_stray_close(value) {
+                return Err(format!(
+                    "in file {} at line {line_no}: unexpected `}}` after the value; a block closes with `}}` on its own line, or write the whole block on one line",
+                    path.display()
+                ));
+            }
             let value_expr = rewrite_value(value.trim(), sym)
                 .map_err(|e| format!("in file {} at line {line_no}: {e}", path.display()))?;
             if let Some(fields) = sym.body_fields.last_mut() {

@@ -136,6 +136,7 @@ fn push_line(out: &mut String, depth: &mut usize, trimmed: &str, comment: &str) 
     out.push_str(&"  ".repeat(*depth));
     match trimmed.split_once('=') {
         Some((key, value)) if !key.trim().is_empty() => {
+            // exactly one space around the first `=`
             out.push_str(key.trim());
             out.push_str(" = ");
             out.push_str(value.trim());

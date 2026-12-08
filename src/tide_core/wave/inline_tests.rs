@@ -206,6 +206,17 @@ fn a_stray_closing_brace_is_an_error() {
 }
 
 #[test]
+fn a_closing_brace_after_a_leaf_is_an_error() {
+    let err = compile_err("gaps = 1\nborder {\n  width = 2 }\n");
+    assert!(
+        err.contains("line 3") && err.contains("unexpected `}`"),
+        "{err}"
+    );
+    // a quoted brace is just text
+    compile_str("title = \"a } b\"\n");
+}
+
+#[test]
 fn two_blocks_on_one_line_are_an_error() {
     let err = compile_err("border { width = 2 } input { x = 1 }\n");
     assert!(

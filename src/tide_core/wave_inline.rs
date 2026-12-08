@@ -83,6 +83,21 @@ fn starts_assignment(text: &str, at: usize) -> bool {
     after.starts_with('=') && !after.starts_with("==")
 }
 
+/// Does `text` hold a `}` outside quotes that no `{` in it opened? A
+/// leaf such as `width = 2 }` is a block closed on the wrong line.
+pub(crate) fn has_stray_close(text: &str) -> bool {
+    let mut open = 0usize;
+    for (_, ch) in outside_quotes(text) {
+        match ch {
+            '{' => open += 1,
+            '}' if open == 0 => return true,
+            '}' => open -= 1,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Splits the text between a block's braces into its entries: at `;`, at
 /// the `}` that closes a nested block, and in front of every bare `key =`.
 fn split_entries(body: &str) -> Vec<&str> {
