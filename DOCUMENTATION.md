@@ -325,15 +325,44 @@ windows retained for close animation, while `close_snapshot_output_budget`
 live outputs' aggregate mode area. These are complementary: the count protects
 against floods of tiny windows, and the output-relative area budget scales with
 the actual nested, HiDPI, or multi-monitor session without assuming a screen
-resolution. Setting either to `0` disables detached close snapshots. Each
-`open`, `close`, and `movement` sub-blocks support:
+resolution. Setting either to `0` disables detached close snapshots.
+
+The keys of the `animations { }` block itself:
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `preset` | name | `tide` | Complete baseline: `tide`, `wave`, `riptide`, `hypr-smooth`, `silk`, `snappy`, `gentle`, `cinematic` or `minimal`. An unknown name warns and is ignored. Values in the same block override the preset wherever `preset` is written. See the table below. |
+| `enabled` | bool | `true` | Disables every animation group at once. |
+| `slowdown` | float, `0.1`-`10` | `1.0` | Multiplies geometry and opacity durations: `0.5` is twice as fast, `2` twice as slow. `speed_scale` is an alias. |
+| `max_closing_snapshots` | integer, `0`-`4096` | `64` | Cap on detached windows kept for the close animation. `0` disables close snapshots. |
+| `close_snapshot_output_budget` | float, `0`-`16` | `2.0` | Cap on the snapshots' estimated physical pixels, as a multiple of the live outputs' combined mode area. `0` disables close snapshots. |
+| `open { }`, `close { }`, `movement { }` | blocks | | Window lifecycle and layout motion; keys in the next table. |
+| `workspace { }` | block | off | Non-water workspace slide; keys below. |
+| `interactive { }` | block | off | Pointer-driven move and resize smoothing; keys below. |
+
+What each preset sets. Durations are in milliseconds. `hypr-smooth` is described above. The five non-water packs use the `glide` effect (no sideways swell or oscillation), the `cubic-bezier(0.16,1,0.3,1)` curve, open from `0.15` opacity with a short upward offset, and turn `workspace { }` and `interactive { }` on. The other presets leave those two off.
+
+| Preset | Open | Close | Movement | Effect | Workspace slide | Interactive `half_life` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tide` | 190 | 160 | 190 | `tide` | off | off |
+| `wave` | 280 | 230 | 250 | `wave` | off | off |
+| `riptide` | 155 | 135 | 165 | `wave` | off | off |
+| `silk` | 170 | 140 | 200 | `glide` | `slide-fade`, 220 ms, travel `0.20` | 28 ms |
+| `snappy` | 120 | 100 | 140 | `glide` | `slide-fade`, 150 ms, travel `0.12` | 16 ms |
+| `gentle` | 240 | 200 | 260 | `glide` | `slide-fade`, 280 ms, travel `0.16` | 42 ms |
+| `cinematic` | 320 | 260 | 340 | `glide` | `slide-fade`, 360 ms, travel `0.65` | 52 ms |
+| `minimal` | 100 | 90 | 110 | `glide` | `fade`, 130 ms, no travel | 14 ms |
+
+`minimal` also removes the open and close offsets. The preset values are the numbers shipped in the code. Which of them feels right is a matter of taste, so try a few with `preset = ...` and a hot reload.
+
+Each `open`, `close`, and `movement` sub-block supports:
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | Disables only this transition. |
 | `animate_size` | bool | movement `true`, lifecycle `false` | Interpolates the outer window size together with movement. It currently affects the `movement` block; `resize`, `size`, and `animate-size` are aliases. |
 | `duration` | duration | open `190ms`, close `160ms`, movement `190ms` | Geometry lifetime before the visual state reaches its logical target. |
-| `curve` | easing | see example | `linear`, `quad-out`, `cubic-out`, `cubic-in-out`, `exp-out`, or CSS-compatible `cubic-bezier(x1,y1,x2,y2)`. `ease-out-quad`, `ease-out-cubic`, and `ease-out-expo` aliases are accepted. A cubic-bezier or spring value contains parentheses, so write it in quotes: `curve = "cubic-bezier(0.16,1,0.3,1)"`. Named easings need no quotes. |
+| `curve` | easing | see example | `linear`, `quad-out`, `cubic-out`, `cubic-in-out`, `exp-out`, CSS-compatible `cubic-bezier(x1,y1,x2,y2)`, or `spring(mass,stiffness,damping)` (three numbers; a value the spring cannot use warns and is ignored). `ease-out-quad`, `ease-out-cubic`, and `ease-out-expo` aliases are accepted. A cubic-bezier or spring value contains parentheses, so write it in quotes: `curve = "cubic-bezier(0.16,1,0.3,1)"`. Named easings need no quotes. |
 | `opacity_duration` | duration | follows `duration` | Independent opacity lifetime. |
 | `opacity_curve` | easing | follows `curve` | Independent opacity easing. Accepts the same values as `curve`; `fade_curve` and `opacity_ease` are aliases. |
 | `origin` | direction | `offset` | `offset` uses the configured travel. `nearest-edge` mirrors an unforced Hyprland `slide`; `top`, `right`, `bottom`, and `left` force an output edge. `slide_from`, `slide-from`, and `direction` are aliases. |
@@ -420,14 +449,27 @@ not a fixed pixel distance. At most one snapshot is retained per output, it is
 dropped when the transition ends or the output disappears, and the existing
 water workspace transition takes precedence when both are enabled.
 
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Turns the slide on. |
+| `style` | `slide` \| `slide-fade` \| `fade` | `slide-fade` | `effect` is an alias. |
+| `duration` | duration, `1ms`-`10s` | `220ms` | |
+| `curve` | easing | `cubic-bezier(0.16,1,0.3,1)` | Same forms as the window `curve` key. `ease` is an alias. |
+| `travel` | float, `0`-`1` | `0.2` | Horizontal travel as a fraction of the output width. `distance` is an alias. |
+
 `interactive { }` smooths pointer-driven move and resize without enabling the
 water identity. `half_life` is the refresh-independent exponential settling
 time (`0ms` makes the path immediate). It keeps one small record per actively
 moving window and allocates no texture or framebuffer.
 
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Turns the smoothing on. |
+| `half_life` | duration, `0ms`-`10s` | `28ms` | `half-life` is an alias. |
+
 ### Interactive viscosity
 
-The legacy top-level `viscosity` controls TideWM's liquid drag and resize feel
+The top-level `viscosity` key controls TideWM's liquid drag and resize feel
 independently of the fixed-duration `animations { movement { } }` transition.
 Pointer grabs update the real window position, resize target, layout ratios,
 and hit-testing immediately. The rendered window rectangle follows with
@@ -439,10 +481,12 @@ motion stays continuous.
 The state is bounded to one small record per moving window and stores no pointer
 history, textures, or framebuffers. `0` disables it, `1.0` is the default,
 and values up to `4.0` progressively slow settling. `water_effects = false`
-bypasses this legacy route. When `animations.interactive.enabled = true`, its
+bypasses this route. When `animations.interactive.enabled = true`, its
 direct `half_life` takes precedence and works regardless of `water_effects`.
-A matching `rule { viscosity = ... }` overrides only the legacy liquid value
+A matching `rule { viscosity = ... }` overrides only the liquid value
 for one app.
+
+Both settle the same way: `viscosity` is a half-life of 30 ms times its value, so `1.0` is 30 ms and `2.0` is 60 ms, against `interactive.half_life` in plain milliseconds (28 ms by default). Set `animations { interactive { } }` (or an animation pack that turns it on) for an exact settling time that also works with `water_effects = false`. Set `viscosity` for a value that follows `water_effects` and can be tuned per app with `rule { viscosity }`. While `interactive` is on, it is the only one in effect and `viscosity`, including the per-app rule, is not read.
 
 ### `vessels { }`
 
