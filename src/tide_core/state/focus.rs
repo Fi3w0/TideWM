@@ -78,6 +78,10 @@ pub(crate) struct InputState {
     /// Explicit/first-map OnDemand layer focus. Unlike Exclusive layers it
     /// is not globally preemptive; a later window/empty click clears it.
     pub(super) on_demand_layer_focus: Option<WlSurface>,
+    /// An Exclusive layer that stepped aside for a window the overview
+    /// picked. It gets the keyboard back only by being focused again (a
+    /// click, a new map) or when a different Exclusive layer appears.
+    pub(super) yielded_exclusive: Option<WlSurface>,
     /// Last target applied to both wl_keyboard focus and XDG Activated.
     /// Every mutation goes through `reconcile_keyboard_focus`.
     pub(super) keyboard_focus: KeyboardFocusTarget,
@@ -644,6 +648,7 @@ impl Tide {
     /// or click. Exclusive priority itself is derived globally; only an
     /// OnDemand target must be remembered as explicit intent.
     pub(crate) fn focus_layer(&mut self, surface: WlSurface, serial: smithay::utils::Serial) {
+        self.input.yielded_exclusive = None;
         if self.layer_keyboard_interactivity(&surface) == Some(KeyboardInteractivity::OnDemand) {
             self.input.on_demand_layer_focus = Some(surface);
         }
@@ -683,7 +688,7 @@ impl Tide {
                 .map(KeyboardFocusTarget::Lock)
                 .unwrap_or(KeyboardFocusTarget::None)
         } else {
-            self.exclusive_layer()
+            self.exclusive_layer_in_charge()
                 .map(|layer| KeyboardFocusTarget::Layer(layer.wl_surface().clone()))
                 .or_else(|| {
                     self.input

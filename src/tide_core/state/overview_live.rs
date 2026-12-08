@@ -66,6 +66,17 @@ impl Tide {
         }
     }
 
+    /// The Exclusive layer that keeps the keyboard, unless it stepped aside
+    /// for a picked window. A yield ends once that layer is gone or another
+    /// Exclusive layer is in charge.
+    pub(super) fn exclusive_layer_in_charge(&mut self) -> Option<smithay::desktop::LayerSurface> {
+        let layer = self.exclusive_layer();
+        if layer.as_ref().map(|layer| layer.wl_surface()) != self.input.yielded_exclusive.as_ref() {
+            self.input.yielded_exclusive = None;
+        }
+        layer.filter(|_| self.input.yielded_exclusive.is_none())
+    }
+
     fn overview_spring_params(&self) -> SpringParams {
         let curve = self.config.overview.curve;
         SpringParams {
@@ -197,6 +208,13 @@ impl Tide {
         else {
             return;
         };
+        // A pick always focuses the window, so an Exclusive layer that held
+        // the keyboard steps aside first. Escape never gets here, and the
+        // layer gets the keyboard back on that close.
+        self.input.yielded_exclusive = surface
+            .as_ref()
+            .and_then(|_| self.exclusive_layer())
+            .map(|layer| layer.wl_surface().clone());
         // Closing first marks the switch below as the overview's own.
         self.begin_overview_close();
         self.switch_workspace_immediate(&output, workspace);
