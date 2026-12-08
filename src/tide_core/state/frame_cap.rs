@@ -1,6 +1,9 @@
 //! `rule { max_fps = N }`: caps how often an unfocused window gets
 //! `wl_surface.frame` callbacks. Off unless a rule sets it, like every other
 //! compositor's default, and a focused window always gets one per frame.
+//! `max_fps = off` cancels a cap an earlier matching rule set. The focused
+//! window is the last-focused toplevel, so it stays uncapped while a
+//! layer-shell surface holds the keyboard.
 //!
 //! A client that paints on every callback ends up drawing at the cap, so the
 //! output stops waking for it. The compositor never drops a callback: a frame
@@ -47,6 +50,7 @@ use smithay::{
 };
 
 use super::Tide;
+use crate::config::MaxFps;
 
 /// How long a resolved cap is reused before the window's rules are matched
 /// again, so a retitled window follows its rule without matching regexes on
@@ -110,7 +114,10 @@ impl Tide {
     /// `true` when some `rule { max_fps }` exists, so configs that never use
     /// the option pay one scan of the rule list and nothing else.
     fn frame_cap_in_use(&self) -> bool {
-        self.config.window_rules.iter().any(|r| r.max_fps.is_some())
+        self.config
+            .window_rules
+            .iter()
+            .any(|r| matches!(r.max_fps, Some(MaxFps::Fps(_))))
     }
 
     /// The gap that holds `surface` now: the longer of its rule cap and the
@@ -133,7 +140,11 @@ impl Tide {
     }
 
     /// The window's cap as a minimum gap between callbacks, or `None` while
-    /// it is focused or no rule caps it.
+    /// it is the focused window or no rule caps it. A layer surface (bar,
+    /// launcher, OSD) holding the keyboard does not unfocus the window under
+    /// it: `intended_window_surface` is the last-focused toplevel, so the
+    /// cap lifts for it the whole time and returns only once focus moves to
+    /// another window or the window goes away.
     fn frame_cap_interval(&self, surface: &WlSurface) -> Option<Duration> {
         if self.focused_window_surface().as_ref() == Some(surface) {
             return None;
@@ -144,10 +155,10 @@ impl Tide {
                 return *cap;
             }
         }
-        let cap = self
-            .resolve_window_rules_for(surface)
-            .max_fps
-            .map(|fps| Duration::from_secs(1) / fps.max(1));
+        let cap = match self.resolve_window_rules_for(surface).max_fps {
+            Some(MaxFps::Fps(fps)) => Some(Duration::from_secs(1) / fps.max(1)),
+            Some(MaxFps::Off) | None => None,
+        };
         let mut state = self.frame_cap.borrow_mut();
         if state.resolved.len() >= SWEEP_AT || state.last_sent.len() >= SWEEP_AT {
             state.resolved.retain(|surface, _| surface.is_alive());

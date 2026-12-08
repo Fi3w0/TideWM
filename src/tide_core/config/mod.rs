@@ -84,6 +84,7 @@ pub use decoration::{
 };
 
 mod frame_cap;
+pub use frame_cap::MaxFps;
 mod rules;
 pub(crate) use rules::WindowMatchFacts;
 #[cfg(test)]
@@ -1591,6 +1592,8 @@ mod track_layout_tests;
 
 #[cfg(test)]
 mod effect_block_tests;
+#[cfg(test)]
+mod frame_cap_tests;
 #[cfg(test)]
 mod rule_lowering_tests;
 #[cfg(test)]

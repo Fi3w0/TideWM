@@ -5019,7 +5019,11 @@ fn rule_max_fps_validates_at_the_config_boundary_with_file_and_line() {
     let (_, config, warnings) =
         Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
     let caps: Vec<_> = config.window_rules.iter().map(|r| r.max_fps).collect();
-    assert_eq!(caps, [Some(30), None, None], "bad values are ignored");
+    assert_eq!(
+        caps,
+        [Some(MaxFps::Fps(30)), None, None],
+        "bad values are ignored"
+    );
     for line in [7, 11] {
         let prefix = format!("{}:{line}: ", main.display());
         assert!(
