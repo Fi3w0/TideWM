@@ -79,7 +79,7 @@ water_effects = true                # bool
 terminal      = "kitty"             # quoted string
 color         = #8EDDFF             # color literal
 duration      = 600ms               # duration literal (ms, s, m)
-spawn         = [waybar, "swaybg -i ~/wallpaper.png"]   # list
+spawn         = [waybar, "sh -c 'exec swaybg -i ~/wallpaper.png'"]   # list
 ```
 
 A bare token without spaces is a string, KDL-style: `SUPER+Return`, `spawn:kitty`, `water-drop`. Operators need spaces around them: `8 * scale` computes, `SUPER+Return` does not.
