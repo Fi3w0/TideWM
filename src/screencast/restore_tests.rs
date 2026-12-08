@@ -293,7 +293,7 @@ fn window_restore_requires_unique_match_and_never_widens() {
 
     // Case sensitive.
     let upper_token = RestoreTarget::window("Firefox").unwrap();
-    assert!(resolve_choice(&[win1.clone()], &upper_token).is_none());
+    assert!(resolve_choice(std::slice::from_ref(&win1), &upper_token).is_none());
 
     // 2 matches -> ambiguous, returns None so picker opens.
     assert!(resolve_choice(&[monitor.clone(), win1.clone(), win2], &firefox_token).is_none());
