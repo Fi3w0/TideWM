@@ -146,7 +146,7 @@ impl Tide {
     /// cap lifts for it the whole time and returns only once focus moves to
     /// another window or the window goes away.
     fn frame_cap_interval(&self, surface: &WlSurface) -> Option<Duration> {
-        if self.focused_window_surface().as_ref() == Some(surface) {
+        if self.intended_window_surface().as_ref() == Some(surface) {
             return None;
         }
         let now = Instant::now();

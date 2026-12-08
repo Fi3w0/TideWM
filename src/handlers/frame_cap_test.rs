@@ -8,11 +8,11 @@ use smithay::{reexports::wayland_server::protocol::wl_surface::WlSurface, utils:
 use std::time::{Duration, Instant};
 
 /// Matches every window, whatever its app ID, so the fixture client needs none.
-const RULE: &str = "rule {\n app_id_not = [no-such-app]\n max_fps = 30\n}\n";
-const CONFIG: &str =
+pub(super) const RULE: &str = "rule {\n app_id_not = [no-such-app]\n max_fps = 30\n}\n";
+pub(super) const CONFIG: &str =
     "engine = classic\nwelcome_hint = false\ngaps = 0\nanimations {\n enabled = false\n}\n";
 /// About a 180 Hz output.
-const TICK: Duration = Duration::from_micros(5555);
+pub(super) const TICK: Duration = Duration::from_micros(5555);
 
 fn window_surface(f: &Fixture) -> WlSurface {
     let window = f.state.space.elements().next().unwrap();
@@ -72,7 +72,7 @@ impl Painter {
     }
 }
 
-fn render(f: &mut Fixture) -> Vec<(u32, u16, Vec<u8>)> {
+pub(super) fn render(f: &mut Fixture) -> Vec<(u32, u16, Vec<u8>)> {
     let output = f.state.space.outputs().next().unwrap().clone();
     let scene = f.state.render_placements(&output).unwrap();
     f.state

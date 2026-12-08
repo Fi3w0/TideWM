@@ -515,6 +515,10 @@ mod depth_sleep_test;
 mod frame_cap_test;
 
 #[cfg(test)]
+#[path = "frame_cap_layer_test.rs"]
+mod frame_cap_layer_test;
+
+#[cfg(test)]
 #[path = "idle_redraw_test.rs"]
 mod idle_redraw_test;
 
