@@ -103,5 +103,4 @@ Fi3w0's review of the decisions branch:
    steps aside (`yielded_exclusive`) and regains the keyboard only when it is
    focused or mapped again. Escape returns the keyboard to the layer as before.
 
-Look choices to confirm: the 0.3 height, 24/12 px gaps and the 1.25 dim factor
-(a parked card reads a little darker than the tiles' surroundings).
+Look choices to confirm: the 0.3 height, 24/12 px gaps and the 1.25 dim factor.
