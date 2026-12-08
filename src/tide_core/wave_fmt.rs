@@ -9,7 +9,11 @@
 //! indentation, the spacing around the first `=` on assignment lines,
 //! and trailing whitespace, and leaves everything else verbatim,
 //! including one-line binds, block comments, and the internal spacing
-//! of values.
+//! of values. One-line blocks (`border { width = 2 }`) are the one
+//! exception: they expand to the multi-line form, see `wave_inline.rs`.
+
+#[path = "wave_inline.rs"]
+pub(crate) mod wave_inline;
 
 /// Removes `--[[ ... ]]` spans while preserving source offsets and line
 /// numbers. Quote-aware for the opener.
@@ -72,7 +76,7 @@ fn color_token_len(line: &str, hash: usize) -> Option<usize> {
     }
     let after = line[hash + 1 + hex_len..].chars().next();
     after
-        .map(|c| c.is_whitespace() || matches!(c, ',' | ']' | ')' | '}'))
+        .map(|c| c.is_whitespace() || matches!(c, ',' | ';' | ']' | ')' | '}'))
         .unwrap_or(true)
         .then_some(hex_len)
 }
@@ -105,7 +109,7 @@ fn find_comment_start(line: &str) -> Option<CommentStart> {
 /// Splits a line into its content and its trailing comment (`#` or `--`),
 /// respecting quoted strings and the color-token lookahead: `#` starts a
 /// comment unless it starts a color (six or eight hex digits followed by
-/// end of line, whitespace, `,`, `]`, `)`, or `}`). A line with no
+/// end of line, whitespace, `,`, `;`, `]`, `)`, or `}`). A line with no
 /// comment returns the whole line and an empty comment.
 pub(crate) fn split_line_comment(line: &str) -> (&str, &str) {
     if let Some(start) = find_comment_start(line) {
@@ -123,6 +127,31 @@ pub(crate) fn strip_line_comment(line: &str) -> &str {
     split_line_comment(line).0
 }
 
+/// Writes one already-trimmed line at the current depth: `=` gets one
+/// space on each side and the comment (if any) follows after a space.
+fn push_line(out: &mut String, depth: &mut usize, trimmed: &str, comment: &str) {
+    if trimmed == "}" {
+        *depth = depth.saturating_sub(1);
+    }
+    out.push_str(&"  ".repeat(*depth));
+    match trimmed.split_once('=') {
+        Some((key, value)) if !key.trim().is_empty() => {
+            out.push_str(key.trim());
+            out.push_str(" = ");
+            out.push_str(value.trim());
+        }
+        _ => out.push_str(trimmed),
+    }
+    if !comment.is_empty() {
+        out.push(' ');
+        out.push_str(comment.trim_start());
+    }
+    out.push('\n');
+    if trimmed.ends_with('{') {
+        *depth += 1;
+    }
+}
+
 /// The canonical Wave format for `source`. Line-by-line: leading
 /// indentation is normalized to two spaces per open block, assignment
 /// lines get exactly one space around the first `=`, trailing whitespace
@@ -133,6 +162,7 @@ pub(crate) fn format_source(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut depth = 0usize;
     let mut in_block_comment = false;
+    let mut in_script = false;
     for raw in source.lines() {
         let raw = raw.trim_end();
         if in_block_comment {
@@ -166,37 +196,28 @@ pub(crate) fn format_source(source: &str) -> String {
             }
             continue;
         }
-        let is_close = trimmed == "}";
-        if is_close {
-            depth = depth.saturating_sub(1);
-        }
-        out.push_str(&"  ".repeat(depth));
-        if let Some((key, value)) = trimmed.split_once('=') {
-            if !key.trim().is_empty() {
-                // exactly one space around the first `=`
-                out.push_str(key.trim());
-                out.push_str(" = ");
-                out.push_str(value.trim());
-                if !comment.is_empty() {
-                    out.push(' ');
-                    out.push_str(comment.trim_start());
-                }
-                out.push('\n');
-                if trimmed.ends_with('{') {
-                    depth += 1;
+        if in_script {
+            // A raw Lua body: never expanded, and it ends at the first `}`
+            // line exactly like the parser reads it.
+            in_script = trimmed != "}";
+        } else if trimmed == "script {" {
+            in_script = true;
+        } else if let Ok(Some(lines)) = wave_inline::expand_inline_block(trimmed) {
+            // A non-empty one-line block expands to the multi-line form;
+            // its comment rides on the opener. An empty `name { }` stays.
+            if lines.len() > 2 {
+                for (n, line) in lines.iter().enumerate() {
+                    push_line(
+                        &mut out,
+                        &mut depth,
+                        line,
+                        if n == 0 { comment } else { "" },
+                    );
                 }
                 continue;
             }
         }
-        out.push_str(trimmed);
-        if !comment.is_empty() {
-            out.push(' ');
-            out.push_str(comment.trim_start());
-        }
-        out.push('\n');
-        if trimmed.ends_with('{') {
-            depth += 1;
-        }
+        push_line(&mut out, &mut depth, trimmed, comment);
     }
     out
 }

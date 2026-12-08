@@ -15,6 +15,7 @@ use std::{
 
 use mlua::{FromLua, Function, HookTriggers, Lua, Value, Variadic, VmState};
 
+use super::wave_fmt::wave_inline::{expand_inline_block, is_reserved_word as is_reserved};
 use super::wave_fmt::{strip_block_comments, strip_line_comment};
 
 use super::waves::Entry;
@@ -113,28 +114,6 @@ pub(crate) use super::wave_lua::new_lua;
 // ---------------------------------------------------------------------------
 // Compile: surface syntax -> Lua source
 // ---------------------------------------------------------------------------
-
-/// The words a line may not start with as a config key.
-fn is_reserved(word: &str) -> bool {
-    matches!(
-        word,
-        "bind"
-            | "include"
-            | "fn"
-            | "script"
-            | "on"
-            | "if"
-            | "elseif"
-            | "else"
-            | "for"
-            | "while"
-            | "do"
-            | "end"
-            | "local"
-            | "function"
-            | "return"
-    )
-}
 
 fn lua_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -335,6 +314,9 @@ struct Symbols {
     /// a name is at eval time (`tidectl eval "mod"` answers the `@mod`
     /// global, `theme.primary` answers the section table).
     eval_mode: bool,
+    /// While a one-line block's expanded lines are emitted, every line
+    /// reports the source line the block was written on.
+    line_override: Option<usize>,
 }
 
 impl Symbols {
@@ -820,7 +802,7 @@ fn emit_body(
     depth: &mut usize,
 ) -> Result<(), String> {
     while *pos < lines.len() {
-        let line_no = *pos + 1;
+        let line_no = sym.line_override.unwrap_or(*pos + 1);
         out.mark(line_no);
         let raw = lines[*pos];
         *pos += 1;
@@ -954,35 +936,22 @@ fn emit_body(
         }
 
         // -- blocks ------------------------------------------------------------
-        // An empty one-liner, `vessels { }` / `output eDP-1 { }`: the
-        // natural way to say "all defaults". Unambiguous (nothing between
-        // the braces), so it is the one exception to multi-line blocks
-        // alongside bind.
-        if line.ends_with("}") {
-            if let Some(head) = line.strip_suffix('}').map(str::trim_end) {
-                if let Some(open) = head.strip_suffix('{').map(str::trim_end) {
-                    let (keyword, rest) =
-                        open.split_once(char::is_whitespace).unwrap_or((open, ""));
-                    if !keyword.is_empty() && !is_reserved(keyword) {
-                        let header_expr = if rest.is_empty() {
-                            lua_quote("")
-                        } else {
-                            Rewriter { sym }.rewrite_string(rest).map_err(|e| {
-                                format!("in file {} at line {line_no}: {e}", path.display())
-                            })?
-                        };
-                        sym.block_globals.insert(keyword.to_string());
-                        sym.body_fields.push(std::collections::HashSet::new());
-                        out.push_str(&format!(
-                            "_block({}, {}, function()\nend)\n",
-                            lua_quote(keyword),
-                            header_expr
-                        ));
-                        sym.body_fields.pop();
-                        continue;
-                    }
-                }
+        // A one-line block, `border { width = 2 }` or `vessels { }`, is the
+        // multi-line block it stands for: expand it, then emit those lines
+        // as if they had been written out, all reporting this line number.
+        match expand_inline_block(line) {
+            Err(e) => {
+                return Err(format!("in file {} at line {line_no}: {e}", path.display()));
             }
+            Ok(Some(expanded)) => {
+                let expanded: Vec<&str> = expanded.iter().map(String::as_str).collect();
+                let outer = sym.line_override.replace(line_no);
+                let result = emit_body(&expanded, &mut 0, sym, out, path, depth);
+                sym.line_override = outer;
+                result?;
+                continue;
+            }
+            Ok(None) => {}
         }
         if line.ends_with('{') {
             let header = line.strip_suffix('{').unwrap().trim();
@@ -2630,6 +2599,9 @@ fn clear_user_globals(lua: &Lua) -> Result<(), mlua::Error> {
 }
 
 #[cfg(test)]
+mod inline_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
@@ -3051,9 +3023,6 @@ mod tests {
         let lua = compile_str("vessels { }\noutput eDP-1 { }\n");
         assert!(lua.contains("_block(\"vessels\", \"\", function()\nend)"));
         assert!(lua.contains("_block(\"output\", \"eDP-1\", function()\nend)"));
-        // a non-empty one-liner is still an error
-        let err = compile("vessels { enabled = true }\n", Path::new("test.wave")).unwrap_err();
-        assert!(err.contains("line 1"), "{err}");
     }
 
     #[test]

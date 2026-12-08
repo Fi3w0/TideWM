@@ -1592,6 +1592,8 @@ mod track_layout_tests;
 #[cfg(test)]
 mod effect_block_tests;
 #[cfg(test)]
+mod inline_block_tests;
+#[cfg(test)]
 mod rule_lowering_tests;
 #[cfg(test)]
 mod spatial_parse_tests;
