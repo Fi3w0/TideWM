@@ -67,7 +67,7 @@ None of the three can compute. Wave can, because it is Lua underneath.
 2. A **leaf**: `key = value`. One setting, one typed value.
 3. A **statement**: `if`, `for`, `fn`, `include`, `on`, `script`.
 
-That is the whole grammar. There is no "rest of the line is the value" rule, so nothing multi-piece can ever hide on one line.
+That is the whole grammar. There is no "rest of the line is the value" rule, so nothing multi-piece can ever hide on one line. A node may also be written on one line (`border { width = 2 }`); see [Inline blocks](#inline-blocks).
 
 ### Values
 
@@ -86,7 +86,33 @@ A bare token without spaces is a string, KDL-style: `SUPER+Return`, `spawn:kitty
 
 ### Blocks and comments
 
-A block is always multi-line. There are no one-liners: this is what keeps `key = value` unambiguous. `#` starts a comment, unless it starts a color literal. `--` and `--[[ ]]` also work, for people coming from Lua.
+A block is written over several lines, or on one line when it is short (see [Inline blocks](#inline-blocks)). `#` starts a comment, unless it starts a color literal. `--` and `--[[ ]]` also work, for people coming from Lua.
+
+### Inline blocks
+
+A block may be written on one line. It parses exactly like its multi-line form, and `wavefmt` rewrites it to that form.
+
+```wave
+border { width = 2 }
+overview { live = true clip = true }
+overview { live = true; clip = true }
+rule { app_id = kitty max_fps = 30 }
+output eDP-1 { scale = 2 mode = 1920x1080 }
+input { touchpad { tap_to_click = true } }
+input { repeat_rate = 25; touchpad { tap_to_click = true } }
+```
+
+The rules:
+
+- **Separators.** Entries inside the braces are separated by whitespace or by `;`. A new entry starts at a `;`, at the `}` that ends a nested block, and in front of any bare `key =`, so `app_id = kitty max_fps = 30` is two leaves. A trailing `;` is allowed. Commas are not separators (they stay inside lists and calls). A value that must hold ` word=` unquoted, a `;`, or a brace needs quotes: `title = "a; b {c}"`.
+- **Nesting.** Inline blocks nest: `input { touchpad { tap_to_click = true } }`. A nested block that comes right after a leaf needs a `;` in front of it (`input { repeat_rate = 25; touchpad { ... } }`), because `25 touchpad` could be one expression. After another block, or first, no separator is needed.
+- **One block per line.** After the closing `}` only a comment may follow (a lone `;` is ignored). A block that opens with `{` on the line must close on the same line. A line such as `border { width = 2` is an error that says the block never closes; to span lines, end the opener line with `{` and put the entries below it. A stray `}` is an error at its own line.
+- **What may be inside.** Leaves, `@name = value` definitions, calls, and nested blocks. Statements (`if`, `for`, `bind`, `fn`, `on`, `script`, ...) are an error inside an inline block: use the multi-line form. `script { }` bodies are raw Lua and are never expanded.
+- **Strings.** Quoted strings may hold `{`, `}`, `#`, and `;`; none of them end an entry, a block, or the line.
+- **Comments.** A comment ends the line, so it must come after the closing `}`: `border { width = 2 } # note`. A comment inside the braces swallows the `}` and is reported as an unclosed block. A color such as `#8EDDFF` is still a color when followed by `;`, `}`, whitespace, `,`, `]` or `)`.
+- **Headers and match keys.** The header sits before the brace as in the multi-line form: `output eDP-1 { ... }`, `workspace "two words" { ... }`. Match keys are ordinary leaves: `rule { app_id = kitty max_fps = 30 }`.
+- **Line numbers.** Errors and warnings from anywhere inside an inline block point at the line the block is on.
+- **`wavefmt`.** Non-empty inline blocks expand to the canonical multi-line form, one entry per line, nested blocks expanded the same way; a trailing comment moves to the opening line (`border { # note`). An empty `name { }` stays on one line. A line that cannot be read as an inline block is left untouched for the parser to report.
 
 ### Variables
 
@@ -198,7 +224,7 @@ key press is consumed. See the [display power documentation](DOCUMENTATION.md#di
 - **Quotes are literal.** No `$` processing inside `"..."`, so `"$HOME"` is verbatim and env vars can never collide with config variables. A bare `$name` that is not defined is a compile error, never silent text.
 - **Bare tokens are strings.** `spawn:rofi -show drun` needs quotes, because spaces end the token. The old grammar's "rest of the line" rule made that unnecessary; expressions made it impossible. Migration is one pass of quotes.
 - **`#` is a comment unless it starts a color.** `color = #8EDDFF` works, `# hello` is a comment. This is the one place the lexer looks ahead.
-- **Blocks are multi-line except when empty.** The earlier grammar allowed one-line blocks with a body; that form was removed because it made `key = value` ambiguous. An empty one-liner (`vessels { }`, `output eDP-1 { }`) is still allowed and unambiguous, and means "all defaults" for that block.
+- **One-line blocks have separator rules.** `border { width = 2 }` works, and entries are separated by whitespace or `;`. The cost is that a nested block after a leaf needs a `;`, and an unquoted value cannot contain a `;`, a brace, or ` word=`. See [Inline blocks](#inline-blocks). An empty one-liner (`vessels { }`, `output eDP-1 { }`) means "all defaults" for that block.
 - **Config Lua is sandboxed.** No file, network, or process access from expressions. Config evaluation is deterministic on purpose, because diffing the old and new configs is what makes hot reload safe. Anything that touches the machine goes through TideWM actions (`spawn:...`), never through Lua IO.
 - **Execution and output are bounded.** Each config chunk, event handler, and `tidectl eval` runs with its own instruction and wall-clock budget on the compositor thread, and the config Lua state has a fixed 64 MiB heap cap, so one huge allocation such as `string.rep("x", 2^31)` fails with a memory error instead of taking the compositor's memory (a large real config uses about 120 KiB). Includes are bounded by nesting depth, file count, aggregate source bytes, and generated entries. A handler can queue at most 256 actions, and `spawn()`/`action()` are unavailable outside an active handler. Eval results reject table cycles and stop at 64 levels, 10,000 values, or a 1 MiB JSON response instead of exhausting the compositor's stack or memory.
 - **A bare duration number is milliseconds.** `duration = 600` and `duration = 600ms` are the same value; the unit suffix is optional on a leaf assignment (it just isn't inferred inside an expression — see "Durations are values" below).
@@ -233,13 +259,13 @@ Include paths may be relative to the including file, absolute, `~/`-expanded, or
 
 A line, after comment stripping, is dispatched on its first word:
 
-1. `}` alone closes a block. A line ending in `{` (trimmed) opens one: first word is the keyword, the rest is the header (one quoted string or one bare word).
+1. `}` alone closes a block. A line ending in `{` (trimmed) opens one: first word is the keyword, the rest is the header (one quoted string or one bare word). A line of the form `keyword [header] { entries }` is an inline block: it is expanded to the opener, one line per entry, and the closer, and those lines are dispatched as if written out (see Inline blocks).
 2. A reserved first word: `bind`, `include`, `fn`, `script`, `on`, `if`, `elseif`, `else`, `for`, `while`, `do`, `end`, `local`, `function`, `return`.
 3. `@name = value`: a variable definition. `@` is the definition marker and appears nowhere else.
 4. `key = value`: key is a bare identifier, `=` follows, the value is parsed as a value (see below).
 5. Anything else: an expression statement, which must be a call (`name(...)`). A bare word that is not a call is an error, so a typo reads as an error instead of a silent no-op.
 
-Blocks are always multi-line, with two exceptions: an empty block (`vessels { }`, meaning "all defaults") may be written on one line since nothing between the braces is ambiguous, and `bind X { a, b }` may be written on one line, actions split on commas. These are the only one-liners in the grammar.
+A block may be written on one line, `keyword [header] { entries }`, and means exactly its multi-line form. Entries are split on `;`, after a nested block's `}`, and in front of every bare `key =` (an identifier, optional spaces, a single `=`) outside quotes, parentheses, and brackets. `bind X { a, b }` is its own one-line form, with actions split on commas. A nested block after a leaf needs a `;`; an unclosed block, trailing text after the `}`, or a second block on the line is a compile error at that line.
 
 ### Values
 
@@ -278,7 +304,7 @@ A bind action line is a bare token, a quoted string, or a full expression that e
 
 ### Comments
 
-`#` starts a comment unless it starts a color token (six or eight hex digits followed by end of line, whitespace, `,`, `]`, `)`, or `}`). `--` starts a comment. `--[[ ]]` is a block comment removed in a pre-pass. Quoted strings protect all three.
+`#` starts a comment unless it starts a color token (six or eight hex digits followed by end of line, whitespace, `,`, `;`, `]`, `)`, or `}`). `--` starts a comment. `--[[ ]]` is a block comment removed in a pre-pass. Quoted strings protect all three.
 
 ### Deprecated forms
 
