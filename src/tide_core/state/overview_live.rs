@@ -142,8 +142,8 @@ impl Tide {
             now,
         ));
         self.select_initial_overview_card(&output);
-        // Clients stop seeing the pointer while the rows are up, and a layer
-        // surface that held the keyboard lets go of it.
+        // Clients stop seeing the pointer while the rows are up.
+        // A layer surface that held the keyboard lets go of it.
         self.overview_release_pointer_focus();
         self.reconcile_keyboard_focus(SERIAL_COUNTER.next_serial());
         self.emit_overview_changed();
