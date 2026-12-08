@@ -628,6 +628,14 @@ frame pump active. Tiled, fullscreen, and screen-pinned windows are excluded,
 as are all Classic workspaces. State is one small phase record per visible
 eligible floater, with no texture, framebuffer, or motion history.
 
+Currents have no per-app rule key. Currents, floating physics (including
+`toggle-float-ambient`) and the `buoyancy { }` sink are separate render-only
+offsets that add together on one window, and none of them changes its real
+rectangle. In Ocean, `rule { weight }` is the only per-app control: with
+`buoyancy.enabled`, the current and the physics offsets are scaled by
+`1 - weight * flow_reduction`, so `weight = 1` with `flow_reduction = 1`
+stops the drift for that window, at the cost of sinking it by `max_sink`.
+
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | `false` | Enables currents in Ocean. `water_effects = false` remains the master bypass. |
@@ -692,8 +700,14 @@ residual offset back to zero over `snap_duration_ms`. Pressing against either
 end of the workspace axis (workspace 1, or `u32` overflow) resists rather than
 wrapping into nothing.
 
+Classic only: swim moves between numbered workspaces, so it has no effect in
+Scroll or Ocean. In Scroll the same `workspace_swipe_fingers` swipe pans the
+strip instead (see `gesture_distance` and `gesture_invert` under `scroll { }`),
+and Ocean has no workspaces. Swiping left moves to the next higher workspace
+and swiping right to the previous one, the same as the discrete swipe switch.
+
 Driven by the same `wp-pointer-gestures` compositor-consumed swipe path
-`[input.touchpad] workspace_swipe_fingers`/`workspace_swipe_distance` already
+`input { touchpad { } }` `workspace_swipe_fingers`/`workspace_swipe_distance` already
 use, so those two settings still apply: `workspace_swipe_distance` is one full
 spot-width of swipe travel, and `workspace_swipe_fingers` picks which
 finger-count swipe drives it. Adjacent tiled, floating, fullscreen, maximized,
@@ -1721,12 +1735,14 @@ udev backend only — winit's nested host input never reaches a real libinput de
 | `scroll_method` | string | `two-finger`, `edge`, `on-button-down`, or `none`. |
 | `accel_speed` | float | `-1.0` (slowest) to `1.0` (fastest). |
 | `accel_profile` | string | `adaptive` or `flat`. |
-| `workspace_swipe_fingers` / `workspace_swipe_distance` | integer / float | Compatibility shortcut for adjacent-workspace horizontal swipes. |
+| `workspace_swipe_fingers` / `workspace_swipe_distance` | integer / float | Compatibility shortcut for adjacent-workspace horizontal swipes. Fingers: `0` (off) or at least `3`. A left swipe goes to the next higher workspace, a right swipe to the previous one (Classic); in Scroll the same swipe pans the strip. Distance defaults to `200`. |
 | `gesture_swipe_fingers` | integer | Finger count for the four `swipe_*` action bindings below. |
 | `swipe_left`, `swipe_right`, `swipe_up`, `swipe_down` | action | Runs any ordinary TideWM action after a dominant-axis swipe crosses `workspace_swipe_distance` (default 200). |
 | `gesture_pinch_fingers` | integer | Finger count for `pinch_in` / `pinch_out`. |
 | `pinch_in`, `pinch_out` | action | Runs after the completed pinch reaches scale 0.8 / 1.2 respectively. |
 | `modifier_pan_fingers` | integer, unset by default | A swipe with this many fingers, held together with `drag_modifier`, moves/pans the same way `drag_modifier`+left-drag does -- the touch itself is the "grab," no button needed. Over a window it picks the window up (tiled or floating, same decision the mouse path makes, including Ocean smart-tiling swap and reattachment); over empty Ocean canvas it pans the camera. |
+
+If `workspace_swipe_fingers` and `gesture_swipe_fingers` are the same count and at least one `swipe_*` action is bound, the bound actions win: that swipe runs the action and neither switches workspaces nor pans the Scroll strip. A swipe that matches only `workspace_swipe_fingers` switches workspace, or pans the strip in Scroll, or drives `swim { }` when it is enabled in Classic. `modifier_pan_fingers` is checked after both, so an overlapping count goes to the swipe actions first.
 
 ```
 input {
