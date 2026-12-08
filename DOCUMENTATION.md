@@ -952,17 +952,20 @@ overview {
 | `live_fps` | integer, `0`-`240` | Default `30`. Frame callbacks per second for the cards of windows that are hidden on the real desktop (the other workspaces' windows), so a video or terminal on another workspace keeps moving without waking the output at refresh rate. `0` leaves them at the output's rate. It paces on the same mechanism as the `max_fps` window rule, and the longer gap wins when both apply. Windows on the current workspace, and the selected or hovered card, always get every frame. |
 | `max_live_cards` | integer, `1`-`256` | Default `32`. How many hidden cards stay at `live_fps`, taking the rows nearest the selection first. The rest refresh about once a second. |
 | `selection_ring` | bool | Default `true`. Draws the stock border around the selected card when borders are off, so there is always a mark showing what Enter picks. |
-| `clip` | bool | Default `true`. Scroll only: cut each row at its screen edge, showing the strip at the current scroll offset, with a card that crosses the edge cut off there (its border and rounded corners are dropped). `false` lets the strip spill sideways past the row, like niri's overview. Classic rows always fit their row. |
+| `clip` | bool | Default `true`. Scroll only: cut each row at its screen edge, showing the strip at the current scroll offset, with a card that crosses the edge cut off there in a straight line. A cut card keeps its border, shadow and rounded corners on every side the row does not cut; only the corners on the cut side are squared. `false` lets the strip spill sideways past the row, like niri's overview. Classic rows always fit their row. |
 
 What the rows show:
 
-- Every workspace with a window gets a row, plus the current workspace even when it is empty. Scratchpads have no row, and a window parked in a Depth Deck shows only if the deck shows it on the desktop. With Scroll `workspaces = sections` there is one row, the shared strip.
+- Every workspace with a window gets a row, plus the current workspace even when it is empty. Scratchpads have no row. With Scroll `workspaces = sections` there is one row, the shared strip.
 - A pinned window shows once, in the current workspace's row, with a small dot in its top-right corner.
+- A window parked in the Depth Deck (`depth_deck { enabled = true }`) shows in the row of its workspace as a small dimmed card in a tray along the row's bottom-left, newest first, in front of the tiles. A workspace that holds only parked windows still gets a row. Picking a parked card (click, or Enter on it) switches to its workspace and recalls the window through the deck's own pick, so the window is focused, and, as with the deck's picker, a compatible focused tile takes its slot in the deck. Opening the overview closes the deck's own picker overlay, but never unparks anything. `tidectl overview` lists a row's parked windows under `parked`.
 - The selected card wears the active border, whatever the real keyboard focus is; the card under the pointer wears a faint version of it. Border width, corner radius and shadow shrink with the zoom.
 - With `animations { enabled = false }` the rows appear and disappear at once, with no zoom.
-- A session lock closes the overview, and `toggle-overview` refuses while it is locked or a layer-shell surface holds the keyboard. A workspace switch from anywhere but the overview itself (a keybind, `tidectl`) closes it too.
+- A session lock closes the overview, and `toggle-overview` refuses while the session is locked. A workspace switch from anywhere but the overview itself (a keybind, `tidectl`) closes it too.
 
 The overview is modal: nothing reaches a client underneath it.
+
+The overview also takes the keyboard. If a layer-shell surface (a bar, a launcher) holds keyboard focus when it opens, that surface gets a keyboard leave and nothing typed goes to it. When the overview closes, the keyboard goes back to where it was: the layer surface if it still exists and still wants the keyboard, otherwise the window you picked, or the window that was focused before. A pick always focuses the picked window, except over a layer with exclusive keyboard interactivity, which keeps the keyboard as it does on the desktop. A focused window keeps its focus while the overview is open. Nothing opens or grabs the keyboard while the session is locked.
 
 | Input | Does |
 | --- | --- |
@@ -2394,7 +2397,7 @@ rewriting a line removes or changes it completely.
 - `mode:<name>` — enter a `mode <name> { }` block. An unknown name warns and does nothing from a keybind; over IPC it answers with an error
 - `exit-mode` — leave the active mode
 - `toggle-overview`: with `overview { live = true }`, the live rows described under `overview { }`; otherwise (and always under Ocean) a schematic grid of every workspace on the current output (see README's Features list; not live thumbnails)
-- `overview-open` / `overview-close`: open or close the overview without toggling, so a script cannot flip it the wrong way. `overview-open` over IPC answers with an error when the session is locked or a layer-shell surface holds the keyboard; with `live = false` it opens the schematic grid, and `overview-close` closes whichever overview is open
+- `overview-open` / `overview-close`: open or close the overview without toggling, so a script cannot flip it the wrong way. `overview-open` over IPC answers with an error when the session is locked; with `live = false` it opens the schematic grid, and `overview-close` closes whichever overview is open
 
 **Depth Deck** (Classic and Scroll; all no-op while `depth_deck.enabled = false`)
 - `depth-down` / `depth-up` — rotate the focused tile through its workspace's deck directly; Down on an empty deck parks the focused window first
@@ -2693,7 +2696,7 @@ The live overview's state, also the payload of `overview-changed`. `tidectl over
 | `output` | string or null | The output the overview is on. |
 | `workspace` | integer or null | The workspace the selection sits in. |
 | `selected` | integer or null | The `window_id` Enter would pick. `null` when the selected row has no window. |
-| `rows` | array | One `{workspace, windows: [window_id...]}` per row, top to bottom, in the order the rows are drawn. |
+| `rows` | array | One `{workspace, windows: [window_id...], parked: [window_id...]}` per row, top to bottom, in the order the rows are drawn. `parked` lists the Depth Deck windows of that row, which `windows` includes too. |
 | `live` | bool | Whether `overview { live = true }` is set. |
 | `supported` | bool | False under Ocean, which keeps the schematic overview. |
 | `schematic_open` | bool | Whether the old schematic overview is open. |
