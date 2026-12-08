@@ -840,8 +840,8 @@ ocean {
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `shared_canvas` | boolean | `false` | Independent monitor membership by default. `true` lets cameras reveal windows from other monitors. Reloads live; screen pins always remain exclusive. |
-| `freeform_windows` | boolean | `true` | In Ocean, beginning the configured move/resize gesture on a reef tile detaches it at the same world rectangle and continues as a free zoom-aware drag. `toggle-floating` can tile it into a reef again. `false` retains tile swap/split resize behavior. |
-| `smart_tiling` | boolean | `true` | Keeps modifier-left drags of tiled Ocean windows in the reef for tile-to-tile swaps, and reattaches a floating window released close to an existing tile. The dragged window lifts out and follows the pointer, and the tile it would swap into on release gets an active-border magnet highlight. |
+| `freeform_windows` | boolean | `true` | In Ocean, beginning the configured move/resize gesture on a reef tile detaches it at the same world rectangle and continues as a free zoom-aware drag. `toggle-floating` can tile it into a reef again. `false` retains tile swap/split resize behavior. With the default `smart_tiling = true`, a modifier-left drag of a tile is still a smart-tiling swap and only the modifier-right drag detaches it into a free resize; with `smart_tiling = false`, the modifier-left drag detaches and moves it. |
+| `smart_tiling` | boolean | `true` | Keeps modifier-left drags of tiled Ocean windows in the reef for tile-to-tile swaps, and reattaches a floating window released close to an existing tile. The dragged window lifts out and follows the pointer, and the tile it would swap into on release gets an active-border magnet highlight. When `freeform_windows` is also on, `smart_tiling` decides the modifier-left drag of a reef tile (a swap, not a detach); `freeform_windows` then applies to the modifier-right drag. |
 | `smart_tiling_snap_distance` | integer, `0`–`512` | `64` | Screen-pixel distance at which a floating Ocean window attaches to a nearby tiled window on release. `0` requires overlap. |
 | `smart_tiling_preserve_size` | boolean | `true` | Keeps the floating window's current size after smart reattachment. The window remains a member of the reef tiling tree while its custom size is rendered around its tile slot. |
 | `canvas_pan_button` | `left` \| `middle` \| `right` \| `none` | `left` | Button that directly drags genuinely empty Ocean canvas. `none` disables mouse camera grabbing and reserves no button. Layer surfaces and windows keep their clicks. |
@@ -886,8 +886,8 @@ framebuffer, and a cue cap (urgent first, then deep, then ordinary, nearest
 first within a kind). An urgent `pulse` is the one option that keeps the
 output drawing frames, and only while an urgent cue is on screen.
 
-Ocean-only; `water_effects = false` disables the compass regardless of this
-block. Has no effect under the Classic engine.
+Ocean-only: it has no effect under the Classic or Scroll engine, and
+`water_effects = false` disables it regardless of this block.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -961,13 +961,13 @@ already uses.
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | Master switch for the minimap under Ocean. |
-| `key` | chord string | `Super+Space` | Hold this chord to peek. A single modifier+key combo (no multi-key helper chords). |
+| `key` | chord string | `Super+Space` | Hold this chord to peek. A single modifier+key combo (no multi-key helper chords). It is read from the live config on every key event, so a hot reload changes the hold key for the next peek. |
 | `preset` | string | `bioluminescent` | Visual baseline: `plain`, `bioluminescent`, or `glass`. |
 | `background_color` | color, optional | preset default | Overrides the backdrop. `background` is an alias. |
 | `window_color` | color, optional | preset default | Overrides window box fill. `window` is an alias. |
 | `accent_color` | color, optional | preset default | Overrides the viewport-beacon/urgent-highlight/glow color, and the window border. `accent` is an alias. |
 | `background_top` / `background_bottom` | color, optional | preset | Backdrop gradient ends (beat `background_color`). |
-| `background_opacity` | float, `0`–`1` | preset | |
+| `background_opacity` | float, `0`–`1` | preset | Alpha of the backdrop. Replaces the preset's value; a number outside `0`–`1` is clamped. |
 | `window_opacity` | float, `0`–`1` | preset | Window box fill opacity. |
 | `window_border_color` | color, optional | preset | Beats `accent_color` for window borders. |
 | `viewport_color` | color, optional | preset | Frames of the other monitors' views. |

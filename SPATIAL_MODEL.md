@@ -28,7 +28,7 @@ Ocean has no numbered workspaces. It's one continuous 2D world, and each monitor
 
 - **Separate by default:** each monitor sees only its own windows and keeps its own tiling. Set `ocean { shared_canvas = true }` and a camera can travel over to another monitor's windows. Windows pinned to a monitor always stay on it.
 - **X** is moving sideways between working areas. **Y** is depth, not a stack of disguised workspaces.
-- **Reefs** are local tiling areas (BSP, master/stack or cascade) placed in the world. They help organize things but don't fence you in. A move or resize drag lifts a tile out into a freely placed window, and dragging empty canvas pans the camera.
+- **Reefs** are local BSP tiling areas placed in the world. Master/stack and cascade layouts are Classic algorithms; a workspace using one is laid out as BSP when it becomes a reef. They help organize things but don't fence you in. A move or resize drag lifts a tile out into a freely placed window, and dragging empty canvas pans the camera.
 - **Smart tiling:** a tiled drag can swap tiles inside its reef, and a floating window dropped near a tile snaps back into the reef. The target tile lights up while you aim.
 - **Touchpad:** `modifier_pan_fingers` gives every mouse drag gesture a touchpad equivalent, no button press needed.
 - **Bookmarks** are named places to return to. Tools that expect workspaces can use them.
