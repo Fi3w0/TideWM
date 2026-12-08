@@ -25,7 +25,7 @@ Full reference for configuring and controlling TideWM: every config key, every a
 
 A clean config prints `ok` on stdout and exits 0. A load error prints `error: ...` on stderr and exits 1. Config warnings print on stderr as `warning: file:line: message` when a source position is available, including for settings from an included file. A misspelled setting or block can include a suggested correction. Warnings leave the exit code at 0 unless you pass `--strict`, which exits 1.
 
-No backend runs, so the `tide` table holds default hardware values: `tide.gpu.vendor` and the other hardware conditionals do not see the machine, and a hardware-specific branch is only checked by running the same command on the target machine. CI example: `TideWM --validate -c config.wave`.
+No backend runs, so the `tide` table holds empty defaults (`tide.backend` and `tide.gpu.vendor` are empty strings, `tide.outputs` is empty, `tide.workspace` is `0`): `tide.gpu.vendor` and the other hardware conditionals do not see the machine, and a hardware-specific branch is only checked by running the same command on the target machine. CI example: `TideWM --validate -c config.wave`.
 
 When launched inside an existing desktop session, the nested output follows the host window's monitor refresh and scale. Moving it between monitors updates refresh even when size and scale stay the same. If the host temporarily reports no refresh, TideWM retains the last known rate; before any monitor report it uses a 60 Hz fallback. Reported valid rates are not restricted to a fixed hardware range. Frame deadlines skip missed periods instead of adding rendering time to each period; the host compositor still controls actual presentation.
 
@@ -70,7 +70,9 @@ on "workspace-changed" {
 }
 ```
 
-`spawn(cmd)` and `action(string)` inside a handler queue an action that runs after the dispatch. Events: `window-opened`, `window-closed`, `window-changed`, `workspace-changed`, `focus-changed`, `urgent-changed`, `depth-changed`, `depth-settings-changed`, `depth-background-changed`, `config-reloaded`, `layout-changed`, `output-changed`, `mode-changed`, `engine-changed`, `scroll-changed`, `ebb-warning`, `ebb-pressure`, `system-bell`. The same `tide` table powers hardware conditionals at load time: `if tide.backend == "udev" and tide.gpu.vendor == "nvidia" then ... end`.
+`spawn(cmd)` and `action(string)` inside a handler queue an action that runs after the dispatch. Events: `window-opened`, `window-closed`, `window-changed`, `workspace-changed`, `focus-changed`, `urgent-changed`, `depth-changed`, `depth-settings-changed`, `depth-background-changed`, `config-reloaded`, `layout-changed`, `device-added`, `device-removed`, `output-changed`, `mode-changed`, `engine-changed`, `scroll-changed`, `ebb-warning`, `ebb-pressure`, `system-bell`, `screencast-started`, `screencast-stopped`. The `device-*` events come from the udev backend and the `screencast-*` events from builds with the `screencast` feature. A handler is called with no arguments: it knows which event fired from where it was registered and reads the current state from the refreshed `tide` table, but it does not receive the event payload (use `tidectl subscribe` for that). A handler that errors logs a warning and the next one still runs.
+
+The same `tide` table powers hardware conditionals at load time: `if tide.backend == "udev" and tide.gpu.vendor == "nvidia" then ... end`. `tide.backend` is `"udev"` on a standalone session and `"winit"` when nested. `tide.gpu.vendor` is `"nvidia"`, `"amd"`, `"intel"` or `"unknown"`: it starts from the lowest-numbered DRM card in sysfs, and the udev backend replaces it with the GPU it actually selects. `tide.outputs` is a list of `{ name, width, height }` for the connected outputs, and `tide.workspace` is the active workspace on the first output (`0` in Ocean or with no output).
 
 **Live queries.** `tidectl eval <expression>` evaluates on the running session's Lua — config variables, section tables, and the live `tide` table are all answerable (`tidectl eval "tide.workspace"`, or `tidectl eval "theme.primary"` when your config has a `theme { }` block).
 
@@ -83,6 +85,19 @@ on "workspace-changed" {
 - A broken include (missing, unreadable, unparseable, or a cycle) is skipped with a warning; it doesn't fail the whole config.
 - The config directory is watched recursively (`*.wave` files only, dotfiles/dotdirs skipped) — editing any included file hot-reloads exactly like editing the main file.
 - An unrecognized *top-level key* (`key = value`) warns and is ignored. An unrecognized *block keyword* is different: if its body only sets keys that aren't valid at the top level, it's indistinguishable from a Lua computation block like `theme { }` and is silently dropped with **no warning at all**. A misspelled block name therefore does nothing, silently.
+
+### wavefmt
+
+`wavefmt` prints, or rewrites, Wave files in the canonical layout. It is built from this repository (`cargo build --bin wavefmt`) and uses the same formatting code as the compositor. It takes one or more file paths. It does not read stdin and has no output-path option.
+
+| Flag | Notes |
+| --- | --- |
+| none | Print each formatted file to stdout. |
+| `-w`, `--write` | Rewrite each file in place through a temporary file next to it. Permissions are kept, a symlink is followed to the real file, and a file that is already formatted is left alone. |
+| `-c`, `--check` | Write nothing. For each file that is not formatted, print `wavefmt: <file>: would reformat` on stderr. With `-c` and `-w` together, `-c` wins. This `-c` is `--check`, not a config path. |
+| `-h`, `--help` | Print usage on stderr and exit 0. |
+
+Exit codes: `0` when every file was read and, with `-c`, was already formatted. `1` when a file could not be read or written, or `-c` found one that needs formatting. `2` for an unknown flag or no file. Example: `wavefmt -w config.wave keybinds.wave`.
 
 ## Wallpaper behavior
 
@@ -3104,6 +3119,17 @@ ebb_advanced {
     # pass_budget = 1ms         # clamped to 1–10ms
 }
 ```
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ebb { mode }` | `off` \| `low` \| `balanced` \| `aggressive` | `low` | How eager maintenance is; see below. `off` keeps monitoring but disables every trim. |
+| `ebb { check_every }` | duration, `10s`-`10m` | `60s` | Sampling interval. An out-of-range value is clamped with a warning. |
+| `ebb { ram_cap }`, `ebb { cache_cap }`, `ebb { vram_cap }` | size, for example `400MB` or `256MiB` | unset | Soft caps that gate trimming; not enforced limits. `vram_cap` uses TideWM's texture estimate. |
+| `ebb_advanced { light_after }` | duration, `10s`-`24h` | `5m` | Idle time before a light pass may run at all. |
+| `ebb_advanced { away_after }` | duration, `10s`-`24h` | `15m` | What counts as "away" when nothing else says so. |
+| `ebb_advanced { pass_budget }` | duration, `1ms`-`10ms` | `1ms` | Time bound for one cache pass. |
+| `ebb_advanced { leak_window }` | duration, `10m`-`24h` | `60m` | Window used for steady-growth findings. |
+| `ebb_advanced { toast }` | bool | `true` | Show a popup for a finding, at most once per day per finding. |
 
 `mode` sets how eager maintenance is. `off` keeps monitoring and reporting but
 disables every trim. `low` (default) waits 30 minutes hidden before a light pass
