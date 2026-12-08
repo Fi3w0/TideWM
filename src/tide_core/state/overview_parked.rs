@@ -168,7 +168,7 @@ impl Tide {
             radius_offset: 0.0,
             ..BorderConfig::default()
         };
-        let id = smithay::backend::renderer::element::Id::from(surface).namespaced(0xd1_3);
+        let id = smithay::backend::renderer::element::Id::from(surface).namespaced(0x0d13);
         let element = crate::decoration::BorderElement::new(
             &id,
             rect.to_physical_precise_round(output_scale),
