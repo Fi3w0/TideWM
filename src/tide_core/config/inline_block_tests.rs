@@ -44,7 +44,7 @@ fn inline_and_multi_line_configs_lower_identically() {
     let (rule, other) = (&inline.window_rules[0], &multi.window_rules[0]);
     assert_eq!(rule.app_id.as_deref(), Some("kitty"));
     assert_eq!(rule.app_id, other.app_id);
-    assert_eq!(rule.max_fps, Some(30));
+    assert_eq!(rule.max_fps, Some(super::frame_cap::MaxFps::Fps(30)));
     assert_eq!(rule.max_fps, other.max_fps);
     assert_eq!(inline.input.touchpad.tap_to_click, Some(false));
     assert_eq!(
