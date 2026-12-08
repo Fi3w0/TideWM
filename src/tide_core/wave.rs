@@ -2345,12 +2345,15 @@ pub(crate) fn lua_value_to_json(value: Value) -> Result<serde_json::Value, Strin
 /// Compiles and evaluates a Wave file into its [`Entry`] list.
 #[allow(dead_code)] // exercised by tests; W7's tidectl eval consumes it
 pub(crate) fn evaluate(source: &str, path: &Path) -> Result<Vec<Entry>, String> {
-    let stack = EntryStack::new();
+    // `names` only maps error lines; the environment's own stack stays
+    // without sources, so entries carry no positions here.
+    let names = EntryStack::new();
     let compiled = compile_with(source, path, &mut Symbols::default())?;
-    let (chunk_name, lua_source) = stack.register_source(path, compiled);
+    let (chunk_name, lua_source) = names.register_source(path, compiled);
     // Sandboxed from creation: only math/string/table, no io/os/package.
     let lua = new_lua().map_err(|e| format!("in file {}: {e}", path.display()))?;
 
+    let stack = EntryStack::new();
     let collect = Rc::new(Cell::new(false));
     let statics = Rc::new(RefCell::new(std::collections::HashMap::new()));
     let bodies = Rc::new(RefCell::new(Vec::new()));
@@ -2358,7 +2361,7 @@ pub(crate) fn evaluate(source: &str, path: &Path) -> Result<Vec<Entry>, String> 
 
     let chunk = lua.load(&lua_source).set_name(chunk_name);
     with_execution_budget(&lua, ExecutionBudget::Load, || chunk.exec()).map_err(|e| {
-        let message = stack.remap_error(&e.to_string());
+        let message = names.remap_error(&e.to_string());
         format!("in file {}: {message}", path.display())
     })?;
 
