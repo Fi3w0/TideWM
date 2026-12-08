@@ -46,7 +46,8 @@ impl Tide {
                 );
                 crate::wave::set_handler_active(&self.config_lua, false)?;
                 if let Err(e) = result {
-                    tracing::warn!(event = name, error = %e, "Wave event handler failed");
+                    let error = crate::wave::remap_handler_error(&self.config_lua, &e.to_string());
+                    tracing::warn!(event = name, %error, "Wave event handler failed");
                 }
             }
             Ok(())

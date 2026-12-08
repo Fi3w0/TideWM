@@ -23,7 +23,8 @@ use super::wave_fmt::{strip_block_comments, strip_line_comment};
 use super::waves::Entry;
 
 mod entry_source;
-use entry_source::{Emitter, EntryStack};
+mod error_lines;
+use entry_source::{Emitter, EntryStack, HandlerSources};
 
 type ResolveResult = (Vec<Entry>, Vec<String>, Vec<PathBuf>);
 
@@ -105,6 +106,12 @@ fn queue_action(lua: &Lua, action: String) -> mlua::Result<()> {
         )));
     }
     actions.set(actions.raw_len() + 1, action)
+}
+
+/// Rewrites the chunk positions in an `on` handler's runtime error to the
+/// Wave lines they were compiled from.
+pub(crate) fn remap_handler_error(lua: &Lua, error: &str) -> String {
+    HandlerSources::remap(lua, error)
 }
 
 pub(crate) fn set_handler_active(lua: &Lua, active: bool) -> mlua::Result<()> {
@@ -1411,9 +1418,9 @@ fn emit_on(
     let mut body = Emitter::default();
     *depth += 1;
     emit_body(lines, pos, sym, &mut body, path, depth)?;
-    let source = format!("function()\n{body}end");
+    let (source, ordinal) = out.handler(line_no, body);
     out.push_str(&format!(
-        "_on({}, {})\n",
+        "_on({}, {}, {ordinal})\n",
         lua_quote(event),
         lua_quote(&source)
     ));
@@ -2048,6 +2055,7 @@ fn install_env(
     lua.globals()
         .set("_handlers", lua.create_table().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
+    HandlerSources::reset(lua);
     lua.globals()
         .set("_actions", lua.create_table().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
@@ -2058,24 +2066,35 @@ fn install_env(
     lua.globals()
         .set(
             "_on",
-            lua.create_function(move |lua, (event, source): (String, String)| {
-                if c6.get() {
-                    return Ok(());
-                }
-                let f: Function = lua.load(&source).eval().map_err(mlua::Error::external)?;
-                let handlers: mlua::Table = lua.globals().get("_handlers")?;
-                let for_event: mlua::Table = match handlers.get::<Value>(event.as_str())? {
-                    Value::Table(t) => t,
-                    _ => {
-                        let t = lua.create_table()?;
-                        handlers.set(event.as_str(), &t)?;
-                        t
+            lua.create_function(
+                move |lua, (event, source, ordinal): (String, String, Option<usize>)| {
+                    if c6.get() {
+                        return Ok(());
                     }
-                };
-                for_event.set(for_event.raw_len() + 1, f)?;
-                s6.top().borrow_mut().push(Entry::Handler(event, source));
-                Ok(())
-            })
+                    // Loaded under its own chunk name so a syntax error in the
+                    // handler names the Wave line, not a line of the source text.
+                    let mut chunk = lua.load(format!("return {source}"));
+                    if let Some(name) = ordinal.and_then(|ordinal| s6.handler_chunk(lua, ordinal)) {
+                        chunk = chunk.set_name(name);
+                    }
+                    let f: Function = chunk
+                        .into_function()
+                        .and_then(|loaded| loaded.call(()))
+                        .map_err(mlua::Error::external)?;
+                    let handlers: mlua::Table = lua.globals().get("_handlers")?;
+                    let for_event: mlua::Table = match handlers.get::<Value>(event.as_str())? {
+                        Value::Table(t) => t,
+                        _ => {
+                            let t = lua.create_table()?;
+                            handlers.set(event.as_str(), &t)?;
+                            t
+                        }
+                    };
+                    for_event.set(for_event.raw_len() + 1, f)?;
+                    s6.top().borrow_mut().push(Entry::Handler(event, source));
+                    Ok(())
+                },
+            )
             .map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
@@ -2332,7 +2351,11 @@ pub(crate) fn lua_value_to_json(value: Value) -> Result<serde_json::Value, Strin
 /// Compiles and evaluates a Wave file into its [`Entry`] list.
 #[allow(dead_code)] // exercised by tests; W7's tidectl eval consumes it
 pub(crate) fn evaluate(source: &str, path: &Path) -> Result<Vec<Entry>, String> {
-    let lua_source = compile(source, path)?;
+    // `names` only maps error lines; the environment's own stack stays
+    // without sources, so entries carry no positions here.
+    let names = EntryStack::new();
+    let compiled = compile_with(source, path, &mut Symbols::default())?;
+    let (chunk_name, lua_source) = names.register_source(path, compiled);
     // Sandboxed from creation: only math/string/table, no io/os/package.
     let lua = new_lua().map_err(|e| format!("in file {}: {e}", path.display()))?;
 
@@ -2342,9 +2365,11 @@ pub(crate) fn evaluate(source: &str, path: &Path) -> Result<Vec<Entry>, String> 
     let bodies = Rc::new(RefCell::new(Vec::new()));
     install_env(&lua, &stack, collect, statics, bodies, &TideInfo::default())?;
 
-    let chunk = lua.load(&lua_source).set_name(path.display().to_string());
-    with_execution_budget(&lua, ExecutionBudget::Load, || chunk.exec())
-        .map_err(|e| format!("in file {}: {e}", path.display()))?;
+    let chunk = lua.load(&lua_source).set_name(chunk_name);
+    with_execution_budget(&lua, ExecutionBudget::Load, || chunk.exec()).map_err(|e| {
+        let message = names.remap_error(&e.to_string());
+        format!("in file {}: {message}", path.display())
+    })?;
 
     let entries = stack.top().borrow().clone();
     Ok(entries)
@@ -2450,8 +2475,7 @@ fn resolve_uncycled(
     context.stack.sinks.borrow_mut().push(sink.clone());
     let exec_result = (|| -> Result<(), String> {
         let compiled = compile_with(&contents, path, context.sym)?;
-        let name = path.display().to_string();
-        let lua_source = context.stack.register_source(name.clone(), path, compiled);
+        let (name, lua_source) = context.stack.register_source(path, compiled);
         let chunk = context.lua.load(&lua_source).set_name(name);
         let run = || with_execution_budget(context.lua, ExecutionBudget::Load, || chunk.exec());
         if context.sym.lenient {
@@ -2463,7 +2487,10 @@ fn resolve_uncycled(
             }
             Ok(())
         } else {
-            run().map_err(|e| format!("in file {}: {e}", path.display()))
+            run().map_err(|e| {
+                let message = context.stack.remap_error(&e.to_string());
+                format!("in file {}: {message}", path.display())
+            })
         }
     })();
     let popped = context.stack.sinks.borrow_mut().pop();
@@ -2612,6 +2639,8 @@ fn clear_user_globals(lua: &Lua) -> Result<(), mlua::Error> {
     Ok(())
 }
 
+#[cfg(test)]
+mod error_line_tests;
 #[cfg(test)]
 mod inline_tests;
 

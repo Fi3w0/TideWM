@@ -19,6 +19,7 @@ Rows marked **SCREEN** blank or change the picture. Keep a second way to reach t
 | 9 | dpms (same step) | A key or mouse move wakes powered-off monitors | SCREEN |
 | 10 | ebb-off | An Ebb cache pass with all screens off | SCREEN |
 | 11 | hotplug | Unplug and replug a monitor | SCREEN |
+| 12 | touch-rotate | Touch lands correctly on a rotated output with `calibration_matrix` or a udev matrix | SCREEN, needs a touchscreen |
 
 ## Safe
 
@@ -27,7 +28,7 @@ Rows marked **SCREEN** blank or change the picture. Keep a second way to reach t
 - Claim: `wl_touch`, "Hardware verification is not recorded here".
 - Run: `tidectl devices`, then tap, drag and tap a button in a window.
 - Expect: a touch device is listed, and the window under your finger gets the taps and drags.
-- Flip: `DOCUMENTATION.md`, protocol table, `wl_touch` row. Add "Verified on a ThinkPad touchscreen" (rotation is already tested there).
+- Flip: `DOCUMENTATION.md`, protocol table, `wl_touch` row. Add "Verified on a ThinkPad touchscreen". Rotation is not covered by this row; see row 12.
 
 ### 2. tablet
 
@@ -86,6 +87,13 @@ Rows marked **SCREEN** blank or change the picture. Keep a second way to reach t
 - Run: with a second monitor, `tidectl outputs`, unplug its cable, wait 3 s, plug it back, `tidectl outputs` again.
 - Expect: the output disappears and returns with its workspace, layout and windows intact. Never unplug the monitor you are using.
 - Flip: same row as 7.
+
+### 12. touch-rotate
+
+- Claim: `DOCUMENTATION.md`, "Touchscreen rotation": rotated use depends on `calibration_matrix` (or a udev `LIBINPUT_CALIBRATION_MATRIX`) and is not yet verified on hardware. Needs a touchscreen; the script skips it when `tidectl devices` lists none.
+- Run: `udevadm info -q property -p /sys/class/input/<eventN>` for the touch device and look for `LIBINPUT_CALIBRATION_MATRIX`. `grep -n calibration_matrix ~/.config/tidewm/config.wave` (and the files it includes). Then `wlr-randr --output <name> --transform 90` (the script reverts to the original transform by itself) and touch the four corners of the screen, one at a time.
+- Expect: each corner touch lands under the finger. If a matrix is set, note which one. If touches are rotated or mirrored, the matrix is missing or wrong for that transform.
+- Flip: `DOCUMENTATION.md`, "Touchscreen rotation". Replace "is not yet verified on hardware" with the device, the transform and the matrix that worked.
 
 ## Not covered here
 

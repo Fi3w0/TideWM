@@ -49,8 +49,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-STEPS="touch tablet inhibit overview gamma modeset dpms ebb-off hotplug"
-SCREEN_STEPS=" gamma modeset dpms ebb-off hotplug "
+STEPS="touch tablet inhibit overview gamma modeset dpms ebb-off hotplug touch-rotate"
+SCREEN_STEPS=" gamma modeset dpms ebb-off hotplug touch-rotate "
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tidewm"
 RESULTS="$STATE_DIR/native-verify-$(date +%Y%m%d-%H%M%S).txt"
@@ -60,6 +60,7 @@ GAMMA_PID=""
 GAMMA_LOG=""
 RESTORE_OUTPUT=""
 RESTORE_MODE=""
+RESTORE_TRANSFORM=""
 MONITORS_OFF=0
 
 say() { printf '%s\n' "$*"; }
@@ -125,6 +126,12 @@ cleanup() {
         say "restored: $RESTORE_OUTPUT back to $RESTORE_MODE"
         RESTORE_OUTPUT=""
         RESTORE_MODE=""
+    fi
+    if [ -n "$RESTORE_OUTPUT" ] && [ -n "$RESTORE_TRANSFORM" ]; then
+        wlr-randr --output "$RESTORE_OUTPUT" --transform "$RESTORE_TRANSFORM" >/dev/null 2>&1
+        say "restored: $RESTORE_OUTPUT back to transform $RESTORE_TRANSFORM"
+        RESTORE_OUTPUT=""
+        RESTORE_TRANSFORM=""
     fi
 }
 trap cleanup EXIT
@@ -410,6 +417,66 @@ step_hotplug() {
     record hotplug "$claim" "$result" "outputs: $before -> $after"
 }
 
+step_touch_rotate() {
+    local claim="touch on a rotated output: calibration_matrix or udev matrix"
+    header touch-rotate "$claim" screen
+    need touch-rotate "$claim" tidectl || return
+    if [ "$DRY_RUN" -eq 0 ] && ! tidectl devices 2>/dev/null | grep -qi touch; then
+        say "  skipped: tidectl devices lists no touch device (needs a touchscreen)"
+        record touch-rotate "$claim" skip "no touch device"
+        return
+    fi
+    local config="${XDG_CONFIG_HOME:-$HOME/.config}/tidewm/config.wave"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        say "  [dry-run] needs a touchscreen; skipped when tidectl devices lists none"
+        say "  [dry-run] would read udevadm info for each ID_INPUT_TOUCHSCREEN device (LIBINPUT_CALIBRATION_MATRIX)"
+        say "  [dry-run] would grep calibration_matrix in $config"
+        say "  [dry-run] would rotate the first enabled output with: wlr-randr --output <name> --transform 90"
+        say "  [dry-run] would ask you to touch the four corners, then restore the original transform"
+        return
+    fi
+    need touch-rotate "$claim" udevadm wlr-randr jq || return
+    local dev props found=0
+    for dev in /sys/class/input/event*; do
+        props="$(udevadm info -q property -p "$dev" 2>/dev/null)"
+        printf '%s\n' "$props" | grep -q '^ID_INPUT_TOUCHSCREEN=1' || continue
+        found=1
+        say "  $(basename "$dev"): $(printf '%s\n' "$props" | grep -E '^(ID_MODEL|LIBINPUT_CALIBRATION_MATRIX)=' | tr '\n' ' ')"
+    done
+    if [ "$found" -eq 0 ]; then
+        say "  skipped: udev reports no touchscreen"
+        record touch-rotate "$claim" skip "no udev touchscreen"
+        return
+    fi
+    say "  (no LIBINPUT_CALIBRATION_MATRIX above means udev supplies none)"
+    say "  calibration_matrix in $config:"
+    grep -n calibration_matrix "$config" 2>/dev/null || say "    none found (included files are not searched)"
+    local out cur
+    out="$(wlr-randr --json 2>/dev/null | jq -r '[.[] | select(.enabled)][0].name // empty')"
+    cur="$(wlr-randr --json 2>/dev/null | jq -r --arg o "$out" '.[] | select(.name==$o) | .transform // "normal"')"
+    if [ -z "$out" ]; then
+        say "  skipped: wlr-randr reports no enabled output"
+        record touch-rotate "$claim" skip "no output"
+        return
+    fi
+    say "  Output $out will turn from transform $cur to 90, and back afterwards."
+    say "  Then touch the four corners of the screen, one at a time."
+    wait_enter
+    RESTORE_OUTPUT="$out"
+    RESTORE_TRANSFORM="$cur"
+    if ! wlr-randr --output "$out" --transform 90; then
+        record touch-rotate "$claim" fail "rotating $out was refused"
+        return
+    fi
+    local result
+    result="$(ask 'Did every corner touch land under your finger on the rotated screen?')"
+    wlr-randr --output "$out" --transform "$cur" >/dev/null 2>&1
+    RESTORE_OUTPUT=""
+    RESTORE_TRANSFORM=""
+    say "  restored transform $cur on $out"
+    record touch-rotate "$claim" "$result" "$out $cur -> 90 -> $cur"
+}
+
 # ---- driver ---------------------------------------------------------------
 
 wanted() {
@@ -467,6 +534,7 @@ for id in $STEPS; do
         dpms) step_dpms ;;
         ebb-off) step_ebb_off ;;
         hotplug) step_hotplug ;;
+        touch-rotate) step_touch_rotate ;;
     esac
     cleanup
 done
