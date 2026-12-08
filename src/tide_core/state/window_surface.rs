@@ -34,7 +34,7 @@ impl Tide {
         floating: bool,
         fullscreen: bool,
         decoration_scale: f64,
-        crop: Option<Rectangle<i32, Logical>>,
+        placement: &crate::placement::PlacedWindow,
     ) -> (
         Vec<crate::backend::udev::OutputRenderElements>,
         Vec<crate::backend::udev::OutputRenderElements>,
@@ -79,6 +79,9 @@ impl Tide {
         if !crate::config::decoration_scale::is_identity(decoration_scale) {
             rounding = rounding.scaled(decoration_scale);
         }
+        // A card cut to its row keeps its own rounding on the sides the row
+        // leaves alone; the cut sides are squared so the cut stays straight.
+        rounding.radii = placement.cut().square_cut_corners(rounding.radii);
         let clip = self.rounding_applies(&rounding, floating, fullscreen);
         let physical_rect = Rectangle::new(render_location + window.geometry().loc, natural_size)
             .to_physical_precise_round(output_scale);
@@ -117,30 +120,12 @@ impl Tide {
             }
         }
         // An overview card cut to its row: output-local physical pixels.
-        let crop = crop
-            .filter(|_| resize_active)
-            .zip(self.space.output_geometry(output))
-            .map(|(crop, output_geo)| {
-                Rectangle::new(crop.loc - output_geo.loc, crop.size)
-                    .to_physical_precise_round(output_scale)
-            });
+        let crop = self.placement_crop(output, placement);
         let mut main = Vec::with_capacity(raw_main.len());
         let saturation = self.depth_saturation(surface);
         let desaturate = saturation < 1.0;
         for element in raw_main {
             let surface_id = smithay::backend::renderer::element::Element::id(&element).clone();
-            if let Some(crop) = crop {
-                if let Some(cropped) = CropRenderElement::from_element(
-                    RescaleRenderElement::from_element(element, physical_anchor, resize_scale),
-                    scale,
-                    crop,
-                ) {
-                    main.push(crate::backend::udev::OutputRenderElements::CroppedSurface(
-                        cropped,
-                    ));
-                }
-                continue;
-            }
             if let (true, Some(program)) = (
                 clip || cascade.is_some() || desaturate,
                 rounded_program.clone(),
@@ -156,7 +141,21 @@ impl Tide {
                     cascade,
                 )
                 .with_saturation(saturation);
-                if resize_active {
+                if let Some(crop) = crop {
+                    if let Some(cropped) = CropRenderElement::from_element(
+                        RescaleRenderElement::from_element(rounded, physical_anchor, resize_scale),
+                        scale,
+                        crop,
+                    ) {
+                        main.push(
+                            crate::backend::udev::OutputRenderElements::CroppedRoundedSurface(
+                                crate::backend::presentation::SurfaceRenderIdentity::new(
+                                    cropped, surface_id,
+                                ),
+                            ),
+                        );
+                    }
+                } else if resize_active {
                     main.push(
                         crate::backend::udev::OutputRenderElements::AnimatedRoundedSurface(
                             crate::backend::presentation::SurfaceRenderIdentity::new(
@@ -174,6 +173,16 @@ impl Tide {
                         crate::backend::presentation::SurfaceRenderIdentity::new(
                             rounded, surface_id,
                         ),
+                    ));
+                }
+            } else if let Some(crop) = crop {
+                if let Some(cropped) = CropRenderElement::from_element(
+                    RescaleRenderElement::from_element(element, physical_anchor, resize_scale),
+                    scale,
+                    crop,
+                ) {
+                    main.push(crate::backend::udev::OutputRenderElements::CroppedSurface(
+                        cropped,
                     ));
                 }
             } else if resize_active {

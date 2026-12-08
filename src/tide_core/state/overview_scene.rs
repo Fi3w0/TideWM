@@ -169,8 +169,12 @@ impl Tide {
                 let Some(visible) = visible else {
                     continue;
                 };
-                if clip_rows && visible != placement.rect {
-                    placement = placement.with_clip(Some(visible));
+                // Every card of a clipped row is cropped to the row, whole
+                // or cut, so a cut card's border and shadow end where its
+                // neighbour's do. The renderer draws the card's own rounding,
+                // border and shadow and crops them to this region.
+                if clip_rows {
+                    placement = placement.with_clip(Some(row_rect));
                 }
                 let card = CardIdentity {
                     output: &output_name,

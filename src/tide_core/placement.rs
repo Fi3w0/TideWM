@@ -120,8 +120,10 @@ pub(crate) struct PlacedWindow {
     /// Overview marking. `Some` also means the real keyboard focus no longer
     /// decides this window's border: the overview does.
     pub(crate) emphasis: Option<CardEmphasis>,
-    /// Logical rectangle, in output coordinates, the window is cut to. `None`
-    /// draws the whole window.
+    /// Logical rectangle, in global coordinates, that the window and its
+    /// border and shadow are all cropped to. `None` draws them whole. The
+    /// window keeps the rounding it would have uncropped, except on the
+    /// sides the region cuts (see `overview::crop::Cut`).
     pub(crate) clip: Option<Rectangle<i32, Logical>>,
     /// Draw the overview's pin mark on this window's card.
     pub(crate) pin_mark: bool,
@@ -227,6 +229,13 @@ impl PlacedWindow {
     pub(crate) fn with_clip(mut self, clip: Option<Rectangle<i32, Logical>>) -> Self {
         self.clip = clip;
         self
+    }
+
+    /// The sides of this placement that its clip region cuts off.
+    pub(crate) fn cut(&self) -> crate::tide_core::overview::crop::Cut {
+        self.clip
+            .map(|region| crate::tide_core::overview::crop::Cut::of(self.rect, region))
+            .unwrap_or_default()
     }
 
     pub(crate) fn surface(&self) -> Option<&WlSurface> {

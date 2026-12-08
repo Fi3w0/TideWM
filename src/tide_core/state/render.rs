@@ -698,7 +698,7 @@ impl Tide {
                             program.clone(),
                             visual,
                         ) {
-                            result.push(crate::backend::udev::OutputRenderElements::Border(border));
+                            result.push(border);
                         }
                     }
                     result.extend(depth_look);
@@ -710,7 +710,7 @@ impl Tide {
                             program.clone(),
                             visual,
                         ) {
-                            result.push(crate::backend::udev::OutputRenderElements::Shadow(shadow));
+                            result.push(shadow);
                         }
                     }
                     continue;
@@ -739,7 +739,7 @@ impl Tide {
                         entry.is_floating(),
                         entry.is_fullscreen(),
                         entry.decoration_scale,
-                        entry.clip,
+                        entry,
                     );
                     result.extend(popups);
                     // A group's tabs sit above its own window and below
@@ -764,7 +764,7 @@ impl Tide {
                             program.clone(),
                             visual,
                         ) {
-                            result.push(crate::backend::udev::OutputRenderElements::Border(border));
+                            result.push(border);
                         }
                     }
                     result.extend(depth_look);
@@ -795,7 +795,7 @@ impl Tide {
                     if let Some(shadow) =
                         state.window_shadow_element(output, entry, surface, program.clone(), visual)
                     {
-                        result.push(crate::backend::udev::OutputRenderElements::Shadow(shadow));
+                        result.push(shadow);
                     }
                 }
             }

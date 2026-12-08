@@ -3,17 +3,37 @@
 //! Both follow the placement's `decoration_scale`, so a window drawn smaller
 //! than its real size (an overview card) keeps a border and shadow in the
 //! same proportion instead of full-size decoration around a small window.
+//!
+//! A placement with a `clip` (a card in a clipped Scroll row) gets the same
+//! border and shadow as any other card, cropped to the clip. The corners on a
+//! side the clip cuts are squared first, so the cut is a clean straight edge.
 
 use smithay::{
-    backend::renderer::gles::GlesPixelProgram,
+    backend::renderer::{element::utils::CropRenderElement, gles::GlesPixelProgram},
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Point, Rectangle},
+    utils::{Physical, Point, Rectangle, Scale},
 };
 
 use super::{KeyboardFocusTarget, Tide};
+use crate::backend::udev::OutputRenderElements;
 
 impl Tide {
+    /// The placement's clip as an output-local physical rectangle, the space
+    /// `CropRenderElement` crops in. `None` when the placement is not clipped.
+    pub(super) fn placement_crop(
+        &self,
+        output: &Output,
+        placement: &crate::placement::PlacedWindow,
+    ) -> Option<Rectangle<i32, Physical>> {
+        let clip = placement.clip?;
+        let output_geo = self.space.output_geometry(output)?;
+        let scale = output.current_scale().fractional_scale();
+        Some(
+            Rectangle::new(clip.loc - output_geo.loc, clip.size).to_physical_precise_round(scale),
+        )
+    }
+
     pub(super) fn window_border_element(
         &self,
         output: &Output,
@@ -21,11 +41,7 @@ impl Tide {
         surface: &WlSurface,
         program: GlesPixelProgram,
         visual: crate::window_animation::VisualSample,
-    ) -> Option<crate::decoration::BorderElement> {
-        // A card cut to its row has no whole edge to put a border on.
-        if placement.clip.is_some() {
-            return None;
-        }
+    ) -> Option<OutputRenderElements> {
         let window = &placement.window;
         let floating = placement.is_floating();
         let fullscreen = placement.is_fullscreen();
@@ -77,8 +93,9 @@ impl Tide {
         if !rounding.enabled {
             rounding.radii = [0.0; 4];
         }
+        rounding.radii = placement.cut().square_cut_corners(rounding.radii);
         let id = smithay::backend::renderer::element::Id::from(surface);
-        Some(crate::decoration::BorderElement::new(
+        let element = crate::decoration::BorderElement::new(
             &id,
             physical_rect,
             output_scale,
@@ -88,7 +105,14 @@ impl Tide {
             focused,
             urgent,
             self.border_time_secs(&border),
-        ))
+        );
+        match self.placement_crop(output, placement) {
+            None => Some(OutputRenderElements::Border(element)),
+            Some(crop) => {
+                CropRenderElement::from_element(element, Scale::from(output_scale), crop)
+                    .map(OutputRenderElements::CroppedBorder)
+            }
+        }
     }
 
     pub(super) fn window_shadow_element(
@@ -98,10 +122,7 @@ impl Tide {
         surface: &WlSurface,
         program: GlesPixelProgram,
         visual: crate::window_animation::VisualSample,
-    ) -> Option<crate::shadow::ShadowElement> {
-        if placement.clip.is_some() {
-            return None;
-        }
+    ) -> Option<OutputRenderElements> {
         let window = &placement.window;
         let floating = placement.is_floating();
         let fullscreen = placement.is_fullscreen();
@@ -143,7 +164,7 @@ impl Tide {
         );
         let urgent = self.urgent.contains(surface);
         let id = crate::shadow::shadow_id(surface, &config, focused, urgent);
-        Some(crate::shadow::ShadowElement::new(
+        let element = crate::shadow::ShadowElement::new(
             id,
             physical_rect,
             output_scale,
@@ -151,6 +172,13 @@ impl Tide {
             config,
             focused,
             urgent,
-        ))
+        );
+        match self.placement_crop(output, placement) {
+            None => Some(OutputRenderElements::Shadow(element)),
+            Some(crop) => {
+                CropRenderElement::from_element(element, Scale::from(output_scale), crop)
+                    .map(OutputRenderElements::CroppedShadow)
+            }
+        }
     }
 }

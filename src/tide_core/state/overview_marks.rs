@@ -46,7 +46,12 @@ impl Tide {
         let marked: Vec<Rectangle<i32, Logical>> = placements
             .iter()
             .filter(|placement| placement.pin_mark)
-            .map(|placement| placement.clip.unwrap_or(placement.rect))
+            .map(|placement| {
+                placement
+                    .clip
+                    .and_then(|clip| clip.intersection(placement.rect))
+                    .unwrap_or(placement.rect)
+            })
             .collect();
         let needed = marked.len() * PARTS.len();
         overview
