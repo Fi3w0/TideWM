@@ -99,6 +99,13 @@ Use separate commands for different videos on each output. Add the hardware-deco
 
 Layer callbacks follow actual render visibility. `mpvpaper -p` can pause while its surface is fully occluded, and resumes when exposed. Visible backdrop effects keep layer clients updating because glass and shaders may still sample them. Occlusion requires client-provided opaque regions: a visually opaque client that advertises no opaque region can keep the wallpaper playing. Transparent fullscreen windows also keep it playing.
 
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `builtin_wallpaper` | bool | `true` | Draw the bundled image. Set `false` when an external wallpaper client runs. See Top-level keys. |
+| `spawn` | list | none | Starts the external wallpaper client (`swaybg`, `mpvpaper`, ...) at startup. See Top-level keys for how arguments are split. |
+
+TideWM has no video wallpaper key of its own. A video wallpaper is a layer-shell player started with `spawn`, as above.
+
 For water glass that moves continuously, select `glass { animation = ambient }` in a multi-line block. The default `reactive` mode settles after movement or ripple disturbances; backdrop recaptures do not restart it.
 
 ## Config reference
@@ -1094,8 +1101,9 @@ The image is a PNG, JPEG, static WebP or looping GIF, shared by every sleeping w
 | `look` | `dim` \| `desaturate` \| `last-frame` \| `color` \| `image` | `dim` | How a sleeping window is drawn. Unset with an `image` set means `image`. |
 | `color` | color or `none` | `none` | Cover color for `color` and behind `image`. `none` follows the window's inactive border gradient. `schematic_color` is an alias. |
 | `image` | path or `none` | `none` | Artwork for `look = image`. `background` is an alias. |
+| `fit` | `cover` \| `contain` | `cover` | `cover` is a centered crop, `contain` shows the whole image letterboxed. `background_fit` is an alias. |
 
-`fit = cover | contain` (alias `background_fit`, default `cover`) chooses between a centered crop and the whole image letterboxed. Keys from the older tiered model still parse so no config breaks: `show_title`, `tier_interval_ms`, `max_tier`, `tier_one_alpha`, `cool_color`, `cool_alpha`, `schematic_alpha`, `border_color`, `urgent_color` and `urgent_alpha` (and the aliases `interval_ms`, `tiers`, `live_alpha`) are ignored with one warning. An old block that only set `background` now gets `look = image`.
+Keys from the older tiered model still parse so no config breaks: `show_title`, `tier_interval_ms`, `max_tier`, `tier_one_alpha`, `cool_color`, `cool_alpha`, `schematic_alpha`, `border_color`, `urgent_color` and `urgent_alpha` (and the aliases `interval_ms`, `tiers`, `live_alpha`) are ignored with one warning. An old block that only set `background` now gets `look = image`.
 
 ```wave
 depth {
@@ -1347,7 +1355,9 @@ Look of grouped-window tabs (`group-*`, Scroll `toggle-column-tabbed`). With no 
 | `radius` (`rounding`) | float, 0–128 | from `rounding { }`, max 8 | Tab corner radius, capped to half the size. |
 | `font` | path | bundled font | A TTF/OTF file (`~/` allowed, up to 32 MiB); falls back to the bundled font with a warning. |
 | `font_size` | float, 4–96 | `13` | Logical pixels. |
-| `active_color` / `active_color_to` | `RRGGBB[AA]` | from `border { }` | Active tab; one color is solid, two make a gradient. Also `inactive_color(_to)`, `urgent_color(_to)`. |
+| `active_color` / `active_color_to` | `RRGGBB[AA]` | from `border { }` | Active tab; one color is solid, two make a gradient. |
+| `inactive_color` / `inactive_color_to` | `RRGGBB[AA]` | from `border { }` | The other tabs, with the same one-or-two color rule. |
+| `urgent_color` / `urgent_color_to` | `RRGGBB[AA]` | from `border { }` | The tab of an urgent window, with the same rule. |
 | `angle` | degrees | `border { angle }` | Gradient direction. |
 | `text_color` / `inactive_text_color` | `RRGGBB[AA]` | light / dimmer | Title color on the active (and urgent) tab, and on the others. |
 | `opacity` | float, 0–1 | `1.0` | Multiplies the whole tab row. |
@@ -1542,6 +1552,10 @@ caustics {
 `shaders { }` and `shader "<name>" { }`: your own GLSL effects, drawn over a window's captured backdrop in the slot its frost or water glass would use. The feature is off by default and follows its own master switch, so it works with `water_effects = false` and leaves that toggle's meaning alone.
 
 Custom shaders are trusted native GPU programs. TideWM checks that a file keeps to the contract below and caps how much memory effects may use, but it cannot sandbox GPU execution: a slow or looping shader can stall or hang the GPU driver. Only load shaders you have read.
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `shaders { enabled }` | bool | `false` | Master switch for custom shaders. Independent of `water_effects`. Turning it off removes every effect at once. |
 
 ```wave
 shaders {
