@@ -82,7 +82,7 @@ duration      = 600ms               # duration literal (ms, s, m)
 spawn         = [waybar, "sh -c 'exec swaybg -i ~/wallpaper.png'"]   # list
 ```
 
-A bare token without spaces is a string, KDL-style: `SUPER+Return`, `spawn:kitty`, `water-drop`. Operators need spaces around them: `8 * scale` computes, `SUPER+Return` does not.
+A bare token without spaces is a string, KDL-style: `SUPER+Return`, `spawn:kitty`, `water-drop`. Operators need spaces around them: `8 * scale` computes, `SUPER+Return` does not. Keys that take a number or a word say so in [DOCUMENTATION.md](DOCUMENTATION.md); for example `rule { max_fps = 30 }` caps a window's frame callbacks, and the bare word in `rule { max_fps = off }` cancels a cap an earlier rule set (it is a string, not a bool: only `true` and `false` are bools).
 
 ### Blocks and comments
 

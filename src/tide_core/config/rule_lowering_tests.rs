@@ -704,10 +704,10 @@ fn workspace_rule_sub_blocks_and_corners_alias_lower() {
 #[test]
 fn window_rule_max_fps_lowers_and_last_match_wins() {
     let rule = lower_window_rule_block(&[assign("app_id", "spotify"), assign("max_fps", "30")]);
-    assert_eq!(rule.max_fps, Some(30));
+    assert_eq!(rule.max_fps, Some(MaxFps::Fps(30)));
     for edge in ["1", "1000"] {
         let rule = lower_window_rule_block(&[assign("max_fps", edge)]);
-        assert_eq!(rule.max_fps, Some(edge.parse().unwrap()));
+        assert_eq!(rule.max_fps, Some(MaxFps::Fps(edge.parse().unwrap())));
     }
     let rule = lower_window_rule_block(&[]);
     assert_eq!(rule.max_fps, None, "off unless set");
@@ -722,7 +722,10 @@ fn window_rule_max_fps_lowers_and_last_match_wins() {
         app_id: Some("spotify"),
         ..Default::default()
     };
-    assert_eq!(config.resolve_window_rules(facts).max_fps, Some(15));
+    assert_eq!(
+        config.resolve_window_rules(facts).max_fps,
+        Some(MaxFps::Fps(15))
+    );
     let facts = WindowMatchFacts {
         app_id: Some("kitty"),
         ..Default::default()

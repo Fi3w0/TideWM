@@ -404,10 +404,11 @@ pub struct WindowRule {
     /// `tide_core/input.rs`.
     pub scroll_factor: Option<f64>,
     /// Caps `wl_surface.frame` callbacks for this window while it is
-    /// unfocused, in callbacks per second. Last matching rule wins; unset
-    /// means no cap. See `frame_cap` in the config module and
-    /// `state/frame_cap.rs` for the pacing itself.
-    pub max_fps: Option<u32>,
+    /// unfocused, in callbacks per second. Last matching rule that sets it
+    /// wins, and `off` cancels a cap an earlier rule set; unset means no
+    /// cap. See `frame_cap` in the config module and `state/frame_cap.rs`
+    /// for the pacing itself.
+    pub max_fps: Option<super::frame_cap::MaxFps>,
     /// Arbitrary string tags this rule requires (Hyprland's `tag:name`
     /// criterion, niri's marks): the rule matches when the window carries
     /// any tag listed here. Checked against the window's CURRENT tag set
@@ -1209,7 +1210,7 @@ pub(super) fn lower_window_rule_block_with(
                     ),
                 },
                 "max_fps" => match super::frame_cap::parse_max_fps(value) {
-                    Some(fps) => rule.max_fps = Some(fps),
+                    Some(cap) => rule.max_fps = Some(cap),
                     None => rule_warn(warnings, "rule", super::frame_cap::max_fps_warning(value)),
                 },
                 // List-shaped: `tag = ["work", "browser"]` on one line, or
