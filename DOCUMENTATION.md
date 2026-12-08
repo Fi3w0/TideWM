@@ -29,6 +29,8 @@ No backend runs, so the `tide` table holds empty defaults (`tide.backend` and `t
 
 When launched inside an existing desktop session, the nested output follows the host window's monitor refresh and scale. Moving it between monitors updates refresh even when size and scale stay the same. If the host temporarily reports no refresh, TideWM retains the last known rate; before any monitor report it uses a 60 Hz fallback. Reported valid rates are not restricted to a fixed hardware range. Frame deadlines skip missed periods instead of adding rendering time to each period; the host compositor still controls actual presentation.
 
+Shortcuts in a nested session: the host desktop sees every key first and may grab some shortcuts, often the ones that use Super, before the nested TideWM gets them. If a bind does nothing in the nested window, the host probably took it. In the copied test config, define a different modifier, for example `@mod = ALT`, so every `$mod` bind uses it, and keep your live config on its usual modifier.
+
 ## Config file
 
 `$XDG_CONFIG_HOME/tidewm/config.wave`, or `~/.config/tidewm/config.wave` if `XDG_CONFIG_HOME` isn't set (or the path given to `--config`, see above). Written out on first run as a short starter file, together with `keybinds.wave` and `ebb.wave`: it only holds what people usually change, with a note on each section and a link to this reference, and everything it leaves out keeps the default listed here. TideWM never rewrites an existing file, so a config from an older version keeps its own lines. Almost every change hot-reloads on save — no restart needed — and a bad edit is shown in a persistent compositor-owned panel that reserves space above tiled windows (with file/line detail) while the previous config keeps running. Fixing the file clears the panel; the existing short reload/debug toast remains separate. Config warnings also appear in `tidectl diagnostics`. They include the source file and line when available and suggest corrections for nearby setting or block names. `engine` is hot-reloadable too: a change migrates every live window between the Classic and Ocean models in place instead of requiring a restart (workspace stacks become reefs laid out on the lateral line, and back; see the Ocean section below for the mapping). Startup-owned exceptions are `xwayland { enabled }` and Ocean reef/bookmark declarations; changing one shows a restart-required warning. Ocean's `camera_step` remains hot-reloadable. Keyboard layout and already-connected touchpads also apply immediately.
@@ -385,7 +387,15 @@ What each preset sets. Durations are in milliseconds. `hypr-smooth` is described
 | `cinematic` | 320 | 260 | 340 | `glide` | `slide-fade`, 360 ms, travel `0.65` | 52 ms |
 | `minimal` | 100 | 90 | 110 | `glide` | `fade`, 130 ms, no travel | 14 ms |
 
-`minimal` also removes the open and close offsets. The preset values are the numbers shipped in the code. Which of them feels right is a matter of taste, so try a few with `preset = ...` and a hot reload.
+`minimal` also removes the open and close offsets. The preset values are the numbers shipped in the code. Try a few with `preset = ...` and a hot reload.
+
+What each of the five non-water presets feels like. All five open from 15% opacity with an 18 px upward offset on open (12 px on close), except `minimal`, which has no offset:
+
+- `silk`: balanced and smooth. Open 170 ms, move 200 ms, workspace slide 220 ms, and windows follow the pointer with a 28 ms half-life.
+- `snappy`: the fastest of the sliding presets. Open 120 ms, move 140 ms, workspace slide 150 ms with little travel (`0.12`), and a 16 ms half-life so windows stay close to the pointer.
+- `gentle`: slower and softer than `silk`. Open 240 ms, move 260 ms, workspace slide 280 ms, and a 42 ms half-life that lags the pointer a little.
+- `cinematic`: the slowest. Open 320 ms, move 340 ms, and a 360 ms workspace slide that travels far (`0.65`), with a 52 ms half-life.
+- `minimal`: shortest and plainest. Open 100 ms, move 110 ms, no offset, and workspaces cross-fade for 130 ms instead of sliding. Half-life 14 ms.
 
 Each `open`, `close`, and `movement` sub-block supports:
 
@@ -1555,9 +1565,11 @@ reuse a bundle and still change one field locally.
 ### `glass { }`
 
 Controls how the water-glass refraction distortion moves over time. The glass
-layer itself is selected per window by the `glass` rule, or, when `glass` is
-unset, by a rule `opacity` below `1.0`, which implicitly selects water glass;
-this block only controls how the refraction animates once selected. `water_effects = false` bypasses the whole effect.
+layer itself is selected per window by the `glass` rule. When a window has no
+`glass` rule, a rule `opacity` below `1.0` selects water glass for it: this is
+the normal, intended behavior, so a translucent window gets glass behind it
+without any extra key. Set `glass = none` to keep plain transparency. This
+block only controls how the refraction animates once glass is selected. `water_effects = false` bypasses the whole effect.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -1812,6 +1824,34 @@ input {
     }
 }
 ```
+
+#### Touchscreen rotation
+
+TideWM does not turn touch coordinates when an output has a `transform`: `map_to_output` only scales the touch into that output's rectangle, and the position then goes through libinput's calibration matrix. A touchscreen on a rotated output (a tablet or convertible held sideways, or a panel mounted rotated) therefore needs `calibration_matrix` set to match. Rotation was tested on a ThinkPad touchscreen and works.
+
+Find the touchscreen's exact name with `tidectl devices`, then set the matrix for the rotation you want. These are libinput's standard matrices:
+
+| Rotation (clockwise) | `calibration_matrix` |
+| --- | --- |
+| none | `[1, 0, 0, 0, 1, 0]` |
+| 90 | `[0, -1, 1, 1, 0, 0]` |
+| 180 | `[-1, 0, 1, 0, -1, 1]` |
+| 270 | `[0, 1, 0, -1, 0, 1]` |
+
+```
+output eDP-1 {
+    transform = 90
+}
+
+input {
+    device "ELAN Touchscreen" {
+        map_to_output = eDP-1
+        calibration_matrix = [0, -1, 1, 1, 0, 0]
+    }
+}
+```
+
+If touches land mirrored along one axis, swap the 90 and 270 matrices (the panel's `transform` and libinput's clockwise naming can disagree for your orientation). The matrix is applied on hotplug and reload; removing the key on reload restores the device's own libinput default. This is udev backend only, since a nested session has no real touchscreen.
 
 An unmatched device takes the exact input path it used before these blocks existed. Mapping is cached on config/device/output changes, so motion does not allocate names or scan outputs per event. TideWM still exposes one Wayland seat, named after the libseat seat on a native session (`seat0`, or `seatN` on a multiseat machine) and `winit` when nested; independent multi-seat routing and per-seat cursor/idle policy are not implemented.
 
@@ -2131,11 +2171,11 @@ Dialogs float by themselves, with no rule. A window is a dialog when it names a 
 | `block_capture` | bool | Default `false`. A capture of this window on its own (a window source for screen sharing or a toplevel capture) renders black instead of showing it. Whole-output captures (a screenshot of an output, a monitor screencast) still contain the window; to black out an area in those, use `layer_rule { block_capture }` for a layer surface. A capture of one window leaves out its glass and custom shader effect when a blocked window or layer overlaps it, an output capture leaves out glass over a blocked layer, and tab frost is left out of every capture while any `rule` or `layer_rule` sets `block_capture`, so blocked pixels cannot show through a blur. `pick-color` answers black for a pixel where a blocked window or layer is drawn on top. |
 | `allow_tearing` | `true` \| `false` \| `force` | Per-app fullscreen tearing policy on native DRM atomic outputs. `true` (`on`/`allow`) honors `wp_tearing_control_v1` async hints even when global `allow_tearing` is off; `false` (`off`/`deny`) blocks tearing for matching windows; `force` (`always`) allows fullscreen direct-scanout tearing even without a client async hint. An explicit per-output `allow_tearing = false` still blocks tearing on that monitor. |
 | `swallow` | bool | Default `false`. Marks matching windows as swallowers (Hyprland's `misc:enable_swallow`): when a tiled match spawns a process that opens its own window, the match is hidden and the new window takes over its exact tile; closing that window puts it back in the same slot. Detection is PID ancestry via `/proc`, so any terminal works without shell integration. Tiled matches only — a floating terminal keeps both windows visible. The new window must also open tiled (a rule `float`, a dialog hint or the `floating` layout keeps it a separate floater), and the swallowed window must be visible on the same output and workspace with its client process as a strict ancestor of the new window's process. Swallowing does not happen under Ocean, and entering Ocean puts every hidden window back. This rule key is the only setting: there is no global `swallow` key, and `/proc` is only read while some rule sets it. |
-| `opacity` | float | Base per-window alpha multiplier, clamped to `0.0`–`1.0`. Applies to the whole window surface tree. |
+| `opacity` | float | Base per-window alpha multiplier, clamped to `0.0`–`1.0`. Applies to the whole window surface tree. A value below `1.0` also gives the window water glass unless a rule sets `glass` (see `glass` below). |
 | `active_opacity` | float | Extra multiplier while the window is focused. `focused_opacity` is an alias. |
 | `inactive_opacity` | float | Extra multiplier while the window is unfocused. `unfocused_opacity` is an alias. |
 | `fullscreen_opacity` | float | Extra multiplier while fullscreen; takes priority over active/inactive state. |
-| `glass` | `water`, `frost`, or `none` | Captured-backdrop treatment for tiled and floating windows. Explicit `water`/`frost` works with client-provided alpha; when unset, a TideWM `opacity` below `1.0` implicitly selects `water`. `none` preserves plain transparency. Gaps stay unblurred. `glass_mode` is an alias. |
+| `glass` | `water`, `frost`, or `none` | Captured-backdrop treatment for tiled and floating windows. Explicit `water`/`frost` works with client-provided alpha. When no matching rule sets `glass`, a TideWM `opacity` below `1.0` selects `water` (translucent windows get glass by default). `none` opts out and preserves plain transparency. Gaps stay unblurred. `glass_mode` is an alias. |
 | `shader` | definition name, or `none` | Custom effect from a `shader "<name>" { }` definition, drawn in place of the window's glass while `shaders { enabled = true }`. `none` also opts out of a `workspace_rule` default. See "Custom shaders". |
 | `viscosity` | float, `0`–`4` | Per-app interactive move/resize damping. Last matching rule wins; `0` disables it for the matched app. |
 | `sway` | bool | Per-app opt-in/out for floating sway. Last matching rule wins; unset falls back to `sway.enabled`. |
@@ -2410,7 +2450,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `toggle-fullscreen`: switch the focused window to real fullscreen and back. It takes the whole output, not just the usable area, and the client sees the xdg-shell fullscreen state exactly as if it had asked itself. Toggling again restores its tile or floating rectangle. Borders, shadows and rounding stay off while fullscreen unless their `fullscreen` keys are on. `toggle-border-fullscreen` and `toggle-windowed-fullscreen` below are different things
 - `toggle-border-fullscreen` (alias `toggle-maximize`, the shipped `Super+M` bind) — toggle a floating window between its saved geometry and the output's usable area, after reserved layer-shell space and gaps, keeping borders and decoration, unlike `toggle-fullscreen`. A tiled window keeps its tile. In Ocean a maximized window ignores the camera. Same geometry as a client-requested maximize.
 - `toggle-float-ambient` — toggle continuous ambient motion on the focused floating window (see `physics { }`)
-- `toggle-windowed-fullscreen` — windowed (fake) fullscreen: the focused client believes it is fullscreen (its toplevel state carries `Fullscreen`, so toolkits hide toolbars and enter presentation mode) while TideWM keeps it in its tile or floating rect and keeps every other window visible. Works in all three engines, since it never touches placement; the `windows` query reports it as `windowed_fullscreen` while `fullscreen` stays `false`. A window that goes real fullscreen (by `toggle-fullscreen` or its own request) leaves windowed mode; a client's own `unset_fullscreen` request also exits it. Toggling again restores the exact previous state. Handy for presentations: share a fullscreen slide deck without taking the monitor.
+- `toggle-windowed-fullscreen` — windowed (fake) fullscreen: the focused client believes it is fullscreen (its toplevel state carries `Fullscreen`, so toolkits hide toolbars and enter presentation mode) while TideWM keeps it in its tile or floating rect and keeps every other window visible. Works in all three engines, since it never touches placement; the `windows` query reports it as `windowed_fullscreen` while `fullscreen` stays `false`. A window that goes real fullscreen (by `toggle-fullscreen` or its own request) leaves windowed mode; a client's own `unset_fullscreen` request also exits it. Toggling again restores the exact previous state. Use it when an app should drop its own chrome but stay in its tile: a game or a video can sit next to a chat window, and a slide deck can be shared without taking the monitor.
 - `toggle-pin`: pin or unpin the focused floating window. A pinned window stays on screen across workspace switches on its monitor (workspace-sticky), and a rule `pin` also implies floating. In Ocean a pin is a screen pin: the window keeps its place on the monitor's screen while the camera moves. `toggle-output-pin` below is the separate per-monitor pin
 - `toggle-output-pin` — pin/unpin the focused window to whichever output it's currently on, the runtime counterpart to `rule { pin_output }`. Unlike `toggle-pin` (workspace-sticky, floating-only), this has nothing to do with tiling state.
 - `toggle-pseudo-tile`: toggle pseudo-tiling for the focused tiled window (see [Pseudo-tiling](#pseudo-tiling)); nothing happens on a floating, pinned or Ocean window

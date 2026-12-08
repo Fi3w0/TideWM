@@ -22,8 +22,8 @@ pub enum GlassAnimation {
 }
 
 /// Water-glass motion tuning (`water_glass { }`). The glass layer itself
-/// is selected per window by the `glass` rule (or the legacy
-/// `opacity < 1` trigger); this block only controls how the refraction
+/// is selected per window by the `glass` rule (or, with no `glass`
+/// rule, by `opacity < 1`); this block only controls how the refraction
 /// animates once selected. `water_effects` remains the master bypass.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaterGlassConfig {

@@ -1101,7 +1101,7 @@ impl Tide {
 
     /// Windows on `output` eligible for a captured glass layer this frame:
     /// a drawable custom effect, or `water_effects` on with either an
-    /// explicit `glass` mode or the backward-compatible implicit trigger
+    /// explicit `glass` mode or the implicit trigger
     /// (`opacity` below 1.0 means water), and a backdrop already captured.
     /// Tiled and floating placements share this path; ordinary opaque tiles
     /// never enter it.
