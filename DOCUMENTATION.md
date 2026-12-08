@@ -2835,9 +2835,14 @@ Limits:
 - `batch` accepts 1 to 128 actions.
 - `pick-window` and `pick-color` default to 30 seconds (`PICK_DEFAULT_TIMEOUT`) and clamp `timeout_ms` to 1 through 120 seconds (`PICK_MAX_TIMEOUT`).
 
+### Pick requests
+
 `pick-window` (`tidectl pick-window [--timeout <seconds>]`, IPC `{"request":"pick-window","timeout_ms":30000}`) waits for the next left click and answers with that window's `windows` entry, or `null` over empty space. Escape or another mouse button answers `{"ok":false,"error":"cancelled"}`; the default timeout is 30 seconds (1–120). The click is consumed, one pick waits at a time (a newer one replaces it), and it is refused while the session is locked.
 
 `pick-color` (`tidectl pick-color [--timeout <seconds>]`, IPC `{"request":"pick-color","timeout_ms":30000}`) waits for the next left click the same way and answers with the pixel on screen under the pointer: `{"output":"HDMI-A-2","x":987.2,"y":453.6,"physical_x":1234,"physical_y":567,"r":30,"g":32,"b":48,"a":255,"hex":"#1e2030"}`. `x`/`y` are the global logical pointer position; `physical_x`/`physical_y` are the pixel on that output at its real (possibly fractional) scale, upright as a screenshot of the output shows it on a rotated monitor. The color is read from the same composited frame a screenshot renders (effects included, the cursor left out), and only that one pixel is read back from the GPU. A layer surface with `block_capture` reads as opaque black wherever it is drawn, as it does in captures. A window with `block_capture` reads as opaque black where it shows, unless a surface on top of it (a bar, a menu, another window) is opaque at that point; then that surface is what gets sampled. A translucent surface on top still reads black, since the window would show through it. Escape, another mouse button or the timeout answer `null`, as does a click off every output. Same timeout range, lock refusal and one-pick-at-a-time rule as `pick-window`. `tidectl pick-color` prints `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`; `--json`, before the command or after it, prints the reply.
+
+### Other query notes
+
 The `windows` query describes every protocol-mapped toplevel, including clients on inactive Classic workspaces, parked group tabs, and Depth Deck entries; visibility in the current output scene is not treated as mapping state. `focus_rank` is the recent-use position, 0 first, null if never focused. `content_type` is the client's `wp-content-type-v1` hint (`none`, `photo`, `video` or `game`; `none` when it never bound the protocol).
 `tidectl` gives connection, request-write, one-shot-response, and subscription-handshake I/O 10 seconds to complete. One-shot replies are limited to 16 MiB and each newline-delimited subscription record to 256 KiB. After the subscribe acknowledgement, the read deadline is removed: an event stream may correctly remain quiet for any length of time, but no single peer-controlled record can grow memory without bound.
 In Ocean, `outputs` reports `active_workspace: null`, the current two-axis
@@ -2853,6 +2858,8 @@ in independent mode, and serves as an input/focus hint in shared mode.
 
 Event kinds, channels, payloads and the delivery rules (per-dispatch detection, `scroll-changed` coalescing, immediate `window-changed` for title and app-id, slow-subscriber disconnect) are under **Events (`subscribe`)** in Reply schemas.
 
+### The `tidectl` CLI
+
 `tidectl` (built alongside the compositor: `cargo build --bin tidectl`) is a small CLI over this socket, auto-discovering the running instance:
 
 ```bash
@@ -2867,6 +2874,7 @@ tidectl move-to-workspace 2
 tidectl spawn kitty
 tidectl mode nav                # shorthand for action mode:nav
 tidectl action toggle-floating  # explicit passthrough, works for any action string
+tidectl action power-off-monitors   # for example display power; no dedicated subcommand exists
 tidectl batch workspace:2 spawn:kitty
 tidectl active-mode
 tidectl keyboard-layouts                   # current_idx / names / codes (--json for scripting)
@@ -2967,7 +2975,7 @@ Native DRM sessions advertise `linux-drm-syncobj-v1` when the selected device su
 | `wp-pointer-warp-v1` | Move the pointer within the focused surface | Done. Requests need the current pointer-enter serial and must land on the focused surface. Active pointer constraints take precedence. |
 | `wp-single-pixel-buffer-v1` | Solid-color buffers without a real allocation | Done |
 | `wl_fixes` | Explicit `wl_registry` teardown for newer GTK and Mesa clients | Done |
-| `wp-tearing-control-v1` | Client hint that a surface's content may tear (games, drawing tablets) | Protocol done (global, per-surface double-buffered hint, verified live including the `tearing_control_exists` error path) — no DRM-level effect yet, no config surface. Honoring it means an async/immediate KMS page flip, and the pinned Smithay revision's `AtomicDrmSurface`/`DrmCompositor` hardcode their own atomic-commit flags with no caller override point, confirmed by reading the source. See AGENT.md for the full reasoning |
+| `wp-tearing-control-v1` | Client hint that a surface's content may tear (games, drawing tablets) | Done. The global and the per-surface double-buffered hint are implemented (verified live, including the `tearing_control_exists` error path). On native DRM atomic outputs, a fullscreen direct-scanout window that asks for async presentation gets asynchronous page flips when `allow_tearing` permits it (the global key, an `output` override or `rule { allow_tearing }`), and falls back to vsync if DRM rejects a flip. `async_cursor_move` keeps the cursor moving while a window tears. Inert on the nested winit backend |
 | `wp-content-type-v1` | Client hint that a surface shows photo, video or game content | Done as a protocol: the global is advertised and the committed value is exposed as `content_type` in `windows`. Not acted on yet: per-window VRR, tearing and scanout policy remain separate design items |
 | `xdg-toplevel-icon-v1` | Client-provided application/window icons | Done — names and buffers are retained in committed surface state for launchers and future TideWM UI consumers |
 | `xdg-toplevel-tag-v1` | Stable client-chosen toplevel tags that survive title and app-id changes | Done — the attached tag is stored on the surface, exposed as `toplevel_tag` in `windows`, and matched by `rule { toplevel_tag = ... }`; a window that never set one has `null` and never matches |
@@ -2984,7 +2992,8 @@ Native DRM sessions advertise `linux-drm-syncobj-v1` when the selected device su
 | `idle-inhibit-unstable-v1` / `ext-idle-notify-v1` | Idle inhibition and notification | Done |
 | `wp-pointer-constraints-v1` + `wp-relative-pointer-v1` | Pointer lock/confine, relative motion | Done — verified live (Minecraft camera-look) |
 | `wp-pointer-gestures-v1` | Touchpad gesture events to clients | Done — unbound streams reach clients; configured swipe/pinch streams are consumed atomically by compositor actions |
-| `zwp-keyboard-shortcuts-inhibit-v1` | Let a client (VM, remote desktop) capture all shortcuts | Done |
+| `zwp-keyboard-shortcuts-inhibit-v1` | Let a client (VM, remote desktop) capture all shortcuts | Done as a protocol. The `toggle-keyboard-shortcuts-inhibit` bind action is only parse-tested: it has not been exercised nested or on hardware |
+| `wl_touch` (core Wayland) | Touchscreen input | Implemented on the native backend: touch down, motion and up go to the client under the finger, subject to the session lock, exclusive layers and compositor-owned UI such as the screencast picker. `input { device }` `map_to_output` and `calibration_matrix` apply to touch devices. Hardware verification is not recorded here |
 | `zwlr-virtual-pointer-unstable-v1` | Remote pointer control (wayvnc, remote-input tools) | Done for trusted clients: motion, buttons and scroll go through the shared input path like a real mouse, so binds and the session lock apply. Absolute motion maps onto the output the client attached to its pointer, or onto the first physical output when it attached none, and, like other absolute devices, is not held back by pointer locks; relative motion from a pointer attached to an output stays on that output. Hidden from sandboxed clients. The global being advertised is tested; wire-level injection is not |
 | `zwp-text-input-v3` + `zwp-input-method-v2` + `zwp-virtual-keyboard-v1` | IME support | Done — app-side activation verified live; see CHANGELOG for the exact verification bar per sub-protocol. A virtual keyboard (wtype, on-screen keyboards) is an input device: its keys trigger binds like a real keyboard's, with its own keymap swapped in while it types |
 | `wp-cursor-shape-v1` | Named-cursor requests (Qt6/GTK4, QuickShell) | Done |
@@ -3035,6 +3044,8 @@ callback, on a user click. Notification arrival alone must not focus a window.
 Resolution is a target lookup, not authentication of a notification sender.
 Session locks and exclusive layers block activation; standard XDG activation
 continues requiring fresh user input for focus.
+
+`xdg-activation-v1` tokens are single-use. A request moves focus when its token is under 10 seconds old and carries a serial that is still fresh. A token with a stale or missing serial only sets the window's urgent hint (what `focus-urgent` jumps to), and a token older than 10 seconds is ignored without even the hint. A token that names a serial from another seat is not created at all.
 
 ## Scroll spatial engine
 
@@ -3252,3 +3263,5 @@ customized files and explicit application-profile disabling are skipped.
 The check verifies the bundled data, not effective driver settings or arbitrary
 custom NVIDIA profiles. See [packaging setup and rollback](packaging/README.md#nvidia-profile).
 Changes take effect after logging out/back into TideWM.
+
+Packaged installs place the profile at `/etc/nvidia/nvidia-application-profiles-rc.d/50-tidewm.json` with a copy under `/usr/share/tidewm/nvidia/`. `install.sh` copies it to `/usr/local/share/tidewm/nvidia/` and installs the `/etc` file only when nothing is there yet. The packaging README lists the paths for each distribution.
