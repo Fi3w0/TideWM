@@ -1801,6 +1801,53 @@ fn staged_reload_preserves_old_lua_on_failure_and_drops_removed_script_globals()
 }
 
 #[test]
+fn staged_reload_refuses_a_backtracking_pattern_and_keeps_the_previous_config() {
+    let tide = wave::TideInfo::default();
+    let dir = TestDir::new("wave-pattern-budget-reload");
+    let main = dir.write(
+        "config.wave",
+        "terminal = kitty\nscript {\n    script_state = { value = \"old\" }\n}\n",
+    );
+    let (active_lua, active, _) =
+        Config::reload_staged_from(&main, &tide).expect("initial config should stage");
+    assert_eq!(active.terminal, "kitty");
+
+    fs::write(
+        &main,
+        "terminal = sh\nscript {\n    local s = string.rep(\"a\", 50000)\n    \
+         local hit = string.find(s, string.rep(\"a*\", 40) .. \"b\")\n}\n",
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let err = match Config::reload_staged_from(&main, &tide) {
+        Ok(_) => panic!("a config that backtracks must not stage"),
+        Err(err) => err,
+    };
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(250),
+        "the reload took {:?}",
+        started.elapsed()
+    );
+    assert!(err.contains("pattern too complex"), "{err}");
+    assert!(
+        err.contains("in file ") && err.contains("config.wave"),
+        "{err}"
+    );
+    assert!(
+        err.contains("]:4: string.find: pattern too complex"),
+        "{err}"
+    );
+    // The runtime that was active before the reload is untouched.
+    assert_eq!(
+        active_lua
+            .load("script_state.value")
+            .eval::<String>()
+            .expect("the old runtime must remain intact"),
+        "old"
+    );
+}
+
+#[test]
 fn canonical_names_parse_and_old_spellings_are_ignored() {
     let dir = TestDir::new("wave-renames");
     let new = dir.write(

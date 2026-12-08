@@ -4,8 +4,9 @@
 use mlua::{Lua, StdLib};
 
 /// Heap ceiling for every config Lua state, the session VM included. The
-/// instruction budget does not count allocation, so one
-/// `string.rep("x", 2^31)` could otherwise take 2 GiB from the compositor.
+/// instruction budget does not count allocation, so a loop that keeps
+/// doubling a string could otherwise take gigabytes from the compositor.
+/// (`string.rep` is also bounded on its own, see `wave_strings`.)
 /// A large real config peaks near 120 KiB, hundreds of times below this.
 const LUA_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 
@@ -44,6 +45,8 @@ pub(crate) fn new_lua() -> Result<Lua, String> {
         .set_name("tidewm-loaders")
         .exec()
         .map_err(|e| format!("failed to restrict config Lua loaders: {e}"))?;
+    super::wave_strings::install(&lua)
+        .map_err(|e| format!("failed to bound config Lua string functions: {e}"))?;
     Ok(lua)
 }
 
@@ -84,14 +87,14 @@ mod tests {
     #[test]
     fn config_lua_memory_is_capped() {
         let huge = evaluate(
-            "script {\n    local s = string.rep(\"x\", 512 * 1024 * 1024)\n}\n",
+            "script {\n    local s = \"x\"\n    for _ = 1, 40 do s = s .. s end\n}\n",
             Path::new("huge.wave"),
         )
         .unwrap_err();
         assert!(huge.contains("memory"), "{huge}");
         let lua = new_lua().unwrap();
         assert!(lua
-            .load(r#"return string.rep("x", 512 * 1024 * 1024)"#)
+            .load(r#"local s = "x" for _ = 1, 40 do s = s .. s end return s"#)
             .eval::<mlua::LuaString>()
             .is_err());
         // The state stays usable after refusing the allocation.
