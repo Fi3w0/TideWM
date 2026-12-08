@@ -699,6 +699,7 @@ impl Tide {
                 })
                 .unwrap_or(KeyboardFocusTarget::None)
         };
+        let resolved = self.overview_takes_keyboard(resolved);
 
         self.release_popup_grab_if_focus_leaves(&resolved);
 
