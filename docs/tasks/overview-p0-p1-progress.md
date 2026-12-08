@@ -34,6 +34,22 @@ overview open, the current-row client at the output rate. Static output with
 the overview open or closed drew 0 frames in 5 s. Native, session lock and
 the 1.0 capture review are not run.
 
+## Merge with the test line
+
+- `test/integration-2026-12-02` (5f4b3e9, 0.92.16) merged in as fc7e613.
+  Conflicts were additive only (CHANGELOG.md, DEV_CHANGELOG.md, tidectl
+  completions and help); both sides kept. The frame cap needed no
+  reconciling: P0 already routes the placement `frame_throttle` through
+  `frame_cap_allows` in `state/frame_cap.rs`, the same slots and timer as
+  `rule { max_fps }`, so there is one mechanism.
+- Gates after the merge: archcheck ok, fmt ok, test all-features 1562 + 107
+  + 9 + 9 passed (1 ignored), clippy all-features and default clean, release
+  all-features build ok.
+- Lost-comments check: 0.
+- Nested smoke (debug, copied config, `overview { live = true }`,
+  `rule { app_id = kitty max_fps = 30 }`): two kitty windows, overview
+  open and close through tidectl, reload; no WARN or ERROR in the log.
+
 ## Known limits
 
 - A Scroll card cut by the row edge (`clip = true`) loses border, shadow and
