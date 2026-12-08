@@ -13,10 +13,10 @@ Rows marked **SCREEN** blank or change the picture. Keep a second way to reach t
 | 3 | inhibit | `toggle-keyboard-shortcuts-inhibit` works | safe |
 | 4 | overview | Live overview works natively | safe |
 | 5 | gamma | Gamma control changes real colors | SCREEN |
-| 6 | gamma-reset | Gamma resets when the client exits | SCREEN |
+| 6 | gamma (same step) | Gamma resets when the client exits | SCREEN |
 | 7 | modeset | A real modeset through `wlr-randr` and its revert | SCREEN |
 | 8 | dpms | The CRTC really powers off and on | SCREEN |
-| 9 | dpms-wake | A key or mouse move wakes powered-off monitors | SCREEN |
+| 9 | dpms (same step) | A key or mouse move wakes powered-off monitors | SCREEN |
 | 10 | ebb-off | An Ebb cache pass with all screens off | SCREEN |
 | 11 | hotplug | Unplug and replug a monitor | SCREEN |
 
