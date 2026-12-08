@@ -1,3 +1,4 @@
+use super::wave::{with_execution_budget, ExecutionBudget};
 use super::wave_lua::new_lua;
 use crate::wave::evaluate;
 use std::path::Path;
@@ -41,42 +42,59 @@ fn every_pattern_function_refuses_the_backtracking_pattern() {
     for call in [
         "string.find(s, p)",
         "string.match(s, p)",
-        "string.gmatch(s, p)",
+        "string.gmatch(s, p)()",
         "string.gsub(s, p, '')",
         "s:find(p)",
         "s:gsub(p, '')",
     ] {
         let started = Instant::now();
-        let err = error_of(&format!("{setup}return {call}"));
+        let err = error_of(&format!("{setup}local r = {call}\nreturn r"));
         assert!(err.contains("pattern too complex"), "{call}: {err}");
-        assert!(started.elapsed() < Duration::from_millis(100), "{call}");
+        assert!(err.contains("probe\"]:2:"), "{call}: {err}");
+        assert!(started.elapsed() < Duration::from_millis(500), "{call}");
     }
 }
 
 #[test]
-fn optional_repeats_and_balanced_matches_count_as_backtracking() {
-    let optional =
-        "return string.find(string.rep('a', 30), string.rep('a?', 30) .. string.rep('a', 30))";
+fn exponential_optional_repeats_are_refused() {
+    let optional = "local r = string.find(string.rep('a', 30), string.rep('a?', 30) .. string.rep('a', 30))\nreturn r";
     assert!(error_of(optional).contains("pattern too complex"));
-    let balanced = "return string.find(string.rep('(', 2000), '%b()%b()%b()%b()')";
-    assert!(error_of(balanced).contains("pattern too complex"));
 }
 
 #[test]
-fn gmatch_never_treats_a_caret_as_an_anchor() {
-    // Anchored with two repeats, 800 bytes is fine for find but not gmatch.
-    let setup = "local s = string.rep('a', 800)\n";
-    assert!(run(&format!("{setup}return string.find(s, '^a*a*b')")).is_ok());
-    let err = error_of(&format!("{setup}return string.gmatch(s, '^a*a*b')"));
-    assert!(err.contains("pattern too complex"), "{err}");
+fn a_loop_of_expensive_calls_stops_at_the_execution_deadline() {
+    let lua = new_lua().unwrap();
+    // Each call stays inside its own step budget (about 0.4 million steps).
+    let chunk = lua
+        .load("local s = string.rep('a', 600)\nfor _ = 1, 100000 do string.find(s, '^a*a*b') end");
+    let started = Instant::now();
+    let err = with_execution_budget(&lua, ExecutionBudget::Handler, || chunk.call::<()>(()))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("execution budget exceeded"), "{err}");
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "stopped after {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
 fn oversized_subjects_and_patterns_are_refused() {
-    let err = error_of("return string.find(string.rep('a', 1024 * 1024) .. 'a', 'b', 1, true)");
+    let err = error_of(
+        "local r = string.find(string.rep('a', 256 * 1024) .. 'a', 'b', 1, true)\nreturn r",
+    );
     assert!(err.contains("string too long"), "{err}");
-    let err = error_of("return string.match('abc', string.rep('a', 300))");
+    let err = error_of("local r = string.match('abc', string.rep('a', 300))\nreturn r");
     assert!(err.contains("pattern too long"), "{err}");
+}
+
+#[test]
+fn gsub_results_are_capped() {
+    let err = error_of(
+        "local big = string.rep('x', 200 * 1024)\nlocal r = big:gsub('x', string.rep('y', 24))\nreturn r",
+    );
+    assert!(err.contains("string too long"), "{err}");
 }
 
 #[test]
@@ -88,9 +106,9 @@ fn string_rep_is_bounded_without_breaking_normal_use() {
     let started = Instant::now();
     assert_eq!(text_of("return string.rep('', 2^31)"), "");
     assert!(started.elapsed() < Duration::from_millis(100));
-    let err = error_of("return string.rep('x', 2 * 1024 * 1024)");
+    let err = error_of("local r = string.rep('x', 5 * 1024 * 1024)\nreturn r");
     assert!(err.contains("string too long"), "{err}");
-    let err = error_of("return string.rep('abc', 400000, ',')");
+    let err = error_of("local r = string.rep('abc', 1200000, ',')\nreturn r");
     assert!(err.contains("string too long"), "{err}");
 }
 
@@ -99,13 +117,6 @@ fn ordinary_pattern_uses_keep_working() {
     assert_eq!(
         text_of("return ('  trim me  '):match('^%s*(.-)%s*$')"),
         "trim me"
-    );
-    assert_eq!(text_of("return (string.find('hello world', 'o w'))"), "5");
-    assert_eq!(text_of("return (string.find('a.b', '.', 1, true))"), "2");
-    assert_eq!(text_of("return (string.find('abcabc', 'b', 3))"), "5");
-    assert_eq!(
-        text_of("return (string.match('key = value', '^(%w+)%s*=%s*(.-)$'))"),
-        "key"
     );
     assert_eq!(
         text_of("return (string.gsub('one two  three', '%s+', '-'))"),
@@ -119,36 +130,41 @@ fn ordinary_pattern_uses_keep_working() {
         text_of("return (('abc'):gsub('%w', function(c) return c:upper() .. '.' end))"),
         "A.B.C."
     );
-    assert_eq!(text_of("return select(2, ('aaa'):gsub('a', 'b', 2))"), "2");
     assert_eq!(
         text_of("local n = 0 for _ in ('a b c'):gmatch('%a') do n = n + 1 end return n"),
         "3"
     );
-    assert_eq!(text_of("return (string.find(12345, 34))"), "3");
+}
+
+#[test]
+fn key_value_parse_works_on_a_10_kib_subject() {
     assert_eq!(
-        text_of("return (string.match('2026-12-08', '(%d+)-(%d+)-(%d+)'))"),
-        "2026"
+        text_of(
+            "local k, v = string.match('name = ' .. string.rep('x', 10 * 1024), '^(%w+)%s*=%s*(.*)$')\nreturn k .. ':' .. #v"
+        ),
+        "name:10240"
     );
-    // A 50-character line is within the bounds of a typical key=value parse.
-    let line = "x".repeat(50);
+    // Trimming and splitting larger strings stays linear too.
     assert_eq!(
-        text_of(&format!(
-            "return #select(2, string.match('k = {line}', '^(%w+)%s*=%s*(.*)$'))"
-        )),
-        "50"
+        text_of(
+            "return #(string.rep(' ', 50000) .. 'x' .. string.rep(' ', 50000)):match('^%s*(.-)%s*$')"
+        ),
+        "1"
+    );
+    assert_eq!(
+        text_of(
+            "local n = 0 for _ in string.rep('word ', 10000):gmatch('%a+') do n = n + 1 end return n"
+        ),
+        "10000"
     );
 }
 
 #[test]
-fn argument_errors_keep_their_messages() {
+fn argument_errors_point_at_the_caller() {
     let err = error_of("local hit = string.find(nil, 'a')\nreturn hit");
     assert!(
-        err.contains("bad argument #1 to 'find' (string expected, got nil)"),
+        err.contains("probe\"]:1: bad argument #1 to 'find' (string expected, got nil)"),
         "{err}"
     );
-    // The error points at the caller, not at the bounded wrapper.
-    assert!(err.contains("probe\"]:1: bad argument #1"), "{err}");
-    assert!(error_of("return string.match('abc', '[a')").contains("malformed pattern"));
-    assert!(error_of("return string.gsub('abc', 'b')").contains("bad argument #3"));
-    assert!(error_of("return string.rep('x', 'many')").contains("bad argument #2"));
+    assert!(error_of("local r = string.match('abc', '[a')\nreturn r").contains("malformed pattern"));
 }

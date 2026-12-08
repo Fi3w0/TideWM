@@ -2192,8 +2192,14 @@ pub(crate) fn with_execution_budget<T>(
             Ok(VmState::Continue)
         },
     )?;
+    // The bounded string functions watch the same deadline from inside.
+    lua.set_app_data(super::wave_strings::Deadline {
+        at: deadline,
+        label,
+    });
 
     let result = run();
+    lua.remove_app_data::<super::wave_strings::Deadline>();
     lua.remove_hook();
     result
 }
