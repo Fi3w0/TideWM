@@ -274,6 +274,7 @@ impl Tide {
             input: InputState {
                 window_focus: None,
                 on_demand_layer_focus: None,
+                yielded_exclusive: None,
                 keyboard_focus: KeyboardFocusTarget::None,
                 focus_history: Vec::new(),
                 focus_recent: Vec::new(),

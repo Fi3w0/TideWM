@@ -196,6 +196,54 @@ fn an_on_demand_layer_gets_the_keyboard_back_on_escape_but_a_pick_wins() {
 }
 
 #[test]
+fn a_pick_focuses_the_window_even_over_an_exclusive_layer() {
+    if isolated(
+        "TIDEWM_OVERVIEW_KB_EXCLUSIVE_PICK_CHILD",
+        "a_pick_focuses_the_window_even_over_an_exclusive_layer",
+    ) {
+        return;
+    }
+    let (mut f, a, _b) = setup();
+    let layer = map_layer(&mut f, 0, OVERLAY, EXCLUSIVE);
+    assert_eq!(seat_focus(&f), Some(layer.clone()));
+    f.dispatch();
+    action(&mut f, "overview-open");
+    assert_eq!(seat_focus(&f), None);
+    f.dispatch();
+
+    let output = f.state.space.outputs().next().unwrap().clone();
+    f.state.live_overview.as_mut().unwrap().selected = Some(CardRef {
+        output: output.name(),
+        surface: a.clone(),
+    });
+    key(&mut f, Keysym::Return);
+    // The bar or launcher still exists and still asks, but the pick wins.
+    assert!(f.state.exclusive_layer().is_some());
+    assert_eq!(f.state.focused_window_surface(), Some(a.clone()));
+    assert_eq!(seat_focus(&f), Some(a.clone()));
+    f.state.has_active_animation();
+    assert!(f.state.live_overview.is_none());
+    assert_eq!(seat_focus(&f), Some(a.clone()));
+    // The layer never gets the keyboard on the way; the close hands it to
+    // the window that had it before the pick, then the pick moves it to `a`.
+    let enters = keyboard_events(&f.dispatch(), WL_KEYBOARD_ENTER);
+    assert_eq!(enters.last(), Some(&a.id().protocol_id()));
+    assert!(!enters.contains(&layer.id().protocol_id()), "{enters:?}");
+
+    // A second overview closed with Escape hands the keyboard to the window
+    // that had it, not back to the layer that yielded.
+    action(&mut f, "overview-open");
+    key(&mut f, Keysym::Escape);
+    f.state.has_active_animation();
+    assert_eq!(seat_focus(&f), Some(a));
+
+    // Once that layer goes and comes back, it holds the keyboard again.
+    unmap_layer(&mut f, 0);
+    let again = map_layer(&mut f, 1, OVERLAY, EXCLUSIVE);
+    assert_eq!(seat_focus(&f), Some(again));
+}
+
+#[test]
 fn closing_without_the_layer_returns_the_keyboard_to_the_previous_window() {
     if isolated(
         "TIDEWM_OVERVIEW_KB_GONE_CHILD",

@@ -128,8 +128,11 @@ pub(crate) struct PlacedWindow {
     /// Draw the overview's pin mark on this window's card.
     pub(crate) pin_mark: bool,
     /// The window is parked in the Depth Deck. Only the overview draws such
-    /// a window, as a dimmed card in its workspace's row.
+    /// a window, as a dimmed card in the trailing slot of its workspace's row.
     pub(crate) parked: bool,
+    /// How dark the window is drawn, `0` to `1`: its opacity falls by this
+    /// much over a black backing of the same shape.
+    pub(crate) dim: f32,
 }
 
 impl PlacedWindow {
@@ -150,6 +153,7 @@ impl PlacedWindow {
             clip: None,
             pin_mark: false,
             parked: false,
+            dim: 0.0,
         }
     }
 
@@ -170,6 +174,7 @@ impl PlacedWindow {
             clip: None,
             pin_mark: false,
             parked: false,
+            dim: 0.0,
         }
     }
 
@@ -233,6 +238,11 @@ impl PlacedWindow {
 
     pub(crate) fn with_parked(mut self, parked: bool) -> Self {
         self.parked = parked;
+        self
+    }
+
+    pub(crate) fn with_dim(mut self, dim: f32) -> Self {
+        self.dim = dim.clamp(0.0, 1.0);
         self
     }
 

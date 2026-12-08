@@ -40,8 +40,6 @@ pub(crate) struct LiveOverview {
     pub(crate) dim: Option<SolidColorBuffer>,
     /// Fills for the pin marks, three per pinned card.
     pub(crate) pin_buffers: Vec<SolidColorBuffer>,
-    /// The dim over each parked Depth Deck card.
-    pub(crate) parked_buffers: Vec<SolidColorBuffer>,
 }
 
 impl LiveOverview {
@@ -74,7 +72,6 @@ impl LiveOverview {
             animated,
             dim: None,
             pin_buffers: Vec::new(),
-            parked_buffers: Vec::new(),
         }
     }
 

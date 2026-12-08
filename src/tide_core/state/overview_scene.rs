@@ -141,18 +141,25 @@ impl Tide {
                 rect: row_rect,
                 active: index == active_row,
             });
-            let mut previews = Vec::new();
-            self.append_overview_previews(&output_name, workspace, area, output_geo, &mut previews);
-            if index == active_row {
-                let mut pinned = self.overview_pinned_previews(output);
-                pinned.append(&mut previews);
-                previews = pinned;
-            }
             // `p -> origin + p * scale` in global coordinates.
             let origin = Point::<f64, Logical>::from((
                 f64::from(output_geo.loc.x) * (1.0 - transform.scale) + transform.origin.x,
                 f64::from(output_geo.loc.y) * (1.0 - transform.scale) + transform.origin.y,
             ));
+            let mut previews = Vec::new();
+            self.append_overview_previews(
+                &output_name,
+                workspace,
+                area,
+                output_geo,
+                Self::overview_slot_limit(output_geo, transform.scale, origin.x, clip_rows),
+                &mut previews,
+            );
+            if index == active_row {
+                let mut pinned = self.overview_pinned_previews(output);
+                pinned.append(&mut previews);
+                previews = pinned;
+            }
             for preview in previews {
                 let Some(surface) = preview.surface().cloned() else {
                     continue;
@@ -180,6 +187,13 @@ impl Tide {
                     surface: &surface,
                 };
                 let emphasis = self.overview_emphasis(&card);
+                if placement.parked {
+                    placement =
+                        placement.with_dim(crate::tide_core::classic_depth_overview::parked_dim(
+                            self.config.overview.dim,
+                            progress,
+                        ));
+                }
                 placement = placement
                     .with_emphasis(emphasis)
                     .with_frame_throttle(card_throttle(

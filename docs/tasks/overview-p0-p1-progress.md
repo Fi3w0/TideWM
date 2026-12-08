@@ -76,15 +76,31 @@ Fi3w0's three decisions of 2026-12-08, all under `overview { live = true }`:
    `CropRenderElement` (new variants `CroppedRoundedSurface`, `CroppedBorder`,
    `CroppedShadow`). `overview/crop.rs` squares the corners on a cut side so
    the cut is a straight edge. Plain crop when effects are off.
-2. Depth Deck windows show in their row as dimmed tray cards and are
-   pickable through `select_depth_deck`.
+2. Depth Deck windows show in their row as dimmed cards and are pickable
+   through `select_depth_deck`.
 3. The overview takes the keyboard from a layer surface and returns it on
    close; `overview-open` no longer refuses on an exclusive layer. The lock
    refusal stays.
 
-Look choices made by the agent, for Fi3w0 to confirm or change: tray at the
-row's bottom-left over the tiles, 22% of the row height, newest first; parked
-dim is a flat black fill at 0.55 of the zoom (independent of `overview.dim`,
-square corners); all cards of a clipped row are cropped to the row, so a
-shadow that would reach past the row's top or bottom edge is cut there too;
-a pick over an exclusive layer leaves the keyboard on the layer.
+Look choices made by the agent, for Fi3w0 to confirm or change: all cards of
+a clipped row are cropped to the row, so a shadow that would reach past the
+row's top or bottom edge is cut there too.
+
+## Parked slot: `feat/overview-parked-slot` (from the decisions merge, no bump)
+
+Fi3w0's review of the decisions branch:
+
+1. The bottom-left tray is gone. Parked windows are a trailing slot in their
+   row, after the last tile: cards 30% of the row height tall, aspect kept,
+   24 px clear of the tiles and 12 px apart, newest first, centred on the
+   row. A slot that would pass the screen shrinks as a whole; in a clipped
+   Scroll row it follows the strip and is cropped like any card. Nav reaches
+   the parked cards after the tiles.
+2. Same corner radius as tiles. Dim `d = min(overview.dim * 1.25, 0.9) *
+   zoom`: the window drawn at `1 - d` opacity over a black backing of the same
+   shape (default `dim` 0.45 gives 0.56; `dim = 0` is undimmed).
+3. A pick focuses the picked window even over an exclusive layer; that layer
+   steps aside (`yielded_exclusive`) and regains the keyboard only when it is
+   focused or mapped again. Escape returns the keyboard to the layer as before.
+
+Look choices to confirm: the 0.3 height, 24/12 px gaps and the 1.25 dim factor.

@@ -1,56 +1,45 @@
 //! Depth Deck windows in the live overview.
 //!
 //! A parked window has no tile, but it still belongs to a workspace, so its
-//! row shows it: a dimmed card in a tray along the row's bottom edge
-//! (`classic_depth_overview`). Picking the card recalls the window through
+//! row shows it: small dimmed cards in a trailing slot after the row's last
+//! tile (`classic_depth_overview`). Picking one recalls the window through
 //! the same path the deck's own pick takes (`select_depth_deck`), so the
 //! overview adds no recall logic of its own.
-
-use std::time::Instant;
+//!
+//! A dimmed card is its window at lower opacity over a black backing of the
+//! card's own shape. The backing is the border shader filled to the middle,
+//! so the card has exactly the rounding of every other card.
 
 use smithay::{
-    backend::renderer::element::{
-        solid::{SolidColorBuffer, SolidColorRenderElement},
-        Kind,
-    },
+    backend::renderer::{element::utils::CropRenderElement, gles::GlesPixelProgram},
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, Rectangle, Scale},
 };
 
 use super::Tide;
-use crate::{backend::udev::OutputRenderElements, placement::PlacedWindow};
-
-/// How dark a parked card is. It is the overview's flat dim, applied to the
-/// card itself, and stays visible even with `overview { dim = 0 }` so a
-/// parked window never looks like one on the desktop.
-const PARKED_DIM: f32 = 0.55;
+use crate::{
+    backend::udev::OutputRenderElements,
+    config::{BorderConfig, BorderPlacement},
+    placement::PlacedWindow,
+    tide_core::classic_depth_overview::{slot_rects, SLOT_GAP},
+};
 
 impl Tide {
-    /// One row's cards as previews, frontmost first: the workspace's parked
-    /// Depth Deck windows, then what `append_workspace_previews` gives.
+    /// One row's cards as previews: what `append_workspace_previews` gives,
+    /// then the workspace's parked Depth Deck windows in the trailing slot.
+    /// `max_right` is the model-space x the slot may reach, `None` for a
+    /// clipped row, which crops the slot like any other card.
     pub(super) fn append_overview_previews(
         &self,
         output_name: &str,
         workspace: u32,
         area: Rectangle<i32, Logical>,
         output_geo: Rectangle<i32, Logical>,
+        max_right: Option<i32>,
         result: &mut Vec<PlacedWindow>,
     ) {
-        let parked: Vec<_> = self
-            .spatial
-            .workspaces
-            .classic_depth
-            .entries_for(output_name, workspace)
-            .collect();
-        let sizes: Vec<_> = parked
-            .iter()
-            .map(|entry| entry.window.geometry().size)
-            .collect();
-        let rects = crate::tide_core::classic_depth_overview::tray_rects(area, &sizes);
-        result.extend(parked.iter().zip(rects).map(|(entry, rect)| {
-            PlacedWindow::preview(entry.window.clone(), rect).with_parked(true)
-        }));
+        let first_new = result.len();
         self.append_workspace_previews(
             output_name,
             workspace,
@@ -59,6 +48,45 @@ impl Tide {
             Point::from((0.0, 0.0)),
             result,
         );
+        let parked: Vec<_> = self
+            .spatial
+            .workspaces
+            .classic_depth
+            .entries_for(output_name, workspace)
+            .collect();
+        if parked.is_empty() {
+            return;
+        }
+        let tiles_right = result[first_new..]
+            .iter()
+            .filter(|placement| !placement.is_floating())
+            .map(|placement| placement.rect.loc.x + placement.rect.size.w)
+            .max()
+            .unwrap_or(area.loc.x);
+        let sizes: Vec<_> = parked
+            .iter()
+            .map(|entry| entry.window.geometry().size)
+            .collect();
+        let rects = slot_rects(area, tiles_right, &sizes, max_right);
+        result.extend(parked.iter().zip(rects).map(|(entry, rect)| {
+            PlacedWindow::preview(entry.window.clone(), rect).with_parked(true)
+        }));
+    }
+
+    /// The model-space x a row's trailing slot may reach: the output's right
+    /// edge, less the slot's own gap, seen through the row's `scale` and
+    /// `origin`. Clipped rows have no limit.
+    pub(super) fn overview_slot_limit(
+        output_geo: Rectangle<i32, Logical>,
+        scale: f64,
+        origin_x: f64,
+        clipped: bool,
+    ) -> Option<i32> {
+        if clipped {
+            return None;
+        }
+        let right = f64::from(output_geo.loc.x + output_geo.size.w - SLOT_GAP / 2);
+        Some(((right - origin_x) / scale.max(0.01)).floor() as i32)
     }
 
     /// Whether the overview on `output_name` draws `surface` as a parked card.
@@ -103,52 +131,59 @@ impl Tide {
         recalled
     }
 
-    /// The flat dim over every parked card in `placements`.
-    pub(crate) fn overview_parked_dims(
-        &mut self,
+    /// The black behind a dimmed card, behind its surface and in front of its
+    /// shadow: the card's rounded shape filled to the middle. Cropped like the
+    /// card when its row clips it. `None` for a card that is not dimmed.
+    pub(crate) fn window_dim_backing(
+        &self,
         output: &Output,
-        placements: &[PlacedWindow],
-    ) -> Vec<OutputRenderElements> {
-        if !self.live_overview_owns(output) || !placements.iter().any(|p| p.parked) {
-            return Vec::new();
+        placement: &PlacedWindow,
+        surface: &WlSurface,
+        program: GlesPixelProgram,
+    ) -> Option<OutputRenderElements> {
+        if placement.dim <= 0.0 {
+            return None;
         }
-        let Some(output_geo) = self.space.output_geometry(output) else {
-            return Vec::new();
+        let output_geo = self.space.output_geometry(output)?;
+        let output_scale = output.current_scale().fractional_scale();
+        let rect = Rectangle::new(placement.rect.loc - output_geo.loc, placement.rect.size);
+        let mut rounding = self.rounding_config_for_surface(surface);
+        if !crate::config::decoration_scale::is_identity(placement.decoration_scale) {
+            rounding = rounding.scaled(placement.decoration_scale);
+        }
+        if !rounding.enabled {
+            rounding.radii = [0.0; 4];
+        }
+        rounding.radii = placement.cut().square_cut_corners(rounding.radii);
+        let black = [0.0, 0.0, 0.0, 1.0];
+        // Wider than the card is deep: nothing is left inside the border.
+        let fill = BorderConfig {
+            enabled: true,
+            width: 10_000.0,
+            placement: BorderPlacement::Inside,
+            inactive_from: black,
+            inactive_to: black,
+            inactive_opacity: 1.0,
+            animate: false,
+            radius_offset: 0.0,
+            ..BorderConfig::default()
         };
-        let scale = Scale::from(output.current_scale().fractional_scale());
-        let Some(overview) = self.live_overview.as_mut() else {
-            return Vec::new();
-        };
-        let alpha = PARKED_DIM * overview.progress(Instant::now()).clamp(0.0, 1.0) as f32;
-        let parked: Vec<Rectangle<i32, Logical>> = placements
-            .iter()
-            .filter(|placement| placement.parked)
-            .map(|placement| {
-                placement
-                    .clip
-                    .and_then(|clip| clip.intersection(placement.rect))
-                    .unwrap_or(placement.rect)
-            })
-            .collect();
-        overview
-            .parked_buffers
-            .resize_with(parked.len().max(overview.parked_buffers.len()), || {
-                SolidColorBuffer::new((0, 0), [0.0, 0.0, 0.0, 1.0])
-            });
-        parked
-            .iter()
-            .enumerate()
-            .map(|(index, rect)| {
-                let buffer = &mut overview.parked_buffers[index];
-                buffer.update(rect.size, [0.0, 0.0, 0.0, 1.0]);
-                OutputRenderElements::Dim(SolidColorRenderElement::from_buffer(
-                    buffer,
-                    (rect.loc - output_geo.loc).to_physical_precise_round(scale),
-                    scale,
-                    alpha,
-                    Kind::Unspecified,
-                ))
-            })
-            .collect()
+        let id = smithay::backend::renderer::element::Id::from(surface).namespaced(0x0d13);
+        let element = crate::decoration::BorderElement::new(
+            &id,
+            rect.to_physical_precise_round(output_scale),
+            output_scale,
+            program,
+            &rounding,
+            &fill,
+            false,
+            false,
+            0.0,
+        );
+        match self.placement_crop(output, placement) {
+            None => Some(OutputRenderElements::Border(element)),
+            Some(crop) => CropRenderElement::from_element(element, Scale::from(output_scale), crop)
+                .map(OutputRenderElements::CroppedBorder),
+        }
     }
 }

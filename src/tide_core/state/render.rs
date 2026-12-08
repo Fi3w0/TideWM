@@ -363,6 +363,7 @@ impl Tide {
             }
         }
         sample.offset += placement.view_offset;
+        sample.opacity *= 1.0 - placement.dim;
         if placement.fits_content_to_placement() && sample.size.is_none() {
             sample.size = Some(placement.rect.size.to_f64());
         }
@@ -769,6 +770,15 @@ impl Tide {
                     }
                     result.extend(depth_look);
                     result.extend(main);
+                    // A dimmed card's black backing sits right behind it.
+                    if let Some(program) = border_program {
+                        result.extend(state.window_dim_backing(
+                            output,
+                            entry,
+                            surface,
+                            program.clone(),
+                        ));
+                    }
                 } else {
                     result.extend(
                         window
@@ -903,7 +913,6 @@ impl Tide {
             }
         }
         result.extend(self.overview_pin_marks(output, placements));
-        result.extend(self.overview_parked_dims(output, placements));
         append_windows(
             self,
             renderer,
