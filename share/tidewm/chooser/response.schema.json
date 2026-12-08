@@ -32,6 +32,6 @@
         ]
       }
     },
-    "remember": { "type": "boolean", "description": "The remember toggle. Ignored until TideWM supports restore tokens." }
+    "remember": { "type": "boolean", "description": "The remember toggle. When present it overrides the request default for portal restore tokens." }
   }
 }
