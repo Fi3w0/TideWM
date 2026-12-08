@@ -317,3 +317,6 @@ fn max_fps_hot_reload_reaches_existing_windows() {
     }
     hot_reload_applies_to_existing_windows();
 }
+
+#[path = "frame_cap_layer_test.rs"]
+mod layer;

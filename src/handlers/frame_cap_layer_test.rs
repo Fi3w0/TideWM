@@ -3,8 +3,8 @@
 //! launcher or bar taking the keyboard never throttles the app underneath it.
 //! Two windows and an exclusive overlay layer over the real protocol.
 
-use super::frame_cap_test::{render, CONFIG, RULE, TICK};
-use super::pointer_fixture::{count, run_isolated, string, Fixture, NEXT_ID, SURFACE};
+use super::{render, CONFIG, RULE, TICK};
+use crate::handlers::pointer_fixture::{count, run_isolated, string, Fixture, NEXT_ID, SURFACE};
 use smithay::{
     reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
     utils::SERIAL_COUNTER,
