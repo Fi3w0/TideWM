@@ -30,6 +30,8 @@ QUERIES:
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
     screencasts         list live screencast sessions (requires the screencast feature)
+    overview [open|close|toggle]
+                        the live overview's state; with a word, open, close or toggle it
     chooser-schema request|response
                         print the JSON Schema of the screencast chooser protocol
     chooser-test [--request FILE] [--timeout S] PROGRAM [ARG...]
@@ -47,7 +49,7 @@ STREAMING:
                         ({"event": "...", "data": ...}) until TideWM exits.
                         Channel names: window, workspace, focus, urgent,
                         depth, config, layout, device, output, mode, engine,
-                        scroll, ebb, bell, screencast. No names subscribes to all. Use
+                        scroll, ebb, bell, screencast, overview. No names subscribes to all. Use
                         --socket to point at a specific compositor.
 
 DIAGNOSTICS:
@@ -163,7 +165,9 @@ mod tests {
     fn help_lists_every_subscribe_channel() {
         let help = help_text();
         assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
-        assert!(help.contains("scroll, ebb, bell, screencast. No names subscribes to all."));
+        assert!(
+            help.contains("scroll, ebb, bell, screencast, overview. No names subscribes to all.")
+        );
         assert!(!help.contains("Event names:"));
         let listed = help
             .split("Channel names:")
@@ -186,6 +190,7 @@ mod tests {
             "ebb",
             "bell",
             "screencast",
+            "overview",
         ] {
             assert!(listed.contains(name), "{name}");
         }

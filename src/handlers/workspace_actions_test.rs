@@ -149,7 +149,11 @@ fn bind_ext_workspace_manager(
         .collect()
 }
 
-fn add_window_with_app_id(fixture: &mut Fixture, index: u32, app_id: Option<&str>) -> WlSurface {
+pub(super) fn add_window_with_app_id(
+    fixture: &mut Fixture,
+    index: u32,
+    app_id: Option<&str>,
+) -> WlSurface {
     let surface = NEXT_ID + 5 * index;
     fixture.request(3, 0, &[surface], &[]); // wl_compositor.create_surface
     fixture.request(4, 2, &[surface + 1, surface], &[]); // get_xdg_surface

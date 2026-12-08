@@ -548,6 +548,7 @@ impl Tide {
     /// it one per second instead (`send_depth_sleep_frames`).
     /// An unfocused window under `rule { max_fps }` is answered at its cap
     /// instead (`frame_cap_allows`).
+    /// A placement's own `frame_throttle` is paced by the same call.
     pub(crate) fn send_window_frames(
         &self,
         output: &Output,
@@ -561,7 +562,7 @@ impl Tide {
             {
                 continue;
             }
-            if !self.frame_cap_allows(&placement.window, output, time) {
+            if !self.frame_cap_allows(&placement.window, output, time, placement.frame_throttle) {
                 continue;
             }
             placement

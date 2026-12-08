@@ -18,7 +18,7 @@ use smithay::{
     utils::{Logical, Point, Rectangle, Size, Transform},
 };
 
-use crate::overview::{fill_rect, stroke_rect};
+use crate::raster::{fill_rect, stroke_rect};
 use crate::toast::rounded_rect_coverage_local;
 use crate::ui_theme::mix;
 

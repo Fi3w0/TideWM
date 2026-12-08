@@ -64,6 +64,7 @@ pub(super) fn scanout_blocker_label(
         OutputRenderElements::Shadow(_) => "shadow",
         OutputRenderElements::RoundedSurface(_) => "rounded-surface",
         OutputRenderElements::AnimatedSurface(_) => "animated-surface",
+        OutputRenderElements::CroppedSurface(_) => "cropped-surface",
         OutputRenderElements::AnimatedRoundedSurface(_) => "animated-rounded-surface",
         OutputRenderElements::WindowSnapshot(_) => "window-snapshot",
         OutputRenderElements::Border(_) => "border",

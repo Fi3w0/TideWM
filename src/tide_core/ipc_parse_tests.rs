@@ -22,6 +22,7 @@ fn parameterless_requests_parse_to_their_variants() {
         (r#"{"request":"perf"}"#, "Perf"),
         (r#"{"request":"ebb-stats"}"#, "EbbStats"),
         (r#"{"request":"screencasts"}"#, "Screencasts"),
+        (r#"{"request":"overview"}"#, "Overview"),
     ];
     for (input, expected) in cases {
         let parsed = request(input);

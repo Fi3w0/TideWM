@@ -325,14 +325,22 @@ impl Tide {
         &self,
         placement: &crate::placement::PlacedWindow,
     ) -> crate::window_animation::VisualSample {
-        let mut sample = self.base_window_visual_sample(placement.surface());
+        // A scaled placement (the live overview card) keeps animation offsets
+        // out: they are real pixels and would not scale with the window.
+        let mut sample = if placement.animate_lifecycle {
+            self.base_window_visual_sample(placement.surface())
+        } else {
+            crate::window_animation::VisualSample::default()
+        };
         // Ocean's interactive viscosity is sampled in world coordinates,
         // while this shared renderer consumes view pixels. The ordinary
         // placement already applies the camera transform to `rect`; apply
         // the same transform to the temporary viscosity correction or a
         // zoomed-out drag makes the window grow and a zoomed-in drag makes it
         // shrink for the duration of the grab.
-        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+        if placement.animate_lifecycle
+            && self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
+        {
             if let Some(surface) = placement.surface() {
                 if let Some(viscosity) = self.physics.window_viscosity.get(surface) {
                     if let Some(window) = self.mapped_toplevel_window(surface) {
@@ -539,94 +547,6 @@ impl Tide {
         Some(result)
     }
 
-    /// Appends one workspace's floating and tiled windows as non-interactive
-    /// preview placements at `view_offset`. Shared by horizontal swim and the
-    /// vertical workspace slide so both render the same live content.
-    fn append_workspace_previews(
-        &self,
-        output_name: &str,
-        workspace: u32,
-        area: Rectangle<i32, Logical>,
-        output_geo: Rectangle<i32, Logical>,
-        view_offset: Point<f64, Logical>,
-        result: &mut Vec<crate::placement::PlacedWindow>,
-    ) {
-        // Floating windows are frontmost among ordinary windows. Their
-        // relative order is already not retained while hidden (the
-        // workspace-switch map pass reads this same bounded tag map),
-        // so using its iteration order matches the existing model.
-        result.extend(
-            self.spatial
-                .workspaces
-                .floating_workspace
-                .iter()
-                .filter(|(surface, tag)| {
-                    tag.output == output_name
-                        && tag.workspace == workspace
-                        && !self.spatial.workspaces.pinned.contains(*surface)
-                })
-                .map(|(surface, tag)| {
-                    let mut rect = tag.rect;
-                    if self
-                        .fullscreen
-                        .get(surface)
-                        .is_some_and(|entry| entry.output == output_name)
-                    {
-                        rect = output_geo;
-                    } else if self
-                        .maximized
-                        .get(surface)
-                        .is_some_and(|entry| entry.output == output_name)
-                    {
-                        rect = crate::layout::inset(area, self.gaps_for(output_name, workspace));
-                    }
-                    let stack = if self
-                        .fullscreen
-                        .get(surface)
-                        .is_some_and(|entry| entry.output == output_name)
-                    {
-                        crate::placement::PlacementStack::Fullscreen
-                    } else {
-                        crate::placement::PlacementStack::Normal
-                    };
-                    crate::placement::PlacedWindow::preview(tag.window.clone(), rect)
-                        .with_view_offset(view_offset)
-                        .with_kind(crate::placement::PlacementKind::Floating)
-                        .with_stack(stack)
-                }),
-        );
-
-        let mut tiled = self.spatial.workspaces.layout.layout(
-            output_name,
-            workspace,
-            area,
-            self.gaps_for(output_name, workspace),
-        );
-        // Mirror the active `Space` walk's front-to-back direction.
-        // Tiled windows usually do not overlap, but cascade does.
-        tiled.reverse();
-        result.extend(tiled.into_iter().map(|(window, mut rect)| {
-            let mut stack = crate::placement::PlacementStack::Normal;
-            if let Some(surface) = window.toplevel().map(|toplevel| toplevel.wl_surface()) {
-                if self
-                    .fullscreen
-                    .get(surface)
-                    .is_some_and(|entry| entry.output == output_name)
-                {
-                    rect = output_geo;
-                    stack = crate::placement::PlacementStack::Fullscreen;
-                } else if self.spatial.workspaces.pseudo_tiled.contains(surface) {
-                    rect = crate::layout::scale_centered(rect, self.config.pseudo_tile_scale);
-                } else {
-                    rect = self.group_tab_reserve(surface, rect);
-                }
-            }
-            crate::placement::PlacedWindow::preview(window, rect)
-                .with_view_offset(view_offset)
-                .with_stack(stack)
-        }));
-    }
-
     /// Spatial-engine boundary consumed by the shared renderer. Classic and
     /// Ocean own different spatial state but produce the same scene contract.
     pub(crate) fn render_placements(
@@ -635,6 +555,11 @@ impl Tide {
     ) -> Option<Vec<crate::placement::PlacedWindow>> {
         #[cfg(test)]
         RENDER_PLACEMENTS_CALLS.with(|calls| calls.set(calls.get() + 1));
+        if self.live_overview_owns(output) {
+            return self
+                .overview_scene_now(output)
+                .map(|scene| scene.placements);
+        }
         match self.spatial.engine.ownership() {
             crate::config::SpatialOwnership::Workspaces => self.classic_render_placements(output),
             crate::config::SpatialOwnership::Ocean => {
@@ -813,6 +738,8 @@ impl Tide {
                         rounded_program.cloned(),
                         entry.is_floating(),
                         entry.is_fullscreen(),
+                        entry.decoration_scale,
+                        entry.clip,
                     );
                     result.extend(popups);
                     // A group's tabs sit above its own window and below
@@ -975,6 +902,7 @@ impl Tide {
                 ));
             }
         }
+        result.extend(self.overview_pin_marks(output, placements));
         append_windows(
             self,
             renderer,
@@ -998,6 +926,7 @@ impl Tide {
         // cover them -- exactly what happened when these were spliced after
         // `space_elements` by the backends.
         result.extend(backdrop);
+        result.extend(self.overview_dim_element(output));
         append_layers(
             self,
             renderer,

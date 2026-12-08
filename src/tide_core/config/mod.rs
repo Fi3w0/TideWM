@@ -19,8 +19,11 @@ use crate::wave;
 use crate::waves;
 
 mod ebb;
+mod overview;
 use ebb::apply_ebb_block;
 pub use ebb::{EbbConfig, EbbMode};
+use overview::apply_overview_block;
+pub use overview::OverviewConfig;
 
 mod screencast;
 use screencast::apply_screencast_block;
@@ -67,6 +70,7 @@ pub use animation::{
 };
 
 mod decoration;
+pub(crate) mod decoration_scale;
 use decoration::{
     apply_border_block, apply_border_override_block, apply_caustics_block, apply_frost_block,
     apply_frost_override_block, apply_popup_block, apply_rounding_block,
@@ -248,6 +252,8 @@ pub struct Config {
     /// Whole-world overview minimap (spatial roadmap S5). Ocean-only;
     /// deliberately independent of `water_effects` -- see its own doc.
     pub minimap: MinimapConfig,
+    /// The live workspace overview (`overview { }`), off by default.
+    pub overview: OverviewConfig,
     /// Window lifecycle and layout-motion animation timing. Logical state
     /// changes immediately; this controls only visual settling.
     pub animations: WindowAnimationsConfig,
@@ -841,6 +847,7 @@ impl Config {
             swim: raw.swim,
             compass: raw.compass,
             minimap: raw.minimap,
+            overview: raw.overview,
             animations: raw.animations,
             cascade: raw.cascade,
             workspace_transition: raw.workspace_transition,
@@ -1306,6 +1313,7 @@ struct RawConfig {
     swim: SwimConfig,
     compass: CompassConfig,
     minimap: MinimapConfig,
+    overview: OverviewConfig,
     animations: WindowAnimationsConfig,
     cascade: CascadeLiquidConfig,
     workspace_transition: WorkspaceTransitionConfig,
@@ -1492,6 +1500,7 @@ impl Default for RawConfig {
             swim: SwimConfig::default(),
             compass: CompassConfig::default(),
             minimap: MinimapConfig::default(),
+            overview: OverviewConfig::default(),
             animations: WindowAnimationsConfig::default(),
             cascade: CascadeLiquidConfig::default(),
             workspace_transition: WorkspaceTransitionConfig::default(),

@@ -923,6 +923,62 @@ minimap {
 }
 ```
 
+### `overview { }`
+
+The live workspace overview, for Classic and Scroll. `toggle-overview` zooms
+the desktop out into one row per workspace on the current output, and every
+row is the real workspace, drawn from the same window scene the desktop uses:
+windows keep updating inside their cards. Click a card to switch to its
+workspace and focus that window, or use the keyboard. It is off by default;
+with `live = false` (and under Ocean) `toggle-overview` opens the schematic
+grid described under the action list, unchanged.
+
+```
+overview {
+    live = true
+    zoom = 0.5
+    curve = "spring(1, 800, 56.6)"
+}
+```
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `live` | bool | Default `false`. Turns the live rows on. Changing it with a reload closes an open overview. |
+| `mode` | `rows` | Default `rows`: one row per workspace, stacked top to bottom. The only mode so far. |
+| `zoom` | float, `0.1`-`0.75` | Default `0.5`. How small a row is drawn, as a fraction of the screen. A stack taller than the screen scrolls with the selection. |
+| `curve` | string | Default `"spring(1, 800, 56.6)"`. The zoom spring as `spring(mass, stiffness, damping)`, quoted, with the same limits as an `animations` spring. The default is critically damped, so the zoom settles without overshoot. A second open or close during the zoom bends the motion toward its new target without a jump. |
+| `gap` | integer, `0`-`200` | Default `24`. Pixels between rows. |
+| `dim` | float, `0`-`1` | Default `0.45`. A flat black fill over the wallpaper behind the cards, faded in with the zoom. `0` draws none. |
+| `live_fps` | integer, `0`-`240` | Default `30`. Frame callbacks per second for the cards of windows that are hidden on the real desktop (the other workspaces' windows), so a video or terminal on another workspace keeps moving without waking the output at refresh rate. `0` leaves them at the output's rate. It paces on the same mechanism as the `max_fps` window rule, and the longer gap wins when both apply. Windows on the current workspace, and the selected or hovered card, always get every frame. |
+| `max_live_cards` | integer, `1`-`256` | Default `32`. How many hidden cards stay at `live_fps`, taking the rows nearest the selection first. The rest refresh about once a second. |
+| `selection_ring` | bool | Default `true`. Draws the stock border around the selected card when borders are off, so there is always a mark showing what Enter picks. |
+| `clip` | bool | Default `true`. Scroll only: cut each row at its screen edge, showing the strip at the current scroll offset, with a card that crosses the edge cut off there (its border and rounded corners are dropped). `false` lets the strip spill sideways past the row, like niri's overview. Classic rows always fit their row. |
+
+What the rows show:
+
+- Every workspace with a window gets a row, plus the current workspace even when it is empty. Scratchpads have no row, and a window parked in a Depth Deck shows only if the deck shows it on the desktop. With Scroll `workspaces = sections` there is one row, the shared strip.
+- A pinned window shows once, in the current workspace's row, with a small dot in its top-right corner.
+- The selected card wears the active border, whatever the real keyboard focus is; the card under the pointer wears a faint version of it. Border width, corner radius and shadow shrink with the zoom.
+- With `animations { enabled = false }` the rows appear and disappear at once, with no zoom.
+- A session lock closes the overview, and `toggle-overview` refuses while it is locked or a layer-shell surface holds the keyboard. A workspace switch from anywhere but the overview itself (a keybind, `tidectl`) closes it too.
+
+The overview is modal: nothing reaches a client underneath it.
+
+| Input | Does |
+| --- | --- |
+| Arrow keys, `h` `j` `k` `l` | Move the selection to the next card left, right, up or down. |
+| `Tab`, `Shift+Tab` | Next or previous card in reading order, wrapping. |
+| `Enter`, `Space` | Pick the selected card: switch to its workspace, focus the window, zoom in. |
+| `Escape` | Close and stay where you were. |
+| Left click | On a card, pick it. On an empty row, switch to that workspace. Outside every row, close. |
+| Other buttons | Close. |
+| Mouse wheel | Step to the row above or below. |
+| Touch | A tap acts like a left click. |
+
+Keys with Ctrl, Alt or Logo held are left to the keybind table, so the toggle
+and every other bind still work while the rows are up. Drag-and-drop between
+rows, blur, badges and gestures are not part of this phase.
+
 ### `depth_deck { }`
 
 Enables the per-workspace Depth Deck, which the Classic and Scroll engines
@@ -2337,7 +2393,8 @@ rewriting a line removes or changes it completely.
 **Modes**
 - `mode:<name>` — enter a `mode <name> { }` block. An unknown name warns and does nothing from a keybind; over IPC it answers with an error
 - `exit-mode` — leave the active mode
-- `toggle-overview` — schematic grid of every workspace on the current output (see README's Features list; not live thumbnails)
+- `toggle-overview`: with `overview { live = true }`, the live rows described under `overview { }`; otherwise (and always under Ocean) a schematic grid of every workspace on the current output (see README's Features list; not live thumbnails)
+- `overview-open` / `overview-close`: open or close the overview without toggling, so a script cannot flip it the wrong way. `overview-open` over IPC answers with an error when the session is locked or a layer-shell surface holds the keyboard; with `live = false` it opens the schematic grid, and `overview-close` closes whichever overview is open
 
 **Depth Deck** (Classic and Scroll; all no-op while `depth_deck.enabled = false`)
 - `depth-down` / `depth-up` — rotate the focused tile through its workspace's deck directly; Down on an empty deck parks the focused window first
@@ -2366,7 +2423,7 @@ rewriting a line removes or changes it completely.
 `$XDG_RUNTIME_DIR/tidewm-<pid>.sock`: one JSON request line in, one JSON response line out, per connection. Read queries return structured data; `{"request": "action", "action": "<any string above>"}` runs any action string. `{"request":"batch","actions":["workspace:2","spawn:kitty"]}` validates the complete list first, then executes up to 128 actions in order, so an invalid later item cannot leave a half-run batch. This is genuinely the same path a keybind press uses (`config::parse_action` → `Tide::run_action`).
 Normal process termination through SIGINT, SIGTERM, or SIGHUP exits through the compositor event loop and removes this socket. SIGKILL and machine/process failure cannot run cleanup; PID-scoped discovery and stale-socket handling cover that unavoidable case.
 
-Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`, `pointer-output`, `cursor-position`, `window-rules`, `layers`, `active-mode`, `keyboard-layouts`, `devices`, `diagnostics`, `version`, `binds`, `depth`, `perf`, `ebb-stats` (reply described in the Ebb section), `screencasts`. `screencasts` (`tidectl screencasts`, `--json`) lists active portal and Mutter screencast streams; builds without the `screencast` feature answer `{"ok":false,"error":"screencast support not built"}`. `binds` returns every active bind as `{"mode": null | "<mode name>", "combo": "...", "action": "..."}`: top-level binds have `mode: null`, mode binds carry their mode name, and the list is sorted by mode then combo. It reflects the config currently in effect after a reload, and entries disabled or dropped by the parser are absent. `cursor-position` returns `{"x": f64, "y": f64, "output": "<name>" | null}`, the pointer in global logical coordinates with the output under it (`null` when no output is under it); it is a read and never moves or warps the pointer, a locked pointer reports its frozen location, and a seat without a pointer answers `{"ok":false,"error":"no pointer on the seat"}`. `version` returns `{"version": "...", "commit": "..." | null, "dirty": bool, "ipc_version": N}`: the TideWM package version, the git commit the build came from (`null` when the build had no git information), whether the tree was dirty, and the IPC wire revision, which changes only for an incompatible request or response change. `window-rules` (`tidectl window-rules <ID>`, IPC `{"request":"window-rules","window_id":7}`) answers `{"window_id":7,"matched":[0,3],"total":7}` with the zero-based indexes, in config order, of every `rule { }` block that applies to that live window right now, including windows hidden on an inactive workspace or parked in a group tab; an unknown or closed window answers `{"ok":false,"error":"no matching live window"}`. Each `outputs` entry carries the connector `name` plus the monitor's `make`, `model` and `serial` and the `description` (`make - model - name`) that `wl_output`, xdg-output and wlr-output-management also report; the text form of `tidectl outputs` ends each line with them. On native DRM they come from the monitor's EDID: the make is the manufacturer name from the hwdata PNP ID list built into TideWM (the names libdisplay-info, wlroots compositors and niri report) and the three-letter PNP ID when the list lacks it, the model is the EDID product name (else the product code as `0x%04X`), and the serial is the EDID serial string (else the serial number as `0x%08X`). A monitor without a readable EDID reports make `Unknown` and the connector name as model. An unknown serial is `null` in `outputs`, left off the `tidectl outputs` line, and not sent to wlr-output-management clients (the event is optional, and wlroots and niri skip it too); the nested window reports `Smithay`, and virtual outputs `TideWM`/`Virtual`/their name. Each `windows` entry carries `pid`, `geometry` (`x`/`y`/`width`/`height` in global logical pixels, `null` while the window is not in the current scene), `windowed_fullscreen` (true while a window is in windowed fake fullscreen, where the client believes it is fullscreen but keeps its tile or floating rect), and, in Scroll, a `scroll` object with `column`, `row`, `column_width` and `row_weight`. `focused-output` returns the output keybinds land on, in the same shape as one `outputs` entry. `pointer-output` returns the output under the mouse in the same shape, regardless of keyboard focus or where windows are open (`null` without a pointer), for launchers and shell popups that should open on the monitor the user is looking at. `layers` lists every mapped layer-shell surface with `namespace`, `layer` (`background`/`bottom`/`top`/`overlay`), `output`, `geometry` and `pid`. `keyboard-layouts` returns `{"current_idx": N, "names": [...], "codes": [...]}` — the zero-based active layout, every keymap layout name, and the configured `xkb_layout` codes positionally (the same `current_idx`/`names` pair niri's `keyboard-layouts` request reports, so a client written for one needs no new parsing for the other). `{"request": "eval", "expression": "<wave expression>"}` evaluates on the live session Lua (config variables, section tables, and the refreshed `tide` table) and returns the value as JSON.
+Queries: `outputs`, `workspaces`, `windows`, `focused-window`, `focused-output`, `pointer-output`, `cursor-position`, `window-rules`, `layers`, `active-mode`, `keyboard-layouts`, `devices`, `diagnostics`, `version`, `binds`, `depth`, `perf`, `ebb-stats` (reply described in the Ebb section), `screencasts`, `overview`. `screencasts` (`tidectl screencasts`, `--json`) lists active portal and Mutter screencast streams; builds without the `screencast` feature answer `{"ok":false,"error":"screencast support not built"}`. `binds` returns every active bind as `{"mode": null | "<mode name>", "combo": "...", "action": "..."}`: top-level binds have `mode: null`, mode binds carry their mode name, and the list is sorted by mode then combo. It reflects the config currently in effect after a reload, and entries disabled or dropped by the parser are absent. `cursor-position` returns `{"x": f64, "y": f64, "output": "<name>" | null}`, the pointer in global logical coordinates with the output under it (`null` when no output is under it); it is a read and never moves or warps the pointer, a locked pointer reports its frozen location, and a seat without a pointer answers `{"ok":false,"error":"no pointer on the seat"}`. `version` returns `{"version": "...", "commit": "..." | null, "dirty": bool, "ipc_version": N}`: the TideWM package version, the git commit the build came from (`null` when the build had no git information), whether the tree was dirty, and the IPC wire revision, which changes only for an incompatible request or response change. `window-rules` (`tidectl window-rules <ID>`, IPC `{"request":"window-rules","window_id":7}`) answers `{"window_id":7,"matched":[0,3],"total":7}` with the zero-based indexes, in config order, of every `rule { }` block that applies to that live window right now, including windows hidden on an inactive workspace or parked in a group tab; an unknown or closed window answers `{"ok":false,"error":"no matching live window"}`. Each `outputs` entry carries the connector `name` plus the monitor's `make`, `model` and `serial` and the `description` (`make - model - name`) that `wl_output`, xdg-output and wlr-output-management also report; the text form of `tidectl outputs` ends each line with them. On native DRM they come from the monitor's EDID: the make is the manufacturer name from the hwdata PNP ID list built into TideWM (the names libdisplay-info, wlroots compositors and niri report) and the three-letter PNP ID when the list lacks it, the model is the EDID product name (else the product code as `0x%04X`), and the serial is the EDID serial string (else the serial number as `0x%08X`). A monitor without a readable EDID reports make `Unknown` and the connector name as model. An unknown serial is `null` in `outputs`, left off the `tidectl outputs` line, and not sent to wlr-output-management clients (the event is optional, and wlroots and niri skip it too); the nested window reports `Smithay`, and virtual outputs `TideWM`/`Virtual`/their name. Each `windows` entry carries `pid`, `geometry` (`x`/`y`/`width`/`height` in global logical pixels, `null` while the window is not in the current scene), `windowed_fullscreen` (true while a window is in windowed fake fullscreen, where the client believes it is fullscreen but keeps its tile or floating rect), and, in Scroll, a `scroll` object with `column`, `row`, `column_width` and `row_weight`. `focused-output` returns the output keybinds land on, in the same shape as one `outputs` entry. `pointer-output` returns the output under the mouse in the same shape, regardless of keyboard focus or where windows are open (`null` without a pointer), for launchers and shell popups that should open on the monitor the user is looking at. `layers` lists every mapped layer-shell surface with `namespace`, `layer` (`background`/`bottom`/`top`/`overlay`), `output`, `geometry` and `pid`. `keyboard-layouts` returns `{"current_idx": N, "names": [...], "codes": [...]}` — the zero-based active layout, every keymap layout name, and the configured `xkb_layout` codes positionally (the same `current_idx`/`names` pair niri's `keyboard-layouts` request reports, so a client written for one needs no new parsing for the other). `{"request": "eval", "expression": "<wave expression>"}` evaluates on the live session Lua (config variables, section tables, and the refreshed `tide` table) and returns the value as JSON.
 
 ### Reply schemas
 
@@ -2625,13 +2682,29 @@ An array of live screencast sessions, ordered by ascending `id` (empty when no c
 | `cursor_mode` | string | `embedded` or `hidden`. |
 | `node_id` | integer or null | PipeWire node id, or `null` when none. |
 
+**`overview`**
+
+The live overview's state, also the payload of `overview-changed`. `tidectl overview` prints it as text, `--json` as is.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `open` | bool | True from the moment the overview opens until its close zoom has landed on the desktop. |
+| `phase` | string | `closed`, `opening`, `open` or `closing`. |
+| `output` | string or null | The output the overview is on. |
+| `workspace` | integer or null | The workspace the selection sits in. |
+| `selected` | integer or null | The `window_id` Enter would pick. `null` when the selected row has no window. |
+| `rows` | array | One `{workspace, windows: [window_id...]}` per row, top to bottom, in the order the rows are drawn. |
+| `live` | bool | Whether `overview { live = true }` is set. |
+| `supported` | bool | False under Ocean, which keeps the schematic overview. |
+| `schematic_open` | bool | Whether the old schematic overview is open. |
+
 **Events (`subscribe`)**
 
 After the ack, each matching change is one
 `{"event": "<name>", "data": ...}` line. These are the channel names used in
 the `events` filter and echoed in the ack: `window`, `workspace`, `focus`,
 `urgent`, `depth`, `config`, `layout`, `device`, `output`, `mode`, `engine`,
-`scroll`, `ebb`, `bell` and `screencast`. One channel can carry several events: `window` carries three,
+`scroll`, `ebb`, `bell`, `screencast` and `overview`. One channel can carry several events: `window` carries three,
 `depth` three, `ebb` two, `device` two and `screencast` two.
 
 | Event | Channel | `data` payload |
@@ -2658,6 +2731,7 @@ the `events` filter and echoed in the ack: `window`, `workspace`, `focus`,
 | `system-bell` | `bell` | A `windows` entry for the ringing window, or `null` when the client named no surface or it is no longer mapped; rings less than 50 ms apart are dropped. |
 | `screencast-started` | `screencast` | A `screencasts` entry for the stream that just started. |
 | `screencast-stopped` | `screencast` | A `screencasts` entry for the stream that just ended. |
+| `overview-changed` | `overview` | The `overview` query object. Sent when the overview opens, when its selection moves to another window, when it starts to close and when the close zoom has landed (`open` false, `phase` `closed`). |
 
 `output-changed`, `mode-changed`, `engine-changed` and `scroll-changed` are
 detected once per event-loop dispatch, so every path that changes the state

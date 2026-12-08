@@ -1016,6 +1016,11 @@ impl Tide {
         renderer: &mut GlesRenderer,
         output: &Output,
     ) -> Vec<crate::backend::udev::OutputRenderElements> {
+        // The overview draws windows as cards; a closing snapshot would
+        // linger over them at full size.
+        if self.live_overview_owns(output) {
+            return Vec::new();
+        }
         let output_scale = output.current_scale().fractional_scale();
         let scale = Scale::from(output_scale);
         let needs_cascade = self
@@ -1088,6 +1093,7 @@ impl Tide {
     /// Prunes completed animations and reports whether another frame is
     /// needed even when no client or input event produced damage.
     pub fn has_active_animation(&mut self) -> bool {
+        self.tick_live_overview();
         let tab_switch_active = self.prune_tab_switches();
         // Completion cleanup must not depend on an output actually being
         // rendered. A DPMS-off/minimized output can skip its frame path;
@@ -1131,16 +1137,7 @@ impl Tide {
         self.physics
             .window_float_physics
             .retain(|_, physics| !physics.finished());
-        let stale_ambient: Vec<WlSurface> = self
-            .physics
-            .window_float_ambient
-            .keys()
-            .filter(|surface| !self.is_floating(surface))
-            .cloned()
-            .collect();
-        for surface in stale_ambient {
-            self.physics.window_float_ambient.remove(&surface);
-        }
+        self.prune_stale_float_ambient();
         self.render
             .motion
             .swim_cameras
@@ -1221,6 +1218,7 @@ impl Tide {
                 .any(crate::buoyancy::BuoyancyState::needs_frame)
             || !self.render.motion.swim_cameras.is_empty()
             || !self.render.motion.workspace_scroll_cameras.is_empty()
+            || self.live_overview_needs_frame()
             || self.spatial.ocean.has_active_camera_motion()
             || self.render.motion.compasses.values().any(|compass| compass.pulsing)
             || (self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
@@ -1268,6 +1266,7 @@ impl Tide {
                 .motion
                 .workspace_scroll_cameras
                 .contains_key(&name)
+            || (self.live_overview_owns(output) && self.live_overview_needs_frame())
             || self.spatial.ocean.has_active_camera_motion_on(&name)
             || self
                 .render

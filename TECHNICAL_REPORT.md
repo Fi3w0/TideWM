@@ -165,6 +165,7 @@ For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orient
 | Animated border pacing | `border { animation_fps }` (default 60, `0` follows refresh): an output whose only animation is a border draws one frame per border step, woken by the udev maintenance timer or the winit tick, with the border clock quantized to `1/fps`; any other animation keeps the output's full-rate chain. Unit tested and checked nested; native retest pending. |
 | Custom GLSL shaders (up to four chained passes) | Done |
 | Floating-window ocean physics, Ocean compass and minimap | Done; tested nested only |
+| Live workspace overview (`overview { live = true }`, Classic and Scroll) | Done; fixture-tested and tested nested, native not run |
 | Hardware cursors, explicit sync, direct scanout, tearing, VRR | Direct scanout verified natively on fractional-scale fullscreen (2,094/2,094 clear frames); atomic async page flips (tearing) implemented behind opt-in `allow_tearing` via a raw `drm-rs` `FB_ID`-only commit beside `DrmCompositor` (native retest pending). `tidectl perf` reports DRM async flip capabilities, submitted async flips, and fallback counts by reason. Position-only hardware cursor changes keep tearing through the legacy cursor move ioctl (`async_cursor_move`, default on, `Transform::Normal` outputs with one cursor plane); ioctl time is counted (native retest pending). |
 | Multi-GPU client offload | Done; not yet tested on a hybrid laptop |
 | AUR package | Not yet |

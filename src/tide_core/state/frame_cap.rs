@@ -17,6 +17,13 @@
 //! Presentation feedback, commit timing and `wp_fifo` are not touched. A
 //! client that paces itself only through `wp_fifo` waits for presentation,
 //! not for frame callbacks, so this cap does not slow it.
+//!
+//! A placement can carry a `frame_throttle` of its own: the smallest gap
+//! allowed between callbacks while that placement is on screen. The live
+//! overview sets it on the cards it draws of hidden windows. It rides the
+//! same slots and the same timer as the rule cap. When both apply the longer
+//! gap wins, and a throttle holds even for a focused window, because it
+//! belongs to the placement and not to the window.
 
 use std::{
     collections::HashMap,
@@ -53,6 +60,9 @@ const SWEEP_AT: usize = 128;
 struct Waiting {
     window: Window,
     output: Output,
+    /// The placement's own throttle when it was held, so the timer answers
+    /// on the same slot the render path used.
+    throttle: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -103,6 +113,25 @@ impl Tide {
         self.config.window_rules.iter().any(|r| r.max_fps.is_some())
     }
 
+    /// The gap that holds `surface` now: the longer of its rule cap and the
+    /// placement's throttle. `None` is full rate.
+    fn frame_gap(&self, surface: &WlSurface, throttle: Option<Duration>) -> Option<Duration> {
+        let cap = self
+            .frame_cap_in_use()
+            .then(|| self.frame_cap_interval(surface))
+            .flatten();
+        match (cap, throttle) {
+            (Some(cap), Some(throttle)) => Some(cap.max(throttle)),
+            (cap, throttle) => cap.or(throttle),
+        }
+    }
+
+    /// Whether a held-back window is still shown, so the timer should
+    /// answer it: mapped on the desktop or drawn as an overview card.
+    fn frame_cap_wanted(&self, surface: &WlSurface) -> bool {
+        surface.is_alive() && (self.window_is_visible(surface) || self.overview_shows(surface))
+    }
+
     /// The window's cap as a minimum gap between callbacks, or `None` while
     /// it is focused or no rule caps it.
     fn frame_cap_interval(&self, surface: &WlSurface) -> Option<Duration> {
@@ -143,13 +172,16 @@ impl Tide {
     /// Called by `send_window_frames` before it answers `window`. `false`
     /// means the cap holds this window's callbacks back now; they stay
     /// queued and the timer answers them at the next slot.
+    ///
+    /// `throttle` is the placement's own `frame_throttle`.
     pub(crate) fn frame_cap_allows(
         &self,
         window: &Window,
         output: &Output,
         time: Duration,
+        throttle: Option<Duration>,
     ) -> bool {
-        if !self.frame_cap_in_use() {
+        if !self.frame_cap_in_use() && throttle.is_none() {
             return true;
         }
         let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else {
@@ -161,7 +193,7 @@ impl Tide {
             return true;
         }
         let due = self
-            .frame_cap_interval(&surface)
+            .frame_gap(&surface, throttle)
             .map(|interval| (interval, self.frame_cap_due(&surface, interval, true)));
         let allowed = due.is_none_or(|(_, due)| time >= due);
         let mut state = self.frame_cap.borrow_mut();
@@ -175,6 +207,7 @@ impl Tide {
             Waiting {
                 window: window.clone(),
                 output: output.clone(),
+                throttle,
             },
         );
         drop(state);
@@ -222,11 +255,11 @@ impl Tide {
         for (surface, held) in waiting {
             // Windows that died or left the screen never got callbacks to
             // answer; the same rule the Depth trickle follows.
-            if !surface.is_alive() || !self.window_is_visible(&surface) {
+            if !self.frame_cap_wanted(&surface) {
                 continue;
             }
             let due = self
-                .frame_cap_interval(&surface)
+                .frame_gap(&surface, held.throttle)
                 .map_or(Duration::ZERO, |interval| {
                     self.frame_cap_due(&surface, interval, false)
                 });

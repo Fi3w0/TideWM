@@ -359,6 +359,7 @@ impl Tide {
                 }),
             builtin_wallpaper: crate::wallpaper::BuiltinWallpaper::build(),
             overview: None,
+            live_overview: None,
             minimap_peek: None,
             depth_deck_overlay: None,
             #[cfg(feature = "screencast")]
