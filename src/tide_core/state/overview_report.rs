@@ -47,6 +47,7 @@ impl Tide {
                             workspace,
                             area,
                             output_geo,
+                            None,
                             &mut previews,
                         );
                         let windows: Vec<Option<u64>> = previews
