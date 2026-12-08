@@ -135,6 +135,16 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 | `dpms_wake_on_input` | bool | `true` | Wakes monitors powered off by `power-off-monitors` or `toggle-dpms` on key press, pointer motion, pointer button press, or touch press/motion. Consumes the waking key press and its release; delivers pointer and touch input normally. See [Display power](#display-power). |
 | `spawn` | list | none | Commands launched once at startup, as a real list: `spawn = [waybar, "sh -c 'exec swaybg -i ~/wallpaper.png -m fill'"]`. Args split on whitespace, with quoting for arguments that contain spaces: `'...'` is literal, `"..."` honors `\"` and `\\`, and `\` escapes the next character outside quotes. No shell is involved, so `~`, `$VARS`, globs and pipes stay literal: the program receives `~/wallpaper.png` as written, so use an absolute path unless the program expands `~` itself. Use `sh -c '...'` when you need a shell, e.g. `spawn = ["kitty sh -c 'fastfetch; exec fish'"]`. An unterminated quote falls back to a plain whitespace split. |
 
+### Pseudo-tiling
+
+`toggle-pseudo-tile`, or `rule { pseudo_tile = true }`, marks a tiled window as pseudo-tiled. It keeps its slot in the layout, so the other tiles do not move, but the window is drawn and sized at `pseudo_tile_scale` (default `0.7`) of its tile, centered in it. The `windows` query reports it as `pseudo_tiled`.
+
+- It needs a tiled window. On a floating or pinned window the action does nothing, and a rule is ignored when `float` or `pin` also apply.
+- `toggle-floating` clears the state, so a window you float and tile again comes back as an ordinary tile.
+- A fullscreen window fills the output whatever its pseudo-tiled state.
+- A pseudo-tiled window cannot be grouped into tabs and is left alone by the Depth Deck.
+- Ocean has no pseudo-tiling: entering Ocean clears it for every window.
+
 ### Classic edge and corner snap
 
 `snap { }` gives Classic floating windows a Windows-style manual placement
@@ -1031,6 +1041,8 @@ bind Super+D       { depth-down }
 bind Super+Shift+D { depth-up }
 bind Super+Ctrl+D  { dive }
 ```
+
+The deck has no built-in keys. While the `dive` overlay is open, nothing intercepts keys or clicks: `depth-next`, `depth-prev`, `depth-select` and `depth-cancel` work only through binds you write (or `tidectl action`), and a `mode { }` is one way to keep them off your normal keys.
 
 Under Ocean the same `depth-down`, `depth-up` and `sink-window` actions do
 something else (see Ocean camera actions) and follow `ocean.depth_enabled`,
@@ -2295,20 +2307,20 @@ Query which mode (if any) is active via `tidectl active-mode` or the IPC `active
 The same set of strings works after `bind ... { }` at the top level or inside a `mode { }`, in `switch_events { }`, and as `tidectl`'s action argument / the IPC `action` request — one dispatch mechanism, not four.
 
 **Programs**
-- `spawn:<command>`: see below
+- `spawn:<command>`: run a command, with the arguments split like the `spawn` key (no shell); details under Process and session below
 - `spawn-terminal`: open the `terminal` key's program, or the first installed terminal when it is unset (see [Top-level keys](#top-level-keys))
 
 **Windows**
 - `close-window`
 - `close-app:<app_id>` — send a graceful close request to every window of that app ID that is mapped in the compositor's scene right now (a dock's "quit app"). Windows on hidden workspaces and parked tabs can be outside that set
-- `toggle-floating`
-- `toggle-fullscreen`
+- `toggle-floating`: switch the focused window between tiled and floating. Floating a tile keeps its current rectangle; tiling a floater inserts it into the layout of the output it is on (in Ocean, a reef tile detaches at its world rectangle when floated and can be tiled into a reef again). A pseudo-tiled window loses that state when it floats
+- `toggle-fullscreen`: switch the focused window to real fullscreen and back. It takes the whole output, not just the usable area, and the client sees the xdg-shell fullscreen state exactly as if it had asked itself. Toggling again restores its tile or floating rectangle. Borders, shadows and rounding stay off while fullscreen unless their `fullscreen` keys are on. `toggle-border-fullscreen` and `toggle-windowed-fullscreen` below are different things
 - `toggle-border-fullscreen` (alias `toggle-maximize`, the shipped `Super+M` bind) — toggle a floating window between its saved geometry and the output's usable area, after reserved layer-shell space and gaps, keeping borders and decoration, unlike `toggle-fullscreen`. A tiled window keeps its tile. In Ocean a maximized window ignores the camera. Same geometry as a client-requested maximize.
 - `toggle-float-ambient` — toggle continuous ambient motion on the focused floating window (see `physics { }`)
 - `toggle-windowed-fullscreen` — windowed (fake) fullscreen: the focused client believes it is fullscreen (its toplevel state carries `Fullscreen`, so toolkits hide toolbars and enter presentation mode) while TideWM keeps it in its tile or floating rect and keeps every other window visible. Works in all three engines, since it never touches placement; the `windows` query reports it as `windowed_fullscreen` while `fullscreen` stays `false`. A window that goes real fullscreen (by `toggle-fullscreen` or its own request) leaves windowed mode; a client's own `unset_fullscreen` request also exits it. Toggling again restores the exact previous state. Handy for presentations: share a fullscreen slide deck without taking the monitor.
-- `toggle-pin`
+- `toggle-pin`: pin or unpin the focused floating window. A pinned window stays on screen across workspace switches on its monitor (workspace-sticky), and a rule `pin` also implies floating. In Ocean a pin is a screen pin: the window keeps its place on the monitor's screen while the camera moves. `toggle-output-pin` below is the separate per-monitor pin
 - `toggle-output-pin` — pin/unpin the focused window to whichever output it's currently on, the runtime counterpart to `rule { pin_output }`. Unlike `toggle-pin` (workspace-sticky, floating-only), this has nothing to do with tiling state.
-- `toggle-pseudo-tile`
+- `toggle-pseudo-tile`: toggle pseudo-tiling for the focused tiled window (see [Pseudo-tiling](#pseudo-tiling)); nothing happens on a floating, pinned or Ocean window
 - `toggle-scratchpad`
 - `move-to-scratchpad`
 - `toggle-scratchpad:<name>` / `move-to-scratchpad:<name>` — named scratchpads (Hyprland's named special workspaces), any number of them, independent of the unnamed one. A name is created the first time a window is moved to it; no declaration needed, and toggling a name nothing was moved to does nothing. Names are 1 to 64 bytes with no control characters; anything else is skipped with a warning. The IPC `workspaces` query reports these entries with a `scratchpad` field holding the name (`""` for the unnamed scratchpad) so bars can label or hide them.
@@ -2325,6 +2337,8 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `remove-virtual-output:<name>` — remove a virtual output; its windows move to a monitor you can see. Real monitors are never removed. Removing a config-defined one lasts until the next config reload recreates it
 - `focus-column-or-monitor-left` / `focus-column-or-monitor-right` / `focus-window-or-monitor-up` / `focus-window-or-monitor-down` — the same as `focus-left/right/up/down`, but when focus cannot move that way (end of the Scroll strip, no neighbor, nothing focused) focus the monitor on that side as `focus-monitor-*` does. The side is measured from the focused window's monitor, or the pointer's monitor when nothing is focused. In Classic and Scroll the pointer also follows when ordinary directional focus lands on another monitor. Same no-op conditions as `focus-monitor-*`; no shortcuts are added automatically
 - `focus-urgent` — jump to whichever window is currently marked urgent, if any
+- `focus-window:<ID>` — activate the window whose numeric `window_id` the `windows` query reports, navigating to wherever it lives (another workspace or Scroll position included); a window is never moved to a different monitor. A non-numeric or zero id is not a valid action, and an id that matches no window does nothing. IDs last only for the current mapping of the window. `tidectl focus-window <ID>` is the shorthand
+- `focus-app:<app_id>` — activate the most recently focused live window of that app ID, including windows on hidden workspaces. `tidectl focus-app <app_id>` is the shorthand. Both are blocked while the session is locked or an exclusive layer holds the seat (see Window activation below)
 - `focus-floating` / `focus-tiling` — focus the most recently used floating or tiled window on the focused output; `switch-focus-between-floating-and-tiling` toggles between the two layers
 - `toggle-keyboard-shortcuts-inhibit` — turn the focused client's shortcuts inhibitor off or back on (VMs, remote desktops). While an inhibitor is active this is the only bind that still fires, so keep it bound
 - `toggle-touchpad` — disable or re-enable every touchpad (physical touchpads only; the choice survives hotplug and config reloads, not a restart). A touchpad whose `input { device "<name>" { } }` block sets `enabled` is skipped, since that value always wins
@@ -2361,7 +2375,9 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `snap:left` / `snap:right` / `snap:top` / `snap:bottom` / `snap:top-left` / `snap:top-right` / `snap:bottom-left` / `snap:bottom-right` — place the focused Classic floater with the same zone, usable-area, gap, and rule policy as pointer snapping; disabled zones no-op
 - `snap:fullscreen` — resizes the focused Classic floater to fill the whole usable area, the same as the drag-to-snap top-center drop zone; not real fullscreen protocol state
 - `layout:bsp` / `layout:master` / `layout:cascade` / `layout:floating` — switch the current workspace's tiling algorithm
-- `master-grow` / `master-shrink` — nudge the master/stack ratio (master layout only, no-op under BSP)
+- `master-grow` / `master-shrink` — move the master/stack split by 5 percentage points of the tiling area (master pane larger or smaller), kept between 5% and 95%. Every output and workspace starts at an even 50% and keeps its own ratio; no config key sets the starting value. Under `bsp` the ratio is stored but not visible until that workspace switches to `layout:master`; the action does nothing on an empty workspace
+- `scroll-left` / `scroll-right` / `scroll-up` / `scroll-down` — Scroll only: pan the view. Left and right slide the strip half a viewport; up and down pan the focused column's vertical stack half a viewport in a horizontal strip (no effect with `stack = fit`). With `pages = true`, left and right flip to the previous or next page (up and down in a vertical strip). No default binds
+- `engine:classic` / `engine:scroll` / `engine:ocean` — switch the running session to that spatial engine in place, without rewriting config (`tidectl engine <name>` is the shorthand). It is refused while the session is locked, an exclusive-keyboard layer is open or a pointer grab is active; over IPC that answers `engine switch requires a live output, unlocked session and no active grab`
 
 **Tags**
 - `tag-window:<name>` — add a tag to the focused window, the runtime counterpart to `rule { add_tag = ... }`
@@ -2393,9 +2409,9 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `ocean-bookmark:<name>` — glide the current output camera to a configured or runtime bookmark
 - `ocean-save-bookmark:<name>` — store the current camera position for this session without rewriting config
 - `depth-down` / `depth-up` — travel to the next/previous meaningful world Y: a reef origin or explicitly floating/sunk window, never a local tile row
-- `sink-window` — make the focused window a world floater and place it immediately below the current viewport
-- `ocean-dredge-window` (alias `dredge-window`) — pull the nearest floating window below the viewport into its center
-- `ocean-surface-window` (alias `surface-window`) — place the focused window at world Y=0 and center the camera on it
+- `sink-window` — make the focused window a world floater (a reef tile is detached first) and place it immediately below the current viewport. Needs `ocean.depth_enabled`
+- `ocean-dredge-window` (alias `dredge-window`) — pull the nearest window below the viewport into the center of the view. Any ordinary window counts, tiled or floating, if it is visible on this output and not screen-pinned; a tiled one becomes a floater. "Nearest" is the smallest vertical gap below the view's bottom edge, then the smallest horizontal distance from its center. Does nothing when no window lies below the viewport, and needs `ocean.depth_enabled`
+- `ocean-surface-window` (alias `surface-window`) — place the focused window at world Y=0 and center the camera on it; a tiled window becomes a floater first and a screen pin is removed. Does nothing without a focused window, and needs `ocean.depth_enabled`
 
 The generated example uses `$move = CTRL` for camera arrows and keyboard zoom,
 while pointer-anchored wheel zoom uses `drag_modifier`. Depth examples use
@@ -2406,7 +2422,7 @@ rewriting a line removes or changes it completely.
 **Modes**
 - `mode:<name>` — enter a `mode <name> { }` block. An unknown name warns and does nothing from a keybind; over IPC it answers with an error
 - `exit-mode` — leave the active mode
-- `toggle-overview` — schematic grid of every workspace on the current output (see README's Features list; not live thumbnails)
+- `toggle-overview` — a read-only schematic grid of the current output's workspaces (not live thumbnails): one cell for each workspace that has held windows plus the active one, each tiled window drawn as a titled box at the layout's proportions. Floating windows and fullscreen, maximized and pseudo-tiled overrides are left out. It takes no keyboard or pointer input of its own: run `toggle-overview` again to close it. Opening the Depth Deck overlay closes it, and the other way round
 
 **Depth Deck** (Classic and Scroll; all no-op while `depth_deck.enabled = false`)
 - `depth-down` / `depth-up` — rotate the focused tile through its workspace's deck directly; Down on an empty deck parks the focused window first
