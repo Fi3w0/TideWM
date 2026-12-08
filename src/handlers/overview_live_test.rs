@@ -9,6 +9,12 @@ use smithay::{
     utils::Point,
 };
 
+#[path = "overview_crop_test.rs"]
+mod overview_crop_test;
+#[path = "overview_keyboard_test.rs"]
+mod overview_keyboard_test;
+#[path = "overview_parked_test.rs"]
+mod overview_parked_test;
 #[path = "overview_scene_test.rs"]
 mod overview_scene_test;
 

@@ -13,7 +13,7 @@ use smithay::{
     utils::{Logical, Point, SERIAL_COUNTER},
 };
 
-use super::{SessionLock, Tide};
+use super::{KeyboardFocusTarget, SessionLock, Tide};
 use crate::tide_core::overview::{
     model::{CardRef, OverviewScene},
     motion::SpringParams,
@@ -37,12 +37,33 @@ impl Tide {
             return false;
         };
         self.spatial.workspaces.layout.output_of(surface) == Some(overview.output.as_str())
+            || self.overview_shows_parked(surface, &overview.output)
             || self
                 .spatial
                 .workspaces
                 .floating_workspace
                 .get(surface)
                 .is_some_and(|tag| tag.output == overview.output)
+    }
+
+    /// While the overview is up it owns the keyboard: a layer surface (a bar,
+    /// a launcher) that held it lets go, so it sees a leave and nothing typed
+    /// for the overview. The layer's own request stays on record, so closing
+    /// the overview returns the keyboard to it if it still exists and still
+    /// wants it. A window's focus is left alone, and so is a locked session.
+    pub(super) fn overview_takes_keyboard(
+        &self,
+        target: KeyboardFocusTarget,
+    ) -> KeyboardFocusTarget {
+        let open = matches!(self.session_lock, SessionLock::Unlocked)
+            && self
+                .live_overview
+                .as_ref()
+                .is_some_and(|overview| !overview.closing);
+        match target {
+            KeyboardFocusTarget::Layer(_) if open => KeyboardFocusTarget::None,
+            other => other,
+        }
     }
 
     fn overview_spring_params(&self) -> SpringParams {
@@ -90,13 +111,11 @@ impl Tide {
         if !matches!(self.session_lock, SessionLock::Unlocked) {
             return Err("the session is locked");
         }
-        if self.exclusive_layer().is_some() {
-            return Err("a layer surface holds the keyboard");
-        }
         let now = Instant::now();
         if let Some(overview) = self.live_overview.as_mut() {
             if overview.closing {
                 overview.set_closing(false, now);
+                self.reconcile_keyboard_focus(SERIAL_COUNTER.next_serial());
                 self.emit_overview_changed();
                 self.request_redraw();
             }
@@ -107,6 +126,8 @@ impl Tide {
         };
         let name = output.name();
         self.overview = None;
+        // Only the deck's own picker closes. Parked windows stay parked, and
+        // the rows show them.
         self.close_depth_deck();
         let workspaces = self.overview_workspaces(&name);
         let active = self.spatial.workspaces.layout.active_workspace(&name);
@@ -122,7 +143,9 @@ impl Tide {
         ));
         self.select_initial_overview_card(&output);
         // Clients stop seeing the pointer while the rows are up.
+        // A layer surface that held the keyboard lets go of it.
         self.overview_release_pointer_focus();
+        self.reconcile_keyboard_focus(SERIAL_COUNTER.next_serial());
         self.emit_overview_changed();
         self.request_redraw();
         Ok(())
@@ -177,7 +200,12 @@ impl Tide {
         // Closing first marks the switch below as the overview's own.
         self.begin_overview_close();
         self.switch_workspace_immediate(&output, workspace);
-        if let Some(surface) = surface {
+        let Some(surface) = surface else {
+            return;
+        };
+        // A parked window comes back through the Depth Deck's own pick, which
+        // also focuses it.
+        if !self.recall_parked_window(&surface) {
             self.focus_window(Some(surface), SERIAL_COUNTER.next_serial());
         }
     }
@@ -193,6 +221,8 @@ impl Tide {
         } else {
             return;
         }
+        // The keyboard goes back to where it was.
+        self.reconcile_keyboard_focus(SERIAL_COUNTER.next_serial());
         self.emit_overview_changed();
         self.tick_live_overview();
         self.request_redraw();
@@ -228,6 +258,7 @@ impl Tide {
             && matches!(self.session_lock, SessionLock::Unlocked);
         if !alive || overview.finished(Instant::now()) {
             self.live_overview = None;
+            self.reconcile_keyboard_focus(SERIAL_COUNTER.next_serial());
             self.emit_overview_changed();
             self.queue_pointer_focus_refresh();
             self.request_redraw();

@@ -174,13 +174,22 @@ smithay::backend::renderer::element::render_elements! {
     AnimatedSurface = smithay::backend::renderer::element::utils::RescaleRenderElement<
         WaylandSurfaceRenderElement<GlesRenderer>
     >,
-    /// A scaled overview card cut to the edge of its row. Plain surfaces only:
-    /// the rounding shader assumes it draws the whole element.
+    /// A scaled overview card cut to the edge of its row, without rounding.
     CroppedSurface = smithay::backend::renderer::element::utils::CropRenderElement<
         smithay::backend::renderer::element::utils::RescaleRenderElement<
             WaylandSurfaceRenderElement<GlesRenderer>
         >
     >,
+    /// Rounded surface of an overview card cut to its row: the rounding runs
+    /// on the whole card and the crop trims the result.
+    CroppedRoundedSurface = super::presentation::SurfaceRenderIdentity<smithay::backend::renderer::element::utils::CropRenderElement<
+        smithay::backend::renderer::element::utils::RescaleRenderElement<
+            crate::decoration::RoundedSurfaceElement
+        >
+    >>,
+    /// Border and shadow of a card cut to its row.
+    CroppedBorder = smithay::backend::renderer::element::utils::CropRenderElement<crate::decoration::BorderElement>,
+    CroppedShadow = smithay::backend::renderer::element::utils::CropRenderElement<crate::shadow::ShadowElement>,
     /// Rounded main surface with the same allocation-free resize transform.
     AnimatedRoundedSurface = super::presentation::SurfaceRenderIdentity<smithay::backend::renderer::element::utils::RescaleRenderElement<
         crate::decoration::RoundedSurfaceElement

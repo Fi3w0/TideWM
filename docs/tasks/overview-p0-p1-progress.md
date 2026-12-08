@@ -52,8 +52,8 @@ the 1.0 capture review are not run.
 
 ## Known limits
 
-- A Scroll card cut by the row edge (`clip = true`) loses border, shadow and
-  rounding.
+- (Resolved on `feat/overview-decisions`, see below.) A Scroll card cut by the
+  row edge used to lose border, shadow and rounding.
 - Closing-window snapshots are suppressed while the overview owns the output.
 - Ocean keeps the old schematic overview.
 
@@ -63,7 +63,28 @@ the 1.0 capture review are not run.
    the coordinator says so (no push, no version bump was done).
 2. Fi3w0 native check: `! sudo emerge -1 gui-wm/tidewm`, relog, try
    `overview { live = true }`.
-3. Decisions before P2: whether clipped edge cards need rounding (crop with
-   shader), Depth Deck parked windows in rows, and whether picking should
-   also be allowed while a layer-shell surface holds the keyboard.
+3. Decisions before P2: made 2026-12-08, implemented on
+   `feat/overview-decisions` (see the section below).
 4. P2 scope per `docs/tasks/overview-plan.md` (drag, blur, badges, gestures).
+
+## Decisions branch: `feat/overview-decisions` (from 0.92.17, no version bump)
+
+Fi3w0's three decisions of 2026-12-08, all under `overview { live = true }`:
+
+1. Clipped Scroll cards keep rounding, border and shadow: the card is drawn
+   whole with the existing shaders and cropped to the row with
+   `CropRenderElement` (new variants `CroppedRoundedSurface`, `CroppedBorder`,
+   `CroppedShadow`). `overview/crop.rs` squares the corners on a cut side so
+   the cut is a straight edge. Plain crop when effects are off.
+2. Depth Deck windows show in their row as dimmed tray cards and are
+   pickable through `select_depth_deck`.
+3. The overview takes the keyboard from a layer surface and returns it on
+   close; `overview-open` no longer refuses on an exclusive layer. The lock
+   refusal stays.
+
+Look choices made by the agent, for Fi3w0 to confirm or change: tray at the
+row's bottom-left over the tiles, 22% of the row height, newest first; parked
+dim is a flat black fill at 0.55 of the zoom (independent of `overview.dim`,
+square corners); all cards of a clipped row are cropped to the row, so a
+shadow that would reach past the row's top or bottom edge is cut there too;
+a pick over an exclusive layer leaves the keyboard on the layer.

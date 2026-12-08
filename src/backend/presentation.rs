@@ -119,6 +119,9 @@ pub(super) fn report_surface_identities(
             super::udev::OutputRenderElements::AnimatedRoundedSurface(element) => {
                 element.report(states)
             }
+            super::udev::OutputRenderElements::CroppedRoundedSurface(element) => {
+                element.report(states)
+            }
             _ => {}
         }
     }
