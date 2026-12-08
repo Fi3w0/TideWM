@@ -46,3 +46,8 @@ Evidence: `.hermes/worklogs/perf-2026-12-07/`.
   and mpvpaper's ~63 fps do not line up, so they interleave into ~120 distinct
   frames. 13.7% of a core, 82 MiB PSS. Next: let border steps ride on frames
   that draw anyway (`perf/border-ride-along`).
+- 2026-12-08 native on 0.92.16 (60 s): HDMI 129 -> 94 fps; border wakes 58/s
+  -> 0.1/s (ride-along verified natively). Remaining HDMI sources: mpvpaper 63,
+  abyssal-panel 36, kitty 23 (unaligned). DP-4 186 fps: spotify 183/s; Fi3w0's
+  config has no `max_fps` rule yet. 15.9% of a core, 83 MiB PSS. Follow-up:
+  check why the Abyssal panel commits 36/s when idle.

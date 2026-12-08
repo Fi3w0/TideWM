@@ -32,6 +32,11 @@ QUERIES:
     screencasts         list live screencast sessions (requires the screencast feature)
     overview [open|close|toggle]
                         the live overview's state; with a word, open, close or toggle it
+    chooser-schema request|response
+                        print the JSON Schema of the screencast chooser protocol
+    chooser-test [--request FILE] [--timeout S] PROGRAM [ARG...]
+                        run a chooser against a sample request and report what TideWM
+                        would do with its answer (works without a running compositor)
 
 DEPTH (live overrides; edit depth {} in config.wave to persist):
     tidectl depth set --enabled on --after-ms 300000 --wake click|hover

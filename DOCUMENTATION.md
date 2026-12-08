@@ -1830,6 +1830,40 @@ X11 override-redirect windows that satellite exposes as ordinary toplevels (such
 
 This is a first-map compatibility path: satellite does not expose the X11 window ID or an overlay role to TideWM. Size alone never identifies a window, conflicting identities and equally ranked records are refused, and a missing or late record leaves ordinary placement in effect. When the X server supports RECORD, TideWM also follows position changes requested by the owning X11 client after mapping. Requests from satellite are ignored to prevent a placement feedback loop. This observes ConfigureWindow requests only, never input events. The existing observer child uses an additional X11 connection and reader thread; without RECORD only first-map placement is available. Updates stay on the overlay's original output; cross-output transfers and Ocean/strip anchoring remain follow-ups.
 
+### `screencast { }`
+
+Needs the `screencast` build feature. When an app asks to share the screen, TideWM shows its own picker. A chooser command replaces that picker with any program you like, so a shell can draw the choice in its own style.
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `chooser_cmd` | string | empty | Program to run for each source choice. Empty keeps the built-in picker. Split like `spawn` (quotes work, no shell, no `$` or pipes); write `sh -c '...'` when you want a shell. |
+| `chooser_timeout` | duration | `120s` | How long the chooser may take before TideWM kills it. Clamped to 1 s through 10 min. |
+
+Both keys hot-reload and apply to the next request. A request with only one possible source (for example one monitor and nothing else allowed) is answered without asking anyone.
+
+**Protocol (version 1).** TideWM starts the program with `TIDEWM_CHOOSER=1` in its environment, writes one JSON object on its stdin and closes it, then reads one JSON line from its stdout. The exit status must be 0. The program does not need to read stdin to answer, and anything it prints on stderr goes to the TideWM log at debug level.
+
+Request fields: `version` (1), `type` (`"pick-sources"`), `app.app_id` (the requesting app, when the portal knows it), `source_types` (`monitor`, `window`, `virtual`: what the app allows), `multiple` (always `false`: one source per session), `cursor_modes`, `remember` (`{supported, default}`: `supported` is `false` until restore tokens exist, so hide a remember toggle), `preselect` (a selection to highlight first), `timeout_ms`, `outputs` (`name`, `description`, `make`, `model`, `width`, `height`, `scale`, `x`, `y`, `focused`, `pointer`), `windows` (`id`, `app_id`, `title`, `width`, `height`, `output`, `workspace`, `focused`), and `virtual_display` (`width`, `height`, present only when offered). A window `id` is the `window_id` that `tidectl windows` shows; an output is identified by its connector `name`. Text is cut to 256 characters, and the lists are capped at 64 outputs and 256 windows and at 256 KiB in total (windows are dropped from the end of the list, and a dropped window cannot be selected). Window titles are written by the apps, so treat them as untrusted text.
+
+Response, one line of at most 16 KiB:
+
+```json
+{"version": 1, "selections": [{"kind": "window", "id": 12}], "remember": false}
+{"version": 1, "selections": [{"kind": "monitor", "output": "DP-1"}]}
+{"version": 1, "selections": [{"kind": "virtual"}]}
+{"version": 1, "cancelled": true}
+```
+
+`cancelled` ends the request the way Escape does in the built-in picker. Unknown fields are ignored and `remember` is read but not used yet. A selection must name something the request offered, and there is exactly one unless the request set `multiple`.
+
+**When the chooser fails.** If the program cannot start, exits non-zero, runs past `chooser_timeout`, prints nothing or something that is not a valid response, speaks another `version`, exceeds the size limit, or selects something that was not offered, TideWM kills it (its whole process group, SIGTERM then SIGKILL), writes one warning to the log, shows a short error toast and opens the built-in picker for the same request. A `cancelled` answer is not a failure and shows nothing. A newer request replaces a chooser that is still running. If you want a menu tool that exits 1 on Escape to cancel quietly, translate its status into a `cancelled` answer as `examples/dmenu-chooser.py` does.
+
+**Files.** In the source tree and installed under `share/tidewm/chooser/` (`/usr/share/tidewm/chooser/` from the Gentoo ebuild, `/usr/local/share/tidewm/chooser/` from `install.sh`): `request.schema.json` and `response.schema.json` (JSON Schema, 2020-12) describe both sides, and `tidectl chooser-schema request|response` prints the same text from the binary. `share/tidewm/chooser/examples/dmenu-chooser.py` is a small working chooser for any dmenu-style menu (`TIDEWM_CHOOSER_MENU="rofi -dmenu"`), and `sample-request.json` is a complete request.
+
+**Testing a chooser.** `tidectl chooser-test [--request FILE] [--timeout SECONDS] PROGRAM [ARG...]` runs the program against the sample request (or yours) with the same limits and validation as the compositor and says what TideWM would do with the answer. It does not need a running compositor and exits 1 when TideWM would fall back.
+
+A chooser can take thumbnails with the `ext-image-capture-source` toplevel sources like any client. TideWM itself knows nothing about the program on the other end.
+
 ### Display power
 
 These are top-level Wave settings. Both default to `true`.

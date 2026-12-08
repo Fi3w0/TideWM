@@ -171,9 +171,9 @@ impl KeyboardMonitor {
         Ok(())
     }
 
-    /// Starts receiving every key event via `KeyEvent`, without suppressing
-    /// normal dispatch -- unlike `GrabKeyboard`, the compositor and focused
-    /// client still see everything too.
+    // Starts receiving every key event via `KeyEvent`, without suppressing
+    // normal dispatch -- unlike `GrabKeyboard`, the compositor and focused
+    // client still see everything too.
     async fn watch_keyboard(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
         let sender = sender_of(&hdr)?;
         tracing::debug!(%sender, "a11y: WatchKeyboard");
@@ -365,6 +365,15 @@ mod tests {
         assert_eq!(
             data.grabbed_mods,
             std::collections::HashSet::from([Keysym::Insert])
+        );
+    }
+
+    #[test]
+    fn keyboard_monitor_introspect_as_well_formed_xml() {
+        crate::tide_core::dbus_introspection_test::assert_introspection_well_formed(
+            &KeyboardMonitor {
+                grabs: Arc::new(Mutex::new(KeyboardGrabs::default())),
+            },
         );
     }
 }

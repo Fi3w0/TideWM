@@ -25,8 +25,8 @@ pub(super) struct SessionObject {
 
 #[interface(name = "org.freedesktop.impl.portal.Session")]
 impl SessionObject {
-    /// Lowercase per `org.freedesktop.impl.portal.Session.xml` -- see the
-    /// `Portal::version` doc comment above for why the case matters here.
+    // Lowercase per `org.freedesktop.impl.portal.Session.xml` -- see the
+    // `Portal::version` doc comment above for why the case matters here.
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
         1

@@ -1,6 +1,6 @@
 [package]
 name = "tidewm"
-version = "0.92.14"
+version = "0.92.16"
 edition = "2021"
 license = "GPL-3.0-or-later"
 # Floor: Smithay (since upstream 62ec78db) and mlua 0.12 both require Rust
@@ -100,6 +100,11 @@ features = [
     "wayland_frontend",
     "desktop",
 ]
+
+[dev-dependencies]
+# Strict XML parsing of the D-Bus introspection data (src/dbus_introspection_test.rs);
+# already in the tree through wayland-scanner, same version.
+quick-xml = "0.39.4"
 
 [features]
 # Off by default: pulls in the project's first async runtime (zbus) and

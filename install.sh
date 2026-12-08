@@ -28,6 +28,12 @@ sudo install -Dm644 LICENSING.md /usr/local/share/doc/tidewm/LICENSING.md
 sudo install -Dm644 share/xdg-desktop-portal/tidewm.portal /usr/share/xdg-desktop-portal/portals/tidewm.portal
 sudo install -Dm644 share/xdg-desktop-portal/tidewm-portals.conf /usr/share/xdg-desktop-portal/tidewm-portals.conf
 
+# Protocol schemas and an example for `screencast { chooser_cmd }`.
+sudo install -Dm644 share/tidewm/chooser/request.schema.json /usr/local/share/tidewm/chooser/request.schema.json
+sudo install -Dm644 share/tidewm/chooser/response.schema.json /usr/local/share/tidewm/chooser/response.schema.json
+sudo install -Dm644 share/tidewm/chooser/examples/sample-request.json /usr/local/share/tidewm/chooser/examples/sample-request.json
+sudo install -Dm755 share/tidewm/chooser/examples/dmenu-chooser.py /usr/local/share/tidewm/chooser/examples/dmenu-chooser.py
+
 # Always supply the data, but preserve an existing administrator profile.
 sudo install -Dm644 share/nvidia/50-tidewm.json /usr/local/share/tidewm/nvidia/50-tidewm.json
 nvidia_profile=/etc/nvidia/nvidia-application-profiles-rc.d/50-tidewm.json

@@ -1270,6 +1270,7 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         rescue_keybinds: Vec::new(),
         input: InputConfig::default(),
         xwayland: XwaylandConfig::default(),
+        screencast: ScreencastConfig::default(),
         spawn: Vec::new(),
         outputs: Vec::new(),
         virtual_outputs: Vec::new(),

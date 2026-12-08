@@ -27,6 +27,8 @@ pub const COMMANDS: &[&str] = &[
     "screencasts",
     "screencast",
     "overview",
+    "chooser-schema",
+    "chooser-test",
     "eval",
     "pick-window",
     "pick-color",
