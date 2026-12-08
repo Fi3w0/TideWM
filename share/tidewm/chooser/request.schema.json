@@ -39,7 +39,7 @@
       "type": "object",
       "required": ["supported", "default"],
       "properties": {
-        "supported": { "type": "boolean", "description": "False until TideWM supports restore tokens; hide the toggle." },
+        "supported": { "type": "boolean", "description": "False when `screencast { restore = false }`; hide the toggle." },
         "default": { "type": "boolean" }
       }
     },

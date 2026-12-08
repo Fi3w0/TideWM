@@ -6,6 +6,7 @@ fn session_entry() -> Arc<SessionEntry> {
         registered: AtomicBool::new(true),
         draw_cursor: Mutex::new(Some(false)),
         source_types: Mutex::new(Some(SOURCE_TYPE_MONITOR)),
+        restore: Mutex::new(restore::SessionRestore::default()),
         stream: Mutex::new(PortalStreamState::Idle),
     })
 }
@@ -68,4 +69,19 @@ fn portal_interfaces_introspect_as_well_formed_xml() {
         sessions,
         entry: session_entry(),
     });
+}
+
+#[test]
+fn portal_advertises_interface_version_four() {
+    let (sender, _source) = smithay::reexports::calloop::channel::channel();
+    let registry = Arc::new(crate::screencast::ipc::ScreencastRegistry::new(
+        sender.clone(),
+    ));
+    let (portal, _sessions) = Portal::new(
+        Arc::new(Mutex::new(Vec::new())),
+        sender,
+        Arc::new(AtomicU64::new(1)),
+        registry,
+    );
+    assert_eq!(portal.version(), 4);
 }

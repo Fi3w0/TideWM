@@ -24,6 +24,8 @@ pub(crate) mod ipc;
 mod pipewire_thread;
 mod portal;
 mod portal_session;
+pub(crate) mod restore;
+mod restore_resolve;
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -70,6 +72,8 @@ pub(crate) struct SourceChoice {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) label: String,
+    pub(crate) identity: Option<restore::RestoreTarget>,
+    pub(crate) remember: bool,
 }
 
 #[derive(Clone)]
@@ -148,6 +152,7 @@ pub enum ScreencastEvent {
         source_types: u32,
         /// The requesting application, when the portal named one.
         app_id: Option<String>,
+        restore: Option<restore::RestoreTarget>,
         response: mpsc::SyncSender<Option<SourceChoice>>,
     },
     DmabufFrameRequested {
@@ -371,8 +376,9 @@ pub fn init<'a>(
             ScreencastEvent::PickSource {
                 source_types,
                 app_id,
+                restore,
                 response,
-            } => state.open_screencast_picker(source_types, app_id, response),
+            } => state.open_screencast_picker(source_types, app_id, restore, response),
             ScreencastEvent::ChooserFinished { token, result } => {
                 state.finish_screencast_chooser(token, result)
             }

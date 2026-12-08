@@ -159,7 +159,7 @@ fn a_chooser_picks_a_window_a_monitor_or_the_virtual_display() {
         sent.source_types,
         [SourceKind::Monitor, SourceKind::Window, SourceKind::Virtual]
     );
-    assert!(!sent.multiple && !sent.remember.supported);
+    assert!(!sent.multiple && sent.remember.supported && sent.remember.default);
     assert_eq!(sent.outputs.len(), 1);
     assert!(sent.outputs[0].pointer || sent.outputs[0].focused || sent.preselect.is_some());
     assert_eq!(sent.windows.len(), 1);
@@ -329,7 +329,7 @@ fn no_chooser_command_leaves_the_request_to_the_built_in_picker() {
     harness
         .fixture
         .state
-        .open_screencast_picker(ALL_TYPES, None, tx);
+        .open_screencast_picker(ALL_TYPES, None, None, tx);
     assert!(harness.fixture.state.screencast_picker.is_some());
     assert!(!harness
         .fixture
@@ -342,6 +342,56 @@ fn no_chooser_command_leaves_the_request_to_the_built_in_picker() {
     harness.press(Keysym::Escape);
     assert!(matches!(rx.try_recv(), Ok(None)));
     println!("no chooser checked");
+}
+
+/// A valid restore token answers the portal at once, with no picker. A
+/// token that resolves to nothing, or `restore = false`, shows the picker.
+#[test]
+fn restore_token_skips_the_picker_only_when_it_resolves() {
+    if run_isolated(
+        "TIDEWM_CHOOSER_RESTORE_CHILD",
+        concat!(
+            module_path!(),
+            "::restore_token_skips_the_picker_only_when_it_resolves"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    use crate::screencast::restore::RestoreTarget;
+
+    let mut harness = Harness::new();
+    let state = &mut harness.fixture.state;
+    let output = state.primary_output().expect("fixture has an output");
+    let mode = output.current_mode().unwrap();
+    let choices = offer::build_choices(state, ALL_TYPES, &output, (mode.size.w, mode.size.h));
+    let monitor_token = choices
+        .iter()
+        .find(|choice| choice.source_type == MONITOR)
+        .and_then(|choice| choice.identity.clone())
+        .expect("monitor choices carry an identity");
+
+    let (tx, rx) = mpsc::sync_channel(1);
+    state.open_screencast_picker(ALL_TYPES, None, Some(monitor_token.clone()), tx);
+    let answered = rx.try_recv().expect("the token answers at once");
+    assert_eq!(answered.expect("a source").source_type, MONITOR);
+    assert!(state.screencast_picker.is_none());
+
+    // A window nobody has open resolves to nothing: the picker opens.
+    let missing = RestoreTarget::window("org.test.not-running").unwrap();
+    let (tx, rx) = mpsc::sync_channel(1);
+    state.open_screencast_picker(ALL_TYPES, None, Some(missing), tx);
+    assert!(rx.try_recv().is_err());
+    assert!(state.screencast_picker.is_some());
+
+    // With restore off the same valid token is ignored.
+    state.screencast_picker = None;
+    state.config.screencast.restore = false;
+    let (tx, rx) = mpsc::sync_channel(1);
+    state.open_screencast_picker(ALL_TYPES, None, Some(monitor_token), tx);
+    assert!(rx.try_recv().is_err());
+    assert!(state.screencast_picker.is_some());
+    println!("restore token checked");
 }
 
 /// The shipped example answers the shipped sample request validly.
@@ -386,7 +436,12 @@ fn the_example_script_speaks_the_protocol() {
         let verdict =
             protocol::validate(&request, protocol::parse_response(&line).unwrap()).unwrap();
         match expect {
-            Some(selection) => assert_eq!(verdict, protocol::Verdict::Selected(vec![selection])),
+            Some(selection) => match verdict {
+                protocol::Verdict::Selected { selections, .. } => {
+                    assert_eq!(selections, vec![selection])
+                }
+                other => panic!("expected a selection, got {other:?}"),
+            },
             None => assert_eq!(verdict, protocol::Verdict::Cancelled),
         }
     }

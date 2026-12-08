@@ -20,7 +20,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use super::portal_session::{close_portal_session, SessionObject};
-use super::{pipewire_thread, OutputSnapshot, ScreencastEvent};
+use super::{pipewire_thread, restore, OutputSnapshot, ScreencastEvent};
 
 const MAX_PORTAL_SESSIONS: usize = 8;
 
@@ -40,6 +40,7 @@ pub(super) struct SessionEntry {
     /// `None` until `SelectSources` runs; `Start` requires it.
     draw_cursor: Mutex<Option<bool>>,
     source_types: Mutex<Option<u32>>,
+    restore: Mutex<restore::SessionRestore>,
     stream: Mutex<PortalStreamState>,
 }
 
@@ -201,10 +202,10 @@ impl Portal {
         CURSOR_MODES
     }
 
-    // Claims support for interface version 3 (adds `source_type` to each
-    // stream, which `start` below sets) -- not the current upstream version
-    // 6, since `restore_data`/`persist_mode`/`mapping_id`/`pipewire-serial`
-    // (versions 4-6) aren't implemented. Claiming a version this backend
+    // Claims support for interface version 4 (adds `source_type` to each
+    // stream and `persist_mode`/`restore_data` restore tokens) -- not the
+    // current upstream version 6, since `mapping_id`/`pipewire-serial`
+    // (versions 5-6) aren't implemented. Claiming a version this backend
     // doesn't back would invite a frontend to rely on fields that never
     // arrive.
     //
@@ -219,7 +220,7 @@ impl Portal {
     // as unavailable, forever, with no error anywhere on TideWM's side to see.
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
-        3
+        4
     }
 
     /// The request handle is unused because session creation returns without
@@ -239,6 +240,7 @@ impl Portal {
             registered: AtomicBool::new(false),
             draw_cursor: Mutex::new(None),
             source_types: Mutex::new(None),
+            restore: Mutex::new(restore::SessionRestore::default()),
             stream: Mutex::new(PortalStreamState::Idle),
         });
 
@@ -291,10 +293,9 @@ impl Portal {
         Ok((RESPONSE_SUCCESS, results))
     }
 
-    // Honors the portal source-type bitmask and `cursor_mode`.
-    // `multiple`, `restore_data`, and `persist_mode` are read by no one --
-    // this backend never offers more than one stream and never persists,
-    // so there is nothing to do with them.
+    // Honors the portal source-type bitmask, `cursor_mode`, `persist_mode`,
+    // and `restore_data`. `multiple` is ignored -- this backend never offers
+    // more than one stream per session.
     async fn select_sources(
         &self,
         _handle: OwnedObjectPath,
@@ -326,6 +327,7 @@ impl Portal {
             .unwrap_or(1);
         *entry.draw_cursor.lock().unwrap() = Some(cursor_mode & 2 != 0);
         *entry.source_types.lock().unwrap() = Some(types);
+        *entry.restore.lock().unwrap() = restore::SessionRestore::from_options(&options);
 
         Ok((RESPONSE_SUCCESS, HashMap::new()))
     }
@@ -354,6 +356,7 @@ impl Portal {
         let Some(source_types) = *entry.source_types.lock().unwrap() else {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         };
+        let restore_session = entry.restore.lock().unwrap().clone();
         let Some(start_reservation) = StartReservation::begin(entry.clone()) else {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         };
@@ -364,6 +367,7 @@ impl Portal {
             .send(ScreencastEvent::PickSource {
                 source_types,
                 app_id: super::ipc::normalize_client_app(&app_id),
+                restore: restore_session.target,
                 response: choice_tx,
             })
             .is_err()
@@ -379,7 +383,7 @@ impl Portal {
             return Ok((1, HashMap::new()));
         };
 
-        let source = choice.source;
+        let source = choice.source.clone();
         let source_for_info = source.clone();
         let compositor = self.compositor.clone();
         let (width, height) = (choice.width, choice.height);
@@ -470,6 +474,13 @@ impl Portal {
             OwnedValue::try_from(Value::from(streams))
                 .expect("Vec<(u32, HashMap<String, OwnedValue>)> always converts to OwnedValue"),
         );
+        for (key, value) in restore::start_results(
+            &choice,
+            restore_session.persist_mode,
+            choice.identity.is_some(),
+        ) {
+            results.insert(key.to_string(), value);
+        }
         tracing::debug!(%session_handle, node_id, "Portal screencast stream started");
         Ok((RESPONSE_SUCCESS, results))
     }

@@ -1,5 +1,8 @@
 //! `screencast { }`: how the portal backend asks the user for a source.
-use super::{values::parse_duration_ms, warnings};
+use super::{
+    values::{parse_duration_ms, set_bool},
+    warnings,
+};
 use crate::waves::Entry;
 
 /// Shortest and longest chooser time limit. Under a second a person cannot
@@ -16,6 +19,11 @@ pub struct ScreencastConfig {
     /// Longest the chooser may take before it is killed and the built-in
     /// picker takes over.
     pub chooser_timeout_ms: u32,
+    /// Honour and return portal restore tokens (`persist_mode` /
+    /// `restore_data`). Off disables skipping the picker and returning tokens.
+    pub restore: bool,
+    /// Initial state of the "remember" choice for pickers and choosers.
+    pub remember_default: bool,
 }
 
 impl Default for ScreencastConfig {
@@ -23,6 +31,8 @@ impl Default for ScreencastConfig {
         Self {
             chooser_cmd: String::new(),
             chooser_timeout_ms: 120_000,
+            restore: true,
+            remember_default: true,
         }
     }
 }
@@ -49,6 +59,8 @@ pub(super) fn apply_screencast_block(config: &mut ScreencastConfig, body: &[Entr
                     "Invalid screencast chooser_timeout = {value}; keeping previous value"
                 ),
             },
+            "restore" => set_bool(&mut config.restore, key, value),
+            "remember_default" => set_bool(&mut config.remember_default, key, value),
         });
     }
 }

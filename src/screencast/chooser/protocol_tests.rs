@@ -149,23 +149,32 @@ fn valid_answers_become_selections() {
             &request,
             r#"{"version":1,"selections":[{"kind":"window","id":12}],"remember":true}"#
         ),
-        Ok(Verdict::Selected(vec![Selection::Window { id: 12 }]))
+        Ok(Verdict::Selected {
+            selections: vec![Selection::Window { id: 12 }],
+            remember: Some(true),
+        })
     );
     assert_eq!(
         answer(
             &request,
             r#"{"version":1,"selections":[{"kind":"monitor","output":"HDMI-A-1"}]}"#
         ),
-        Ok(Verdict::Selected(vec![Selection::Monitor {
-            output: "HDMI-A-1".into()
-        }]))
+        Ok(Verdict::Selected {
+            selections: vec![Selection::Monitor {
+                output: "HDMI-A-1".into()
+            }],
+            remember: None,
+        })
     );
     assert_eq!(
         answer(
             &request,
             r#"{"version":1,"selections":[{"kind":"virtual"}]}"#
         ),
-        Ok(Verdict::Selected(vec![Selection::Virtual]))
+        Ok(Verdict::Selected {
+            selections: vec![Selection::Virtual],
+            remember: None,
+        })
     );
     // Unknown fields are ignored so a newer chooser keeps working.
     assert_eq!(
@@ -173,7 +182,10 @@ fn valid_answers_become_selections() {
             &request,
             r#"{"version":1,"future":{"a":1},"selections":[{"kind":"window","id":14,"note":"x"}]}"#
         ),
-        Ok(Verdict::Selected(vec![Selection::Window { id: 14 }]))
+        Ok(Verdict::Selected {
+            selections: vec![Selection::Window { id: 14 }],
+            remember: None,
+        })
     );
 }
 
@@ -278,10 +290,10 @@ fn several_selections_need_the_request_to_allow_them() {
     let line = r#"{"version":1,"selections":[{"kind":"window","id":12},{"kind":"window","id":14},{"kind":"window","id":12}]}"#;
     assert_eq!(
         answer(&request, line),
-        Ok(Verdict::Selected(vec![
-            Selection::Window { id: 12 },
-            Selection::Window { id: 14 }
-        ]))
+        Ok(Verdict::Selected {
+            selections: vec![Selection::Window { id: 12 }, Selection::Window { id: 14 }],
+            remember: None,
+        })
     );
     let many = format!(
         r#"{{"version":1,"selections":[{}]}}"#,

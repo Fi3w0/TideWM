@@ -244,6 +244,7 @@ impl Tide {
         &mut self,
         source_types: u32,
         app_id: Option<String>,
+        restore: Option<crate::screencast::restore::RestoreTarget>,
         response: mpsc::SyncSender<Option<SourceChoice>>,
     ) {
         // Replacing a stale picker cancels its pending portal request.
@@ -268,6 +269,14 @@ impl Tide {
             &ui_output,
             (ui_mode.size.w, ui_mode.size.h),
         );
+        if let Some(restored) = crate::screencast::restore::take_restored_choice(
+            &choices,
+            restore.as_ref(),
+            self.config.screencast.restore,
+        ) {
+            let _ = response.send(Some(restored));
+            return;
+        }
         if choices.len() == 1 {
             let _ = response.send(choices.pop());
             return;
@@ -763,6 +772,8 @@ mod tests {
                 width: 1,
                 height: 1,
                 label: format!("source-{index}"),
+                identity: None,
+                remember: false,
             })
             .collect()
     }
