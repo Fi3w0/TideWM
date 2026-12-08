@@ -2,10 +2,8 @@
 
 use std::time::Instant;
 
-use serde_json::{json, Value};
-use smithay::utils::Point;
-
 use super::Tide;
+use serde_json::{json, Value};
 
 impl Tide {
     /// The overview's state as the IPC query and event carry it.
@@ -44,12 +42,11 @@ impl Tide {
                     .into_iter()
                     .map(|workspace| {
                         let mut previews = Vec::new();
-                        self.append_workspace_previews(
+                        self.append_overview_previews(
                             &overview.output,
                             workspace,
                             area,
                             output_geo,
-                            Point::from((0.0, 0.0)),
                             &mut previews,
                         );
                         let windows: Vec<Option<u64>> = previews
@@ -57,7 +54,14 @@ impl Tide {
                             .filter_map(|placement| placement.surface())
                             .map(id_of)
                             .collect();
-                        json!({ "workspace": workspace, "windows": windows })
+                        // Depth Deck windows are in `windows` too, flagged here.
+                        let parked: Vec<Option<u64>> = previews
+                            .iter()
+                            .filter(|placement| placement.parked)
+                            .filter_map(|placement| placement.surface())
+                            .map(id_of)
+                            .collect();
+                        json!({ "workspace": workspace, "windows": windows, "parked": parked })
                     })
                     .collect()
             })

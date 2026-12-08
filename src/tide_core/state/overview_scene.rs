@@ -46,6 +46,14 @@ impl Tide {
             })
             .map(|(_, workspace)| workspace)
             .collect();
+        // A workspace holding only parked windows still has a row.
+        workspaces.extend(
+            self.spatial
+                .workspaces
+                .classic_depth
+                .occupied_workspaces(output_name)
+                .filter(|workspace| !super::is_scratchpad_workspace(*workspace)),
+        );
         if !workspaces.contains(&active) {
             workspaces.push(active);
         }
@@ -134,14 +142,7 @@ impl Tide {
                 active: index == active_row,
             });
             let mut previews = Vec::new();
-            self.append_workspace_previews(
-                &output_name,
-                workspace,
-                area,
-                output_geo,
-                Point::from((0.0, 0.0)),
-                &mut previews,
-            );
+            self.append_overview_previews(&output_name, workspace, area, output_geo, &mut previews);
             if index == active_row {
                 let mut pinned = self.overview_pinned_previews(output);
                 pinned.append(&mut previews);
@@ -156,11 +157,9 @@ impl Tide {
                 let Some(surface) = preview.surface().cloned() else {
                     continue;
                 };
-                let pinned = preview.pin_mark;
-                let mut placement = preview.transformed(transform.scale, origin);
-                placement = placement
-                    .without_lifecycle_animation()
-                    .with_pin_mark(pinned);
+                let mut placement = preview
+                    .transformed(transform.scale, origin)
+                    .without_lifecycle_animation();
                 let visible = if clip_rows {
                     placement.rect.intersection(row_rect)
                 } else {

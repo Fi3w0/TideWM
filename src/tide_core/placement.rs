@@ -127,6 +127,9 @@ pub(crate) struct PlacedWindow {
     pub(crate) clip: Option<Rectangle<i32, Logical>>,
     /// Draw the overview's pin mark on this window's card.
     pub(crate) pin_mark: bool,
+    /// The window is parked in the Depth Deck. Only the overview draws such
+    /// a window, as a dimmed card in its workspace's row.
+    pub(crate) parked: bool,
 }
 
 impl PlacedWindow {
@@ -146,6 +149,7 @@ impl PlacedWindow {
             emphasis: None,
             clip: None,
             pin_mark: false,
+            parked: false,
         }
     }
 
@@ -165,6 +169,7 @@ impl PlacedWindow {
             emphasis: None,
             clip: None,
             pin_mark: false,
+            parked: false,
         }
     }
 
@@ -223,6 +228,11 @@ impl PlacedWindow {
 
     pub(crate) fn with_pin_mark(mut self, pin_mark: bool) -> Self {
         self.pin_mark = pin_mark;
+        self
+    }
+
+    pub(crate) fn with_parked(mut self, parked: bool) -> Self {
+        self.parked = parked;
         self
     }
 

@@ -5,6 +5,7 @@
 //! paths stay stable while the source tree remains grouped by responsibility.
 
 pub(crate) mod classic_depth;
+pub(crate) mod classic_depth_overview;
 pub(crate) mod config;
 #[cfg(all(test, any(feature = "screencast", feature = "accessibility")))]
 pub(crate) mod dbus_introspection_test;

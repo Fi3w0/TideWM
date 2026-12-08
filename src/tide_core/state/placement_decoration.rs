@@ -29,9 +29,7 @@ impl Tide {
         let clip = placement.clip?;
         let output_geo = self.space.output_geometry(output)?;
         let scale = output.current_scale().fractional_scale();
-        Some(
-            Rectangle::new(clip.loc - output_geo.loc, clip.size).to_physical_precise_round(scale),
-        )
+        Some(Rectangle::new(clip.loc - output_geo.loc, clip.size).to_physical_precise_round(scale))
     }
 
     pub(super) fn window_border_element(
@@ -108,10 +106,8 @@ impl Tide {
         );
         match self.placement_crop(output, placement) {
             None => Some(OutputRenderElements::Border(element)),
-            Some(crop) => {
-                CropRenderElement::from_element(element, Scale::from(output_scale), crop)
-                    .map(OutputRenderElements::CroppedBorder)
-            }
+            Some(crop) => CropRenderElement::from_element(element, Scale::from(output_scale), crop)
+                .map(OutputRenderElements::CroppedBorder),
         }
     }
 
@@ -175,10 +171,8 @@ impl Tide {
         );
         match self.placement_crop(output, placement) {
             None => Some(OutputRenderElements::Shadow(element)),
-            Some(crop) => {
-                CropRenderElement::from_element(element, Scale::from(output_scale), crop)
-                    .map(OutputRenderElements::CroppedShadow)
-            }
+            Some(crop) => CropRenderElement::from_element(element, Scale::from(output_scale), crop)
+                .map(OutputRenderElements::CroppedShadow),
         }
     }
 }

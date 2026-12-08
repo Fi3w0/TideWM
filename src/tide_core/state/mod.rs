@@ -38,6 +38,7 @@ mod overview_dim;
 mod overview_input;
 mod overview_live;
 mod overview_marks;
+mod overview_parked;
 mod overview_report;
 mod overview_scene;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;

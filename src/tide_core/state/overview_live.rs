@@ -37,6 +37,7 @@ impl Tide {
             return false;
         };
         self.spatial.workspaces.layout.output_of(surface) == Some(overview.output.as_str())
+            || self.overview_shows_parked(surface, &overview.output)
             || self
                 .spatial
                 .workspaces
@@ -107,6 +108,8 @@ impl Tide {
         };
         let name = output.name();
         self.overview = None;
+        // Only the deck's own picker closes. Parked windows stay parked, and
+        // the rows show them.
         self.close_depth_deck();
         let workspaces = self.overview_workspaces(&name);
         let active = self.spatial.workspaces.layout.active_workspace(&name);
@@ -177,12 +180,20 @@ impl Tide {
         // Closing first marks the switch below as the overview's own.
         self.begin_overview_close();
         self.switch_workspace_immediate(&output, workspace);
-        if let Some(surface) = surface {
+        let Some(surface) = surface else {
+            return;
+        };
+        // A parked window comes back through the Depth Deck's own pick, which
+        // also focuses it.
+        if !self.recall_parked_window(&surface) {
             self.focus_window(Some(surface), SERIAL_COUNTER.next_serial());
         }
     }
 
     fn begin_overview_close(&mut self) {
+        if self.exclusive_layer().is_some() {
+            return Err("a layer surface holds the keyboard");
+        }
         let now = Instant::now();
         if let Some(overview) = self.live_overview.as_mut() {
             if overview.closing {
@@ -228,7 +239,7 @@ impl Tide {
             && matches!(self.session_lock, SessionLock::Unlocked);
         if !alive || overview.finished(Instant::now()) {
             self.live_overview = None;
-            self.emit_overview_changed();
+                self.emit_overview_changed();
             self.queue_pointer_focus_refresh();
             self.request_redraw();
         }
