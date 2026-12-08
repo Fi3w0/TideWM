@@ -5041,6 +5041,39 @@ fn rule_max_fps_validates_at_the_config_boundary_with_file_and_line() {
 }
 
 #[test]
+fn rule_max_fps_off_loads_bare_or_quoted_and_a_typo_warns_with_a_hint() {
+    let dir = TestDir::new("rule-max-fps-off");
+    let main = dir.write(
+        "config.wave",
+        "rule {\n    app_id = a\n    max_fps = 30\n}\nrule {\n    app_id = a\n    max_fps = off\n}\nrule {\n    app_id = b\n    max_fps = \"off\"\n}\nrule {\n    app_id = c\n    max_fps = of\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    let caps: Vec<_> = config.window_rules.iter().map(|r| r.max_fps).collect();
+    assert_eq!(
+        caps,
+        [
+            Some(MaxFps::Fps(30)),
+            Some(MaxFps::Off),
+            Some(MaxFps::Off),
+            None
+        ]
+    );
+    let prefix = format!("{}:15: ", main.display());
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with(&prefix) && w.contains("did you mean \"off\"")),
+        "{warnings:?}"
+    );
+    assert_eq!(
+        warnings.iter().filter(|w| w.contains("max_fps")).count(),
+        1,
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn shipped_default_config_loads_without_logged_warnings() {
     // Through the full reload path, so warnings the section parsers only
     // log are counted too: a first boot must not open the warning panel.
