@@ -35,6 +35,11 @@ pub(crate) mod tools;
 pub(crate) mod wave;
 pub(crate) mod wave_fmt;
 pub(crate) mod wave_lua;
+pub(crate) mod wave_strings;
+#[cfg(test)]
+mod wave_strings_diff_tests;
+#[cfg(test)]
+mod wave_strings_tests;
 pub(crate) mod waves;
 pub(crate) mod window_size;
 pub(crate) mod window_space;
