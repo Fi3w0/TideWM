@@ -29,6 +29,8 @@ No backend runs, so the `tide` table holds empty defaults (`tide.backend` and `t
 
 When launched inside an existing desktop session, the nested output follows the host window's monitor refresh and scale. Moving it between monitors updates refresh even when size and scale stay the same. If the host temporarily reports no refresh, TideWM retains the last known rate; before any monitor report it uses a 60 Hz fallback. Reported valid rates are not restricted to a fixed hardware range. Frame deadlines skip missed periods instead of adding rendering time to each period; the host compositor still controls actual presentation.
 
+Shortcuts in a nested session: the host desktop sees every key first and may grab some shortcuts, often the ones that use Super, before the nested TideWM gets them. If a bind does nothing in the nested window, the host probably took it. In the copied test config, define a different modifier, for example `@mod = ALT`, so every `$mod` bind uses it, and keep your live config on its usual modifier.
+
 ## Config file
 
 `$XDG_CONFIG_HOME/tidewm/config.wave`, or `~/.config/tidewm/config.wave` if `XDG_CONFIG_HOME` isn't set (or the path given to `--config`, see above). Written out on first run as a short starter file, together with `keybinds.wave` and `ebb.wave`: it only holds what people usually change, with a note on each section and a link to this reference, and everything it leaves out keeps the default listed here. TideWM never rewrites an existing file, so a config from an older version keeps its own lines. Almost every change hot-reloads on save — no restart needed — and a bad edit is shown in a persistent compositor-owned panel that reserves space above tiled windows (with file/line detail) while the previous config keeps running. Fixing the file clears the panel; the existing short reload/debug toast remains separate. Config warnings also appear in `tidectl diagnostics`. They include the source file and line when available and suggest corrections for nearby setting or block names. `engine` is hot-reloadable too: a change migrates every live window between the Classic and Ocean models in place instead of requiring a restart (workspace stacks become reefs laid out on the lateral line, and back; see the Ocean section below for the mapping). Startup-owned exceptions are `xwayland { enabled }` and Ocean reef/bookmark declarations; changing one shows a restart-required warning. Ocean's `camera_step` remains hot-reloadable. Keyboard layout and already-connected touchpads also apply immediately.
@@ -1822,6 +1824,34 @@ input {
     }
 }
 ```
+
+#### Touchscreen rotation
+
+TideWM does not turn touch coordinates when an output has a `transform`: `map_to_output` only scales the touch into that output's rectangle, and the position then goes through libinput's calibration matrix. A touchscreen on a rotated output (a tablet or convertible held sideways, or a panel mounted rotated) therefore needs `calibration_matrix` set to match. Rotation was tested on a ThinkPad touchscreen and works.
+
+Find the touchscreen's exact name with `tidectl devices`, then set the matrix for the rotation you want. These are libinput's standard matrices:
+
+| Rotation (clockwise) | `calibration_matrix` |
+| --- | --- |
+| none | `[1, 0, 0, 0, 1, 0]` |
+| 90 | `[0, -1, 1, 1, 0, 0]` |
+| 180 | `[-1, 0, 1, 0, -1, 1]` |
+| 270 | `[0, 1, 0, -1, 0, 1]` |
+
+```
+output eDP-1 {
+    transform = 90
+}
+
+input {
+    device "ELAN Touchscreen" {
+        map_to_output = eDP-1
+        calibration_matrix = [0, -1, 1, 1, 0, 0]
+    }
+}
+```
+
+If touches land mirrored along one axis, swap the 90 and 270 matrices (the panel's `transform` and libinput's clockwise naming can disagree for your orientation). The matrix is applied on hotplug and reload; removing the key on reload restores the device's own libinput default. This is udev backend only, since a nested session has no real touchscreen.
 
 An unmatched device takes the exact input path it used before these blocks existed. Mapping is cached on config/device/output changes, so motion does not allocate names or scan outputs per event. TideWM still exposes one Wayland seat, named after the libseat seat on a native session (`seat0`, or `seatN` on a multiseat machine) and `winit` when nested; independent multi-seat routing and per-seat cursor/idle policy are not implemented.
 
