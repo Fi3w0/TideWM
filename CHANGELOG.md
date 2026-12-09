@@ -2,6 +2,10 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- Global shortcuts through the portal. Discord push-to-talk, OBS hotkeys and other apps that use the GlobalShortcuts portal now work while another window has focus: holding the key keeps the shortcut active and releasing it ends it, and the key never reaches the focused window. An app gets the trigger it asks for when no Wave bind or other app uses it; otherwise give it one with `bind <chord> { "global-shortcut:<app_id>:<id>" }`. `tidectl global-shortcuts` lists every shortcut, its trigger and why one has none. Needs the `screencast` build and the updated portal files.
+
 ## 0.92.29 · 2026-12-09: Live overview, spread, portal restore, refresh-rate casts and Wave upgrades
 
 - The spread no longer pops its cards of other workspaces out when it closes (or in when it opens). They fade with the zoom, on the same motion as the cards that fly back to their windows, so nothing is left drawn over the desktop at the end. With animations off nothing changes.
