@@ -771,6 +771,7 @@ mod tests {
                 source_type: WINDOW,
                 width: 1,
                 height: 1,
+                refresh_mhz: None,
                 label: format!("source-{index}"),
                 identity: None,
                 remember: false,

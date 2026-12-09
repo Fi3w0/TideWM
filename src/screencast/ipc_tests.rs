@@ -22,7 +22,7 @@ fn fake_output_info(name: &str) -> ScreencastSessionInfo {
         started_at: 1_700_000_000,
         width: 1920,
         height: 1080,
-        fps: Some(30),
+        fps: Some(144),
         draw_cursor: true,
         node_id: Some(71),
     }
@@ -191,7 +191,7 @@ fn ipc_lists_stops_and_emits_events_for_fake_screencasts() {
     assert_eq!(list[0]["client"], json!({ "pid": 4242, "app": "obs" }));
     assert_eq!(list[0]["started_at"], 1_700_000_000u64);
     assert_eq!(list[0]["size"], json!([1920, 1080]));
-    assert_eq!(list[0]["fps"], 30);
+    assert_eq!(list[0]["fps"], 144);
     assert_eq!(list[0]["cursor_mode"], "embedded");
     assert_eq!(list[0]["node_id"], 71);
 

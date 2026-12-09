@@ -14,6 +14,7 @@ use super::protocol::{
 use crate::{
     screencast::{
         restore::{MonitorIdentity, RestoreTarget},
+        stream_rate::output_refresh_mhz,
         ScreencastSource, SourceChoice,
     },
     state::{output_heads::output_serial, Tide},
@@ -46,6 +47,7 @@ pub(crate) fn build_choices(
                 source_type: MONITOR,
                 width: mode.size.w.max(1) as u32,
                 height: mode.size.h.max(1) as u32,
+                refresh_mhz: output_refresh_mhz(output),
                 label: format!(
                     "Monitor — {} ({}×{})",
                     output.name(),
@@ -73,6 +75,7 @@ pub(crate) fn build_choices(
                 source_type: WINDOW,
                 width: snapshot.width,
                 height: snapshot.height,
+                refresh_mhz: snapshot.refresh_mhz,
                 label: format!("Window — {}", crate::tab_strip::window_title(surface)),
                 identity,
                 remember,
@@ -89,6 +92,7 @@ pub(crate) fn build_choices(
             source_type: VIRTUAL,
             width: ui_size.0.max(1) as u32,
             height: ui_size.1.max(1) as u32,
+            refresh_mhz: output_refresh_mhz(ui_output),
             label: format!("Virtual display — {}×{}", ui_size.0, ui_size.1),
             identity: restore.then_some(RestoreTarget::Virtual),
             remember,

@@ -16,7 +16,10 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use super::dbus_session::{
     remove_abandoned_session, stop_mutter_stream, watch_disconnects, Stream,
 };
-use super::{pipewire_thread, OutputSnapshot, ScreencastEvent, ScreencastSource, WindowSnapshot};
+use super::{
+    pipewire_thread, stream_rate::StreamRate, OutputSnapshot, ScreencastEvent, ScreencastSource,
+    WindowSnapshot,
+};
 
 const MAX_SESSIONS: usize = 32;
 const MAX_SESSIONS_PER_CLIENT: usize = 8;
@@ -310,6 +313,8 @@ pub(super) struct RecordedStream {
     width: u32,
     height: u32,
     cursor_mode: u32,
+    /// Rate offered by the stream started last, for `tidectl screencasts`.
+    rate: Option<StreamRate>,
     pipewire: Option<pipewire_thread::StreamHandle>,
 }
 
@@ -416,6 +421,7 @@ impl Session {
             width,
             height,
             cursor_mode,
+            rate: None,
             pipewire: None,
         });
         drop(streams);
@@ -493,6 +499,7 @@ impl Session {
             width,
             height,
             cursor_mode,
+            rate: None,
             pipewire: None,
         });
         tracing::debug!(%path, window_id, "Screencast window stream created");
@@ -521,19 +528,24 @@ impl Session {
         }
         let _starting = StartingGuard(&self.starting);
 
-        let output_sizes: HashMap<String, (u32, u32)> = self
+        let output_sizes: HashMap<String, (u32, u32, Option<u32>)> = self
             .outputs
             .lock()
             .unwrap()
             .iter()
-            .map(|output| (output.name.clone(), (output.width, output.height)))
+            .map(|output| {
+                (
+                    output.name.clone(),
+                    (output.width, output.height, output.refresh_mhz),
+                )
+            })
             .collect();
-        let window_sizes: HashMap<u64, (u32, u32)> = self
+        let window_sizes: HashMap<u64, (u32, u32, Option<u32>)> = self
             .windows
             .lock()
             .unwrap()
             .values()
-            .map(|window| (window.id, (window.width, window.height)))
+            .map(|window| (window.id, (window.width, window.height, window.refresh_mhz)))
             .collect();
         let specifications = {
             let mut streams = self.streams.lock().unwrap();
@@ -558,19 +570,21 @@ impl Session {
                     ScreencastSource::Output(connector) => output_sizes.get(connector).copied(),
                     ScreencastSource::Window(id) => window_sizes.get(id).copied(),
                 };
-                let Some((width, height)) = dimensions else {
+                let Some((width, height, refresh_mhz)) = dimensions else {
                     return Err(zbus::fdo::Error::Failed(
                         "capture source is no longer available".into(),
                     ));
                 };
                 stream.width = width;
                 stream.height = height;
+                stream.rate = Some(StreamRate::for_refresh(refresh_mhz));
                 specifications.push((
                     stream.path.clone(),
                     stream.source.clone(),
                     width,
                     height,
                     stream.cursor_mode != 0,
+                    StreamRate::for_refresh(refresh_mhz),
                 ));
             }
             specifications
@@ -581,7 +595,7 @@ impl Session {
             std::thread::scope(|scope| {
                 let jobs: Vec<_> = specifications
                     .into_iter()
-                    .map(|(path, source, width, height, draw_cursor)| {
+                    .map(|(path, source, width, height, draw_cursor, rate)| {
                         let compositor = compositor.clone();
                         scope.spawn(move || {
                             let exit_slot = super::ipc::ExitSlot::new();
@@ -590,6 +604,7 @@ impl Session {
                                 width,
                                 height,
                                 draw_cursor,
+                                rate,
                                 compositor,
                                 exit_slot.clone(),
                             )
@@ -635,7 +650,7 @@ impl Session {
                     started_at: super::ipc::now_unix_secs(),
                     width: stream.width,
                     height: stream.height,
-                    fps: Some(pipewire_thread::STREAM_FRAMERATE),
+                    fps: stream.rate.map(StreamRate::offered_fps),
                     draw_cursor: stream.cursor_mode != 0,
                     node_id: Some(node_id),
                 };

@@ -20,6 +20,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use super::portal_session::{close_portal_session, SessionObject};
+use super::stream_rate::StreamRate;
 use super::{pipewire_thread, restore, OutputSnapshot, ScreencastEvent};
 
 const MAX_PORTAL_SESSIONS: usize = 8;
@@ -387,6 +388,7 @@ impl Portal {
         let source_for_info = source.clone();
         let compositor = self.compositor.clone();
         let (width, height) = (choice.width, choice.height);
+        let rate = StreamRate::for_refresh(choice.refresh_mhz);
         let exit_slot = super::ipc::ExitSlot::new();
         let exit_for_worker = exit_slot.clone();
         let started = blocking::unblock(move || {
@@ -395,6 +397,7 @@ impl Portal {
                 width,
                 height,
                 draw_cursor,
+                rate,
                 compositor,
                 exit_for_worker,
             )
@@ -426,7 +429,7 @@ impl Portal {
             started_at: super::ipc::now_unix_secs(),
             width,
             height,
-            fps: Some(pipewire_thread::STREAM_FRAMERATE),
+            fps: Some(rate.offered_fps()),
             draw_cursor,
             node_id: Some(node_id),
         };
