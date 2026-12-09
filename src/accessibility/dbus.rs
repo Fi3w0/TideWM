@@ -17,13 +17,12 @@
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use futures_util::StreamExt;
 use zbus::message::Header;
-use zbus::names::{BusName, OwnedUniqueName, UniqueName};
+use zbus::names::{BusName, OwnedUniqueName};
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::NoneValue;
 use zbus::{fdo, interface};
 
+use super::access::{screen_reader_sender, watch_disconnects};
 use super::{KeyEventMsg, KeyboardGrabs};
 
 const PATH: &str = "/org/freedesktop/a11y/Manager";
@@ -149,8 +148,12 @@ impl KeyboardMonitor {
     /// `KeyEvent`, and normal dispatch (compositor keybinds, the focused
     /// client, XKB toggle-state changes) is fully suppressed until
     /// `UngrabKeyboard` or the connection closes.
-    async fn grab_keyboard(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+    async fn grab_keyboard(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        let sender = screen_reader_sender(conn, &hdr).await?;
         tracing::debug!(%sender, "a11y: GrabKeyboard");
         let mut data = self.grabs.lock().unwrap();
         ensure_client_slot(&data, &sender)?;
@@ -160,8 +163,12 @@ impl KeyboardMonitor {
 
     /// Reverses `GrabKeyboard`. Any `SetKeyGrabs` keystrokes and
     /// `WatchKeyboard` state stay in effect regardless.
-    async fn ungrab_keyboard(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+    async fn ungrab_keyboard(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        let sender = screen_reader_sender(conn, &hdr).await?;
         tracing::debug!(%sender, "a11y: UngrabKeyboard");
         let mut data = self.grabs.lock().unwrap();
         if let Some(client) = data.clients.get_mut(&sender) {
@@ -174,8 +181,12 @@ impl KeyboardMonitor {
     // Starts receiving every key event via `KeyEvent`, without suppressing
     // normal dispatch -- unlike `GrabKeyboard`, the compositor and focused
     // client still see everything too.
-    async fn watch_keyboard(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+    async fn watch_keyboard(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        let sender = screen_reader_sender(conn, &hdr).await?;
         tracing::debug!(%sender, "a11y: WatchKeyboard");
         let mut data = self.grabs.lock().unwrap();
         ensure_client_slot(&data, &sender)?;
@@ -184,8 +195,12 @@ impl KeyboardMonitor {
     }
 
     /// Reverses `WatchKeyboard`.
-    async fn unwatch_keyboard(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+    async fn unwatch_keyboard(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        let sender = screen_reader_sender(conn, &hdr).await?;
         tracing::debug!(%sender, "a11y: UnwatchKeyboard");
         let mut data = self.grabs.lock().unwrap();
         if let Some(client) = data.clients.get_mut(&sender) {
@@ -203,10 +218,11 @@ impl KeyboardMonitor {
     async fn set_key_grabs(
         &self,
         #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
         modifiers: Vec<u32>,
         keystrokes: Vec<(u32, u32)>,
     ) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+        let sender = screen_reader_sender(conn, &hdr).await?;
         if modifiers.len() > MAX_MODIFIERS_PER_CLIENT
             || keystrokes.len() > MAX_KEYSTROKES_PER_CLIENT
         {
@@ -267,39 +283,6 @@ fn vt_switch_modifier(keysym: smithay::input::keyboard::Keysym) -> bool {
         keysym,
         Keysym::Control_L | Keysym::Control_R | Keysym::Alt_L | Keysym::Alt_R
     )
-}
-
-fn sender_of(hdr: &Header<'_>) -> fdo::Result<OwnedUniqueName> {
-    hdr.sender()
-        .map(|name| OwnedUniqueName::from(name.to_owned()))
-        .ok_or_else(|| fdo::Error::Failed("no sender on accessibility DBus call".to_owned()))
-}
-
-async fn watch_disconnects(
-    conn: &zbus::Connection,
-    grabs: Arc<Mutex<KeyboardGrabs>>,
-) -> zbus::Result<()> {
-    let proxy = fdo::DBusProxy::new(conn).await?;
-    let mut stream = proxy
-        .receive_name_owner_changed_with_args(&[(2, UniqueName::null_value())])
-        .await?;
-
-    while let Some(signal) = stream.next().await {
-        let args = signal.args()?;
-        let Some(name) = &**args.old_owner() else {
-            continue;
-        };
-        // `new_owner` being empty is exactly what the args filter above
-        // already selects for -- a client that dropped off the bus, not
-        // one that merely changed which name it owns.
-        let name = OwnedUniqueName::from(name.to_owned());
-        let mut data = grabs.lock().unwrap();
-        if data.remove_client(&name) {
-            tracing::trace!(%name, "Accessibility DBus client disconnected, dropping its grabs");
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

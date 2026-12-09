@@ -5,7 +5,9 @@
 //!
 //! PointerLocator is outside this module's scope.
 
+mod access;
 mod dbus;
+mod inhibit_gate;
 mod lock_gate;
 mod tree;
 
