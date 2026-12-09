@@ -370,8 +370,8 @@ pub fn init_winit(
                             .as_ref()
                             .filter(|deck| deck.output_name() == entry.output.name())
                             .and_then(|deck| deck.render_element(renderer));
-                        let picker_element =
-                            state.screencast_picker_element(&entry.output, renderer);
+                        let picker_elements =
+                            state.screencast_picker_elements(&entry.output, renderer);
                         let snap_preview = state.snap_preview_element(&entry.output);
                         // Behind toast/overview/tab-strip in the chain (see
                         // above for why index 0 is frontmost) -- it's a
@@ -480,10 +480,10 @@ pub fn init_winit(
                             state.closing_window_frame_elements(renderer, &entry.output);
                         let mut elements: Vec<crate::backend::udev::OutputRenderElements> =
                             ripple_layers.above_all;
+                        elements.extend(picker_elements);
                         elements.extend(
-                            picker_element
+                            minimap_element
                                 .into_iter()
-                                .chain(minimap_element)
                                 .chain(depth_deck_element)
                                 .chain(overview_element)
                                 .chain(toast_element)

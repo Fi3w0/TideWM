@@ -216,6 +216,8 @@ smithay::backend::renderer::element::render_elements! {
     WorkspaceGlide = crate::workspace_transition::WorkspaceGlideElement,
     /// Analytical solid fills: dim-around and Classic snap preview.
     Dim = SolidColorRenderElement,
+    /// A live window preview in the screen-share picker, with its own id.
+    PickerThumb = crate::visual::picker_thumb::PickerThumbElement,
 }
 
 pub(crate) struct NativeDmabufFeedback {
@@ -2436,11 +2438,8 @@ fn render_surface(
             .filter(|deck| deck.output_name() == output.name())
             .and_then(|deck| deck.render_element(renderer))
     };
-    let picker_element = if locked {
-        None
-    } else {
-        state.screencast_picker_element(output, renderer)
-    };
+    // Empty while locked: the lock drops the picker and it checks again.
+    let picker_elements = state.screencast_picker_elements(output, renderer);
 
     let error_element = if locked {
         None
@@ -2562,10 +2561,10 @@ fn render_surface(
     );
     elements.extend(cursor_glyph_element.map(OutputRenderElements::Composited));
     elements.extend(ripple_layers.above_all);
+    elements.extend(picker_elements);
     elements.extend(
-        picker_element
+        minimap_element
             .into_iter()
-            .chain(minimap_element)
             .chain(depth_deck_element)
             .chain(overview_element)
             .chain(toast_element)

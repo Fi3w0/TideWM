@@ -369,6 +369,7 @@ impl Portal {
                 source_types,
                 app_id: super::ipc::normalize_client_app(&app_id),
                 restore: restore_session.target,
+                persist: restore_session.persist_mode != 0,
                 response: choice_tx,
             })
             .is_err()

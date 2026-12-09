@@ -207,7 +207,9 @@ fn touch_down_is_blocked_while_screencast_picker_is_open() {
     // Open the modal screencast source picker (monitor + window gives two
     // choices, so it does not answer on its own).
     let (tx, _rx) = std::sync::mpsc::sync_channel(1);
-    fixture.state.open_screencast_picker(3, None, None, tx);
+    fixture
+        .state
+        .open_screencast_picker(3, None, None, false, tx);
     assert!(fixture.state.screencast_picker.is_some());
 
     fixture

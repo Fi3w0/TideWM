@@ -1,0 +1,233 @@
+use std::time::Instant;
+
+use super::*;
+use crate::screencast::ScreencastSource;
+
+fn choice(source: ScreencastSource, source_type: u32) -> SourceChoice {
+    SourceChoice {
+        source,
+        source_type,
+        width: 1920,
+        height: 1080,
+        refresh_mhz: Some(59_951),
+        label: String::new(),
+        identity: None,
+        remember: false,
+    }
+}
+
+fn everything() -> Vec<SourceChoice> {
+    vec![
+        choice(ScreencastSource::Window(9), WINDOW),
+        choice(ScreencastSource::Output("DP-1".into()), MONITOR),
+        choice(ScreencastSource::Window(3), WINDOW),
+        choice(ScreencastSource::Output("DP-1".into()), VIRTUAL),
+    ]
+}
+
+fn texts(choices: &[SourceChoice]) -> Vec<CardText> {
+    (0..choices.len())
+        .map(|index| CardText {
+            title: format!("source {index}"),
+            detail: String::new(),
+        })
+        .collect()
+}
+
+fn make(
+    choices: Vec<SourceChoice>,
+    persist: bool,
+    origin: (i32, i32),
+) -> (SourcePicker, mpsc::Receiver<Option<SourceChoice>>) {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let setup = PickerSetup {
+        output_name: "test-output".into(),
+        output_geometry: Rectangle::new(origin.into(), (1920, 1080).into()),
+        scale: 1.0,
+        app_name: Some("OBS Studio".into()),
+        persist,
+        remember: true,
+    };
+    let texts = texts(&choices);
+    (SourcePicker::new(setup, choices, texts, tx), rx)
+}
+
+fn global(picker: &SourcePicker, rect: Rect) -> (f64, f64) {
+    let panel = picker.layout.panel;
+    (
+        (picker.output_loc.0 + panel.x + rect.x + rect.w / 2) as f64,
+        (picker.output_loc.1 + panel.y + rect.y + rect.h / 2) as f64,
+    )
+}
+
+#[test]
+fn screens_and_windows_get_their_own_tabs() {
+    let (picker, _rx) = make(everything(), false, (0, 0));
+    assert_eq!(picker.tabs.len(), 2);
+    let screens: Vec<(usize, ItemKind)> = picker.tabs[0]
+        .entries
+        .iter()
+        .map(|entry| (entry.choice, entry.kind))
+        .collect();
+    assert_eq!(screens, [(1, ItemKind::Card), (3, ItemKind::Option)]);
+    // Windows are ordered by id, not by the hash map they came from.
+    let windows: Vec<usize> = picker.tabs[1].entries.iter().map(|e| e.choice).collect();
+    assert_eq!(windows, [2, 0]);
+    assert_eq!(picker.heading, "Choose what to share with OBS Studio");
+
+    let only_windows = vec![
+        choice(ScreencastSource::Window(1), WINDOW),
+        choice(ScreencastSource::Window(2), WINDOW),
+    ];
+    let (picker, _rx) = make(only_windows, false, (0, 0));
+    assert_eq!(picker.tabs.len(), 1);
+    assert!(picker.layout.tabs.is_empty(), "one type, no segments");
+}
+
+#[test]
+fn a_nameless_request_gets_the_plain_heading() {
+    let (tx, _rx) = mpsc::sync_channel(1);
+    let setup = PickerSetup {
+        output_name: "o".into(),
+        output_geometry: Rectangle::new((0, 0).into(), (800, 600).into()),
+        scale: 2.0,
+        app_name: Some("   ".into()),
+        persist: false,
+        remember: false,
+    };
+    let choices = everything();
+    let texts = texts(&choices);
+    let picker = SourcePicker::new(setup, choices, texts, tx);
+    assert_eq!(picker.heading, "Choose what to share");
+}
+
+#[test]
+fn keyboard_share_answers_with_the_checkbox_value() {
+    let (mut picker, rx) = make(everything(), true, (0, 0));
+    assert_eq!(picker.key(Keysym::Return), PickerAction::None);
+    assert_eq!(picker.key(Keysym::Down), PickerAction::Redraw);
+    assert_eq!(picker.key(Keysym::space), PickerAction::Redraw);
+    assert_eq!(picker.key(Keysym::Return), PickerAction::Share);
+    picker.complete(true);
+    let chosen = rx.try_recv().unwrap().expect("a source");
+    assert_eq!(chosen.source_type, MONITOR);
+    assert!(!chosen.remember, "space turned the default off");
+}
+
+#[test]
+fn without_persistence_the_choice_keeps_its_default() {
+    let mut choices = everything();
+    choices[1].remember = true;
+    let (mut picker, rx) = make(choices, false, (0, 0));
+    assert!(picker.layout.checkbox.is_none());
+    picker.key(Keysym::Down);
+    picker.key(Keysym::space);
+    picker.complete(true);
+    assert!(rx.try_recv().unwrap().unwrap().remember);
+}
+
+#[test]
+fn pointer_input_accounts_for_the_output_origin() {
+    let (mut picker, rx) = make(everything(), false, (-1920, 300));
+    let windows_tab = picker.layout.tabs[1];
+    assert_eq!(
+        picker.press(global(&picker, windows_tab), Instant::now()),
+        PickerAction::Redraw
+    );
+    assert_eq!(picker.model.active, 1);
+    let card = picker.layout.item_rect(1, 1, 0).unwrap();
+    let at = global(&picker, card);
+    assert_eq!(picker.pointer_motion(at), PickerAction::Redraw);
+    let now = Instant::now();
+    assert_eq!(picker.press(at, now), PickerAction::Redraw);
+    assert_eq!(picker.press(at, now), PickerAction::Share);
+    picker.complete(true);
+    let chosen = rx.try_recv().unwrap().unwrap();
+    assert_eq!(chosen.source, ScreencastSource::Window(9));
+}
+
+#[test]
+fn dropping_or_cancelling_answers_none() {
+    let (mut picker, rx) = make(everything(), false, (0, 0));
+    assert_eq!(
+        picker.press((-50.0, -50.0), Instant::now()),
+        PickerAction::Cancel
+    );
+    picker.complete(false);
+    assert!(rx.try_recv().unwrap().is_none());
+
+    let (picker, rx) = make(everything(), false, (0, 0));
+    drop(picker);
+    assert!(rx.try_recv().unwrap().is_none());
+}
+
+#[test]
+fn only_the_showing_tab_asks_for_thumbnails() {
+    let (mut picker, _rx) = make(everything(), false, (0, 0));
+    assert_eq!(picker.visible_screens(), [(1, "DP-1".to_string())]);
+    assert!(picker.visible_windows().is_empty());
+    picker.key(Keysym::Tab);
+    assert!(picker.visible_screens().is_empty());
+    assert_eq!(picker.visible_windows(), [(2, 3), (0, 9)]);
+}
+
+#[test]
+fn a_failed_screen_capture_shows_the_placeholder() {
+    let (mut picker, _rx) = make(everything(), false, (0, 0));
+    assert!(picker.screen_frame(1, None));
+    assert_eq!(picker.previews[1], Preview::Unavailable);
+    let frame = ScreencastFrame {
+        pixels: vec![200; 64 * 36 * 4],
+        width: 64,
+        height: 36,
+        stride: 64 * 4,
+    };
+    assert!(picker.screen_frame(1, Some(&frame)));
+    assert_eq!(picker.previews[1], Preview::Live);
+    assert!(picker.screens.contains_key(&1));
+}
+
+#[test]
+fn downscaling_averages_and_rounds_the_corners() {
+    let (w, h) = (40usize, 20usize);
+    let mut pixels = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            // Left half black, right half white.
+            let value = if x >= w / 2 { 255 } else { 0 };
+            pixels[i..i + 3].fill(value);
+        }
+    }
+    let frame = ScreencastFrame {
+        pixels,
+        width: w as u32,
+        height: h as u32,
+        stride: (w * 4) as u32,
+    };
+    let out = thumb::downscale(&frame, (4, 2), 0.0).unwrap();
+    assert_eq!(out.len(), 4 * 2 * 4);
+    assert_eq!(&out[0..4], &[0, 0, 0, 255]);
+    assert_eq!(&out[12..16], &[255, 255, 255, 255]);
+    // A rounded corner fades the corner pixel out.
+    let rounded = thumb::downscale(&frame, (8, 8), 4.0).unwrap();
+    assert_eq!(rounded[3], 0);
+    // A frame shorter than it claims is refused.
+    let short = ScreencastFrame {
+        pixels: vec![0; 10],
+        ..frame
+    };
+    assert!(thumb::downscale(&short, (4, 2), 0.0).is_none());
+}
+
+#[test]
+fn fit_keeps_the_aspect_and_never_enlarges() {
+    let area = Rect::new(10, 20, 160, 90);
+    assert_eq!(thumb::fit(area, (1920.0, 1080.0)), area);
+    let tall = thumb::fit(area, (1000.0, 2000.0));
+    assert_eq!((tall.w, tall.h), (45, 90));
+    assert_eq!(tall.x, 10 + (160 - 45) / 2);
+    let small = thumb::fit(area, (40.0, 30.0));
+    assert_eq!((small.w, small.h), (40, 30));
+    assert_eq!(thumb::fit(area, (0.0, 10.0)).w, 0);
+}

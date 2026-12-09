@@ -21,6 +21,8 @@ pub(crate) mod chooser;
 mod dbus;
 mod dbus_session;
 pub(crate) mod ipc;
+mod picker;
+mod picker_thumbs;
 mod pipewire_thread;
 mod portal;
 mod portal_session;
@@ -163,6 +165,8 @@ pub enum ScreencastEvent {
         /// The requesting application, when the portal named one.
         app_id: Option<String>,
         restore: Option<restore::RestoreTarget>,
+        /// The request asked for a restore token (`persist_mode` 1 or 2).
+        persist: bool,
         response: mpsc::SyncSender<Option<SourceChoice>>,
     },
     DmabufFrameRequested {
@@ -395,8 +399,9 @@ pub fn init<'a>(
                 source_types,
                 app_id,
                 restore,
+                persist,
                 response,
-            } => state.open_screencast_picker(source_types, app_id, restore, response),
+            } => state.open_screencast_picker(source_types, app_id, restore, persist, response),
             ScreencastEvent::ChooserFinished { token, result } => {
                 state.finish_screencast_chooser(token, result)
             }

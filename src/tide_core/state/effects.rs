@@ -18,22 +18,41 @@ use smithay::{
 use super::{selected_glass_mode, surface_shader, KeyboardFocusTarget, SessionLock, Tide};
 
 impl Tide {
-    pub(crate) fn screencast_picker_element(
-        &self,
+    /// The screen-share picker on `output`: its live thumbnails, then the
+    /// panel. Empty without the picker or under a lock.
+    pub(crate) fn screencast_picker_elements(
+        &mut self,
         output: &Output,
         renderer: &mut GlesRenderer,
-    ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
+    ) -> Vec<crate::backend::udev::OutputRenderElements> {
         #[cfg(feature = "screencast")]
         {
-            self.screencast_picker
-                .as_ref()
-                .filter(|picker| picker.output_name() == output.name())
-                .and_then(|picker| picker.render_element(renderer))
+            self.screencast_picker_frame(output, renderer)
         }
         #[cfg(not(feature = "screencast"))]
         {
             let _ = (output, renderer);
-            None
+            Vec::new()
+        }
+    }
+
+    /// `refresh_scroll_pointer_focus` before a button, except under the
+    /// modal picker, where no client may get the pointer back.
+    pub(crate) fn refresh_scroll_pointer_focus_unless_modal(&mut self) {
+        if !self.screencast_picker_open() {
+            self.refresh_scroll_pointer_focus();
+        }
+    }
+
+    /// Whether the modal screen-share picker is up.
+    pub(crate) fn screencast_picker_open(&self) -> bool {
+        #[cfg(feature = "screencast")]
+        {
+            self.screencast_picker.is_some()
+        }
+        #[cfg(not(feature = "screencast"))]
+        {
+            false
         }
     }
 

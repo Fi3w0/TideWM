@@ -47,6 +47,7 @@ type Deliver = Box<dyn FnOnce(Finished) + Send>;
 struct Pending {
     token: u64,
     choices: Vec<SourceChoice>,
+    prompt: PickerPrompt,
     response: Option<Response>,
     cancel: CancelFlag,
 }
@@ -68,7 +69,12 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    fn begin(&self, choices: Vec<SourceChoice>, response: Response) -> (u64, CancelFlag) {
+    fn begin(
+        &self,
+        choices: Vec<SourceChoice>,
+        prompt: PickerPrompt,
+        response: Response,
+    ) -> (u64, CancelFlag) {
         let token = self.next_token.get() + 1;
         self.next_token.set(token);
         let cancel = CancelFlag::default();
@@ -76,6 +82,7 @@ impl Slot {
         *self.pending.borrow_mut() = Some(Pending {
             token,
             choices,
+            prompt,
             response: Some(response),
             cancel: Arc::clone(&cancel),
         });
@@ -101,11 +108,20 @@ impl Slot {
     }
 }
 
+/// What the portal request says besides its source types: who asks, and
+/// whether it wants a restore token. The built-in picker shows both.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PickerPrompt {
+    pub(crate) app_id: Option<String>,
+    pub(crate) persist: bool,
+}
+
 /// The request and its response channel, handed back when no chooser took
 /// the request so the built-in picker can show it.
 pub(crate) struct Handoff {
     pub(crate) choices: Vec<SourceChoice>,
     pub(crate) response: Response,
+    pub(crate) prompt: PickerPrompt,
 }
 
 impl Tide {
@@ -122,14 +138,18 @@ impl Tide {
     pub(crate) fn start_screencast_chooser(
         &mut self,
         source_types: u32,
-        app_id: Option<String>,
+        prompt: PickerPrompt,
         choices: Vec<SourceChoice>,
         response: Response,
     ) -> Option<Handoff> {
         let Some(sender) = self.screencast.as_ref().map(|s| s.sender.clone()) else {
-            return Some(Handoff { choices, response });
+            return Some(Handoff {
+                choices,
+                response,
+                prompt,
+            });
         };
-        self.start_screencast_chooser_with(source_types, app_id, choices, response, move |token| {
+        self.start_screencast_chooser_with(source_types, prompt, choices, response, move |token| {
             Box::new(move |result| {
                 let _ = sender.send(ScreencastEvent::ChooserFinished { token, result });
             })
@@ -141,7 +161,7 @@ impl Tide {
     pub(crate) fn start_screencast_chooser_with(
         &mut self,
         source_types: u32,
-        app_id: Option<String>,
+        prompt: PickerPrompt,
         choices: Vec<SourceChoice>,
         response: Response,
         deliver_for: impl FnOnce(u64) -> Deliver,
@@ -151,10 +171,14 @@ impl Tide {
             .unwrap_or_else(|| cmd.split_whitespace().map(str::to_string).collect())
             .into_iter();
         let (Some(program), Some(slot)) = (argv.next(), self.screencast.as_ref()) else {
-            return Some(Handoff { choices, response });
+            return Some(Handoff {
+                choices,
+                response,
+                prompt,
+            });
         };
 
-        let mut request = offer::build_request(self, source_types, app_id, &choices);
+        let mut request = offer::build_request(self, source_types, prompt.app_id.clone(), &choices);
         let bytes = request.encode();
         let limits = Limits {
             timeout: Duration::from_millis(u64::from(self.config.screencast.chooser_timeout_ms)),
@@ -163,7 +187,7 @@ impl Tide {
         let mut command: Command = crate::child_command(&program);
         command.args(argv);
 
-        let (token, cancel) = slot.chooser.begin(choices, response);
+        let (token, cancel) = slot.chooser.begin(choices, prompt, response);
         let deliver = deliver_for(token);
         let spawned = std::thread::Builder::new()
             .name("tidewm-chooser".into())
@@ -187,6 +211,7 @@ impl Tide {
             return Some(Handoff {
                 choices: std::mem::take(&mut pending.choices),
                 response: pending.response.take()?,
+                prompt: std::mem::take(&mut pending.prompt),
             });
         }
         None
@@ -202,6 +227,7 @@ impl Tide {
         else {
             return;
         };
+        let prompt = std::mem::take(&mut pending.prompt);
         let (Some(response), choices) = (
             pending.response.take(),
             std::mem::take(&mut pending.choices),
@@ -239,7 +265,7 @@ impl Tide {
             "Screencast chooser failed; showing the built-in picker"
         );
         self.toast_chooser_failure();
-        self.show_builtin_screencast_picker(choices, response);
+        self.show_builtin_screencast_picker(choices, response, prompt);
     }
 
     fn toast_chooser_failure(&mut self) {
