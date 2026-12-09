@@ -6,7 +6,7 @@
 use smithay::reexports::input::Device as InputDevice;
 use smithay::reexports::input::DeviceCapability as LibinputDeviceCapability;
 
-use super::input_device_config::apply_mouse_config;
+use super::device_config::apply_mouse_config;
 use crate::config::{InputConfig, MouseConfig};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

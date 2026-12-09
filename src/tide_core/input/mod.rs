@@ -1,5 +1,11 @@
 //! Input dispatch and compositor action handling.
 
+mod device_config;
+mod devices;
+mod keybind_match;
+mod pointer_class;
+mod swipe_nav;
+
 use smithay::{
     backend::{
         input::{
@@ -18,9 +24,7 @@ use smithay::{
     desktop::layer_map_for_output,
     input::tablet::{self, TabletDescriptor, TabletSeatTrait},
     input::{
-        keyboard::{
-            keysyms, FilterResult, KeyboardSource, Keysym, KeysymHandle, Layout, ModifiersState,
-        },
+        keyboard::{keysyms, FilterResult, KeyboardSource, Keysym, Layout},
         pointer::{
             AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
             GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
@@ -49,14 +53,11 @@ use std::{
     time::Duration,
 };
 
+use self::keybind_match::{all_layout_syms, keybind_sym_matches, keybind_syms, matching_keybind};
+use self::swipe_nav::{completed_swipe_direction, modifier_move_completed};
 use super::actions::OceanZoomStep;
-use super::input_device_config::{
-    apply_device_calibration, apply_device_overrides, apply_touchpad_config, apply_touchpad_power,
-    toggle_touchpad_applies,
-};
-use super::input_pointer_class::apply_pointer_class_config;
 use crate::{
-    config::{Action, Direction, InputDeviceConfig, Keybind, LayoutSwitch, Mods},
+    config::{Action, Direction, Keybind, LayoutSwitch, Mods},
     grabs::{
         resize_grab::ResizeEdge, CascadeResizeGrab, GrabCompletion, MoveSurfaceGrab, OceanPanGrab,
         OceanTileMoveGrab, ResizeSurfaceGrab, TileMoveGrab, TileResizeGrab, TileWindowResizeGrab,
@@ -110,85 +111,6 @@ impl MappedInputDevice for WinitVirtualDevice {
     }
 }
 
-/// Resolve one key press from an authoritative Waves table. When a user has
-/// both `H` and `P+H`, holding P must pick the more specific chord regardless
-/// of the HashMap iteration order the config was lowered from. Additional held
-/// helpers therefore select the matching bind with the largest helper set.
-///
-/// The active layout's keysym is tried first, then the layout-agnostic Latin
-/// fallback supplied by [`keybind_syms`]. Preferring the active layout keeps
-/// an explicit non-Latin bind working when that layout is selected, while the
-/// fallback lets ordinary Latin binds (`Super+V`) survive a switch to a
-/// Cyrillic layout, where the same physical key reports `Cyrillic_em`.
-fn matching_keybind_for_sym<'a>(
-    table: &'a [Keybind],
-    keysym: Keysym,
-    modifiers: &ModifiersState,
-    helpers: &HashSet<Keysym>,
-    ocean_selected: bool,
-) -> Option<&'a Keybind> {
-    table
-        .iter()
-        .filter(|bind| {
-            bind.keysym == keysym
-                && bind.mods.matches(modifiers)
-                && bind.held_keys_match(helpers)
-                && (ocean_selected || !crate::config::is_ocean_action(&bind.action))
-        })
-        .max_by_key(|bind| bind.held_keysyms.len())
-}
-
-fn matching_keybind<'a>(
-    table: &'a [Keybind],
-    active: Keysym,
-    latin: Option<Keysym>,
-    modifiers: &ModifiersState,
-    helpers: &HashSet<Keysym>,
-    ocean_selected: bool,
-) -> Option<&'a Keybind> {
-    matching_keybind_for_sym(table, active, modifiers, helpers, ocean_selected).or_else(|| {
-        latin.and_then(|latin| {
-            matching_keybind_for_sym(table, latin, modifiers, helpers, ocean_selected)
-        })
-    })
-}
-
-/// The keysyms a key press can match a bind against: the active layout's raw
-/// keysym plus, when different, the Latin keysym the same physical key
-/// produces in another configured layout. Smithay's
-/// `raw_latin_sym_or_raw_current_sym` is exactly this fallback: it returns the
-/// active keysym when that is already ASCII/non-printable, and otherwise finds
-/// the first ASCII keysym for the same keycode in the configured layouts.
-fn keybind_syms(handle: &KeysymHandle<'_>) -> Option<(Keysym, Option<Keysym>)> {
-    let active = *handle.raw_syms().first()?;
-    let latin = handle
-        .raw_latin_sym_or_raw_current_sym()
-        .filter(|latin| *latin != active);
-    Some((active, latin))
-}
-
-fn keybind_sym_matches(active: Keysym, latin: Option<Keysym>, expected: Keysym) -> bool {
-    active == expected || latin == Some(expected)
-}
-
-/// Every raw keysym this physical key produces across the configured layouts.
-/// Helper-key bookkeeping needs the whole set rather than just the active/Latin
-/// pair: if a helper is pressed in Cyrillic, then the layout is switched before
-/// its release, removing only the release event's current aliases would leave
-/// the original Cyrillic keysym stuck down in `helper_keys_down`.
-fn all_layout_syms(handle: &KeysymHandle<'_>) -> Vec<Keysym> {
-    let mut syms = handle.raw_syms();
-    let xkb = handle.xkb().lock().unwrap();
-    for layout in xkb.layouts() {
-        for &sym in xkb.raw_syms_for_key_in_layout(handle.raw_code(), layout) {
-            if !syms.contains(&sym) {
-                syms.push(sym);
-            }
-        }
-    }
-    syms
-}
-
 /// Applies the paired-release suppression used when compositor-owned UI
 /// consumes a pointer press and then disappears before that button is
 /// released. A new press clears a stale entry so a release lost during a
@@ -214,10 +136,6 @@ fn stack_wheel_delta(amount: f64, discrete: Option<f64>, viewport: f64) -> f64 {
     discrete
         .map(|v120| v120 / 120.0 * viewport * 0.25)
         .unwrap_or(amount * 3.0)
-}
-
-fn modifier_move_completed(cancelled: bool, unlocked: bool) -> bool {
-    !cancelled && unlocked
 }
 
 fn absolute_position_on_output(
@@ -260,407 +178,7 @@ fn floating_resize_edge(
     (!edge.is_empty()).then_some(edge)
 }
 
-/// Resolves a completed horizontal workspace swipe. Vertical/diagonal
-/// gestures are ignored even if their X component happens to cross the
-/// threshold, and workspace numbering never wraps through the reserved
-/// scratchpad workspace 0.
-fn workspace_swipe_target(current: u32, delta_x: f64, delta_y: f64, threshold: f64) -> Option<u32> {
-    if delta_x.abs() < threshold || delta_x.abs() <= delta_y.abs() {
-        return None;
-    }
-    if delta_x < 0.0 {
-        current.checked_add(1)
-    } else if current > 1 {
-        Some(current - 1)
-    } else {
-        None
-    }
-}
-
-/// Resolves how many of a swim drag's requested whole-spot `advances` can
-/// actually land, applying the same boundary guard `workspace_swipe_target`
-/// above already established for the discrete switch: never step down into
-/// the reserved scratchpad workspace 0, never overflow stepping up. Stops
-/// at the first refused step rather than silently dropping the remainder,
-/// so a fast fling against either edge lands exactly on it. Returns the
-/// landing workspace and how many of the requested steps actually applied
-/// (same sign as `advances`, shorter in magnitude when a boundary was hit)
-/// so the caller can fold any refused remainder back into the camera.
-fn swim_advance_target(current: u32, advances: i32) -> (u32, i32) {
-    if advances > 0 {
-        // Same boundary as the old per-step `checked_add(1)`: refuse only
-        // at `u32::MAX`. `advances` is a positive `i32`, so `steps` is
-        // always <= `i32::MAX` and the final cast back is lossless.
-        let room = u32::MAX - current;
-        let steps = (advances as u32).min(room);
-        (current + steps, steps as i32)
-    } else if advances < 0 {
-        // Same boundary as the old `(workspace > 1).then(...)`: refuse at
-        // 1, never step into the reserved scratchpad workspace 0. `room`
-        // is capped at `i32::MAX` so `-(steps as i32)` can never overflow
-        // even if `current` were implausibly close to `u32::MAX`.
-        let room = current.saturating_sub(1).min(i32::MAX as u32);
-        let steps = advances.unsigned_abs().min(room);
-        (current - steps, -(steps as i32))
-    } else {
-        (current, 0)
-    }
-}
-
-fn completed_swipe_direction(delta_x: f64, delta_y: f64, threshold: f64) -> Option<Direction> {
-    if delta_x.abs().max(delta_y.abs()) < threshold {
-        return None;
-    }
-    if delta_x.abs() > delta_y.abs() {
-        Some(if delta_x < 0.0 {
-            Direction::Left
-        } else {
-            Direction::Right
-        })
-    } else {
-        Some(if delta_y < 0.0 {
-            Direction::Up
-        } else {
-            Direction::Down
-        })
-    }
-}
-
 impl Tide {
-    pub(crate) fn register_input_device(&mut self, device: &mut InputDevice) {
-        apply_touchpad_config(&self.config.input.touchpad, device);
-        apply_pointer_class_config(&self.config.input, device);
-        if self.input.touchpads_disabled {
-            apply_touchpad_power(device, true);
-        }
-        let device_config = self.config.input.resolve_device(device.name().as_ref());
-        apply_device_calibration(&device_config, device, false);
-        apply_device_overrides(&device_config, device);
-        self.track_input_device(device);
-    }
-
-    /// Disables or re-enables every touchpad (`toggle-touchpad`). The choice
-    /// outlives hotplug and config reloads, and resets on restart.
-    pub(crate) fn toggle_touchpad(&mut self) {
-        self.input.touchpads_disabled = !self.input.touchpads_disabled;
-        let disabled = self.input.touchpads_disabled;
-        for device in &mut self.input.known_input_devices {
-            let configured = self.config.input.resolve_device(device.name().as_ref());
-            if toggle_touchpad_applies(configured.enabled) {
-                apply_touchpad_power(device, disabled);
-            }
-        }
-        tracing::info!(disabled, "Touchpads toggled");
-    }
-
-    pub(crate) fn unregister_input_device(&mut self, device: &InputDevice) {
-        self.untrack_input_device(device);
-    }
-
-    pub(crate) fn reapply_input_device_config(&mut self, previous_rules: &[InputDeviceConfig]) {
-        let current_rules = &self.config.input.devices;
-        let touchpad = &self.config.input.touchpad;
-        for device in &mut self.input.known_input_devices {
-            apply_touchpad_config(touchpad, device);
-            apply_pointer_class_config(&self.config.input, device);
-            if self.input.touchpads_disabled {
-                apply_touchpad_power(device, true);
-            }
-            let name = device.name().into_owned();
-            let previous = InputDeviceConfig::resolve(previous_rules, &name);
-            let current = InputDeviceConfig::resolve(current_rules, &name);
-            let reset =
-                previous.calibration_matrix.is_some() && current.calibration_matrix.is_none();
-            apply_device_calibration(&current, device, reset);
-            apply_device_overrides(&current, device);
-        }
-        self.refresh_input_device_outputs();
-    }
-
-    pub(crate) fn refresh_input_device_outputs(&mut self) {
-        let mut mappings = HashMap::new();
-        for device in &self.input.known_input_devices {
-            let name = device.name();
-            let config = self.config.input.resolve_device(name.as_ref());
-            let Some(output_name) = config.map_to_output.as_deref() else {
-                continue;
-            };
-            if let Some(output) = self.output_by_name(output_name) {
-                mappings.insert(device.clone(), output);
-            } else {
-                tracing::debug!(
-                    device = %name,
-                    output = output_name,
-                    "Configured input output is not connected; using the ordinary fallback"
-                );
-            }
-        }
-        self.input.input_device_outputs = mappings;
-    }
-
-    fn run_workspace_swipe(&mut self, delta_x: f64, delta_y: f64, threshold: f64) {
-        if let Some(output) = self.primary_output() {
-            let current = self
-                .spatial
-                .workspaces
-                .layout
-                .active_workspace(&output.name());
-            if let Some(target) = workspace_swipe_target(current, delta_x, delta_y, threshold) {
-                self.switch_workspace(&output, target);
-            }
-        }
-    }
-
-    /// Drives the swim camera for one gesture-update tick: converts the raw
-    /// pixel delta into spot-widths (`workspace_swipe_distance` is one full
-    /// spot, `swim.response` the gain on top), drags the camera, and applies
-    /// any whole-spot advances that fall out to the real discrete workspace
-    /// axis via `switch_workspace_immediate` -- the wave-transition capture
-    /// `switch_workspace` would otherwise queue is redundant here, the
-    /// camera already owns the outgoing/incoming visual. A step the axis
-    /// refuses (the scratchpad boundary) is folded back into the camera
-    /// instead of vanishing, so pressing against the edge reads as
-    /// resistance rather than the pan silently doing nothing.
-    fn run_swim_update(&mut self, delta_x: f64) {
-        let Some(output) = self.primary_output() else {
-            return;
-        };
-        let output_name = output.name();
-        let distance = self
-            .config
-            .input
-            .touchpad
-            .workspace_swipe_distance
-            .unwrap_or(200.0)
-            .max(1.0);
-        let delta_spots = (-delta_x / distance) as f32 * self.config.swim.response;
-        let camera = self
-            .render
-            .motion
-            .swim_cameras
-            .entry(output_name.clone())
-            .or_default();
-        let advances = camera.drag(delta_spots);
-        if advances != 0 {
-            let current = self
-                .spatial
-                .workspaces
-                .layout
-                .active_workspace(&output_name);
-            let (target, applied) = swim_advance_target(current, advances);
-            if applied != advances {
-                if let Some(camera) = self.render.motion.swim_cameras.get_mut(&output_name) {
-                    camera.cancel_advance(advances - applied);
-                }
-            }
-            if target != current {
-                self.switch_workspace_immediate(&output, target);
-            }
-        }
-        self.request_redraw();
-    }
-
-    /// Ends a swim-driven gesture. `cancelled` (backend-cancelled, or a
-    /// session lock racing in mid-drag) snaps the camera to rest
-    /// immediately rather than running a multi-hundred-ms spring while
-    /// locked; otherwise the residual offset springs back to rest over
-    /// `swim.snap_duration_ms` -- a no-op if the drag already ended on
-    /// (near) a spot boundary. The workspace crossing itself already
-    /// happened live in `run_swim_update`; this only settles the visual.
-    pub(crate) fn run_swim_release(&mut self, cancelled: bool) {
-        let Some(output) = self.primary_output() else {
-            return;
-        };
-        if let Some(camera) = self.render.motion.swim_cameras.get_mut(&output.name()) {
-            if cancelled {
-                camera.snap_to_rest();
-            } else {
-                let duration = Duration::from_millis(u64::from(self.config.swim.snap_duration_ms));
-                camera.release(duration);
-            }
-        }
-        self.request_redraw();
-    }
-
-    /// Physically-pressed Ctrl/Alt/Shift/Super, ignoring XKB's *effective*
-    /// latched/locked state (which a nested host can also leave stale
-    /// across keyboard-focus changes) -- see the modifier-drag button
-    /// handling below for why a compositor drag/move must never trigger
-    /// off anything but keys actually held down right now.
-    fn held_modifiers(&self) -> crate::config::Mods {
-        let Some(keyboard) = self.seat.get_keyboard() else {
-            return crate::config::Mods::default();
-        };
-        keyboard.with_pressed_keysyms(|keys| {
-            let mut held = crate::config::Mods::default();
-            for sym in keys.into_iter().flat_map(|key| key.raw_syms().into_iter()) {
-                match sym {
-                    Keysym::Control_L | Keysym::Control_R => held.ctrl = true,
-                    Keysym::Alt_L | Keysym::Alt_R => held.alt = true,
-                    Keysym::Shift_L | Keysym::Shift_R => held.shift = true,
-                    Keysym::Super_L | Keysym::Super_R => held.logo = true,
-                    _ => {}
-                }
-            }
-            held
-        })
-    }
-
-    /// `pointer_modifier` + a configured-finger-count touchpad swipe: the
-    /// gesture counterpart of `pointer_modifier`+left-drag, needing no
-    /// button press at all -- the two-finger touch itself is the "grab".
-    /// Starts the exact same grab types the mouse path uses (so drag feel,
-    /// tile-swap, and floating reattachment logic live in one place only),
-    /// then `InputEvent::GestureSwipeUpdate`/`GestureSwipeEnd` drive it with
-    /// synthetic `MotionEvent`s and a direct `unset_grab` instead of a real
-    /// button release. Returns `None` when there's nothing to grab (a
-    /// fullscreen/maximized window, or empty canvas outside Ocean), leaving
-    /// the gesture free to forward to the focused client as usual.
-    fn start_gesture_modifier_move(&mut self) -> Option<GrabCompletion> {
-        let pointer = self.seat.get_pointer().unwrap();
-        let location = pointer.current_location();
-        let serial = SERIAL_COUNTER.next_serial();
-        let completion = GrabCompletion::default();
-
-        let Some((window, loc)) = self.window_under(location) else {
-            if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Ocean {
-                return None;
-            }
-            let output = self.output_for_point(location)?;
-            let start_data = PointerGrabStartData {
-                focus: None,
-                button: BTN_LEFT,
-                location,
-            };
-            pointer.set_grab(
-                self,
-                OceanPanGrab::start(start_data, output.name()),
-                serial,
-                Focus::Clear,
-            );
-            return Some(completion);
-        };
-
-        let wl_surface = window.toplevel().unwrap().wl_surface().clone();
-        if self.fullscreen.contains_key(&wl_surface) || self.maximized.contains_key(&wl_surface) {
-            // Output-owned placements; same exclusion the mouse path uses.
-            return None;
-        }
-
-        self.focus_window_from_pointer(Some(wl_surface.clone()), serial);
-        let start_data = PointerGrabStartData {
-            focus: Some((wl_surface.clone(), loc.to_f64())),
-            button: BTN_LEFT,
-            location,
-        };
-
-        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
-            && self.config.ocean.smart_tiling
-            && self.spatial.ocean.is_tiled(&wl_surface)
-        {
-            let output = self
-                .output_for_point(location)
-                .map(|output| output.name())?;
-            let initial_rect = self.spatial.ocean.world_rect(
-                &wl_surface,
-                self.config.gaps,
-                self.config.bsp_split_bias,
-            )?;
-            let view_scale = self.spatial.ocean.camera(&output).zoom;
-            let grab = OceanTileMoveGrab::start(
-                start_data,
-                window,
-                wl_surface,
-                output,
-                initial_rect.loc,
-                view_scale,
-            )
-            .with_completion(completion.clone());
-            pointer.set_grab(self, grab, serial, Focus::Clear);
-            return Some(completion);
-        }
-
-        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
-            && self.config.ocean.freeform_windows
-            && self.spatial.ocean.is_tiled(&wl_surface)
-        {
-            self.toggle_floating(&wl_surface);
-            let model_rect = self.spatial.ocean.floating_rect(&wl_surface)?;
-            self.spatial.ocean.raise_floating(&wl_surface);
-            self.space.raise_element(&window, false);
-            let view_scale = self
-                .output_for_point(location)
-                .map(|output| self.spatial.ocean.camera(&output.name()).zoom)
-                .unwrap_or(1.0);
-            let last_location = start_data.location;
-            pointer.set_grab(
-                self,
-                MoveSurfaceGrab {
-                    start_data,
-                    window,
-                    initial_window_location: model_rect.loc,
-                    view_scale,
-                    smart_attach_ocean: self.config.ocean.smart_tiling,
-                    last_location,
-                    completion: completion.clone(),
-                },
-                serial,
-                Focus::Clear,
-            );
-            return Some(completion);
-        }
-
-        if !self.spatial.workspaces.layout.contains(&wl_surface)
-            && !self.spatial.ocean.is_tiled(&wl_surface)
-        {
-            self.spatial.ocean.raise_floating(&wl_surface);
-            self.space.raise_element(&window, false);
-            let model_loc = self
-                .spatial
-                .ocean
-                .floating_rect(&wl_surface)
-                .map(|rect| rect.loc)
-                .unwrap_or(loc);
-            let view_scale = self
-                .output_for_point(location)
-                .map(|output| self.spatial.ocean.camera(&output.name()).zoom)
-                .unwrap_or(1.0);
-            let last_location = start_data.location;
-            pointer.set_grab(
-                self,
-                MoveSurfaceGrab {
-                    start_data,
-                    window,
-                    initial_window_location: model_loc,
-                    view_scale,
-                    smart_attach_ocean: self.spatial.engine.ownership()
-                        == crate::config::SpatialOwnership::Ocean
-                        && self.config.ocean.smart_tiling,
-                    last_location,
-                    completion: completion.clone(),
-                },
-                serial,
-                Focus::Clear,
-            );
-            return Some(completion);
-        }
-
-        let output = self
-            .spatial
-            .workspaces
-            .layout
-            .output_of(&wl_surface)
-            .map(str::to_string);
-        let workspace = self.spatial.workspaces.layout.workspace_of(&wl_surface);
-        let (Some(output), Some(workspace)) = (output, workspace) else {
-            return None;
-        };
-        let grab = TileMoveGrab::start(start_data, window, wl_surface, output, workspace, loc)
-            .with_completion(completion.clone());
-        pointer.set_grab(self, grab, serial, Focus::Clear);
-        Some(completion)
-    }
-
     fn absolute_location<I: InputBackend, E: AbsolutePositionEvent<I>>(
         &self,
         event: &E,
@@ -764,119 +282,6 @@ impl Tide {
         I::Device: MappedInputDevice,
     {
         self.absolute_location(event)
-    }
-
-    /// Feeds this keystroke to the accessibility keyboard monitor (a
-    /// screen reader's grab/watch registrations), if anything is
-    /// listening. Must run *before* `keyboard.input()` is called for this
-    /// event, not from inside its filter closure -- see the call site's
-    /// own comment in `process_input_event` for why. Reads the seat's
-    /// XKB state as it stands *before* this keystroke updates it (matches
-    /// niri's own `a11y_process_key`), since a grab decision has to be
-    /// made before Smithay's own `keyboard.input()` gets a chance to
-    /// mutate that state at all.
-    #[cfg(feature = "accessibility")]
-    fn a11y_process_key(
-        &mut self,
-        time: Duration,
-        keycode: smithay::backend::input::Keycode,
-        key_state: KeyState,
-    ) -> crate::accessibility::KbMonBlock {
-        if self.accessibility.is_none() {
-            return crate::accessibility::KbMonBlock::Pass;
-        }
-
-        let keyboard = self.seat.get_keyboard().unwrap();
-        let (mods, keysym, unichar) = keyboard.with_xkb_state(self, |context| {
-            let xkb = context.xkb().lock().unwrap();
-            // SAFETY: not changing the ref count, only reading the
-            // current state through it -- same justification niri's own
-            // reference implementation gives for this identical call.
-            let state = unsafe { xkb.state() };
-            (
-                state.serialize_mods(smithay::input::keyboard::xkb::STATE_MODS_EFFECTIVE),
-                state.key_get_one_sym(keycode),
-                state.key_get_utf32(keycode),
-            )
-        });
-
-        // A focused client with an active shortcuts inhibitor owns the
-        // keyboard, so the monitor stands aside (Mutter and KWin do too).
-        let inhibited = self
-            .keyboard_focused_surface()
-            .and_then(|surface| self.seat.keyboard_shortcuts_inhibitor_for_surface(surface))
-            .is_some_and(|inhibitor| inhibitor.is_active());
-        let released = key_state == KeyState::Released;
-        let accessibility = self.accessibility.as_ref().unwrap();
-        if accessibility.skips_inhibited_key(inhibited, released, keysym) {
-            return crate::accessibility::KbMonBlock::Pass;
-        }
-
-        accessibility.process_key(
-            Duration::from_millis(self.config.input.repeat_delay.max(0) as u64),
-            time,
-            released,
-            mods,
-            keysym,
-            unichar,
-            keycode.raw(),
-        )
-    }
-
-    /// Synthesizes a key-release for every key the seat currently
-    /// believes is pressed. Called when the *host* compositor takes
-    /// keyboard focus away from a nested session's window: any release
-    /// that happens while the host holds the keyboard is never delivered
-    /// here (KDE's own `Super+L` lock mid-chord was the reproduced case),
-    /// leaving xkb's modifier state -- and therefore the
-    /// `wl_keyboard.modifiers` every client is told -- stuck with a
-    /// phantom held modifier (kitty then decodes plain typing as CSI-u
-    /// modifier sequences). Completes what `ad45af8` started: that fix
-    /// stopped compositor-side drag decisions from trusting the stale
-    /// state; this resets the state itself, clients included. Mirrors
-    /// `wl_keyboard.leave` semantics, where a leave implies all keys
-    /// released. Backend-agnostic on purpose -- a udev VT switch that
-    /// eats a release mid-chord is the same shape of problem.
-    pub(crate) fn release_stuck_keys(&mut self) {
-        self.clear_dpms_wake_keys();
-        // A held push-to-talk must not stay keyed when its release is lost.
-        self.release_global_shortcuts();
-        let Some(keyboard) = self.seat.get_keyboard() else {
-            return;
-        };
-        let pressed: Vec<_> = keyboard.pressed_keys().into_iter().collect();
-        if pressed.is_empty() {
-            return;
-        }
-        tracing::debug!(
-            count = pressed.len(),
-            "Releasing keys stuck across host focus loss"
-        );
-        let time = smithay::backend::input::InputTime::now();
-        for keycode in pressed {
-            keyboard.input::<(), _>(
-                self,
-                keycode,
-                KeyState::Released,
-                SERIAL_COUNTER.next_serial(),
-                time,
-                |_, _, _| FilterResult::Forward,
-            );
-        }
-
-        // This synthesizes releases through a no-op filter closure, not
-        // the real one above -- so the minimap peek's own release-tracking
-        // (which lives entirely inside that closure) never runs for these.
-        // This is exactly the "stuck open" failure its state-checked
-        // design exists to prevent: a lost real release is the whole
-        // reason this function exists, so clear it explicitly here too.
-        if self.input.minimap_trigger_down {
-            self.input.minimap_trigger_down = false;
-            self.close_minimap_peek();
-        }
-        // Helper-key presses have the same filter-closure-only bookkeeping,
-        // and the synthesized releases above bypass that closure as well.
-        self.input.helper_keys_down.clear();
     }
 
     pub(crate) fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>)
@@ -3681,8 +3086,9 @@ fn tablet_axis_frame<E: TabletToolEvent<B>, B: InputBackend>(event: &E) -> table
 
 #[cfg(test)]
 mod tests {
+    use super::swipe_nav::{swim_advance_target, workspace_swipe_target};
     use super::*;
-    use smithay::input::keyboard::xkb;
+    use smithay::input::keyboard::{xkb, ModifiersState};
     use smithay::utils::{Point, Size};
 
     fn rect() -> Rectangle<i32, Logical> {
