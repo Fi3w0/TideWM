@@ -207,6 +207,7 @@ fn output_info(
         model: physical.model,
         width: choice.width,
         height: choice.height,
+        refresh_mhz: choice.refresh_mhz,
         scale: output.current_scale().fractional_scale(),
         x: location.x,
         y: location.y,

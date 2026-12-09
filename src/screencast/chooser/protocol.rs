@@ -10,6 +10,11 @@
 //! It depends on `serde` only so `tidectl` can include it by path and check
 //! a chooser script against exactly the rules the compositor applies.
 //!
+//! The same request and response objects travel over IPC when
+//! `screencast { chooser_ipc = true }` is set: the request inside a
+//! `screencast-choose` event, the response inside a `screencast-answer`
+//! action. Both paths share this module's validation.
+//!
 //! Everything a chooser sends back is untrusted. [`parse_response`] and
 //! [`validate`] are the only way an answer becomes a selection, and a
 //! selection is only valid when it names something the request offered.
@@ -83,6 +88,10 @@ pub struct OutputInfo {
     pub model: String,
     pub width: u32,
     pub height: u32,
+    /// Refresh rate in millihertz (59951 is 59.951 Hz), when the output has
+    /// a usable mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_mhz: Option<u32>,
     pub scale: f64,
     pub x: i32,
     pub y: i32,
@@ -219,6 +228,12 @@ impl Request {
     /// the JSON fits [`MAX_REQUEST_BYTES`]. A dropped window is no longer
     /// offered, so a response cannot select it.
     pub fn encode(&mut self) -> Vec<u8> {
+        self.encode_within(MAX_REQUEST_BYTES)
+    }
+
+    /// [`Self::encode`] with a smaller byte budget, for delivery paths that
+    /// carry the request inside a larger message.
+    pub fn encode_within(&mut self, limit: usize) -> Vec<u8> {
         self.outputs.truncate(MAX_OUTPUTS);
         self.windows.truncate(MAX_WINDOWS);
         for output in &mut self.outputs {
@@ -234,7 +249,7 @@ impl Request {
         }
         loop {
             let bytes = serde_json::to_vec(&self).expect("request serializes");
-            if bytes.len() <= MAX_REQUEST_BYTES || self.windows.pop().is_none() {
+            if bytes.len() <= limit || self.windows.pop().is_none() {
                 return bytes;
             }
         }

@@ -86,7 +86,10 @@ fn request_schema_matches_the_structs() {
         schema_keys(output, "properties"),
         keys(&request["outputs"][0])
     );
-    assert_eq!(required(output), keys(&request["outputs"][0]));
+    // Everything but the refresh rate is always present.
+    let mut output_required = keys(&request["outputs"][0]);
+    output_required.remove("refresh_mhz");
+    assert_eq!(required(output), output_required);
 
     let window = &props["windows"]["items"];
     let mut window_keys = BTreeSet::new();
@@ -343,6 +346,35 @@ fn encode_cuts_text_and_caps_lists() {
         parsed.windows[0].app_id.as_ref().unwrap().chars().count(),
         MAX_TEXT_CHARS
     );
+}
+
+#[test]
+fn an_output_without_a_refresh_rate_omits_it_and_still_parses() {
+    let mut request = sample();
+    request.outputs[0].refresh_mhz = None;
+    let value = serde_json::to_value(&request).unwrap();
+    assert!(value["outputs"][0].get("refresh_mhz").is_none());
+    assert_eq!(value["outputs"][1]["refresh_mhz"], 60_000);
+    let again: Request = serde_json::from_value(value).unwrap();
+    assert_eq!(again, request);
+    // A request from before the field existed still parses.
+    let old = SAMPLE_REQUEST.replace(r#""refresh_mhz":143912,"#, "");
+    let parsed: Request = serde_json::from_str(&old).unwrap();
+    assert_eq!(parsed.outputs[0].refresh_mhz, None);
+}
+
+#[test]
+fn encode_within_uses_the_smaller_budget() {
+    let mut request = sample();
+    for id in 100..140 {
+        request.windows.push(window(id, "t".repeat(200)));
+    }
+    let limit = 4 * 1024;
+    let bytes = request.encode_within(limit);
+    assert!(bytes.len() <= limit);
+    assert!(request.windows.len() < 42);
+    // A window dropped for size is no longer offered.
+    assert!(!request.offers(&Selection::Window { id: 139 }));
 }
 
 #[test]
