@@ -26,7 +26,7 @@ use zbus::names::OwnedUniqueName;
 const KEY_EVENT_QUEUE_CAPACITY: usize = 4096;
 
 /// Result of `AccessibilityState::process_key`, read by
-/// `Tide`'s own keyboard-input handling (`input.rs`) to decide whether
+/// `Tide`'s own keyboard-input handling (`tide_core/input/`) to decide whether
 /// this keystroke should reach the compositor's normal dispatch at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KbMonBlock {
@@ -168,7 +168,7 @@ impl AccessibilityState {
 
     /// Called once per real key press/release, before the compositor's own
     /// keybind/client dispatch -- see `Tide::a11y_process_key` in
-    /// `input.rs` for the exact call site and why it has to run before
+    /// `tide_core/input/` for the exact call site and why it has to run before
     /// `keyboard.input()`, not inside its filter closure. Ported from
     /// niri's `KeyboardMonitor::process_key`, with signal emission moved
     /// off this call path (see this module's own doc).

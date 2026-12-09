@@ -7,7 +7,7 @@
 //!
 //! - Smithay buffers axis requests until the client's `frame`, so one scroll
 //!   reaches the shared input path as a single `PointerAxis` event.
-//! - `MappedInputDevice::configured_output` in `tide_core/input.rs` returns
+//! - `MappedInputDevice::configured_output` in `tide_core/input/` returns
 //!   the output the client attached to its pointer. Absolute motion is
 //!   mapped onto it when it still exists, else onto the first physical
 //!   output like an unconfigured device; relative motion is clamped to it,
