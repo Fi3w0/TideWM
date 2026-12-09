@@ -3,7 +3,7 @@
 use super::axis::stack_wheel_delta;
 use super::button::suppress_consumed_pointer_release;
 use super::grab_start::floating_resize_edge;
-use super::keybind_match::matching_keybind;
+use super::keybind_match::{matching_keybind, select_tap_hold};
 use super::pointer::absolute_position_on_output;
 use super::swipe_nav::{
     completed_swipe_direction, modifier_move_completed, swim_advance_target, workspace_swipe_target,
@@ -51,6 +51,7 @@ fn held_helpers_choose_the_most_specific_matching_chord() {
             action: Action::ToggleFullscreen,
             combo: String::new(),
             action_text: String::new(),
+            hold: None,
         },
         Keybind {
             mods: Default::default(),
@@ -59,6 +60,7 @@ fn held_helpers_choose_the_most_specific_matching_chord() {
             action: Action::CloseWindow,
             combo: String::new(),
             action_text: String::new(),
+            hold: None,
         },
         Keybind {
             mods: Default::default(),
@@ -67,27 +69,52 @@ fn held_helpers_choose_the_most_specific_matching_chord() {
             action: Action::ToggleFloating,
             combo: String::new(),
             action_text: String::new(),
+            hold: None,
         },
     ];
 
     let none = HashSet::new();
     assert!(matches!(
-        matching_keybind(&table, h, None, &ModifiersState::default(), &none, true,)
-            .map(|bind| &bind.action),
+        matching_keybind(
+            &table,
+            h,
+            None,
+            &ModifiersState::default(),
+            &none,
+            true,
+            false
+        )
+        .map(|bind| &bind.action),
         Some(Action::ToggleFullscreen)
     ));
 
     let one = HashSet::from([p]);
     assert!(matches!(
-        matching_keybind(&table, h, None, &ModifiersState::default(), &one, true)
-            .map(|bind| &bind.action),
+        matching_keybind(
+            &table,
+            h,
+            None,
+            &ModifiersState::default(),
+            &one,
+            true,
+            false
+        )
+        .map(|bind| &bind.action),
         Some(Action::CloseWindow)
     ));
 
     let two = HashSet::from([p, r]);
     assert!(matches!(
-        matching_keybind(&table, h, None, &ModifiersState::default(), &two, true)
-            .map(|bind| &bind.action),
+        matching_keybind(
+            &table,
+            h,
+            None,
+            &ModifiersState::default(),
+            &two,
+            true,
+            false
+        )
+        .map(|bind| &bind.action),
         Some(Action::ToggleFloating)
     ));
 }
@@ -103,6 +130,7 @@ fn latin_bind_matches_cyrillic_layout_alias() {
         action: Action::CloseWindow,
         combo: String::new(),
         action_text: String::new(),
+        hold: None,
     }];
     let none = HashSet::new();
 
@@ -113,6 +141,7 @@ fn latin_bind_matches_cyrillic_layout_alias() {
         &ModifiersState::default(),
         &none,
         true,
+        false,
     )
     .is_some());
     assert!(matching_keybind(
@@ -122,6 +151,7 @@ fn latin_bind_matches_cyrillic_layout_alias() {
         &ModifiersState::default(),
         &none,
         true,
+        false,
     )
     .is_none());
 }
@@ -138,6 +168,7 @@ fn active_layout_bind_wins_over_latin_alias() {
             action: Action::ToggleFullscreen,
             combo: String::new(),
             action_text: String::new(),
+            hold: None,
         },
         Keybind {
             mods: Default::default(),
@@ -146,6 +177,7 @@ fn active_layout_bind_wins_over_latin_alias() {
             action: Action::CloseWindow,
             combo: String::new(),
             action_text: String::new(),
+            hold: None,
         },
     ];
     let none = HashSet::new();
@@ -158,6 +190,7 @@ fn active_layout_bind_wins_over_latin_alias() {
             &ModifiersState::default(),
             &none,
             true,
+            false,
         )
         .map(|bind| &bind.action),
         Some(Action::ToggleFullscreen)
@@ -328,4 +361,44 @@ fn modifier_move_commits_only_on_an_unlocked_successful_end() {
     assert!(!modifier_move_completed(true, true));
     assert!(!modifier_move_completed(false, false));
     assert!(!modifier_move_completed(true, false));
+}
+
+fn parse_bind(combo: &str, action: &str) -> Keybind {
+    crate::config::Config::test_keybind(combo, action)
+}
+
+#[test]
+fn select_tap_hold_prefers_higher_helper_specificity() {
+    let tap_plain = parse_bind("Super+Q", "close-window");
+    let hold_plain = parse_bind("Super+Q:hold", "quit");
+    let tap_helper = parse_bind("P+Super+Q", "toggle-floating");
+    let hold_helper = parse_bind("P+Super+Q:hold", "toggle-fullscreen");
+
+    // Tap only / hold only pass through untouched.
+    let (t, h) = select_tap_hold(Some(&tap_plain), None);
+    assert_eq!(t.map(|b| b.action_text.as_str()), Some("close-window"));
+    assert!(h.is_none());
+
+    let (t, h) = select_tap_hold(None, Some(&hold_plain));
+    assert!(t.is_none());
+    assert_eq!(h.map(|b| b.action_text.as_str()), Some("quit"));
+
+    // Equal helper count keeps both active.
+    let (t, h) = select_tap_hold(Some(&tap_plain), Some(&hold_plain));
+    assert_eq!(t.map(|b| b.action_text.as_str()), Some("close-window"));
+    assert_eq!(h.map(|b| b.action_text.as_str()), Some("quit"));
+
+    let (t, h) = select_tap_hold(Some(&tap_helper), Some(&hold_helper));
+    assert_eq!(t.map(|b| b.action_text.as_str()), Some("toggle-floating"));
+    assert_eq!(h.map(|b| b.action_text.as_str()), Some("toggle-fullscreen"));
+
+    // Strictly more helper keys on tap drops hold.
+    let (t, h) = select_tap_hold(Some(&tap_helper), Some(&hold_plain));
+    assert_eq!(t.map(|b| b.action_text.as_str()), Some("toggle-floating"));
+    assert!(h.is_none());
+
+    // Strictly more helper keys on hold drops tap.
+    let (t, h) = select_tap_hold(Some(&tap_plain), Some(&hold_helper));
+    assert!(t.is_none());
+    assert_eq!(h.map(|b| b.action_text.as_str()), Some("toggle-fullscreen"));
 }

@@ -189,6 +189,22 @@ script {
 
 Same function, same semantics, one registry. A raw `script { }` body is not expanded, so `bind` there takes a resolved combo string (`SUPER+Q`), not `$mod`; Lua can build that string itself. The node form is sugar, not a second mechanism, the same way TideWM's IPC socket is the keybind mechanism reachable over a socket, not a second dispatch.
 
+### Hold keybinds
+
+Append `:hold` or `:hold=<ms>` to a combo string to run an action only after the chord stays held for the threshold (case-insensitive keyword, integer milliseconds from `100` to `5000`, no spaces). `:hold` uses `input { hold_delay }` (default `400` ms). Tap and hold binds on the same combo have distinct keys so they coexist at the top level and inside `mode <name> { }` blocks:
+
+```wave
+input {
+    hold_delay = 400
+}
+
+bind $mod+Q { close-window }
+bind $mod+Q:hold { quit }
+bind $mod+P:hold=800 { spawn:wlogout }
+```
+
+An unknown suffix or out-of-range delay pushes a config warning and skips that bind.
+
 ### Display power settings
 
 ```wave

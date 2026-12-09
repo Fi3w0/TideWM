@@ -13,23 +13,15 @@ pub enum AdaptiveSync {
     OnDemand,
 }
 
-/// Per-window XKB layout tracking (`input { track_layout = global|window }`).
-/// `Global` (the default) is today's behaviour: one layout for the whole
-/// session, `switch-layout` and `layout-changed` stay global. `Window`
-/// stores the active layout group in each window's surface data when focus
-/// leaves it and restores the new window's group when focus arrives (niri's
-/// `track-layout "window"`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TrackLayout {
-    #[default]
-    Global,
-    Window,
-}
+#[path = "track_layout.rs"]
+mod track_layout;
+pub use track_layout::TrackLayout;
 
 #[derive(Debug, Clone)]
 pub struct InputConfig {
     pub repeat_delay: i32,
     pub repeat_rate: i32,
+    pub hold_delay: u32,
     pub focus_follows_mouse: bool,
     /// Clear keyboard focus when hover focus reaches empty desktop/canvas.
     /// False preserves the last focused window while crossing gaps.
@@ -65,6 +57,7 @@ impl Default for InputConfig {
         Self {
             repeat_delay: 200,
             repeat_rate: 25,
+            hold_delay: DEFAULT_HOLD_DELAY_MS,
             focus_follows_mouse: true,
             unfocus_on_empty: false,
             track_layout: TrackLayout::Global,
@@ -495,6 +488,7 @@ pub(super) fn apply_input_block(input: &mut InputConfig, body: &[waves::Entry]) 
                 warnings::match_names!(key.as_str(), "key", "input", {
                     "repeat_delay" => set_i32(&mut input.repeat_delay, key, value),
                     "repeat_rate" => set_i32(&mut input.repeat_rate, key, value),
+                    "hold_delay" => set_hold_delay(&mut input.hold_delay, key, value),
                     "focus_follows_mouse" => set_bool(&mut input.focus_follows_mouse, key, value),
                     "unfocus_on_empty" => set_bool(&mut input.unfocus_on_empty, key, value),
                     "track_layout" => match value.trim() {

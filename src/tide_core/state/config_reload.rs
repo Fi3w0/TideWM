@@ -324,7 +324,7 @@ impl Tide {
                         .retain_definitions(&self.config.shader_definitions),
                 );
                 self.input.rescue_keybinds_active = false;
-                self.input.helper_keys_down.clear();
+                self.clear_key_tracking();
                 // Wave binds may now name, or take, an app's shortcut.
                 self.refresh_global_shortcuts();
                 // A live `workspace_count` change should show up in the

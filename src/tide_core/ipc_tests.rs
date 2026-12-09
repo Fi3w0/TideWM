@@ -162,12 +162,59 @@ fn binds_lists_top_level_and_mode_binds_sorted() {
     assert_eq!(binds[0]["mode"], serde_json::Value::Null);
     assert_eq!(binds[0]["combo"], "Super+A");
     assert_eq!(binds[0]["action"], "toggle-floating");
+    assert_eq!(binds[0]["hold"], false);
+    assert_eq!(binds[0]["hold_ms"], serde_json::Value::Null);
     assert_eq!(binds[1]["mode"], serde_json::Value::Null);
     assert_eq!(binds[1]["combo"], "Super+Z");
     assert_eq!(binds[1]["action"], "close-window");
+    assert_eq!(binds[1]["hold"], false);
+    assert_eq!(binds[1]["hold_ms"], serde_json::Value::Null);
     assert_eq!(binds[2]["mode"], "nav");
     assert_eq!(binds[2]["combo"], "Escape");
     assert_eq!(binds[2]["action"], "exit-mode");
+    assert_eq!(binds[2]["hold"], false);
+    assert_eq!(binds[2]["hold_ms"], serde_json::Value::Null);
+}
+
+#[test]
+fn binds_reports_hold_and_effective_hold_ms() {
+    let mut config = config::Config::test_default();
+    config.keybinds.clear();
+    config.modes.clear();
+    config.input.hold_delay = 550;
+    config
+        .keybinds
+        .push(config::Config::test_keybind("Super+Q:hold", "quit"));
+    config
+        .keybinds
+        .push(config::Config::test_keybind("Super+Q", "close-window"));
+    config.modes.insert(
+        "nav".into(),
+        vec![config::Config::test_keybind("Q:hold=800", "exit-mode")],
+    );
+
+    let binds = binds_json(&config);
+    let binds = binds.as_array().unwrap();
+    assert_eq!(binds.len(), 3);
+
+    // Tap sorts before hold on the same combo.
+    assert_eq!(binds[0]["mode"], serde_json::Value::Null);
+    assert_eq!(binds[0]["combo"], "Super+Q");
+    assert_eq!(binds[0]["action"], "close-window");
+    assert_eq!(binds[0]["hold"], false);
+    assert_eq!(binds[0]["hold_ms"], serde_json::Value::Null);
+
+    assert_eq!(binds[1]["mode"], serde_json::Value::Null);
+    assert_eq!(binds[1]["combo"], "Super+Q");
+    assert_eq!(binds[1]["action"], "quit");
+    assert_eq!(binds[1]["hold"], true);
+    assert_eq!(binds[1]["hold_ms"], 550);
+
+    assert_eq!(binds[2]["mode"], "nav");
+    assert_eq!(binds[2]["combo"], "Q");
+    assert_eq!(binds[2]["action"], "exit-mode");
+    assert_eq!(binds[2]["hold"], true);
+    assert_eq!(binds[2]["hold_ms"], 800);
 }
 
 #[test]

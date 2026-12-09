@@ -232,11 +232,10 @@ impl Tide {
         // Here we assume that there is always pointer plugged in
         seat.add_pointer();
 
-        // Advertise touch unconditionally too, matching pointer/keyboard
-        // above and the same "just advertise it" precedent `PointerGesturesState`
-        // already uses for a capability that may or may not have real
-        // hardware behind it -- a client simply never gets touch events if
-        // there's no touch panel, harmless either way.
+        // Advertise touch unconditionally too, matching pointer/keyboard above and
+        // the same "just advertise it" precedent `PointerGesturesState` already uses
+        // for a capability that may or may not have real hardware behind it -- a
+        // client simply never gets touch events if there's no touch panel.
         seat.add_touch();
 
         // A space represents a two-dimensional plane. Windows and Outputs can be mapped onto it.
@@ -283,6 +282,7 @@ impl Tide {
                 active_mode: None,
                 rescue_keybinds_active: false,
                 helper_keys_down: HashSet::new(),
+                hold: Default::default(),
                 dpms_wake_keys: Default::default(),
                 keyboard_layout_state: None,
                 virtual_keyboard_keymap: None,

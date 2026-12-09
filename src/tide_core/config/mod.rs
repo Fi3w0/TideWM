@@ -127,6 +127,7 @@ pub use shaders::{ShaderAssignment, ShaderDefinition, ShaderStage};
 
 mod actions;
 mod chord;
+mod hold_suffix;
 mod workspace_actions;
 mod workspace_rules;
 #[cfg(test)]
@@ -135,6 +136,8 @@ use actions::{depth_action_enabled, parse_keybind};
 pub(crate) use actions::{is_ocean_action, parse_action};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
 use chord::{parse_modifiers, parse_simple_chord};
+pub use hold_suffix::BindHold;
+use hold_suffix::{set_hold_delay, split_hold_suffix, DEFAULT_HOLD_DELAY_MS};
 #[cfg(test)]
 use workspace_actions::MAX_WORKSPACE_NAME_BYTES;
 use workspace_actions::{
@@ -220,20 +223,16 @@ pub struct Config {
     /// larger values settle more slowly. `water_effects` is the master
     /// bypass. Matching window rules may override this per app.
     pub viscosity: f64,
-    /// Linear downscale factor for the per-window backdrop capture that
-    /// feeds frost glass, water glass, and layer-shell blur (`backdrop.rs`,
-    /// shared by every reader of `backdrop_textures`). `1` (default)
-    /// captures at the window's native physical size, unchanged from
-    /// before this knob existed. `2` or `4` allocate a texture with
-    /// 1/4 or 1/16 the area -- real VRAM savings on a machine running many
-    /// glass windows at once (see report.md's P-13/P-14 audit entries) --
-    /// at the cost of a softer captured image once magnified back up to
-    /// the window's size. This changes how the identity features look, so
-    /// it defaults to the unchanged behavior rather than picking a value;
-    /// see AGENT.md's render-roadmap note on agreeing feel changes with
-    /// the maintainer before shipping a new default. Clamped to `1..=4`,
-    /// the same range `caustics.rs`'s own precedent (`CAUSTICS_DOWNSCALE`)
-    /// uses for its pattern texture.
+    /// Linear downscale factor for the per-window backdrop capture that feeds frost glass, water
+    /// glass, and layer-shell blur (`backdrop.rs`, shared by every reader of `backdrop_textures`).
+    /// `1` (default) captures at the window's native physical size, unchanged from before this knob
+    /// existed. `2` or `4` allocate a texture with 1/4 or 1/16 the area -- real VRAM savings on a
+    /// machine running many glass windows at once (see report.md's P-13/P-14 audit entries) -- at
+    /// the cost of a softer captured image once magnified back up to the window's size. This
+    /// changes how the identity features look, so it defaults to the unchanged behavior rather than
+    /// picking a value; see AGENT.md's render-roadmap note on agreeing feel changes with the
+    /// maintainer before shipping a new default. Clamped to `1..=4`, the same range `caustics.rs`'s
+    /// own precedent (`CAUSTICS_DOWNSCALE`) uses for its pattern texture.
     pub backdrop_capture_scale: i32,
     /// BSP resize pressure propagated through parallel ancestor splits.
     /// `water_effects` is the master bypass; this block can independently

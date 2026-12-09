@@ -1,8 +1,37 @@
-//! Modifier and single-chord parsing for compositor mouse bindings and hold
-//! chords such as `minimap.key`. Keybinds with helper keys go through
-//! `actions::parse_keybind` instead.
+//! The `Mods` modifier set, plus modifier and single-chord parsing for
+//! compositor mouse bindings and hold chords such as `minimap.key`. Keybinds
+//! with helper keys go through `actions::parse_keybind` instead.
 
 use super::*;
+
+/// Modifier state a keybind requires. Matched against `ModifiersState` ignoring
+/// caps lock / num lock, so those don't break matching.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub logo: bool,
+}
+
+impl Mods {
+    pub fn matches(&self, state: &ModifiersState) -> bool {
+        self.ctrl == state.ctrl
+            && self.alt == state.alt
+            && self.shift == state.shift
+            && self.logo == state.logo
+    }
+
+    /// Whether every configured modifier is present in a physically-held
+    /// modifier set. Extra held modifiers are deliberately allowed so, for
+    /// example, Alt+Shift+drag still behaves like Alt+drag.
+    pub fn is_held_by(&self, held: Self) -> bool {
+        (!self.ctrl || held.ctrl)
+            && (!self.alt || held.alt)
+            && (!self.shift || held.shift)
+            && (!self.logo || held.logo)
+    }
+}
 
 /// Parses the modifier-only side of compositor mouse bindings. An empty
 /// modifier is rejected deliberately: otherwise an ordinary click would

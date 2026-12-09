@@ -375,3 +375,5 @@ fn cpu_percent_saturates_when_counters_go_backwards() {
         Some(0.0)
     );
 }
+
+mod binds_tests;

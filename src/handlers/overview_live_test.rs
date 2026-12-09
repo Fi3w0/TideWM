@@ -9,6 +9,8 @@ use smithay::{
     utils::Point,
 };
 
+#[path = "hold_bind_test.rs"]
+mod hold_bind_test;
 #[path = "modal_order_test.rs"]
 mod modal_order_test;
 #[path = "overview_crop_test.rs"]

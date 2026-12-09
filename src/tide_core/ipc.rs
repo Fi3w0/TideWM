@@ -38,6 +38,7 @@ use smithay::{
 };
 
 use super::{
+    ipc_binds::binds_json,
     ipc_devices::InputDeviceInfo,
     ipc_snapshots::{cursor_position_json, layers_json},
 };
@@ -1566,36 +1567,6 @@ fn resolve_window_response(
     let (surface, id) = candidates[0];
     let (app_id, title) = state.toplevel_identity(surface);
     json!({ "ok": true, "data": { "window_id": id, "app_id": app_id, "title": title } })
-}
-
-/// Every keybind currently in effect, top-level (`mode: null`) and from
-/// every named mode. Sorted because both sources come from hash maps;
-/// `None` sorts before any mode name, so the base table comes first.
-/// `rescue_keybinds` are deliberately absent: they are not active binds.
-fn binds_json(config: &config::Config) -> serde_json::Value {
-    let mut binds: Vec<(Option<&str>, &str, &str)> = config
-        .keybinds
-        .iter()
-        .map(|bind| (None, bind.combo.as_str(), bind.action_text.as_str()))
-        .collect();
-    for (mode, mode_binds) in &config.modes {
-        for bind in mode_binds {
-            binds.push((
-                Some(mode.as_str()),
-                bind.combo.as_str(),
-                bind.action_text.as_str(),
-            ));
-        }
-    }
-    binds.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
-    json!(binds
-        .into_iter()
-        .map(|(mode, combo, action)| json!({
-            "mode": mode,
-            "combo": combo,
-            "action": action,
-        }))
-        .collect::<Vec<_>>())
 }
 
 pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {

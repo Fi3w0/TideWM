@@ -84,7 +84,7 @@ pub(crate) struct InputState {
     pub(super) yielded_exclusive: Option<WlSurface>,
     /// Last target applied to both wl_keyboard focus and XDG Activated.
     /// Every mutation goes through `reconcile_keyboard_focus`.
-    pub(super) keyboard_focus: KeyboardFocusTarget,
+    pub(crate) keyboard_focus: KeyboardFocusTarget,
     /// Most-recently-focused-first order of every window that has ever
     /// held keyboard focus, updated from `reconcile_keyboard_focus`'s own
     /// activation-change block (except while `cycling_focus` is set, see
@@ -120,12 +120,12 @@ pub(crate) struct InputState {
     /// `exit-mode` bind clears it, matching sway/Hyprland's own "mode"
     /// behavior.
     pub active_mode: Option<String>,
-    /// Emergency table is separate from Waves and starts only after the
-    /// deliberate Ctrl+Alt+Escape rescue chord. A successful config reload
-    /// clears it. Ordinary non-XKB helper keys held for arbitrary chords are
-    /// tracked here so their press/release never leaks into clients.
+    /// Emergency table is separate from Waves and starts only after the deliberate Ctrl+Alt+Escape
+    /// rescue chord. A successful config reload clears it. Ordinary non-XKB helper keys held for
+    /// arbitrary chords are tracked here so their press/release never leaks into clients.
     pub(crate) rescue_keybinds_active: bool,
     pub(crate) helper_keys_down: HashSet<Keysym>,
+    pub(crate) hold: crate::tide_core::input::HoldRuntime,
     /// Device and keycode pairs whose press was consumed before XKB.
     pub(super) dpms_wake_keys: HashSet<(String, smithay::input::keyboard::Keycode)>,
     /// Last XKB layout group + layout names announced over IPC, so

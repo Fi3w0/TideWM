@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Long-press (hold) keybinds: add `:hold` or `:hold=<ms>` (100 to 5000 ms) to any bind combo to fire an action only when held past the threshold (`input { hold_delay = 400 }` sets the default). A tap bind and a hold bind can share the same combo: releasing early runs the tap action, holding runs the hold action once, and releasing a modifier early or locking/switching focus cancels without firing. `tidectl binds` and IPC `binds` show hold binds and their effective delay.
 - The `ocean { smart_tiling_snap_distance }` setting is gone. It did nothing: a floating window reattaches when the pointer is inside the tile it is released over, whatever the value. A config that still sets it loads as before and logs a warning for the unknown key; delete the line to silence it.
 - Switching from Classic or Scroll to Ocean while windows are open now counts those windows as apps too. Before, an `ext-workspace` bar and the number keys under Ocean only saw windows opened after the switch.
 - Fixed a crash when sharing a single window through the screencast picker with a DMA-BUF consumer, and added `screencast { dmabuf = false }` to force shared-memory casts.

@@ -14,6 +14,7 @@ pub(crate) mod ebb;
 pub(crate) mod global_shortcuts;
 pub(crate) mod input;
 pub(crate) mod ipc;
+pub(crate) mod ipc_binds;
 pub(crate) mod ipc_devices;
 #[cfg(test)]
 mod ipc_doc_tests;

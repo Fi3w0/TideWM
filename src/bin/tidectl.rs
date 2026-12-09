@@ -25,6 +25,7 @@
 //! A bar widget runs it as a persistent process and parses stdout instead
 //! of polling the one-shot queries -- instant updates, no busy loop.
 
+mod tidectl_binds;
 mod tidectl_chooser;
 mod tidectl_completions;
 mod tidectl_diagnostics;
@@ -1203,7 +1204,7 @@ fn print_response(command: &str, data: &Value) {
         }
         "layers" => print_layers(data),
         "hidden-layers" => print_hidden_layers(data),
-        "binds" => print_binds(data),
+        "binds" => tidectl_binds::print_binds(data),
         "screencasts" => tidectl_screencast::print_screencasts(data),
         "global-shortcuts" => tidectl_shortcuts::print_global_shortcuts(data),
         "overview" => tidectl_overview::print_overview(data),
@@ -1258,17 +1259,6 @@ fn print_hidden_layers(data: &Value) {
             rule["output"].as_str().unwrap_or("all"),
             rule["surfaces"].as_u64().unwrap_or(0)
         );
-    }
-}
-
-fn print_binds(data: &Value) {
-    for bind in data.as_array().into_iter().flatten() {
-        let combo = bind["combo"].as_str().unwrap_or("?");
-        let action = bind["action"].as_str().unwrap_or("?");
-        match bind["mode"].as_str() {
-            Some(mode) => println!("[{mode}] {combo} -> {action}"),
-            None => println!("{combo} -> {action}"),
-        }
     }
 }
 
