@@ -53,8 +53,9 @@ STREAMING:
                         ({"event": "...", "data": ...}) until TideWM exits.
                         Channel names: window, workspace, focus, urgent,
                         depth, config, layout, device, output, mode, engine,
-                        scroll, ebb, bell, screencast, overview. No names subscribes to all. Use
-                        --socket to point at a specific compositor.
+                        scroll, ebb, bell, screencast, screencast-choose, overview. No names
+                        subscribes to all except screencast-choose, which only a named
+                        subscription receives. Use --socket to point at a specific compositor.
 
 DIAGNOSTICS:
     doctor              run quick health checks (PASS/WARN/FAIL/SKIP)
@@ -119,6 +120,9 @@ ACTIONS:
         tidectl screencast stop <ID>       same as "screencast-stop:<ID>"
         tidectl global-shortcut <app>:<id> fire a portal shortcut once (press and release),
                                            same as "global-shortcut:<app>:<id>"
+        tidectl screencast answer <ID> <JSON>
+                                           same as "screencast-answer <ID> <JSON>": answer a
+                                           screencast-choose event (screencast { chooser_ipc })
         tidectl action <string>            explicit passthrough
         tidectl reload                     same as "reload-config"
         tidectl batch <action>...          validate then execute up to 128 actions
@@ -174,7 +178,7 @@ mod tests {
         let help = help_text();
         assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
         assert!(
-            help.contains("scroll, ebb, bell, screencast, overview. No names subscribes to all.")
+            help.contains("scroll, ebb, bell, screencast, screencast-choose, overview. No names")
         );
         assert!(!help.contains("Event names:"));
         let listed = help
@@ -198,6 +202,7 @@ mod tests {
             "ebb",
             "bell",
             "screencast",
+            "screencast-choose",
             "overview",
         ] {
             assert!(listed.contains(name), "{name}");

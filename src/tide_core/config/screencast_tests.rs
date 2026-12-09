@@ -8,6 +8,7 @@ fn assign(key: &str, value: &str) -> Entry {
 fn defaults_use_the_built_in_picker() {
     let config = ScreencastConfig::default();
     assert!(config.chooser_cmd.is_empty());
+    assert!(!config.chooser_ipc);
     assert_eq!(config.chooser_timeout_ms, 120_000);
     assert!(config.restore);
     assert!(config.remember_default);
@@ -21,12 +22,14 @@ fn block_sets_command_timeout_and_restore_flags() {
         &mut config,
         &[
             assign("chooser_cmd", "  /usr/bin/my-chooser --flag  "),
+            assign("chooser_ipc", "true"),
             assign("chooser_timeout", "30s"),
             assign("restore", "false"),
             assign("remember_default", "false"),
         ],
     );
     assert_eq!(config.chooser_cmd, "/usr/bin/my-chooser --flag");
+    assert!(config.chooser_ipc);
     assert_eq!(config.chooser_timeout_ms, 30_000);
     assert!(!config.restore);
     assert!(!config.remember_default);
@@ -76,13 +79,14 @@ fn timeout_is_clamped_and_bad_values_keep_the_previous_one() {
 #[test]
 fn wave_block_lowers_into_the_config() {
     let entries = crate::wave::evaluate(
-        "screencast {\n chooser_cmd = \"sh -c 'echo hi'\"\n chooser_timeout = 5s\n restore = false\n remember_default = false\n}\n",
+        "screencast {\n chooser_cmd = \"sh -c 'echo hi'\"\n chooser_ipc = true\n chooser_timeout = 5s\n restore = false\n remember_default = false\n}\n",
         std::path::Path::new("screencast.wave"),
     )
     .unwrap();
     let raw = super::super::lower_entries(&entries);
     let (config, warnings) = super::super::Config::from_raw(raw);
     assert_eq!(config.screencast.chooser_cmd, "sh -c 'echo hi'");
+    assert!(config.screencast.chooser_ipc);
     assert_eq!(config.screencast.chooser_timeout_ms, 5_000);
     assert!(!config.screencast.restore);
     assert!(!config.screencast.remember_default);

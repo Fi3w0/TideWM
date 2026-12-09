@@ -84,6 +84,7 @@ pub const EVENTS: &[&str] = &[
     "ebb",
     "bell",
     "screencast",
+    "screencast-choose",
     "overview",
 ];
 

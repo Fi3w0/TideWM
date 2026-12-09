@@ -97,6 +97,36 @@ fn screencasts_query_and_stop_shorthand_build_expected_requests() {
 }
 
 #[test]
+fn screencast_answer_builds_the_action_with_the_json_intact() {
+    let json = r#"{"version":1,"selections":[{"kind":"monitor","output":"DP-1"}]}"#;
+    let expected = format!("screencast-answer 4 {json}");
+    assert_eq!(action_of(&["screencast", "answer", "4", json]), expected);
+    assert_eq!(action_of(&["screencast-answer", "4", json]), expected);
+    // A shell that split the object into words still sends it whole.
+    assert_eq!(
+        action_of(&[
+            "screencast",
+            "answer",
+            "4",
+            r#"{"version":1,"#,
+            r#""cancelled":true}"#
+        ]),
+        r#"screencast-answer 4 {"version":1, "cancelled":true}"#
+    );
+    for bad in [
+        &["screencast", "answer"][..],
+        &["screencast", "answer", "4"],
+        &["screencast", "answer", "0", json],
+        &["screencast", "answer", "x", json],
+        &["screencast", "answer", "4", "not json"],
+        &["screencast", "answer", "4", "[1]"],
+        &["screencast-answer", "4"],
+    ] {
+        assert!(build_request(&args(bad)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
 fn overview_queries_and_runs_the_overview_actions() {
     assert_eq!(
         build_request(&args(&["overview"])).unwrap(),

@@ -325,13 +325,19 @@ pub(crate) enum EventKind {
     Bell,
     /// `screencast-started`, `screencast-stopped`.
     Screencast,
+    /// `screencast-choose`, `screencast-choose-closed`: a portal screencast
+    /// request waiting for a shell's picker (`screencast { chooser_ipc }`).
+    /// Opt-in: a subscriber with no names does not receive it, and only
+    /// explicit subscribers count when TideWM decides whether a shell is
+    /// there to answer.
+    ScreencastChoose,
     /// `overview-changed`: the overview opened, closed, started to close, or
     /// moved its selection.
     Overview,
 }
 
 impl EventKind {
-    const ALL: [EventKind; 16] = [
+    const ALL: [EventKind; 17] = [
         EventKind::Window,
         EventKind::Workspace,
         EventKind::Focus,
@@ -347,6 +353,7 @@ impl EventKind {
         EventKind::Ebb,
         EventKind::Bell,
         EventKind::Screencast,
+        EventKind::ScreencastChoose,
         EventKind::Overview,
     ];
 
@@ -371,6 +378,7 @@ impl EventKind {
             EventKind::Ebb => "ebb",
             EventKind::Bell => "bell",
             EventKind::Screencast => "screencast",
+            EventKind::ScreencastChoose => "screencast-choose",
             EventKind::Overview => "overview",
         }
     }
@@ -381,7 +389,12 @@ impl EventKind {
 /// Extracted to a free function so the filter rule has a unit test without
 /// having to spin up a Tide.
 pub(crate) fn event_matches(filter: &HashSet<EventKind>, event: &IpcEvent) -> bool {
-    filter.is_empty() || filter.contains(&event.kind())
+    let kind = event.kind();
+    if filter.is_empty() {
+        // A catch-all listener must not look like a picker front end.
+        return kind != EventKind::ScreencastChoose;
+    }
+    filter.contains(&kind)
 }
 
 /// One state change broadcast to matching subscribers. Constructed at the
@@ -484,6 +497,18 @@ pub(crate) enum IpcEvent {
     ScreencastStopped {
         data: serde_json::Value,
     },
+    /// A portal screencast request is waiting for a shell's picker. The
+    /// payload is `{ "id", "request" }`; see `screencast::chooser`.
+    #[cfg_attr(not(feature = "screencast"), allow(dead_code))]
+    ScreencastChoose {
+        data: serde_json::Value,
+    },
+    /// A request announced by `ScreencastChoose` is over without an answer
+    /// the shell gave: `{ "id", "reason" }`.
+    #[cfg_attr(not(feature = "screencast"), allow(dead_code))]
+    ScreencastChooseClosed {
+        data: serde_json::Value,
+    },
     /// The live overview opened, started to close, closed, or moved its
     /// selection. The payload is the `overview` query's answer.
     OverviewChanged,
@@ -515,6 +540,9 @@ impl IpcEvent {
             IpcEvent::SystemBell { .. } => EventKind::Bell,
             IpcEvent::ScreencastStarted { .. } | IpcEvent::ScreencastStopped { .. } => {
                 EventKind::Screencast
+            }
+            IpcEvent::ScreencastChoose { .. } | IpcEvent::ScreencastChooseClosed { .. } => {
+                EventKind::ScreencastChoose
             }
             IpcEvent::OverviewChanged => EventKind::Overview,
         }
@@ -548,6 +576,8 @@ impl IpcEvent {
             IpcEvent::SystemBell { .. } => "system-bell",
             IpcEvent::ScreencastStarted { .. } => "screencast-started",
             IpcEvent::ScreencastStopped { .. } => "screencast-stopped",
+            IpcEvent::ScreencastChoose { .. } => "screencast-choose",
+            IpcEvent::ScreencastChooseClosed { .. } => "screencast-choose-closed",
             IpcEvent::OverviewChanged => "overview-changed",
         }
     }
@@ -634,6 +664,9 @@ impl IpcEvent {
             }),
             IpcEvent::ConfigReloaded => serde_json::Value::Null,
             IpcEvent::ScreencastStarted { data } | IpcEvent::ScreencastStopped { data } => {
+                data.clone()
+            }
+            IpcEvent::ScreencastChoose { data } | IpcEvent::ScreencastChooseClosed { data } => {
                 data.clone()
             }
             IpcEvent::OverviewChanged => state.overview_report(),
@@ -1034,7 +1067,11 @@ fn register_subscriber(
     // widget can tell at handshake time which events it will in fact
     // receive, including a typo'd filter rejecting nothing silently.
     let resolved_events: Vec<&'static str> = if filter.is_empty() {
-        EventKind::ALL.iter().map(|k| k.wire_name()).collect()
+        EventKind::ALL
+            .iter()
+            .filter(|kind| **kind != EventKind::ScreencastChoose)
+            .map(|k| k.wire_name())
+            .collect()
     } else {
         filter.iter().map(|k| k.wire_name()).collect()
     };
@@ -1351,6 +1388,9 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
     }
     if let config::Action::ScreencastStop(id) = action {
         return state.stop_screencast(id);
+    }
+    if let config::Action::ScreencastAnswer(answer) = action {
+        return state.answer_screencast_chooser(answer.id, &answer.response);
     }
     match action {
         config::Action::OverviewOpen => return state.open_overview().map_err(str::to_string),
@@ -2362,6 +2402,14 @@ fn screencasts_response(_state: &Tide) -> serde_json::Value {
 #[cfg(not(feature = "screencast"))]
 impl Tide {
     pub(crate) fn stop_screencast(&mut self, _id: u64) -> Result<(), String> {
+        Err("screencast support not built".into())
+    }
+
+    pub(crate) fn answer_screencast_chooser(
+        &mut self,
+        _id: u64,
+        _response: &str,
+    ) -> Result<(), String> {
         Err("screencast support not built".into())
     }
 }

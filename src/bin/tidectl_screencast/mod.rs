@@ -1,4 +1,5 @@
-//! `tidectl screencasts` formatting and `tidectl screencast stop <id>` parsing.
+//! `tidectl screencasts` formatting, `tidectl screencast stop <id>` and
+//! `tidectl screencast answer <id> <response-json>` parsing.
 
 use serde_json::{json, Value};
 
@@ -15,8 +16,33 @@ pub fn build_screencast_request(rest: &[String]) -> Result<Value, String> {
                 "action": format!("screencast-stop:{parsed}"),
             }))
         }
-        _ => Err("usage: tidectl screencast stop <ID>".into()),
+        [sub, id, response @ ..] if sub == "answer" && !response.is_empty() => {
+            build_answer(id, &response.join(" "))
+        }
+        _ => Err(
+            "usage: tidectl screencast stop <ID> | tidectl screencast answer <ID> <RESPONSE-JSON>"
+                .into(),
+        ),
     }
+}
+
+/// `screencast-answer <id> <json>`: the id from a `screencast-choose` event
+/// and the chooser response object. The compositor does the real checking;
+/// this only catches a mangled argument before it is sent.
+pub fn build_answer(id: &str, response: &str) -> Result<Value, String> {
+    let id = id
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value > 0)
+        .ok_or("screencast answer requires a positive request ID")?;
+    let response = response.trim();
+    if !serde_json::from_str::<Value>(response).is_ok_and(|value| value.is_object()) {
+        return Err("screencast answer needs the response as one JSON object".into());
+    }
+    Ok(json!({
+        "request": "action",
+        "action": format!("screencast-answer {id} {response}"),
+    }))
 }
 
 pub fn print_screencasts(data: &Value) {

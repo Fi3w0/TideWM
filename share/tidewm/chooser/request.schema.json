@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Fi3w0/TideWM/share/tidewm/chooser/request.schema.json",
   "title": "TideWM screencast chooser request",
-  "description": "One JSON object written to the chooser's stdin, then stdin is closed. At most 256 KiB, 64 outputs and 256 windows.",
+  "description": "One JSON object written to the chooser's stdin, then stdin is closed. With `chooser_ipc = true` the same object arrives as `request` inside a `screencast-choose` event. At most 256 KiB, 64 outputs and 256 windows.",
   "type": "object",
   "required": [
     "version",
@@ -58,6 +58,7 @@
           "model": { "type": "string" },
           "width": { "type": "integer", "minimum": 1 },
           "height": { "type": "integer", "minimum": 1 },
+          "refresh_mhz": { "type": "integer", "minimum": 1, "description": "Refresh rate in millihertz (59951 is 59.951 Hz). Absent when unknown." },
           "scale": { "type": "number" },
           "x": { "type": "integer" },
           "y": { "type": "integer" },

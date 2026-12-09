@@ -21,8 +21,12 @@ pub struct ScreencastConfig {
     /// picker. Split like `spawn` (quotes, no shell); write `sh -c '...'`
     /// for a pipeline. See `screencast::chooser` for the protocol.
     pub chooser_cmd: String,
-    /// Longest the chooser may take before it is killed and the built-in
-    /// picker takes over.
+    /// Deliver chooser requests to shells over IPC (`screencast-choose`
+    /// event, `screencast-answer` action) instead of spawning
+    /// `chooser_cmd`. Wins over `chooser_cmd` when both are set.
+    pub chooser_ipc: bool,
+    /// Longest the chooser may take before it is killed (or its IPC request
+    /// expires) and the built-in picker takes over.
     pub chooser_timeout_ms: u32,
     /// Honour and return portal restore tokens (`persist_mode` /
     /// `restore_data`). Off disables skipping the picker and returning tokens.
@@ -38,6 +42,7 @@ impl Default for ScreencastConfig {
     fn default() -> Self {
         Self {
             chooser_cmd: String::new(),
+            chooser_ipc: false,
             chooser_timeout_ms: 120_000,
             restore: true,
             remember_default: true,
@@ -54,6 +59,7 @@ pub(super) fn apply_screencast_block(config: &mut ScreencastConfig, body: &[Entr
         };
         warnings::match_names!(key.as_str(), "key", "screencast", {
             "chooser_cmd" => config.chooser_cmd = value.trim().to_string(),
+            "chooser_ipc" => set_bool(&mut config.chooser_ipc, key, value),
             "chooser_timeout" => match parse_duration_ms(value) {
                 Some(ms) => {
                     config.chooser_timeout_ms = ms.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);

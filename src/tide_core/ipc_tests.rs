@@ -218,7 +218,8 @@ fn event_kind_deserializes_from_kebab_case() {
 
 #[test]
 fn event_kind_all_lists_every_channel_once() {
-    assert_eq!(EventKind::ALL.len(), 16);
+    assert_eq!(EventKind::ALL.len(), 17);
+    assert!(EventKind::ALL.contains(&EventKind::ScreencastChoose));
     assert!(EventKind::ALL.contains(&EventKind::Bell));
     // A duplicate or missing entry would make the subscribe ack lie
     // about the channel set.
@@ -643,4 +644,32 @@ fn state_change_events_have_their_own_channels() {
         assert!(event_matches(&only, &event));
         assert!(!event_matches(&HashSet::from([EventKind::Window]), &event));
     }
+}
+
+#[test]
+fn chooser_requests_reach_only_explicit_subscribers() {
+    let request = IpcEvent::ScreencastChoose {
+        data: json!({ "id": 3, "request": {} }),
+    };
+    let closed = IpcEvent::ScreencastChooseClosed {
+        data: json!({ "id": 3, "reason": "timeout" }),
+    };
+    assert_eq!(request.event_name(), "screencast-choose");
+    assert_eq!(closed.event_name(), "screencast-choose-closed");
+    for event in [&request, &closed] {
+        assert_eq!(event.kind(), EventKind::ScreencastChoose);
+        assert!(event_matches(
+            &HashSet::from([EventKind::ScreencastChoose]),
+            event
+        ));
+        assert!(!event_matches(
+            &HashSet::from([EventKind::Screencast]),
+            event
+        ));
+        // A catch-all listener is not a picker front end.
+        assert!(!event_matches(&HashSet::new(), event));
+    }
+    assert_eq!(EventKind::ScreencastChoose.wire_name(), "screencast-choose");
+    // Every other event still reaches a catch-all listener.
+    assert!(event_matches(&HashSet::new(), &IpcEvent::ConfigReloaded));
 }
