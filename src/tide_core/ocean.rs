@@ -1106,7 +1106,8 @@ impl OceanSpace {
 
     /// Adds a reef carrying a pre-populated BSP tree. Used only by engine
     /// migration from Classic, where a workspace's tree moves whole into a
-    /// reef rather than being rebuilt window-by-window.
+    /// reef rather than being rebuilt window-by-window. Also seeds the
+    /// app-slot order for every migrated window.
     pub fn push_migrated_reef(
         &mut self,
         name: String,
@@ -1119,7 +1120,9 @@ impl OceanSpace {
                 .toplevel()
                 .map(|toplevel| toplevel.wl_surface().clone())
         }) {
-            self.entry_outputs.insert(surface, output.to_string());
+            self.entry_outputs
+                .insert(surface.clone(), output.to_string());
+            self.record_app_opened(surface);
         }
         self.reefs.push(OceanReef {
             _name: name,
@@ -1132,6 +1135,7 @@ impl OceanSpace {
     }
 
     /// Adds a freely-placed window at a world rect, used by engine migration.
+    /// Also seeds the app-slot order for the migrated window.
     pub fn push_migrated_floating(
         &mut self,
         surface: WlSurface,
@@ -1143,6 +1147,7 @@ impl OceanSpace {
         self.floating_stack.push(surface.clone());
         self.entry_outputs
             .insert(surface.clone(), output.to_string());
+        self.record_app_opened(surface.clone());
         self.floating.insert(surface, (window, rect));
     }
 
@@ -2054,6 +2059,10 @@ fn reef_may_contribute_to_view(
 pub(crate) mod test_protocol;
 
 #[cfg(test)]
+#[path = "ocean_migration_tests.rs"]
+mod migration_tests;
+
+#[cfg(test)]
 mod tests {
     use super::test_protocol::ProtocolFixture;
     use super::*;
@@ -2906,27 +2915,6 @@ mod tests {
             (Duration::ZERO, 0.0),
         ));
         assert_eq!(ocean.camera("main").origin.y, 0.0);
-    }
-
-    #[test]
-    fn migrated_reefs_round_trip_through_drain_for_classic() {
-        let mut ocean = OceanSpace::default();
-        let rect = Rectangle::new((0, 0).into(), (1200, 800).into());
-        ocean.push_migrated_reef("ws-1".to_string(), rect, BspLayout::default(), "main");
-        ocean.set_camera_origin("left", OceanPoint { x: 0.0, y: 0.0 });
-
-        let (reefs, floating, cameras, entries, pins) = ocean.drain_for_classic();
-        assert_eq!(reefs.len(), 1);
-        assert_eq!(reefs[0].0, "ws-1");
-        assert_eq!(reefs[0].1, rect);
-        assert!(floating.is_empty());
-        assert_eq!(cameras.get("left"), Some(&OceanCamera::default()));
-        assert!(entries.is_empty());
-        assert!(pins.is_empty());
-        // Everything was cleared for the destination engine.
-        assert!(ocean.reefs.is_empty());
-        assert!(ocean.cameras.is_empty());
-        assert!(ocean.bookmarks.is_empty());
     }
 
     #[test]
