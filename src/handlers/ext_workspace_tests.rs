@@ -214,13 +214,81 @@ fn each_manager_commits_its_own_activations() {
     assert_eq!(active_workspace(&fixture), 3);
 }
 
+const OCEAN_CONFIG: &str = "engine = ocean\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nworkspace_count = 3\nanimations {\n enabled = false\n}\nocean {\n camera_animation_ms = 0\n}\nworkspace_rule {\n workspace = 2\n on_created_empty = \"true\"\n}\n";
+
 #[test]
-fn ocean_advertises_no_workspaces_and_ignores_stale_activations() {
+fn ocean_advertises_app_slots_and_activate_jumps_to_the_slot() {
     if run_isolated(
-        "TIDEWM_TEST_EXT_WORKSPACE_OCEAN",
+        "TIDEWM_TEST_EXT_WORKSPACE_OCEAN_SLOTS",
         concat!(
             module_path!(),
-            "::ocean_advertises_no_workspaces_and_ignores_stale_activations"
+            "::ocean_advertises_app_slots_and_activate_jumps_to_the_slot"
+        ),
+        OCEAN_CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    assert_eq!(
+        fixture.state.spatial.engine.ownership(),
+        crate::config::SpatialOwnership::Ocean
+    );
+    let (registry, name) = registry_with_manager(&mut fixture);
+    let manager = registry + 1;
+    // One open app is one slot, not the configured Classic `1..=3`.
+    let handles = bind_manager(&mut fixture, registry, name, manager);
+    assert_eq!(handles.len(), 1, "{handles:?}");
+    let slot = handle(&handles, "1");
+
+    // Activating the slot goes through the engine-aware switch: the camera
+    // centres on the app, and no Classic workspace switch happens.
+    fixture.state.spatial.ocean.set_camera_origin(
+        OUTPUT,
+        crate::ocean::OceanPoint {
+            x: 50_000.0,
+            y: 50_000.0,
+        },
+    );
+    let before = fixture.state.spatial.ocean.camera(OUTPUT).origin;
+    fixture.request(slot, 1, &[], &[]);
+    fixture.request(manager, 0, &[], &[]);
+    fixture.dispatch();
+    assert_ne!(fixture.state.spatial.ocean.camera(OUTPUT).origin, before);
+    assert_eq!(active_workspace(&fixture), 1);
+    assert!(
+        fixture
+            .state
+            .spatial
+            .workspaces
+            .workspace_created_empty_fired
+            .is_empty(),
+        "activate under Ocean must not run a Classic on_created_empty command"
+    );
+
+    // A stale Classic handle number past the last slot switches nothing.
+    let before = fixture.state.spatial.ocean.camera(OUTPUT).origin;
+    fixture
+        .state
+        .run_action(crate::config::Action::SwitchWorkspaceOn(
+            OUTPUT.to_owned(),
+            crate::config::WorkspaceRef::Number(2),
+        ));
+    assert_eq!(fixture.state.spatial.ocean.camera(OUTPUT).origin, before);
+    assert!(fixture
+        .state
+        .spatial
+        .workspaces
+        .workspace_created_empty_fired
+        .is_empty());
+}
+
+#[test]
+fn the_engine_switch_re_advertises_ocean_slots_and_classic_workspaces() {
+    if run_isolated(
+        "TIDEWM_TEST_EXT_WORKSPACE_ENGINE_SWITCH",
+        concat!(
+            module_path!(),
+            "::the_engine_switch_re_advertises_ocean_slots_and_classic_workspaces"
         ),
         CONFIG,
     ) {
@@ -232,11 +300,13 @@ fn ocean_advertises_no_workspaces_and_ignores_stale_activations() {
     let handles = bind_manager(&mut fixture, registry, name, manager);
     assert_eq!(handles.len(), 4);
 
-    // The engine switch re-advertises: Ocean has no workspaces.
     assert!(fixture
         .state
         .migrate_spatial_engine(crate::config::SpatialEngine::Ocean));
     fixture.dispatch();
+    // The Classic list is gone. A live migration does not rebuild the app
+    // order (windows opened before the switch have no slot, for the slot
+    // keys too), so no slot is advertised until the next window opens.
     assert!(fixture
         .state
         .ext_workspace_state
@@ -244,7 +314,7 @@ fn ocean_advertises_no_workspaces_and_ignores_stale_activations() {
         .iter()
         .all(|group| group.workspaces.is_empty()));
 
-    // A handle the client has not yet dropped switches nothing.
+    // A handle the client has not yet dropped switches no Classic workspace.
     let before = active_workspace(&fixture);
     fixture.request(handle(&handles, "3"), 1, &[], &[]);
     fixture.request(manager, 0, &[], &[]);

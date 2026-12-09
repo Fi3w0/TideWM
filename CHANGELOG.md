@@ -2,6 +2,10 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- Under Ocean, a bar that speaks `ext-workspace-v1` (waybar's workspaces module, for example) now shows the open apps as its workspaces, and clicking one centres the camera on that app, like the number keys. Before, it showed an empty list. Clicking never switches a hidden Classic workspace or runs a `workspace_rule` command.
+
 ## 0.92.29 · 2026-12-09: Live overview, spread, portal restore, refresh-rate casts and Wave upgrades
 
 - The spread no longer pops its cards of other workspaces out when it closes (or in when it opens). They fade with the zoom, on the same motion as the cards that fly back to their windows, so nothing is left drawn over the desktop at the end. With animations off nothing changes.
