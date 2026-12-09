@@ -160,6 +160,7 @@ For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orient
 | XWayland | Via xwayland-satellite. Native 0.91.32 retest exposed client moves after mapping; 0.91.33 follows owner moves through optional RECORD support. Native acceptance, late-record association and Ocean/Scroll anchoring remain follow-ups. X11 apps get the largest output scale through a helper that owns XSETTINGS and pins `Xft.dpi` (`pin_x11_scale`, default on; nested readback verified, native retest pending). |
 | Screenshots, per-window capture, clipboard, session lock | Done; per-window capture canvas and rendering use the same source-output scale, preserving client subsurfaces/popups. |
 | Screen sharing (OBS, Discord) through TideWM's own portal | Done with `--features screencast`. `screencast { chooser_cmd }` runs an external chooser over a versioned JSON protocol (`src/screencast/chooser/`), falling back to the built-in picker on any failure; restore tokens and a new built-in picker look are still to do. Casts offer a framerate range up to the shown output's refresh (`screencast { max_fps }` caps it) and pace at the negotiated rate. |
+| Global shortcuts portal (Discord push-to-talk, OBS hotkeys) | `org.freedesktop.impl.portal.GlobalShortcuts` version 1 with `--features screencast`, on the same DBus connection as the ScreenCast backend (`src/screencast/global_shortcuts_portal.rs`). Sessions and triggers live on the compositor thread (`src/tide_core/global_shortcuts/`); press and release emit `Activated` and `Deactivated`. Unit tested and checked nested over `busctl`; native check with real Discord pending. |
 | IPC and `tidectl`: windows with geometry and Scroll position, outputs, layers, an event stream for windows, workspaces, focus, monitors, modes, engine and Scroll, plus `doctor`, `report`, `perf` | Done |
 | Water stack: ripples, wave transitions, water/frost glass, shadows, gradient borders, viscosity, sway, buoyancy, caustics, currents | Done |
 | Animated border pacing | `border { animation_fps }` (default 60, `0` follows refresh): an output whose only animation is a border draws one frame per border step, woken by the udev maintenance timer or the winit tick, with the border clock quantized to `1/fps`; any other animation keeps the output's full-rate chain. Unit tested and checked nested; native retest pending. |
@@ -293,7 +294,7 @@ sudo cp share/xdg-desktop-portal/tidewm.portal /usr/share/xdg-desktop-portal/por
 sudo cp share/xdg-desktop-portal/tidewm-portals.conf /usr/share/xdg-desktop-portal/
 ```
 
-Everything except screen sharing (file chooser, settings, printing) goes to `xdg-desktop-portal-gtk`, so install it too. Log in through TideWM's own session entry so the portal sees `XDG_CURRENT_DESKTOP=tidewm`. Frames travel over shared memory; DMA-BUF export is off.
+The same build and files also route the GlobalShortcuts portal to TideWM, so Discord push-to-talk and OBS hotkeys work while another window has focus. Everything except screen sharing and global shortcuts (file chooser, settings, printing) goes to `xdg-desktop-portal-gtk`, so install it too. Log in through TideWM's own session entry so the portal sees `XDG_CURRENT_DESKTOP=tidewm`. Frames travel over shared memory; DMA-BUF export is off.
 
 ## Roadmap
 

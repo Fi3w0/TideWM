@@ -565,6 +565,7 @@ impl Tide {
             next_ui_node_id: 1_000,
             #[cfg(feature = "screencast")]
             screencast: None,
+            global_shortcuts: Default::default(),
             #[cfg(feature = "accessibility")]
             accessibility: None,
             #[cfg(feature = "accessibility")]

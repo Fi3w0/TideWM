@@ -839,6 +839,8 @@ impl Tide {
     /// eats a release mid-chord is the same shape of problem.
     pub(crate) fn release_stuck_keys(&mut self) {
         self.clear_dpms_wake_keys();
+        // A held push-to-talk must not stay keyed when its release is lost.
+        self.release_global_shortcuts();
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
@@ -964,6 +966,7 @@ impl Tide {
                 #[cfg(not(feature = "accessibility"))]
                 let a11y_block = false;
 
+                let time_ms = time.micros() / 1000;
                 let keyboard = self.seat.get_keyboard().unwrap();
                 keyboard.input_from_source::<(), _>(
                     source,
@@ -1068,6 +1071,9 @@ impl Tide {
                         }
 
                         if key_state != KeyState::Pressed {
+                            if data.release_global_shortcut(handle.raw_code().raw(), time_ms) {
+                                return FilterResult::Intercept(());
+                            }
                             let released_syms = all_layout_syms(&handle);
                             let mut released_helper = false;
                             for keysym in &released_syms {
@@ -1288,7 +1294,21 @@ impl Tide {
                         match action {
                             Some(action) => {
                                 tracing::trace!("Matched keybind action");
-                                data.run_action(action);
+                                let code = handle.raw_code().raw();
+                                if !data.press_global_shortcut_bind(&action, code, time_ms) {
+                                    data.run_action(action);
+                                }
+                                FilterResult::Intercept(())
+                            }
+                            // A portal app's own trigger, when no Wave bind took the key.
+                            None if data.press_global_shortcut(
+                                handle.raw_code().raw(),
+                                keysym,
+                                latin_keysym,
+                                modifiers,
+                                time_ms,
+                            ) =>
+                            {
                                 FilterResult::Intercept(())
                             }
                             None => {
@@ -1298,7 +1318,7 @@ impl Tide {
                                 // stored under every layout alias so the
                                 // release below can clear all of them).
                                 let helper_syms = all_layout_syms(&handle);
-                                if table.iter().any(|bind| {
+                                if data.keybind_table().iter().any(|bind| {
                                     helper_syms.iter().any(|sym| bind.uses_helper_key(*sym))
                                 }) {
                                     data.input.helper_keys_down.extend(helper_syms);
@@ -3217,6 +3237,7 @@ impl Tide {
                     self.activate_toplevel(&surface);
                 }
             }
+            Action::GlobalShortcut(target) => self.activate_global_shortcut(&target),
             Action::ScreencastStop(id) => {
                 if let Err(err) = self.stop_screencast(id) {
                     tracing::warn!(id, %err, "Failed to stop screencast");

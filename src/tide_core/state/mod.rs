@@ -844,6 +844,8 @@ pub struct Tide {
     /// `screencast` feature is off. See `src/screencast/mod.rs`.
     #[cfg(feature = "screencast")]
     pub screencast: Option<crate::screencast::ScreencastState>,
+    /// Portal global shortcut sessions; see `global_shortcuts`.
+    pub global_shortcuts: crate::tide_core::global_shortcuts::GlobalShortcuts,
 
     /// `org.freedesktop.a11y.KeyboardMonitor` DBus service handle. `None`
     /// until `main.rs` assigns it and always `None` when the

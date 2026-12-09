@@ -434,6 +434,9 @@ pub enum Action {
     ToggleTag(String),
     /// Stops one active screencast session by its numeric IPC id.
     ScreencastStop(u64),
+    /// A portal global shortcut, `global-shortcut:<app_id>:<id>`: a Wave
+    /// bind becomes its trigger, IPC fires it once.
+    GlobalShortcut(crate::tide_core::global_shortcuts::ShortcutTarget),
     Quit,
 }
 
@@ -580,50 +583,6 @@ pub(super) fn parse_keybind(
     })
 }
 
-/// Parses the modifier-only side of compositor mouse bindings. An empty
-/// modifier is rejected deliberately: otherwise an ordinary click would
-/// unexpectedly start moving or resizing a window.
-pub(super) fn parse_modifiers(value: &str) -> Option<Mods> {
-    let mut mods = Mods::default();
-    let mut saw_modifier = false;
-
-    for part in value.split('+') {
-        match part.trim().to_lowercase().as_str() {
-            "super" | "logo" | "mod4" => mods.logo = true,
-            "ctrl" | "control" => mods.ctrl = true,
-            "alt" | "mod1" => mods.alt = true,
-            "shift" => mods.shift = true,
-            _ => return None,
-        }
-        saw_modifier = true;
-    }
-
-    saw_modifier.then_some(mods)
-}
-
-/// Parses a `minimap.key`-style hold chord: modifiers plus exactly one
-/// ordinary trigger key, no multi-key helper support (unlike
-/// `parse_keybind`'s `held_keysyms`) -- a hold gesture only needs to know
-/// its own single terminal key, not a chain of helper modifiers.
-pub(super) fn parse_simple_chord(combo: &str) -> Option<(Mods, Keysym)> {
-    let mut mods = Mods::default();
-    let mut key_name = None;
-
-    for part in combo.split('+') {
-        match part.trim().to_lowercase().as_str() {
-            "super" | "logo" | "mod4" => mods.logo = true,
-            "ctrl" | "control" => mods.ctrl = true,
-            "alt" | "mod1" => mods.alt = true,
-            "shift" => mods.shift = true,
-            other if key_name.is_none() => key_name = Some(other.to_string()),
-            _ => return None,
-        }
-    }
-
-    let keysym = xkb::keysym_from_name(&key_name?, xkb::KEYSYM_CASE_INSENSITIVE);
-    (keysym.raw() != 0).then_some((mods, keysym))
-}
-
 /// Keys almost never meant to be bound bare (no modifier) in the base
 /// keybind table: doing so steals that key from every focused client,
 /// including plain typing. Single ASCII letters/digits plus the common
@@ -645,7 +604,9 @@ pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
 /// string syntax used in binds, so anything a keybind can trigger is
 /// IPC-addressable for free, including actions added by later phases.
 pub(crate) fn parse_action(action: &str) -> Option<Action> {
-    if let Some(parsed) = parse_workspace_action(action) {
+    if let Some(parsed) = parse_workspace_action(action)
+        .or_else(|| crate::tide_core::global_shortcuts::ShortcutTarget::parse_action(action))
+    {
         return Some(parsed);
     }
     if let Some(request) = super::overview::parse_overview_action(action) {

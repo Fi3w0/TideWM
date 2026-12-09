@@ -30,6 +30,8 @@ QUERIES:
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
     screencasts         list live screencast sessions (requires the screencast feature)
+    global-shortcuts    portal global shortcut sessions, each shortcut's trigger or
+                        why it has none (requires the screencast feature)
     overview [open|close|toggle] [rows|spread]
                         the live overview's state; with a word, open, close or toggle it
                         (`rows` or `spread` after open or toggle picks the mode)
@@ -112,6 +114,8 @@ ACTIONS:
         tidectl spawn <cmd...>             same as "spawn:<cmd...>"
         tidectl mode <name>                same as "mode:<name>"
         tidectl screencast stop <ID>       same as "screencast-stop:<ID>"
+        tidectl global-shortcut <app>:<id> fire a portal shortcut once (press and release),
+                                           same as "global-shortcut:<app>:<id>"
         tidectl action <string>            explicit passthrough
         tidectl reload                     same as "reload-config"
         tidectl batch <action>...          validate then execute up to 128 actions

@@ -8,6 +8,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 - With the `accessibility` feature, the screen reader no longer grabs or sees keys while the focused window holds a keyboard-shortcuts inhibitor, such as a virtual machine or remote desktop, so those keys reach the window.
 - The Lua memory cap for Wave scripts is now 256 MiB (it was 64 MiB) and has a setting: `lua_memory_limit = 512MiB` (from `1MiB` to just under `4GiB`). A script that goes past it gets a Lua error, the compositor keeps running and logs a warning once.
 - Under Ocean, a bar that speaks `ext-workspace-v1` (waybar's workspaces module, for example) now shows the open apps as its workspaces, and clicking one centres the camera on that app, like the number keys. Before, it showed an empty list. Clicking never switches a hidden Classic workspace or runs a `workspace_rule` command.
+- Global shortcuts through the portal. Discord push-to-talk, OBS hotkeys and other apps that use the GlobalShortcuts portal now work while another window has focus: holding the key keeps the shortcut active and releasing it ends it, and the key never reaches the focused window. An app gets the trigger it asks for when no Wave bind or other app uses it; otherwise give it one with `bind <chord> { "global-shortcut:<app_id>:<id>" }`. `tidectl global-shortcuts` lists every shortcut, its trigger and why one has none. Needs the `screencast` build and the updated portal files.
 
 ## 0.92.29 · 2026-12-09: Live overview, spread, portal restore, refresh-rate casts and Wave upgrades
 

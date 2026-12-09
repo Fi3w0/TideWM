@@ -10,6 +10,7 @@ pub(crate) mod config;
 #[cfg(all(test, any(feature = "screencast", feature = "accessibility")))]
 pub(crate) mod dbus_introspection_test;
 pub(crate) mod ebb;
+pub(crate) mod global_shortcuts;
 pub(crate) mod input;
 pub(crate) mod input_device_config;
 pub(crate) mod input_pointer_class;
