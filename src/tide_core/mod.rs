@@ -30,6 +30,7 @@ pub(crate) mod redraw;
 pub(crate) mod redraw_sources;
 pub(crate) mod scroll;
 pub(crate) mod snap;
+pub(crate) mod split_ratio;
 pub(crate) mod state;
 pub(crate) mod tools;
 pub(crate) mod wave;
