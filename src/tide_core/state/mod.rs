@@ -25,7 +25,6 @@ mod fractional_scale;
 mod init;
 mod ipc;
 mod layer_visibility;
-pub(crate) use layer_visibility::LayerVisibility;
 mod lid;
 mod lua_session;
 mod ocean;
@@ -620,7 +619,7 @@ pub struct Tide {
     /// same output; this set is the separate protocol-mapping signal used
     /// for focus and commit transitions.
     pub unmapped_layer_surfaces: HashSet<WlSurface>,
-    pub(crate) layer_visibility: LayerVisibility,
+    pub(crate) layer_visibility: layer_visibility::LayerVisibility,
     /// `wp_viewporter`: no handler logic of our own (`on_commit_buffer_handler`,
     /// already wired into `handlers/compositor.rs`, validates viewport state on
     /// every commit for us), but `xwayland-satellite` hard-requires the global
