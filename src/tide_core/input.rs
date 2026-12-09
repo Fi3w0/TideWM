@@ -1620,15 +1620,14 @@ impl Tide {
                     return;
                 }
 
-                // The screencast source picker is modal: a press on a row
-                // shares it, the Cancel button (or the panel's outside)
-                // cancels, and nothing reaches a client while it is open.
+                // The screencast source picker is modal: a press selects a
+                // source, its buttons act on release, a press outside the
+                // panel cancels, and nothing reaches a client while it is open.
                 #[cfg(feature = "screencast")]
                 if self.screencast_picker.is_some() {
-                    if button_state == ButtonState::Pressed {
-                        let loc = self.seat.get_pointer().unwrap().current_location();
-                        self.handle_screencast_picker_button((loc.x, loc.y));
-                    }
+                    let loc = self.seat.get_pointer().unwrap().current_location();
+                    let pressed = button_state == ButtonState::Pressed;
+                    self.handle_screencast_picker_button((loc.x, loc.y), pressed);
                     return;
                 }
 

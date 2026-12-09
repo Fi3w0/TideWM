@@ -289,6 +289,10 @@ pub struct Tide {
     pub depth_deck_overlay: Option<crate::depth_deck::DepthDeckOverlay>,
     #[cfg(feature = "screencast")]
     pub(crate) screencast_picker: Option<crate::source_picker::SourcePicker>,
+    /// An answered picker fading out, and when it was answered.
+    #[cfg(feature = "screencast")]
+    pub(crate) screencast_picker_closing:
+        Option<(crate::source_picker::SourcePicker, std::time::Instant)>,
     /// `Some` when `show_welcome_hint` was still on at startup (`main.rs`).
     /// Built once, static content -- `should_show_welcome_hint` decides
     /// per-frame whether the render call sites actually draw it, this

@@ -1,13 +1,14 @@
-//! The picker's interaction state: which tab shows, what is selected and
-//! hovered, the restore checkbox and the grid's scroll.
+//! The picker's interaction state: which tab shows, what is selected,
+//! hovered and pressed, the remember switch and the content's scroll.
 //!
-//! Keys and pointer presses become an [`Outcome`]; the picker answers the
-//! portal on `Share` or `Cancel`. Nothing here draws or reads the
-//! compositor, so the rules are testable on their own.
+//! Keys and pointer buttons become an [`Outcome`]; the picker answers the
+//! portal on `Share` or `Cancel`. Sources select on press; buttons act on
+//! release over the same button, as buttons do elsewhere. Nothing here
+//! draws or reads the compositor, so the rules are testable on their own.
 
 use std::time::{Duration, Instant};
 
-use super::geometry::{Hit, Layout, Rect};
+use super::geometry::{Hit, Layout, Rect, RING_ROOM};
 
 /// Two presses on the same item within this window share it.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -42,20 +43,24 @@ pub(crate) struct Model {
     pub(crate) selected: Vec<Option<usize>>,
     pub(crate) scroll: Vec<i32>,
     pub(crate) hovered: Option<Hit>,
+    /// The button held down, which acts if released over itself.
+    pub(crate) pressed: Option<Hit>,
     pub(crate) remember: bool,
-    pub(crate) checkbox: bool,
+    /// Whether the remember switch shows at all.
+    pub(crate) toggle: bool,
     last_click: Option<(usize, usize, Instant)>,
 }
 
 impl Model {
-    pub(crate) fn new(tabs: usize, checkbox: bool, remember: bool) -> Self {
+    pub(crate) fn new(tabs: usize, toggle: bool, remember: bool) -> Self {
         Self {
             active: 0,
             selected: vec![None; tabs],
             scroll: vec![0; tabs],
             hovered: None,
+            pressed: None,
             remember,
-            checkbox,
+            toggle,
             last_click: None,
         }
     }
@@ -75,7 +80,7 @@ impl Model {
         match key {
             Key::Escape => Outcome::Cancel,
             Key::Enter if self.selection().is_some() => Outcome::Share,
-            Key::Space if self.checkbox => {
+            Key::Space if self.toggle => {
                 self.remember = !self.remember;
                 Outcome::Redraw
             }
@@ -118,10 +123,9 @@ impl Model {
             return Outcome::Cancel;
         };
         match layout.hit(local, self.active, self.scroll()) {
-            Some(Hit::Cancel) => Outcome::Cancel,
-            Some(Hit::Share) if self.selection().is_some() => Outcome::Share,
-            Some(Hit::Checkbox) => {
-                self.remember = !self.remember;
+            Some(Hit::Share) if self.selection().is_none() => Outcome::Unchanged,
+            Some(hit @ (Hit::Close | Hit::Cancel | Hit::Share | Hit::Toggle)) => {
+                self.pressed = Some(hit);
                 Outcome::Redraw
             }
             Some(Hit::Tab(tab)) => self.switch_tab(tab),
@@ -141,7 +145,28 @@ impl Model {
         }
     }
 
-    /// Scrolls the grid by a wheel amount (positive is down).
+    /// A button release: the pressed button acts when the pointer is still
+    /// over it.
+    pub(crate) fn release(&mut self, layout: &Layout, local: Option<(f64, f64)>) -> Outcome {
+        let Some(pressed) = self.pressed.take() else {
+            return Outcome::Unchanged;
+        };
+        let over = local.and_then(|local| layout.hit(local, self.active, self.scroll()));
+        if over != Some(pressed) {
+            return Outcome::Redraw;
+        }
+        match pressed {
+            Hit::Close | Hit::Cancel => Outcome::Cancel,
+            Hit::Share if self.selection().is_some() => Outcome::Share,
+            Hit::Toggle => {
+                self.remember = !self.remember;
+                Outcome::Redraw
+            }
+            _ => Outcome::Redraw,
+        }
+    }
+
+    /// Scrolls the content by a wheel amount (positive is down).
     pub(crate) fn wheel(&mut self, layout: &Layout, amount: f64) -> Outcome {
         let max = layout.max_scroll(self.active);
         let Some(scroll) = self.scroll.get_mut(self.active) else {
@@ -257,10 +282,12 @@ impl Model {
         let Some(scroll) = self.scroll.get_mut(self.active) else {
             return;
         };
-        if rect.y < *scroll {
-            *scroll = rect.y;
-        } else if rect.bottom() > *scroll + layout.grid.h {
-            *scroll = rect.bottom() - layout.grid.h;
+        // The selection ring sits just outside the item.
+        let (top, bottom) = (rect.y - RING_ROOM, rect.bottom() + RING_ROOM);
+        if top < *scroll {
+            *scroll = top;
+        } else if bottom > *scroll + layout.content.h {
+            *scroll = bottom - layout.content.h;
         }
         *scroll = (*scroll).clamp(0, max);
     }

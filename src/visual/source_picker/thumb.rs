@@ -4,7 +4,7 @@
 //! its card and cut to the grid: the same building blocks as the live
 //! overview's cards. A screen preview is a downscaled copy of the output's
 //! last capture, refreshed a few times a second while the picker is open.
-//! Both keep the source's aspect ratio and fit inside the 16:9 box.
+//! Both keep the source's aspect ratio and fit inside their box.
 
 use smithay::{
     backend::allocator::Fourcc,
@@ -61,7 +61,7 @@ pub(crate) fn window_elements(
     window: &Window,
     surface: &WlSurface,
     (thumb, clip): (Rect, Rect),
-    scale: f64,
+    (scale, alpha): (f64, f32),
     program: &GlesTexProgram,
 ) -> Vec<OutputRenderElements> {
     let geometry = window.geometry();
@@ -94,7 +94,7 @@ pub(crate) fn window_elements(
             surface,
             location,
             output_scale,
-            1.0,
+            alpha,
             Kind::Unspecified,
         );
     surfaces
@@ -150,9 +150,8 @@ impl ScreenThumb {
     pub(crate) fn element(
         &self,
         renderer: &mut GlesRenderer,
-        thumb: Rect,
-        clip: Rect,
-        scale: f64,
+        (thumb, clip): (Rect, Rect),
+        (scale, alpha): (f64, f32),
     ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
         let (w, h) = self.logical;
         let fitted = Rect::new(
@@ -161,30 +160,46 @@ impl ScreenThumb {
             w,
             h,
         );
-        let visible = fitted.intersect(&clip)?;
-        let (bx, by) = (
-            self.pixels.0 as f64 / w.max(1) as f64,
-            self.pixels.1 as f64 / h.max(1) as f64,
-        );
-        let src = Rectangle::<f64, Logical>::new(
-            (
-                (visible.x - fitted.x) as f64 * bx,
-                (visible.y - fitted.y) as f64 * by,
-            )
-                .into(),
-            (visible.w as f64 * bx, visible.h as f64 * by).into(),
-        );
-        MemoryRenderBufferRenderElement::from_buffer(
+        clipped(
             renderer,
-            (visible.x as f64 * scale, visible.y as f64 * scale),
-            &self.buffer,
-            None,
-            Some(src),
-            Some((visible.w, visible.h).into()),
-            Kind::Unspecified,
+            (&self.buffer, self.pixels),
+            (fitted, clip),
+            (scale, alpha),
         )
-        .ok()
     }
+}
+
+/// A memory buffer of `pixels` size filling the output-local logical
+/// `rect`, cut to `clip`, at `alpha`.
+pub(crate) fn clipped(
+    renderer: &mut GlesRenderer,
+    (buffer, pixels): (&MemoryRenderBuffer, (i32, i32)),
+    (rect, clip): (Rect, Rect),
+    (scale, alpha): (f64, f32),
+) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
+    let visible = rect.intersect(&clip)?;
+    let (bx, by) = (
+        pixels.0 as f64 / rect.w.max(1) as f64,
+        pixels.1 as f64 / rect.h.max(1) as f64,
+    );
+    let src = Rectangle::<f64, Logical>::new(
+        (
+            (visible.x - rect.x) as f64 * bx,
+            (visible.y - rect.y) as f64 * by,
+        )
+            .into(),
+        (visible.w as f64 * bx, visible.h as f64 * by).into(),
+    );
+    MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        (visible.x as f64 * scale, visible.y as f64 * scale),
+        buffer,
+        Some(alpha),
+        Some(src),
+        Some((visible.w, visible.h).into()),
+        Kind::Unspecified,
+    )
+    .ok()
 }
 
 /// Box-filters an ARGB8888 frame down to `size`, opaque, with its corners

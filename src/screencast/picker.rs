@@ -14,6 +14,7 @@ use smithay::{
 };
 
 use super::{
+    app_info::AppDirectory,
     chooser::{offer::build_choices, PickerPrompt, MONITOR, VIRTUAL},
     ScreencastSource, SourceChoice,
 };
@@ -106,19 +107,33 @@ impl Tide {
             let _ = response.send(None);
             return;
         };
+        let scale = ui_output.current_scale().fractional_scale();
+        // Icons are drawn at most 44 logical pixels big.
+        let mut apps = AppDirectory::new((44.0 * scale).ceil() as u32);
+        let app_id = prompt.app_id.as_deref().map(str::trim).unwrap_or_default();
+        let app = apps.lookup(app_id);
+        let app_name = app.name.unwrap_or_else(|| {
+            if app_id.is_empty() {
+                "An app".to_string()
+            } else {
+                app_id.to_string()
+            }
+        });
         let setup = PickerSetup {
             output_name: ui_output.name(),
             output_geometry: ui_geometry,
-            scale: ui_output.current_scale().fractional_scale(),
-            app_name: prompt.app_id,
+            scale,
+            app_name,
+            app_icon: app.icon,
             // A token is only worth offering when restore is on.
             persist: prompt.persist && self.config.screencast.restore,
             remember: self.config.screencast.remember_default,
         };
-        let texts = self.picker_card_texts(&choices);
+        let texts = self.picker_card_texts(&choices, &mut apps);
         let picker = SourcePicker::new(setup, choices, texts, response);
         let serial = picker.serial();
         self.screencast_picker = Some(picker);
+        self.screencast_picker_closing = None;
         // The picker swallows touches and pen tips from here on, and no
         // client keeps the pointer under it.
         self.end_input_sequences();
@@ -127,20 +142,31 @@ impl Tide {
         self.request_redraw();
     }
 
-    fn picker_card_texts(&self, choices: &[SourceChoice]) -> Vec<CardText> {
+    fn picker_card_texts(
+        &self,
+        choices: &[SourceChoice],
+        apps: &mut AppDirectory,
+    ) -> Vec<CardText> {
         choices
             .iter()
             .map(|choice| match (&choice.source, choice.source_type) {
                 (_, VIRTUAL) => CardText {
-                    title: "Share virtual screen".to_string(),
-                    detail: "Creates an extra screen just for sharing.".to_string(),
+                    title: "Share a new virtual screen instead".to_string(),
+                    detail: String::new(),
+                    icon: None,
+                    desk: None,
                 },
-                (ScreencastSource::Output(name), _) => CardText {
-                    title: self
-                        .output_by_name(name)
-                        .map_or_else(|| choice.label.clone(), |output| monitor_title(&output)),
-                    detail: screen_detail(choice),
-                },
+                (ScreencastSource::Output(name), _) => {
+                    let output = self.output_by_name(name);
+                    CardText {
+                        title: output
+                            .as_ref()
+                            .map_or_else(|| choice.label.clone(), monitor_title),
+                        detail: screen_detail(choice),
+                        icon: None,
+                        desk: output.and_then(|output| self.space.output_geometry(&output)),
+                    }
+                }
                 (ScreencastSource::Window(id), _) => {
                     let surface = self.window_surface_by_id(*id);
                     let app_id = surface
@@ -152,12 +178,13 @@ impl Tide {
                         .filter(|title| !title.trim().is_empty())
                         .or_else(|| app_id.clone())
                         .unwrap_or_else(|| "Window".to_string());
+                    let app = apps.lookup(app_id.as_deref().unwrap_or_default());
+                    let app_name = app.name.or(app_id).unwrap_or_default();
                     CardText {
                         title: crate::text::bounded_text(&title, MAX_CARD_TEXT),
-                        detail: crate::text::bounded_text(
-                            app_id.as_deref().unwrap_or_default(),
-                            MAX_CARD_TEXT,
-                        ),
+                        detail: crate::text::bounded_text(&app_name, MAX_CARD_TEXT),
+                        icon: app.icon,
+                        desk: None,
                     }
                 }
             })
@@ -169,8 +196,14 @@ impl Tide {
             PickerAction::None => {}
             PickerAction::Redraw => self.request_redraw(),
             PickerAction::Share | PickerAction::Cancel => {
-                if let Some(picker) = self.screencast_picker.take() {
-                    picker.complete(action == PickerAction::Share);
+                if let Some(mut picker) = self.screencast_picker.take() {
+                    picker.finish(action == PickerAction::Share);
+                    // It fades out when animations are on.
+                    self.screencast_picker_closing = self
+                        .config
+                        .animations
+                        .enabled
+                        .then(|| (picker, Instant::now()));
                 }
                 self.queue_pointer_focus_refresh();
                 self.request_redraw();
@@ -218,14 +251,23 @@ impl Tide {
         }
     }
 
-    /// Returns true when the picker consumed the press: a card selects (a
-    /// second press shares), the controls do what they say, and a press
-    /// outside the panel cancels, same as KDE's picker.
-    pub(crate) fn handle_screencast_picker_button(&mut self, global: (f64, f64)) -> bool {
+    /// Returns true when the picker consumed the button: a press on a
+    /// source selects it (a second press shares), a button acts when
+    /// released over itself, and a press outside the panel cancels, same as
+    /// KDE's picker.
+    pub(crate) fn handle_screencast_picker_button(
+        &mut self,
+        global: (f64, f64),
+        pressed: bool,
+    ) -> bool {
         let Some(picker) = self.screencast_picker.as_mut() else {
             return false;
         };
-        let action = picker.press(global, Instant::now());
+        let action = if pressed {
+            picker.press(global, Instant::now())
+        } else {
+            picker.release(global)
+        };
         self.picker_action(action);
         true
     }
@@ -246,20 +288,27 @@ impl Tide {
     }
 }
 
-/// The monitor's model and connector, or the connector alone.
+/// The monitor's EDID make and model, or its connector name.
 fn monitor_title(output: &Output) -> String {
-    let name = output.name();
-    let model = output.physical_properties().model;
-    let model = model.trim();
-    if model.is_empty() || model.eq_ignore_ascii_case("unknown") {
-        return name;
-    }
-    crate::text::bounded_text(&format!("{model} ({name})"), MAX_CARD_TEXT)
+    let properties = output.physical_properties();
+    let known = |value: &str| {
+        let value = value.trim();
+        (!value.is_empty() && !value.eq_ignore_ascii_case("unknown")).then(|| value.to_string())
+    };
+    let title = match (known(&properties.make), known(&properties.model)) {
+        (Some(make), Some(model)) if model.to_lowercase().starts_with(&make.to_lowercase()) => {
+            model
+        }
+        (Some(make), Some(model)) => format!("{make} {model}"),
+        (None, Some(model)) => model,
+        _ => output.name(),
+    };
+    crate::text::bounded_text(&title, MAX_CARD_TEXT)
 }
 
-/// "W x H · R Hz" for a screen, without the rate when it is unknown.
+/// "W × H · R Hz" for a screen, without the rate when it is unknown.
 fn screen_detail(choice: &SourceChoice) -> String {
-    let size = format!("{} x {}", choice.width, choice.height);
+    let size = format!("{} \u{d7} {}", choice.width, choice.height);
     match choice.refresh_mhz.filter(|mhz| *mhz > 0) {
         Some(mhz) if choice.source_type == MONITOR => {
             format!("{size} \u{b7} {} Hz", (mhz + 500) / 1000)

@@ -5,9 +5,14 @@
 //! refresh timer so it keeps drawing. Monitor cards show a capture of the
 //! output through the regular capture path (privacy exclusions included,
 //! and never the picker itself), taken a few times a second and downscaled
-//! into the card.
+//! into the card. The fade in and out and the dim on every output are
+//! drawn here too.
 
-use std::{collections::HashMap, sync::atomic::Ordering, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     backend::renderer::gles::GlesRenderer,
@@ -25,9 +30,18 @@ use crate::{
 
 /// How often monitor previews refresh and hidden windows get a frame.
 const REFRESH: Duration = Duration::from_millis(250);
+/// The picker's fade in and out, before `animations.slowdown`.
+const FADE: Duration = Duration::from_millis(160);
+
+/// Cubic ease-out over `t` in `0..=1`.
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
 
 impl Tide {
-    /// The picker's thumbnails and panel for `output`, frontmost first.
+    /// The picker for `output`, frontmost first: on its own output the
+    /// badges, thumbnails, panel and shadow, then on every output the dim.
+    /// With animations on it fades in, and an answered picker fades out.
     pub(crate) fn screencast_picker_frame(
         &mut self,
         output: &Output,
@@ -36,23 +50,32 @@ impl Tide {
         if !matches!(self.session_lock, SessionLock::Unlocked) {
             return Vec::new();
         }
-        let Some(picker) = self
-            .screencast_picker
-            .as_ref()
-            .filter(|picker| picker.output_name() == output.name())
-        else {
-            return Vec::new();
+        let animate = self.config.animations.enabled;
+        let fade = FADE.mul_f32(self.config.animations.slowdown.max(0.1));
+        let progress = |since: Instant| {
+            if animate {
+                (since.elapsed().as_secs_f32() / fade.as_secs_f32()).min(1.0)
+            } else {
+                1.0
+            }
         };
-        let windows: Vec<(usize, Option<Window>)> = picker
-            .visible_windows()
-            .into_iter()
-            .map(|(choice, id)| {
-                let window = self
-                    .window_surface_by_id(id)
-                    .and_then(|surface| self.mapped_toplevel_window(&surface));
-                (choice, window)
-            })
-            .collect();
+        let (closing, eased) = match (&self.screencast_picker, &self.screencast_picker_closing) {
+            (Some(picker), _) => (false, ease_out(progress(picker.opened()))),
+            (None, Some((_, since))) => {
+                let done = progress(*since);
+                if done >= 1.0 {
+                    self.screencast_picker_closing = None;
+                    self.request_redraw();
+                    return Vec::new();
+                }
+                (true, 1.0 - ease_out(done))
+            }
+            (None, None) => return Vec::new(),
+        };
+        if eased < 1.0 || closing {
+            self.request_output_redraw(output);
+        }
+        let windows = self.picker_windows(output, closing);
         let program = if windows.is_empty() {
             None
         } else {
@@ -62,10 +85,53 @@ impl Tide {
             )
         };
         let scale = output.current_scale().fractional_scale();
-        let Some(picker) = self.screencast_picker.as_mut() else {
+        let size = self
+            .space
+            .output_geometry(output)
+            .map_or((0, 0), |geometry| (geometry.size.w, geometry.size.h));
+        let picker = if closing {
+            self.screencast_picker_closing
+                .as_mut()
+                .map(|(picker, _)| picker)
+        } else {
+            self.screencast_picker.as_mut()
+        };
+        let Some(picker) = picker else {
             return Vec::new();
         };
-        picker.frame_elements(renderer, scale, &windows, program.as_ref())
+        let mut elements = if picker.output_name() == output.name() {
+            picker.frame_elements(renderer, (scale, eased), &windows, program.as_ref())
+        } else {
+            Vec::new()
+        };
+        let dim = picker.dim_element(&output.name(), size, (scale, eased));
+        elements.push(OutputRenderElements::Dim(dim));
+        elements
+    }
+
+    /// The mapped window behind each visible window card of the picker
+    /// (open or `closing`) shown on `output`.
+    fn picker_windows(&self, output: &Output, closing: bool) -> Vec<(usize, Option<Window>)> {
+        let picker = if closing {
+            self.screencast_picker_closing
+                .as_ref()
+                .map(|(picker, _)| picker)
+        } else {
+            self.screencast_picker.as_ref()
+        };
+        let Some(picker) = picker.filter(|picker| picker.output_name() == output.name()) else {
+            return Vec::new();
+        };
+        picker
+            .visible_windows()
+            .into_iter()
+            .map(|(choice, id)| {
+                let window = self
+                    .window_surface_by_id(id)
+                    .and_then(|surface| self.mapped_toplevel_window(&surface));
+                (choice, window)
+            })
+            .collect()
     }
 
     /// Starts the refresh timer for the picker `serial`. It stops itself

@@ -2,7 +2,8 @@
 //! and draws at the output's scale, so the picker stays sharp on HiDPI.
 //!
 //! Shapes are antialiased by coverage: rounded rects reuse the toast's
-//! rounded-rect coverage, and strokes and arcs use their distance fields.
+//! rounded-rect coverage, and strokes use their distance fields. Hairlines
+//! snap to whole physical pixels so they stay crisp at fractional scales.
 //! An optional clip keeps grid content inside the scrolling viewport.
 
 use fontdue::Font;
@@ -153,6 +154,85 @@ impl Canvas {
         });
     }
 
+    /// A horizontal hairline `w` long at logical `(x, y)`: whole physical
+    /// pixels, as thick as the scale rounds to, so it stays crisp.
+    pub(crate) fn hline(&mut self, x: i32, y: i32, w: i32, color: Rgba) {
+        let y0 = self.px(y);
+        let t = (self.k.round() as i32).max(1);
+        self.shade((self.px(x), y0, self.px(x + w), y0 + t), color, |_, _| 1.0);
+    }
+
+    /// [`Self::ring`] drawn in dashes of `dash` logical pixels with `gap`
+    /// between them, spaced evenly around the outline.
+    pub(crate) fn dashed_ring(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        dash: f32,
+        gap: f32,
+        color: Rgba,
+    ) {
+        let (x0, y0, x1, y1) = self.bounds(rect);
+        let t = (self.k.round() as i32).max(1);
+        let r = self
+            .pxf(radius)
+            .min((x1 - x0) as f32 / 2.0)
+            .min((y1 - y0) as f32 / 2.0);
+        let inner = (x0 + t, y0 + t, x1 - t, y1 - t);
+        let half = t as f32 / 2.0;
+        // The centerline the dashes run along.
+        let (cx0, cy0, cx1, cy1) = (
+            x0 as f32 + half,
+            y0 as f32 + half,
+            x1 as f32 - half,
+            y1 as f32 - half,
+        );
+        let rc = (r - half).max(0.0);
+        let perimeter =
+            2.0 * ((cx1 - cx0 - 2.0 * rc) + (cy1 - cy0 - 2.0 * rc)) + std::f32::consts::TAU * rc;
+        let period = self.pxf(dash + gap);
+        let period = perimeter / (perimeter / period).round().max(1.0);
+        let on = period * dash / (dash + gap);
+        self.shade((x0, y0, x1, y1), color, |x, y| {
+            let inside = if inner.2 > inner.0 && inner.3 > inner.1 {
+                rounded_coverage(x, y, inner, (r - t as f32).max(0.0))
+            } else {
+                0.0
+            };
+            let cover = (rounded_coverage(x, y, (x0, y0, x1, y1), r) - inside).max(0.0);
+            if cover <= 0.0 {
+                return 0.0;
+            }
+            let along = outline_position(x, y, (cx0, cy0, cx1, cy1), rc);
+            if along.rem_euclid(period) < on {
+                cover
+            } else {
+                0.0
+            }
+        });
+    }
+
+    /// `icon` scaled into `rect` (logical) with its corners rounded.
+    pub(crate) fn image(&mut self, rect: Rect, radius: f32, icon: &super::icon::AppIcon) {
+        let (x0, y0, x1, y1) = self.bounds(rect);
+        let (dw, dh) = ((x1 - x0).max(1), (y1 - y0).max(1));
+        let r = self.pxf(radius);
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        for y in y0.max(cy0)..y1.min(cy1) {
+            for x in x0.max(cx0)..x1.min(cx1) {
+                let mask = rounded_coverage(x as f32 + 0.5, y as f32 + 0.5, (x0, y0, x1, y1), r);
+                if mask <= 0.0 {
+                    continue;
+                }
+                let [pr, pg, pb, pa] = icon.sample((x - x0, y - y0), (dw, dh));
+                if pa <= 0.0 {
+                    continue;
+                }
+                self.blend(x, y, [pr / pa, pg / pa, pb / pa, 1.0], pa * mask);
+            }
+        }
+    }
+
     /// A round-capped line from `a` to `b` in logical coordinates.
     pub(crate) fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, color: Rgba) {
         let k = self.k as f32;
@@ -174,31 +254,6 @@ impl Canvas {
             };
             let (px, py) = (ax + dx * t - x, ay + dy * t - y);
             (half + 0.5 - (px * px + py * py).sqrt()).clamp(0.0, 1.0)
-        });
-    }
-
-    /// The upper-left quarter of a circle's outline around `center`, in
-    /// logical coordinates, with round caps.
-    pub(crate) fn arc(&mut self, center: (f32, f32), radius: f32, width: f32, color: Rgba) {
-        let k = self.k as f32;
-        let (cx, cy, r) = (center.0 * k, center.1 * k, radius * k);
-        let half = (width * k / 2.0).max(0.5);
-        let bounds = (
-            (cx - r - half - 1.0).floor() as i32,
-            (cy - r - half - 1.0).floor() as i32,
-            (cx + half + 1.0).ceil() as i32,
-            (cy + half + 1.0).ceil() as i32,
-        );
-        self.shade(bounds, color, |x, y| {
-            let (dx, dy) = (x - cx, y - cy);
-            let distance = if dx <= 0.0 && dy <= 0.0 {
-                ((dx * dx + dy * dy).sqrt() - r).abs()
-            } else {
-                // Past either end the cap is round.
-                let (ex, ey) = if dx > 0.0 { (0.0, -r) } else { (-r, 0.0) };
-                ((dx - ex).powi(2) + (dy - ey).powi(2)).sqrt()
-            };
-            (half + 0.5 - distance).clamp(0.0, 1.0)
         });
     }
 
@@ -272,6 +327,35 @@ fn rounded_coverage(x: f32, y: f32, (x0, y0, x1, y1): (i32, i32, i32, i32), radi
         y1 - y0,
         radius,
     )
+}
+
+/// How far along a rounded outline (clockwise from the top edge's start)
+/// the point nearest `(x, y)` lies, in physical pixels.
+fn outline_position(x: f32, y: f32, (x0, y0, x1, y1): (f32, f32, f32, f32), r: f32) -> f32 {
+    use std::f32::consts::FRAC_PI_2;
+    let (top, side) = ((x1 - x0 - 2.0 * r).max(0.0), (y1 - y0 - 2.0 * r).max(0.0));
+    let quarter = FRAC_PI_2 * r;
+    let (ix0, iy0, ix1, iy1) = (x0 + r, y0 + r, x1 - r, y1 - r);
+    let (px, py) = (x.clamp(ix0, ix1.max(ix0)), y.clamp(iy0, iy1.max(iy0)));
+    let (dx, dy) = (x - px, y - py);
+    let angle = dy.atan2(dx);
+    if dx == 0.0 && dy < 0.0 {
+        x - ix0
+    } else if dx > 0.0 && dy < 0.0 {
+        top + r * (angle + FRAC_PI_2)
+    } else if dx > 0.0 && dy == 0.0 {
+        top + quarter + (y - iy0)
+    } else if dx > 0.0 {
+        top + quarter + side + r * angle
+    } else if dx == 0.0 && dy > 0.0 {
+        top + 2.0 * quarter + side + (ix1 - x)
+    } else if dx < 0.0 && dy > 0.0 {
+        2.0 * top + 2.0 * quarter + side + r * (angle - FRAC_PI_2)
+    } else if dx < 0.0 && dy == 0.0 {
+        2.0 * top + 3.0 * quarter + side + (iy1 - y)
+    } else {
+        2.0 * top + 3.0 * quarter + 2.0 * side + r * (angle + std::f32::consts::PI)
+    }
 }
 
 /// Width of `text` at a logical font size, in logical pixels.

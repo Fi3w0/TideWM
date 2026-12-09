@@ -17,9 +17,11 @@
 //! here. That channel is the only sanctioned way either thread affects
 //! compositor state.
 
+mod app_info;
 pub(crate) mod chooser;
 mod dbus;
 mod dbus_session;
+mod icon_theme;
 pub(crate) mod ipc;
 mod picker;
 mod picker_thumbs;

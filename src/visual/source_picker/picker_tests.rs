@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::screencast::ScreencastSource;
+use crate::screencast::{chooser::WINDOW, ScreencastSource};
 
 fn choice(source: ScreencastSource, source_type: u32) -> SourceChoice {
     SourceChoice {
@@ -30,6 +30,9 @@ fn texts(choices: &[SourceChoice]) -> Vec<CardText> {
         .map(|index| CardText {
             title: format!("source {index}"),
             detail: String::new(),
+            icon: None,
+            desk: (choices[index].source_type == MONITOR)
+                .then(|| Rectangle::new((0, 0).into(), (1920, 1080).into())),
         })
         .collect()
 }
@@ -44,7 +47,8 @@ fn make(
         output_name: "test-output".into(),
         output_geometry: Rectangle::new(origin.into(), (1920, 1080).into()),
         scale: 1.0,
-        app_name: Some("OBS Studio".into()),
+        app_name: "OBS Studio".into(),
+        app_icon: None,
         persist,
         remember: true,
     };
@@ -69,11 +73,18 @@ fn screens_and_windows_get_their_own_tabs() {
         .iter()
         .map(|entry| (entry.choice, entry.kind))
         .collect();
-    assert_eq!(screens, [(1, ItemKind::Card), (3, ItemKind::Option)]);
+    let desk = Rect::new(0, 0, 1920, 1080);
+    assert_eq!(
+        screens,
+        [(1, ItemKind::Monitor(desk)), (3, ItemKind::Virtual)]
+    );
+    // The virtual button is not a screen in the tab's count.
+    assert_eq!((picker.tabs[0].count, picker.tabs[1].count), (1, 2));
     // Windows are ordered by id, not by the hash map they came from.
     let windows: Vec<usize> = picker.tabs[1].entries.iter().map(|e| e.choice).collect();
     assert_eq!(windows, [2, 0]);
-    assert_eq!(picker.heading, "Choose what to share with OBS Studio");
+    assert_eq!(picker.title, "OBS Studio wants to record your screen");
+    assert_eq!(picker.toggle, None, "no switch without persistence");
 
     let only_windows = vec![
         choice(ScreencastSource::Window(1), WINDOW),
@@ -81,24 +92,21 @@ fn screens_and_windows_get_their_own_tabs() {
     ];
     let (picker, _rx) = make(only_windows, false, (0, 0));
     assert_eq!(picker.tabs.len(), 1);
-    assert!(picker.layout.tabs.is_empty(), "one type, no segments");
+    assert!(picker.layout.tabs.is_empty(), "one type, no tabs");
 }
 
 #[test]
-fn a_nameless_request_gets_the_plain_heading() {
-    let (tx, _rx) = mpsc::sync_channel(1);
-    let setup = PickerSetup {
-        output_name: "o".into(),
-        output_geometry: Rectangle::new((0, 0).into(), (800, 600).into()),
-        scale: 2.0,
-        app_name: Some("   ".into()),
-        persist: false,
-        remember: false,
-    };
-    let choices = everything();
-    let texts = texts(&choices);
-    let picker = SourcePicker::new(setup, choices, texts, tx);
-    assert_eq!(picker.heading, "Choose what to share");
+fn the_primary_button_names_the_selection() {
+    let (mut picker, _rx) = make(everything(), true, (0, 0));
+    assert_eq!(picker.toggle.as_deref(), Some("Remember for OBS Studio"));
+    assert_eq!(picker.share, "Share");
+    picker.key(Keysym::Down);
+    assert_eq!(picker.share, "Share source 1");
+    picker.key(Keysym::Right);
+    assert_eq!(picker.share, "Share virtual screen");
+    picker.key(Keysym::Tab);
+    picker.key(Keysym::Down);
+    assert_eq!(picker.share, "Share source 2");
 }
 
 #[test]
@@ -108,7 +116,7 @@ fn keyboard_share_answers_with_the_checkbox_value() {
     assert_eq!(picker.key(Keysym::Down), PickerAction::Redraw);
     assert_eq!(picker.key(Keysym::space), PickerAction::Redraw);
     assert_eq!(picker.key(Keysym::Return), PickerAction::Share);
-    picker.complete(true);
+    picker.finish(true);
     let chosen = rx.try_recv().unwrap().expect("a source");
     assert_eq!(chosen.source_type, MONITOR);
     assert!(!chosen.remember, "space turned the default off");
@@ -119,10 +127,10 @@ fn without_persistence_the_choice_keeps_its_default() {
     let mut choices = everything();
     choices[1].remember = true;
     let (mut picker, rx) = make(choices, false, (0, 0));
-    assert!(picker.layout.checkbox.is_none());
+    assert!(picker.layout.toggle.is_none());
     picker.key(Keysym::Down);
     picker.key(Keysym::space);
-    picker.complete(true);
+    picker.finish(true);
     assert!(rx.try_recv().unwrap().unwrap().remember);
 }
 
@@ -141,7 +149,7 @@ fn pointer_input_accounts_for_the_output_origin() {
     let now = Instant::now();
     assert_eq!(picker.press(at, now), PickerAction::Redraw);
     assert_eq!(picker.press(at, now), PickerAction::Share);
-    picker.complete(true);
+    picker.finish(true);
     let chosen = rx.try_recv().unwrap().unwrap();
     assert_eq!(chosen.source, ScreencastSource::Window(9));
 }
@@ -153,7 +161,18 @@ fn dropping_or_cancelling_answers_none() {
         picker.press((-50.0, -50.0), Instant::now()),
         PickerAction::Cancel
     );
-    picker.complete(false);
+    picker.finish(false);
+    assert!(rx.try_recv().unwrap().is_none());
+    // Answering twice, or dropping afterwards, sends nothing more.
+    picker.finish(true);
+    drop(picker);
+    assert!(rx.try_recv().is_err());
+
+    let (mut picker, rx) = make(everything(), false, (0, 0));
+    let close = global(&picker, picker.layout.close);
+    assert_eq!(picker.press(close, Instant::now()), PickerAction::Redraw);
+    assert_eq!(picker.release(close), PickerAction::Cancel);
+    picker.finish(false);
     assert!(rx.try_recv().unwrap().is_none());
 
     let (picker, rx) = make(everything(), false, (0, 0));
