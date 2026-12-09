@@ -36,6 +36,7 @@ mod tidectl_overview;
 mod tidectl_parse_tests;
 mod tidectl_perf;
 mod tidectl_screencast;
+mod tidectl_shortcuts;
 
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -756,6 +757,7 @@ const QUERIES: &[&str] = &[
     "binds",
     "depth",
     "screencasts",
+    "global-shortcuts",
     "overview",
     "eval",
     "pick-window",
@@ -896,6 +898,12 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "binds" => Err("usage: tidectl binds [--json]".into()),
         "screencasts" if rest.is_empty() => Ok(json!({ "request": "screencasts" })),
         "screencasts" => Err("usage: tidectl screencasts [--json]".into()),
+        "global-shortcuts" if rest.is_empty() => Ok(json!({ "request": "global-shortcuts" })),
+        "global-shortcuts" => Err("usage: tidectl global-shortcuts [--json]".into()),
+        "global-shortcut" if rest.len() == 1 => {
+            Ok(action_request(&format!("global-shortcut:{}", rest[0])))
+        }
+        "global-shortcut" => Err("usage: tidectl global-shortcut <app_id>:<shortcut_id>".into()),
         "screencast" => tidectl_screencast::build_screencast_request(rest),
         "overview" => tidectl_overview::build_overview_request(rest),
         "eval" if !rest.is_empty() => Ok(json!({
@@ -1187,6 +1195,7 @@ fn print_response(command: &str, data: &Value) {
         "layers" => print_layers(data),
         "binds" => print_binds(data),
         "screencasts" => tidectl_screencast::print_screencasts(data),
+        "global-shortcuts" => tidectl_shortcuts::print_global_shortcuts(data),
         "overview" => tidectl_overview::print_overview(data),
         "cursor-position" => println!("{}", format_cursor_position(data)),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
