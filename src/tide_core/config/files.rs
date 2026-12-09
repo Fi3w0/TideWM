@@ -192,6 +192,9 @@ pub(super) fn load_raw_config_in(
     let (entries, warnings, source_paths) = wave::resolve_with_lua(lua, tide, path)?;
 
     let raw = lower_entries(&entries);
+    if let Some(limit) = raw.lua_memory_limit {
+        wave::apply_memory_limit(lua, limit);
+    }
     Ok((raw, warnings, entries, source_paths))
 }
 

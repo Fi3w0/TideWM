@@ -118,7 +118,7 @@ pub(crate) fn set_handler_active(lua: &Lua, active: bool) -> mlua::Result<()> {
     lua.set_named_registry_value(HANDLER_ACTIVE_REGISTRY_KEY, active)
 }
 
-pub(crate) use super::wave_lua::new_lua;
+pub(crate) use super::wave_lua::{apply_memory_limit, new_lua};
 
 // ---------------------------------------------------------------------------
 // Compile: surface syntax -> Lua source
@@ -2195,6 +2195,7 @@ pub(crate) fn with_execution_budget<T>(
     });
 
     let result = run();
+    super::wave_lua::log_memory_error_once(&result);
     lua.remove_app_data::<super::wave_strings::Deadline>();
     lua.remove_hook();
     result

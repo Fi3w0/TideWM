@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- The Lua memory cap for Wave scripts is now 256 MiB (it was 64 MiB) and has a setting: `lua_memory_limit = 512MiB` (from `1MiB` to just under `4GiB`). A script that goes past it gets a Lua error, the compositor keeps running and logs a warning once.
 - Under Ocean, a bar that speaks `ext-workspace-v1` (waybar's workspaces module, for example) now shows the open apps as its workspaces, and clicking one centres the camera on that app, like the number keys. Before, it showed an empty list. Clicking never switches a hidden Classic workspace or runs a `workspace_rule` command.
 
 ## 0.92.29 · 2026-12-09: Live overview, spread, portal restore, refresh-rate casts and Wave upgrades
