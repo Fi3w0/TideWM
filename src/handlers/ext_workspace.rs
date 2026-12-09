@@ -59,6 +59,7 @@ use smithay::reexports::wayland_server::{
 
 use crate::Tide;
 
+mod app_slot;
 mod desired;
 mod sync;
 

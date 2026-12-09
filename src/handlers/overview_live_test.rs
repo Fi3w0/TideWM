@@ -9,6 +9,8 @@ use smithay::{
     utils::Point,
 };
 
+#[path = "modal_order_test.rs"]
+mod modal_order_test;
 #[path = "overview_crop_test.rs"]
 mod overview_crop_test;
 #[path = "overview_keyboard_test.rs"]
@@ -21,6 +23,8 @@ mod overview_scene_test;
 mod overview_spread_fade_test;
 #[path = "overview_spread_test.rs"]
 mod overview_spread_test;
+#[path = "retile_engine_test.rs"]
+mod retile_engine_test;
 
 pub(super) const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\n\
 gaps = 0\nanimations {\n enabled = false\n}\noverview {\n live = true\n}\n";

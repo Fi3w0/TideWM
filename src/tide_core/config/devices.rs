@@ -173,7 +173,7 @@ pub struct InputDeviceConfig {
 /// unused there). Applied once per touchpad-capable device
 /// (`config_tap_finger_count() > 0`, the same "is this a touchpad" check
 /// sway/Hyprland use) when libinput reports it, see
-/// `input_device_config::apply_touchpad_config`.
+/// `input::device_config::apply_touchpad_config`.
 ///
 /// Every field is `Option`. Unset fields keep libinput's own default,
 /// except the three [`TouchpadConfig::tap_to_click`],

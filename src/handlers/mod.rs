@@ -112,7 +112,7 @@ impl SeatHandler for Tide {
 // alongside `SeatHandler` (a `wp_cursor_shape_device_v1` can also be created
 // for a `zwp_tablet_tool_v2`) -- this used to be an empty stub since TideWM
 // had no tablet-manager global to ever hand a client a real tool object.
-// Now that `zwp-tablet-v2` is wired up (`tide_core/input.rs`), a tablet
+// Now that `zwp-tablet-v2` is wired up (`tide_core/input/`), a tablet
 // tool's own custom-cursor request routes into the same `cursor_status`
 // the mouse pointer uses -- matches anvil's own precedent (single on-screen
 // cursor, one `TODO: tablet tools should have their own cursors` note left
@@ -301,7 +301,7 @@ impl DmabufHandler for Tide {
 // suspend). TideWM has no idle/DPMS/lock behavior of its own, so
 // idle-inhibit only has an effect by feeding idle-notify's
 // `set_is_inhibited`. `notify_activity` is called from every real input
-// event in `input.rs`.
+// event in `tide_core/input/`.
 //
 
 impl IdleInhibitHandler for Tide {
@@ -916,7 +916,7 @@ impl InputMethodHandler for Tide {
 // region, used for strategy games and modal menus). The compositor
 // decides whether to honor a constraint at `new_constraint` time; the
 // actual enforcement -- skipping the regular `motion` call for locked,
-// clamping to region for confined -- happens in `input.rs`'s
+// clamping to region for confined -- happens in `tide_core/input/`'s
 // `PointerMotion` arm, which is the only path that mutates pointer
 // position.
 //
@@ -924,12 +924,12 @@ impl InputMethodHandler for Tide {
 // is currently focused on the constraint's surface (or any subsurface
 // of it -- the constraint is set on the toplevel, but pointer focus may
 // legitimately land on a subsurface). Otherwise leave it inactive;
-// `input.rs` will activate it on the next motion that lands inside the
+// `tide_core/input/` will activate it on the next motion that lands inside the
 // region. This matches anvil's own policy. Smithay auto-deactivates
 // when the surface loses pointer focus, so we never have to.
 //
 // Relative-pointer is purely additive: no handler trait, just the
-// global. `input.rs` calls `pointer.relative_motion(...)` once per
+// global. `tide_core/input/` calls `pointer.relative_motion(...)` once per
 // motion event and any client that bound `zwp_relative_pointer_v1`
 // gets the delta. Existing clients see no change.
 //

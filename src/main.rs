@@ -151,7 +151,7 @@ fn reap_spawned_children(state: &mut Tide) {
 /// plain whitespace split, so a config that relied on a literal quote keeps
 /// working. Shared by every spawn call site in the compositor
 /// (`-s`/`--spawn` below, `config.spawn`, and `Action::Spawn`
-/// in `input.rs`) so they all get the same argument support for free.
+/// in `tide_core/actions/`) so they all get the same argument support for free.
 pub(crate) fn spawn(cmd: &str) -> std::io::Result<()> {
     let parts =
         split_command(cmd).unwrap_or_else(|| cmd.split_whitespace().map(str::to_string).collect());

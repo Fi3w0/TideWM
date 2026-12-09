@@ -4,6 +4,7 @@
 //! the Waves parser. They are re-exported at the crate root so existing module
 //! paths stay stable while the source tree remains grouped by responsibility.
 
+mod actions;
 pub(crate) mod classic_depth;
 pub(crate) mod classic_depth_overview;
 pub(crate) mod config;
@@ -12,8 +13,6 @@ pub(crate) mod dbus_introspection_test;
 pub(crate) mod ebb;
 pub(crate) mod global_shortcuts;
 pub(crate) mod input;
-pub(crate) mod input_device_config;
-pub(crate) mod input_pointer_class;
 pub(crate) mod ipc;
 pub(crate) mod ipc_devices;
 #[cfg(test)]

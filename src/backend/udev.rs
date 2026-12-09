@@ -375,7 +375,7 @@ pub fn init_udev(
 
     let seat_name = session.seat();
     tracing::info!(seat_name, "Session created");
-    // So input.rs's VT-switch keybind detection has something to call
+    // So the input module's VT-switch keybind detection has something to call
     // change_vt() on; None under winit, where a host compositor already
     // owns VT switching.
     state.session = Some(session.clone());
