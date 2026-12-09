@@ -363,7 +363,7 @@ impl Tide {
             }
         }
         sample.offset += placement.view_offset;
-        sample.opacity *= 1.0 - placement.dim;
+        sample.opacity *= (1.0 - placement.dim) * placement.fade;
         if placement.fits_content_to_placement() && sample.size.is_none() {
             sample.size = Some(placement.rect.size.to_f64());
         }
