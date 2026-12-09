@@ -17,6 +17,8 @@ mod overview_keyboard_test;
 mod overview_parked_test;
 #[path = "overview_scene_test.rs"]
 mod overview_scene_test;
+#[path = "overview_spread_fade_test.rs"]
+mod overview_spread_fade_test;
 #[path = "overview_spread_test.rs"]
 mod overview_spread_test;
 

@@ -48,6 +48,13 @@ the current output, like Exposé. Opened with `toggle-overview:spread`,
 - `spread_padding = 48`.
 - Spread works with `overview { live = false }` too: the action names the mode.
 
+## Close fade (fix/spread-close-fade, 0.92.28)
+
+Cards of other workspaces (and parked ones) used to end the close at half
+size, undimmed, then vanish. They now carry `PlacedWindow::fade = progress`, so
+they are invisible at the closed end of the zoom and arrive faded on open.
+Current-workspace cards are unchanged. Tests: `overview_spread_fade_test.rs`.
+
 ## File map
 
 - `src/tide_core/overview/spread.rs`: pure layout (grid choice, assignment).

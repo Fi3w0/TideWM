@@ -132,8 +132,9 @@ impl Tide {
     }
 
     /// The black behind a dimmed card, behind its surface and in front of its
-    /// shadow: the card's rounded shape filled to the middle. Cropped like the
-    /// card when its row clips it. `None` for a card that is not dimmed.
+    /// shadow: the card's rounded shape filled to the middle, as faint as the
+    /// card's fade. Cropped like the card when its row clips it. `None` for a
+    /// card that is not dimmed or has faded out.
     pub(crate) fn window_dim_backing(
         &self,
         output: &Output,
@@ -141,7 +142,7 @@ impl Tide {
         surface: &WlSurface,
         program: GlesPixelProgram,
     ) -> Option<OutputRenderElements> {
-        if placement.dim <= 0.0 {
+        if placement.dim <= 0.0 || placement.fade <= 0.0 {
             return None;
         }
         let output_geo = self.space.output_geometry(output)?;
@@ -163,7 +164,7 @@ impl Tide {
             placement: BorderPlacement::Inside,
             inactive_from: black,
             inactive_to: black,
-            inactive_opacity: 1.0,
+            inactive_opacity: placement.fade,
             animate: false,
             radius_offset: 0.0,
             ..BorderConfig::default()

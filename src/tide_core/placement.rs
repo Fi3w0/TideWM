@@ -133,6 +133,10 @@ pub(crate) struct PlacedWindow {
     /// How dark the window is drawn, `0` to `1`: its opacity falls by this
     /// much over a black backing of the same shape.
     pub(crate) dim: f32,
+    /// How much of the placement is drawn at all, `0` to `1`: window, border,
+    /// shadow and the dim's backing all scale by it. An overview card with no
+    /// place on the real desktop fades with the zoom through this.
+    pub(crate) fade: f32,
 }
 
 impl PlacedWindow {
@@ -154,6 +158,7 @@ impl PlacedWindow {
             pin_mark: false,
             parked: false,
             dim: 0.0,
+            fade: 1.0,
         }
     }
 
@@ -175,6 +180,7 @@ impl PlacedWindow {
             pin_mark: false,
             parked: false,
             dim: 0.0,
+            fade: 1.0,
         }
     }
 
@@ -243,6 +249,11 @@ impl PlacedWindow {
 
     pub(crate) fn with_dim(mut self, dim: f32) -> Self {
         self.dim = dim.clamp(0.0, 1.0);
+        self
+    }
+
+    pub(crate) fn with_fade(mut self, fade: f32) -> Self {
+        self.fade = fade.clamp(0.0, 1.0);
         self
     }
 

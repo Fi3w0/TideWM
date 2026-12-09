@@ -8,7 +8,9 @@
 //!
 //! A card travels from where its window really is to its slot with the zoom
 //! spring: the current workspace's cards from their real rectangles, the
-//! other workspaces' cards from half size at their own slot, behind them.
+//! other workspaces' cards from half size at their own slot, behind them,
+//! and they fade in and out with the zoom (a card that has no place on the
+//! real desktop would otherwise pop in or out at its ends).
 
 use std::collections::HashSet;
 
@@ -198,7 +200,16 @@ impl Tide {
             if placement.parked {
                 dim = dim.max(parked_dim(config.dim, p));
             }
+            // A card whose window is not on the desktop (another workspace, a
+            // parked one) has nowhere to land: it fades with the zoom, so it
+            // is gone by the time the zoom is.
+            let fade = if candidate.current && !placement.parked {
+                1.0
+            } else {
+                p.clamp(0.0, 1.0) as f32
+            };
             placement = placement
+                .with_fade(fade)
                 .with_dim(dim)
                 .with_emphasis(emphasis)
                 .with_frame_throttle(card_throttle(

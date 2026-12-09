@@ -1058,7 +1058,7 @@ overview {
 | `spread_padding` | integer, `0`-`400` | Default `48`. Pixels kept free around the spread's grid, inside the usable area (a bar's exclusive zone stays clear). |
 | `spread_max_upscale` | float, `0.25`-`4` | Default `1`. The most a spread card may be larger than its window. `1` never shows a window bigger than it really is. |
 | `spread_titles` | bool | Default `true`. Draws each spread card's window title under it. |
-| `spread_fade` | float, `0`-`0.9` | Default `0.3`. How much the spread fades cards of other workspaces: the window is drawn at `1 - fade` opacity over a black backing of its own shape, like a parked card. `0` draws them plain. |
+| `spread_fade` | float, `0`-`0.9` | Default `0.3`. How much the spread fades cards of other workspaces: the window is drawn at `1 - fade` opacity over a black backing of its own shape, like a parked card. `0` draws them plain. Those cards also fade in and out with the zoom, so none is left on screen when the spread closes. |
 
 What the rows show:
 
