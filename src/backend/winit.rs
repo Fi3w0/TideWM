@@ -134,7 +134,6 @@ pub fn init_winit(
     for index in 0..output_count {
         // Same window attributes smithay's own `init()` defaults to,
         // minus its "Smithay" title -- the host shows this title bar.
-        // Mutable only to publish the renderer to screencasts below.
         #[cfg_attr(not(feature = "screencast"), allow(unused_mut))]
         let (mut backend, winit_evt) = winit::init_from_attributes(
             WindowAttributes::default()
