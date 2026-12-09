@@ -1031,7 +1031,8 @@ row is the real workspace, drawn from the same window scene the desktop uses:
 windows keep updating inside their cards. Click a card to switch to its
 workspace and focus that window, or use the keyboard. It is off by default;
 with `live = false` (and under Ocean) `toggle-overview` opens the schematic
-grid described under the action list, unchanged.
+grid described under the action list, unchanged. The same block configures the
+[spread](#the-spread), the second overview mode.
 
 ```
 overview {
@@ -1044,7 +1045,7 @@ overview {
 | Key | Type | Notes |
 | --- | --- | --- |
 | `live` | bool | Default `false`. Turns the live rows on. Changing it with a reload closes an open overview. |
-| `mode` | `rows` | Default `rows`: one row per workspace, stacked top to bottom. The only mode so far. |
+| `mode` | `rows` | Default `rows`: one row per workspace, stacked top to bottom. The only value: the spread is opened by name (`overview-open:spread`), not by this key. |
 | `zoom` | float, `0.1`-`0.75` | Default `0.5`. How small a row is drawn, as a fraction of the screen. A stack taller than the screen scrolls with the selection. |
 | `curve` | string | Default `"spring(1, 800, 56.6)"`. The zoom spring as `spring(mass, stiffness, damping)`, quoted, with the same limits as an `animations` spring. The default is critically damped, so the zoom settles without overshoot. A second open or close during the zoom bends the motion toward its new target without a jump. |
 | `gap` | integer, `0`-`200` | Default `24`. Pixels between rows. |
@@ -1053,6 +1054,11 @@ overview {
 | `max_live_cards` | integer, `1`-`256` | Default `32`. How many hidden cards stay at `live_fps`, taking the rows nearest the selection first. The rest refresh about once a second. |
 | `selection_ring` | bool | Default `true`. Draws the stock border around the selected card when borders are off, so there is always a mark showing what Enter picks. |
 | `clip` | bool | Default `true`. Scroll only: cut each row at its screen edge, showing the strip at the current scroll offset, with a card that crosses the edge cut off there in a straight line. A cut card keeps its border, shadow and rounded corners on every side the row does not cut; only the corners on the cut side are squared. `false` lets the strip spill sideways past the row, like niri's overview. Classic rows always fit their row. |
+| `spread_scope` | `output` or `workspace` | Default `output`. Which windows the [spread](#the-spread) shows: every workspace of the output, or only the current one. |
+| `spread_padding` | integer, `0`-`400` | Default `48`. Pixels kept free around the spread's grid, inside the usable area (a bar's exclusive zone stays clear). |
+| `spread_max_upscale` | float, `0.25`-`4` | Default `1`. The most a spread card may be larger than its window. `1` never shows a window bigger than it really is. |
+| `spread_titles` | bool | Default `true`. Draws each spread card's window title under it. |
+| `spread_fade` | float, `0`-`0.9` | Default `0.3`. How much the spread fades cards of other workspaces: the window is drawn at `1 - fade` opacity over a black backing of its own shape, like a parked card. `0` draws them plain. |
 
 What the rows show:
 
@@ -1081,6 +1087,58 @@ The overview also takes the keyboard. If a layer-shell surface (a bar, a launche
 Keys with Ctrl, Alt or Logo held are left to the keybind table, so the toggle
 and every other bind still work while the rows are up. Drag-and-drop between
 rows, blur, badges and gestures are not part of this phase.
+
+#### The spread
+
+`overview-open:spread` and `toggle-overview:spread` open a second overview
+mode: one flat grid of window cards on the current output, like Exposé, with no
+rows. Every window is a live card of the same real window the rows draw, and
+the zoom runs on the same spring (`curve`) and honours `animations { enabled }`.
+The bare `toggle-overview` and `overview-open` keep opening the rows; bind
+`toggle-overview:spread` to the key you want for the spread. The spread needs
+no `live = true`: asking for it by name is the switch. Under Ocean it does what
+`toggle-overview` does there, the schematic overview.
+
+```
+bind $mod+O { toggle-overview:spread }
+overview {
+    spread_scope = "output"
+    spread_padding = 48
+    spread_max_upscale = 1.0
+    spread_titles = true
+    spread_fade = 0.3
+}
+```
+
+What the grid shows:
+
+- **Scope.** With `spread_scope = "output"` every workspace of the output; the windows of workspaces other than the current one are faded (`spread_fade`), and picking one switches to its workspace and focuses it. `"workspace"` shows only the current workspace. Scratchpad windows are never shown. A pinned window shows once, as part of the current workspace, with the pin dot. A window parked in the Depth Deck is a dimmed card, dimmed like the rows' parked cards. A tab group is one card, its visible tab.
+- **Scroll.** The strips are ignored: every column's windows, on-screen or not, get a card in the grid.
+- **Layout.** Every window gets one equal cell of a grid, and a card is its window shrunk to fit the cell with its aspect ratio kept, never past `spread_max_upscale` times its real size, so cards never overlap. The grid shape (columns by rows) is the one that shows the most window; an unfinished last row is centred. Which window takes which cell minimises the total distance from each window's real position to its card, so windows fan out instead of crossing. The same windows always give the same grid. The cells are `gap` pixels apart and leave `spread_padding` free around the grid. With more than 120 windows the cells are taken in reading order instead. At most 256 windows are shown.
+- **Zoom.** The current workspace's cards travel from where their windows really are to their slots. Cards of other workspaces grow from half size at their slot, behind the others, and fade in with the zoom. Closing runs it backwards, onto the workspace you picked.
+- **Titles.** `spread_titles` draws one line of text under each card, 13 px, in the popup text colour, centred and cut with an ellipsis at the card's width; cards of other workspaces get a dimmer title. A title is rasterised once and again only when it, the card's width (taken in steps of 16 px, so a zooming card does not redraw every frame) or the output scale changes. They fade in with the second half of the zoom. A card narrower than 24 px has no title.
+- **Frame pacing.** Cards of other workspaces get frame callbacks at `live_fps`, with the `max_live_cards` budget, exactly as the rows' hidden cards do.
+- **No windows.** An empty spread (an empty current workspace with `spread_scope = "workspace"`, say) shows the dimmed wallpaper; any plain key or any click closes it.
+
+Keys and pointer, in the grid:
+
+| Input | Does |
+| --- | --- |
+| Arrow keys, `h` `j` `k` `l` | Move to the nearest card left or right in the same grid row, or in the next grid row up or down. |
+| `Tab`, `Shift+Tab` | Next or previous card in reading order (left to right, top to bottom), wrapping. |
+| `Enter`, `Space` | Pick the selected card: switch to its workspace, focus the window, zoom in. |
+| `Escape` | Close and stay where you were. |
+| Left click | On a card, pick it. On the background, close. |
+| Middle click | On a card, ask that window to close, through the same path as the `close-window` action; the spread stays up. On the background, close. |
+| Other buttons | Close. |
+| Mouse wheel | Step to the grid row above or below. |
+| Touch | A tap acts like a left click. |
+
+The keyboard rules are the rows': the spread is modal, keys with Ctrl, Alt or
+Logo go to the keybind table, and it takes the keyboard from a layer surface
+while it is up. A session lock closes it, and a workspace switch from anywhere
+but the spread itself closes it too. `tidectl overview` reports `mode`
+`spread`; `windows` and `rows` list the workspaces as they do for the rows.
 
 ### `depth_deck { }`
 
@@ -2559,6 +2617,7 @@ rewriting a line removes or changes it completely.
 - `mode:<name>` — enter a `mode <name> { }` block. An unknown name warns and does nothing from a keybind; over IPC it answers with an error
 - `exit-mode` — leave the active mode
 - `toggle-overview`: with `overview { live = true }`, the live rows described under `overview { }`; otherwise (and always under Ocean) a read-only schematic grid of the current output's workspaces (not live thumbnails): one cell for each workspace that has held windows plus the active one, each tiled window drawn as a titled box at the layout's proportions. Floating windows and fullscreen, maximized and pseudo-tiled overrides are left out. The schematic grid takes no keyboard or pointer input of its own: run `toggle-overview` again to close it. Opening the Depth Deck overlay closes it, and the other way round
+- `toggle-overview:spread` / `toggle-overview:rows`, `overview-open:spread` / `overview-open:rows`: the same actions with the mode named. `:rows` is exactly the bare form. `:spread` opens the flat grid of every window described under [The spread](#the-spread), with or without `overview { live = true }`, and under Ocean it opens the schematic overview like the bare toggle. Opening a mode while the other is up swaps to it; a toggle closes whichever is up. Keybinds and `tidectl overview open|toggle spread` run the same action
 - `overview-open` / `overview-close`: open or close the overview without toggling, so a script cannot flip it the wrong way. `overview-open` over IPC answers with an error when the session is locked; with `live = false` it opens the schematic grid, and `overview-close` closes whichever overview is open
 
 **Depth Deck** (Classic and Scroll; all no-op while `depth_deck.enabled = false`)
@@ -2857,6 +2916,7 @@ The live overview's state, also the payload of `overview-changed`. `tidectl over
 | --- | --- | --- |
 | `open` | bool | True from the moment the overview opens until its close zoom has landed on the desktop. |
 | `phase` | string | `closed`, `opening`, `open` or `closing`. |
+| `mode` | string or null | `rows` or `spread`; `null` when the overview is closed. |
 | `output` | string or null | The output the overview is on. |
 | `workspace` | integer or null | The workspace the selection sits in. |
 | `selected` | integer or null | The `window_id` Enter would pick. `null` when the selected row has no window. |
