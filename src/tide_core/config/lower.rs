@@ -57,6 +57,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "cursor_hide_after",
     "auto_back_and_forth",
     "workspace_count",
+    "lua_memory_limit",
     "workspace_name",
     "gaps",
     "workspace_gaps",
@@ -174,6 +175,13 @@ pub(super) fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str
                 "workspace_count must be 0 (off) or 1 to 64, ignoring"
             ),
             Err(err) => tracing::warn!(value, %err, "Expected an integer, ignoring"),
+        },
+        "lua_memory_limit" => match super::lua_limit::parse(value) {
+            Some(bytes) => raw.lua_memory_limit = Some(bytes),
+            None => tracing::warn!(
+                value,
+                "lua_memory_limit must be a size from 1MiB to just under 4GiB, keeping the default"
+            ),
         },
         "gaps" => set_i32(&mut raw.gaps, key, value),
         "layout" => raw.default_layout = value.to_string(),

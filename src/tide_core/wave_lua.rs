@@ -1,14 +1,49 @@
 //! The sandboxed Lua state behind Wave: only the math, string and table
 //! libraries, source-text loaders, and a fixed heap cap.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use mlua::{Lua, StdLib};
 
-/// Heap ceiling for every config Lua state, the session VM included. The
-/// instruction budget does not count allocation, so a loop that keeps
+/// Default heap ceiling for every config Lua state, the session VM included.
+/// The instruction budget does not count allocation, so a loop that keeps
 /// doubling a string could otherwise take gigabytes from the compositor.
 /// (`string.rep` is also bounded on its own, see `wave_strings`.)
-/// A large real config peaks near 120 KiB, hundreds of times below this.
-const LUA_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
+/// A large real config peaks near 120 KiB, thousands of times below this.
+/// The `lua_memory_limit` key replaces it once a config has loaded.
+pub(crate) const DEFAULT_LUA_MEMORY_LIMIT: usize = 256 * 1024 * 1024;
+
+/// Applies the `lua_memory_limit` key to the config state it was read in,
+/// which then runs `on` handlers and `tidectl eval` under the new cap.
+pub(crate) fn apply_memory_limit(lua: &Lua, bytes: usize) {
+    if let Err(error) = lua.set_memory_limit(bytes) {
+        tracing::warn!(%error, "Could not apply lua_memory_limit, keeping the previous cap");
+    }
+}
+
+/// Logs the first time a script runs into the heap cap, so a runaway script
+/// is visible in the journal without one line per attempt. The script itself
+/// gets the Lua error on every attempt.
+pub(crate) fn log_memory_error_once<T>(result: &mlua::Result<T>) {
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if let Err(error) = result {
+        if is_memory_error(error) && !LOGGED.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                "A Wave Lua script hit the heap cap and was stopped; raise lua_memory_limit if it is meant to use that much"
+            );
+        }
+    }
+}
+
+fn is_memory_error(error: &mlua::Error) -> bool {
+    match error {
+        mlua::Error::MemoryError(_) => true,
+        mlua::Error::CallbackError { cause, .. } => is_memory_error(cause),
+        mlua::Error::WithContext { cause, .. } => is_memory_error(cause),
+        mlua::Error::RuntimeError(message) => message.contains("not enough memory"),
+        _ => false,
+    }
+}
 
 /// Lua 5.4 runs precompiled bytecode without verifying it, so a crafted
 /// chunk can corrupt the compositor's memory. Every loader accepts source
@@ -39,7 +74,7 @@ pub(crate) fn new_lua() -> Result<Lua, String> {
         mlua::LuaOptions::default(),
     )
     .map_err(|e| format!("failed to create config Lua state: {e}"))?;
-    lua.set_memory_limit(LUA_MEMORY_LIMIT)
+    lua.set_memory_limit(DEFAULT_LUA_MEMORY_LIMIT)
         .map_err(|e| format!("failed to cap config Lua memory: {e}"))?;
     lua.load(TEXT_ONLY_LOADERS)
         .set_name("tidewm-loaders")
@@ -82,6 +117,22 @@ mod tests {
                 .unwrap(),
             9
         );
+    }
+
+    #[test]
+    fn running_into_the_cap_is_a_memory_error_that_logs_once() {
+        let lua = new_lua().unwrap();
+        super::apply_memory_limit(&lua, 2 << 20);
+        // Under `string.rep`'s own 4 MiB bound, over the 2 MiB cap.
+        let result = lua
+            .load(r#"return string.rep("x", 3000000)"#)
+            .eval::<mlua::LuaString>();
+        let error = result.as_ref().map(|_| ()).unwrap_err();
+        assert!(super::is_memory_error(error), "{error:?}");
+        assert!(!super::is_memory_error(&mlua::Error::runtime("other")));
+        // Logging is a side effect only; it never changes the result.
+        super::log_memory_error_once(&result);
+        super::log_memory_error_once(&result);
     }
 
     #[test]

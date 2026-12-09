@@ -59,6 +59,7 @@ use smithay::reexports::wayland_server::{
 
 use crate::Tide;
 
+mod desired;
 mod sync;
 
 /// Cap on queued `activate` requests per manager between two `commit`s. A
@@ -176,46 +177,23 @@ impl Tide {
     /// add/remove (both backends, next to the existing
     /// `refresh_output_heads` calls), `apply_workspace_switch`,
     /// and `reload_config` (a live `workspace_count` change should show up
-    /// immediately, same as everything else hot-reloadable). Ocean has no
-    /// workspaces, so it advertises none; the engine switch calls this too.
-    /// Workspace rename and reorder call it as well.
+    /// immediately, same as everything else hot-reloadable). Under Ocean
+    /// the workspaces are the open app slots (see `desired`); the engine
+    /// switch and every window open, close, focus and title change call
+    /// this too. Workspace rename and reorder call it as well.
     pub(crate) fn refresh_ext_workspaces(&mut self) {
-        let ocean = self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean;
-        let desired: Vec<(String, Vec<sync::DesiredWorkspace>)> = self
-            .space
-            .outputs()
-            .map(|output| output.name())
-            .map(|name| {
-                let active = self.spatial.workspaces.layout.active_workspace(&name);
-                let workspaces = self
-                    .advertised_workspaces(&name)
-                    .into_iter()
-                    .filter(|_| !ocean)
-                    .map(|number| sync::DesiredWorkspace {
-                        number,
-                        name: self
-                            .workspace_name(&name, number)
-                            .map(str::to_string)
-                            .unwrap_or_else(|| number.to_string()),
-                        active: number == active,
-                    })
-                    .collect();
-                (name, workspaces)
-            })
-            .collect();
+        let desired = self.desired_ext_workspaces();
         let dh = self.display_handle.clone();
         self.ext_workspace_state.refresh(&dh, &desired);
     }
 
     /// Applies one `ext-workspace-v1` activation. `activate` only queues it;
-    /// the manager's `commit` is what calls this, in request order. Ocean
-    /// has no workspaces (it advertises none, so a handle here is stale),
-    /// and a locked session or exclusive layer refuses the switch. The rest
-    /// goes through the same action keybinds and IPC run.
+    /// the manager's `commit` is what calls this, in request order. A locked
+    /// session or exclusive layer refuses the switch. The rest goes through
+    /// the same action keybinds and IPC run, which under Ocean turns the
+    /// number into an app slot.
     fn apply_ext_workspace_activation(&mut self, output_name: &str, workspace: u32) {
-        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
-            || self.activation_blocked()
-        {
+        if self.activation_blocked() {
             return;
         }
         self.run_action(crate::config::Action::SwitchWorkspaceOn(

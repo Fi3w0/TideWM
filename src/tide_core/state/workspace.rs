@@ -74,7 +74,7 @@ pub struct WorkspaceState {
     /// `remove_workspace_transition_output` on disconnect, same
     /// "connector name might mean something else on replug" reasoning as
     /// that function's other entries.
-    pub(super) workspace_created_empty_fired: HashSet<(String, u32)>,
+    pub(crate) workspace_created_empty_fired: HashSet<(String, u32)>,
     /// Output-pin bindings (`rule { pin_output }`, `toggle-output-pin`),
     /// keyed by surface, valued by connector name. No entry means "not
     /// pinned" -- the common case costs nothing. Kept independent of

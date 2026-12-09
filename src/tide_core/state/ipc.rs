@@ -194,7 +194,7 @@ impl Tide {
 
     pub(crate) fn emit_ipc_event(&mut self, event: crate::ipc::IpcEvent) {
         // Wave `on "event"` handlers run regardless of subscribers.
-        self.run_lua_handlers(&event);
+        self.notify_event_listeners(&event);
         if self.ipc.subscribers.is_empty() {
             return;
         }

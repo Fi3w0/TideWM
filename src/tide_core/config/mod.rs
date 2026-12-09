@@ -136,6 +136,7 @@ use workspace_actions::{
 pub(crate) use workspace_actions::{output_selector_matches, valid_workspace_name};
 
 mod lower;
+mod lua_limit;
 mod values;
 mod warnings;
 #[cfg(test)]
@@ -1342,6 +1343,8 @@ struct RawConfig {
     cursor_hide_after_ms: i32,
     workspace_auto_back_and_forth: bool,
     workspace_count: Option<u32>,
+    /// `lua_memory_limit` in bytes; `None` keeps the default cap.
+    lua_memory_limit: Option<usize>,
     gaps: i32,
     /// `"bsp"`/`"master"`, resolved via `parse_layout_algorithm` in
     /// `Config::from_raw`. Raw string (not `LayoutAlgorithm` itself) for
@@ -1525,6 +1528,7 @@ impl Default for RawConfig {
             cursor_hide_after_ms: 0,
             workspace_auto_back_and_forth: false,
             workspace_count: None,
+            lua_memory_limit: None,
             gaps: 8,
             default_layout: String::new(),
             adaptive_sync: String::new(),
