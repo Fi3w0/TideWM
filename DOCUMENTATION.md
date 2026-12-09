@@ -2482,6 +2482,7 @@ Per-workspace-number overrides — Hyprland's `workspace_rule` block. Matches by
 | `workspace` | integer, required | The workspace number this rule applies to. A rule with no `workspace` never matches anything. |
 | `output` | string, optional | Connector name or `make model serial` description (same matching as `output { }` blocks, case-insensitive for descriptions). The workspace opens on this output when it is connected, and falls back to the focused output when disconnected. Also routes new windows with `rule { workspace = N }` (unless the window rule sets `output` or `pin_output`) and `move-to-workspace`. |
 | `layout` | `bsp` \| `master` \| `cascade` \| `floating` | Default tiling algorithm for this workspace number, on any output. Loses to an explicit runtime `layout:<algo>` action already applied to that specific (output, workspace) pair — that's the user actively choosing something right now, not the workspace's resting default. |
+| `orientation` | `horizontal` \| `vertical` | Scroll strip direction for this workspace number, on any output, in place of the global `scroll { orientation }`. A workspace without the key follows the global value, so one session can mix horizontal and vertical strips. Only the Scroll engine reads it. Under `scroll { workspaces = sections }` a monitor's workspaces share one strip, so the key is ignored there (and a config warning says so), except on scratchpad workspaces. Moving a window to a workspace with the other direction needs no conversion: columns become rows and back, in the same order. |
 | `border` | bool, or a `border { }` sub-block | Same shorthand/sub-block shape as `rule { border }` above. Acts as the base every matching `rule { }` block's own `border` builds on for a window living on this workspace, underneath the global `border { }` block. |
 | `rounding` | bool, radii, or a `rounding { }` sub-block | Same shape as `rule { rounding }`, same base-layer role as `border` above. |
 | `shadow` | bool, or a `shadow { }` sub-block | Same shape as `rule { shadow }`, same base-layer role as `border` above. |
@@ -2490,6 +2491,12 @@ Per-workspace-number overrides — Hyprland's `workspace_rule` block. Matches by
 | `on_created_empty` | string, optional | Command run the first time this workspace is switched into while it has zero windows. TideWM's numbered workspaces always exist as addressable slots — there's no real create/destroy lifecycle the way Hyprland has — so this fires once per (output, workspace) pair for the process lifetime, the closest honest analog available, rather than repeating on every later empty visit. |
 
 ```
+# Workspace 2 scrolls top to bottom while the rest of Scroll runs left to right.
+workspace_rule {
+    workspace = 2
+    orientation = vertical
+}
+
 workspace_rule {
     workspace = 8
     output = "DP-2"
@@ -2764,6 +2771,7 @@ set.
 | `workspace` | integer | Workspace number. |
 | `active` | bool | True for the output's active workspace. |
 | `window_count` | integer | Tiled windows in the workspace plus floating windows tagged to it. |
+| `scroll_orientation` | string or null | Strip direction of the workspace under the Scroll engine (`horizontal` or `vertical`, after `workspace_rule { orientation }`); `null` under other engines. |
 | `name` | string | Present when the workspace has a configured `workspace_name` or a session runtime name from `set-workspace-name`. |
 | `scratchpad` | string | Only for scratchpad workspaces. The configured name, or `""` for the unnamed scratchpad. |
 
@@ -3355,7 +3363,7 @@ scroll {
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `workspaces` | `separate` \| `sections` | `separate` | One strip per workspace, or a monitor's workspaces laid end to end in one strip. |
-| `orientation` | `horizontal` \| `vertical` | `horizontal` | Strip direction. |
+| `orientation` | `horizontal` \| `vertical` | `horizontal` | Strip direction for every workspace without its own `workspace_rule { orientation }`. |
 | `tile_proportion` | float, `0.1`–`1.0` | `0.5` | Share of the usable viewport a new app takes. `1.0` fills it; `0.94` leaves a narrow neighbor peek. |
 | `center_focused` | `never` \| `always` \| `on-overflow` | `never` | `always` centers every revealed column, including the first, last and only one; `on-overflow` centers only a column that isn't fully visible; `never` moves only as far as needed. `true`/`false` mean `always`/`never`. |
 | `always_center_single` | bool | `false` | Keep a workspace's only column centered whatever `center_focused` says. |
@@ -3380,7 +3388,7 @@ Spacing follows `gaps`. A column holds one window or several stacked ones. Along
 
 <a id="scroll-pages"></a>**Pages.** With `pages = true` the strip is a row of pages. A page is a column, as wide as any Scroll column (`tile_proportion`, `preset_widths` and the column-width actions apply; `tile_proportion = 1.0` makes every page exactly one screen), holding one or two windows split along the strip: side by side in a horizontal strip, top and bottom in a vertical one. One window fills its page. With a width below 1.0 and `center_focused`, the page in view is centered and its neighbors peek in at the sides. A new window always opens as a new page after the focused one; closing one of two windows lets the other fill the page; nothing ever moves between pages by itself. The view always shows whole pages, placed by the usual `center_focused` setting, so moving focus between the two windows of a page never moves it; a view left between pages (an older remembered view, a strip-floater reveal) settles on the nearest page, while a touchpad swipe pans freely and settles when released. `scroll-left/right` (`scroll-up/down` in a vertical strip) flips to the previous/next page. Along the strip, `focus-*` steps through a page's windows and then to the nearest window of the neighbor page; `swap-*` swaps the two windows of a page, takes a window out of its page at the edge into a new page on that side, joins a neighbor page that has room, or trades places with a full one. `resize-*` along the strip and modifier+right-drag move the divider, and `set-window-height` sets the window's share of the page; every window keeps at least 20%. Across the strip these do nothing. `consume-or-expel-*` and `consume-into-column` refuse to put a third window on a page. A modifier+left-drag drop on the strip-direction quarters of a window joins its page beside it (or lands as a new page next to a full one), the cross-direction quarters drop a new page before/after it, and the middle swaps. A column that already holds more than two windows when pages are turned on shows them all side by side until they are moved out; turning pages off stacks a page's windows again.
 
-In Scroll mode each `outputs` entry has a `scroll` object with `offset`, `orientation` and `workspaces`; with centering on, `offset` can be negative.
+In Scroll mode each `outputs` entry has a `scroll` object with `offset`, `orientation` and `workspaces`; with centering on, `offset` can be negative. `orientation` is the direction of the output's active workspace, so it follows `workspace_rule { orientation }`. Each `workspaces` entry also carries `scroll_orientation` (`horizontal` or `vertical`, `null` outside Scroll).
 
 
 ## Ebb
