@@ -16,7 +16,7 @@
 
 Pick how your windows behave: tiled workspaces, scrolling columns or an endless canvas. Switch between them live without closing a single app. Everything else is yours too: your bar, your launcher, your look, one readable config file that reloads on save.
 
-<img src="share/media/demo-clasic.gif" width="100%" alt="TideWM demo: tiling, floating glass windows and a wave workspace transition">
+<img src="share/media/demo-clasic.gif" width="100%" alt="TideWM showcase: Classic tabs and frosted glass, Depth Deck, water workspace transition, Spread, live switch to Scroll columns and Ocean canvas, and Wave hot reload">
 
 <p align="center"><sub><a href="share/media/demo-clasic.mp4">Watch in full quality (mp4)</a></sub></p>
 
