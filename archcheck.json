@@ -125,6 +125,47 @@
       "legacy": [
         "src/tide_core/config/animation.rs"
       ]
+    },
+    {
+      "name": "core works without effects (flat names): tide_core/ never reaches a visual module through the crate-root re-exports in main.rs, so keep this list in sync with them",
+      "paths": [
+        "src/tide_core/**/*.rs"
+      ],
+      "except": [
+        "src/tide_core/**/tests.rs",
+        "src/tide_core/**/*_tests.rs",
+        "src/tide_core/**/*_test.rs"
+      ],
+      "forbid": [
+        "\\bcrate::(animation|backdrop|buoyancy|cascade_transition|caustics|compass|currents|decoration|depth|depth_background|depth_deck|depth_transition|error_overlay|float_physics|frost_glass|minimap|ocean_canvas|overview|overview_title|raster|ripple|shader_effect|shadow|source_picker|sway|swim|tab_strip|text|toast|ui_theme|viscosity|wallpaper|water_glass|welcome|window_animation|workspace_transition)\\b",
+        "\\bcrate::\\{[^}]*\\b(animation|backdrop|buoyancy|cascade_transition|caustics|compass|currents|decoration|depth|depth_background|depth_deck|depth_transition|error_overlay|float_physics|frost_glass|minimap|ocean_canvas|overview|overview_title|raster|ripple|shader_effect|shadow|source_picker|sway|swim|tab_strip|text|toast|ui_theme|viscosity|wallpaper|water_glass|welcome|window_animation|workspace_transition)::",
+        "^\\s+(animation|backdrop|buoyancy|cascade_transition|caustics|compass|currents|decoration|depth|depth_background|depth_deck|depth_transition|error_overlay|float_physics|frost_glass|minimap|ocean_canvas|overview|overview_title|raster|ripple|shader_effect|shadow|source_picker|sway|swim|tab_strip|text|toast|ui_theme|viscosity|wallpaper|water_glass|welcome|window_animation|workspace_transition)::"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]",
+      "legacy": [
+        "src/tide_core/config/shaders.rs",
+        "src/tide_core/config/shaders/lowering.rs",
+        "src/tide_core/config/spatial.rs",
+        "src/tide_core/input.rs",
+        "src/tide_core/overview/title_cache.rs",
+        "src/tide_core/state/config_reload.rs",
+        "src/tide_core/state/ebb.rs",
+        "src/tide_core/state/effects.rs",
+        "src/tide_core/state/group_tab_frost.rs",
+        "src/tide_core/state/group_tabs.rs",
+        "src/tide_core/state/groups_depth.rs",
+        "src/tide_core/state/init.rs",
+        "src/tide_core/state/ocean.rs",
+        "src/tide_core/state/overview_parked.rs",
+        "src/tide_core/state/overview_spread.rs",
+        "src/tide_core/state/overview_titles.rs",
+        "src/tide_core/state/physics.rs",
+        "src/tide_core/state/placement_decoration.rs",
+        "src/tide_core/state/session.rs",
+        "src/tide_core/state/window_surface.rs",
+        "src/tide_core/state/workspace.rs"
+      ]
     }
   ],
   "forbid": [
