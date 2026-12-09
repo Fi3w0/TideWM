@@ -1,6 +1,7 @@
 //! Retiling: placing every tiled window for the active engine and checking state invariants.
 
-use std::collections::{HashMap, HashSet};
+#[cfg(debug_assertions)]
+use std::collections::HashSet;
 
 use smithay::{
     desktop::Window,
@@ -67,30 +68,7 @@ impl Tide {
         skip_configure_for: Option<&WlSurface>,
         scoped_output: Option<&str>,
     ) {
-        self.spatial.workspaces.layout.scroll.config = (self.spatial.engine.projection()
-            == Some(crate::config::WorkspaceProjection::Scroll))
-        .then_some(self.config.scroll);
-        self.spatial.workspaces.layout.scroll.fullscreen_extents =
-            if self.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll)
-            {
-                self.fullscreen
-                    .iter()
-                    .filter_map(|(surface, entry)| {
-                        if !self.spatial.workspaces.layout.contains(surface) {
-                            return None;
-                        }
-                        let output = self.output_by_name(&entry.output)?;
-                        let geometry = self.space.output_geometry(&output)?;
-                        let extent = match self.config.scroll.orientation {
-                            crate::scroll::Orientation::Horizontal => geometry.size.w,
-                            crate::scroll::Orientation::Vertical => geometry.size.h,
-                        };
-                        Some((surface.clone(), f64::from(extent)))
-                    })
-                    .collect()
-            } else {
-                HashMap::new()
-            };
+        self.sync_scroll_layout_inputs();
         self.physics.buoyancy_dirty = true;
         if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
             self.retile_ocean(skip_configure_for);

@@ -9,6 +9,7 @@ mod output_move;
 mod output_owner;
 mod resize;
 mod retile;
+mod retile_scroll;
 mod snap;
 
 use smithay::{desktop::Window, reexports::wayland_server::protocol::wl_surface::WlSurface};
