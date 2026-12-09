@@ -8,6 +8,7 @@ mod gestures;
 mod grab_start;
 mod keybind_match;
 mod keyboard;
+mod modal;
 mod pinch_hold;
 mod pointer;
 mod pointer_class;

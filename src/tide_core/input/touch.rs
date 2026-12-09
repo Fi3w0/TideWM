@@ -17,17 +17,7 @@ impl Tide {
     where
         I::Device: MappedInputDevice,
     {
-        #[cfg(feature = "screencast")]
-        if self.screencast_picker.is_some() {
-            return;
-        }
-        if self.live_overview.is_some() {
-            if let Some(location) = self.touch_location(&event) {
-                self.overview_click(location);
-            }
-            return;
-        }
-        if self.minimap_peek.is_some() || self.live_overview.is_some() {
+        if self.modal_touch_down::<I>(&event) {
             return;
         }
         let Some(touch) = self.seat.get_touch() else {
@@ -78,11 +68,7 @@ impl Tide {
     where
         I::Device: MappedInputDevice,
     {
-        #[cfg(feature = "screencast")]
-        if self.screencast_picker.is_some() {
-            return;
-        }
-        if self.minimap_peek.is_some() || self.live_overview.is_some() {
+        if self.modal_swallows_contact() {
             return;
         }
         let Some(touch) = self.seat.get_touch() else {
@@ -112,11 +98,7 @@ impl Tide {
     {
         // The slot ends here whether or not a modal swallows it.
         self.input.touch_slots.remove(&event.slot());
-        #[cfg(feature = "screencast")]
-        if self.screencast_picker.is_some() {
-            return;
-        }
-        if self.minimap_peek.is_some() || self.live_overview.is_some() {
+        if self.modal_swallows_contact() {
             return;
         }
         let Some(touch) = self.seat.get_touch() else {

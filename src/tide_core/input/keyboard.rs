@@ -318,20 +318,10 @@ impl Tide {
 
                 tracing::trace!(?keysym, ?modifiers, "Key pressed");
 
-                // The portal picker is compositor-owned modal UI.
-                // While visible, no key press leaks into the client
-                // underneath it; arrows/Tab move and Enter/Escape
-                // accept/cancel.
-                #[cfg(feature = "screencast")]
-                if data.screencast_picker.is_some() && data.handle_screencast_picker_key(keysym) {
-                    return FilterResult::Intercept(());
-                }
-
-                // The live overview is modal for plain keys: arrows
-                // and Tab move the selection, Enter picks, Escape
-                // closes. Chords with Ctrl, Alt or Logo fall through
-                // to the keybind table.
-                if data.live_overview.is_some() && data.handle_overview_key(keysym, *modifiers) {
+                // The portal picker and the live overview are compositor-owned
+                // modal UI: while open, no plain key leaks into the client
+                // underneath. Chords with Ctrl, Alt or Logo fall through.
+                if data.modal_key(keysym, modifiers) {
                     return FilterResult::Intercept(());
                 }
 

@@ -155,11 +155,7 @@ impl Tide {
         // A modal swallows new contacts but never a lift: Smithay
         // sends it only to a surface that saw the matching tip down.
         let lift = matches!(event.tip_state(), TabletToolTipState::Up);
-        #[cfg(feature = "screencast")]
-        if self.screencast_picker.is_some() && !lift {
-            return;
-        }
-        if (self.minimap_peek.is_some() || self.live_overview.is_some()) && !lift {
+        if self.modal_swallows_contact() && !lift {
             return;
         }
         let tool = self.seat.tablet_seat().get_tool(&event.tool());

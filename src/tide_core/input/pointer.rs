@@ -2,8 +2,8 @@
 
 use smithay::{
     backend::input::{AbsolutePositionEvent, Event, InputBackend, PointerMotionEvent},
-    input::pointer::{MotionEvent, RelativeMotionEvent},
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
+    input::pointer::RelativeMotionEvent,
+    utils::{Logical, Point, Rectangle},
     wayland::{
         compositor::RegionAttributes,
         pointer_constraints::{with_pointer_constraint, PointerConstraint},
@@ -28,56 +28,17 @@ impl Tide {
         self.note_pointer_motion();
         let device = event.device();
 
-        // The screencast source picker is compositor-owned modal
-        // chrome: while it is open, motion only moves the real
-        // cursor and updates its hover highlight -- nothing reaches
-        // a client underneath, the same rule the minimap peek and
-        // the picker's own keys already follow.
-        #[cfg(feature = "screencast")]
-        if self.screencast_picker.is_some() {
-            let pointer = self.seat.get_pointer().unwrap();
-            let new_loc = self
-                .clamp_input_device_position(&device, pointer.current_location() + event.delta());
-            self.screencast_picker_pointer_to(new_loc, event.time());
-            return;
-        }
-
-        // The live overview is modal too: the cursor moves and the
-        // card under it lights up, and no client sees the pointer.
-        if self.live_overview.is_some() {
-            let pointer = self.seat.get_pointer().unwrap();
-            let new_loc = self
-                .clamp_input_device_position(&device, pointer.current_location() + event.delta());
-            self.overview_pointer_motion(new_loc, event.time());
-            return;
-        }
-
-        // The minimap peek is compositor-owned modal chrome, the
-        // same "no input leaks to a client underneath it" rule the
-        // screencast picker already applies to keys -- so this
-        // skips relative-motion delivery, surface-under hit
-        // testing, and pointer-constraint handling entirely rather
-        // than just not acting on their results. Still moves the
-        // real cursor sprite (`pointer.motion` with no focus
-        // target) so there's visual feedback while aiming a click.
-        if self.minimap_peek.is_some() {
-            let pointer = self.seat.get_pointer().unwrap();
-            let new_loc = self
-                .clamp_input_device_position(&device, pointer.current_location() + event.delta());
-            self.update_minimap_pointer(new_loc);
-            pointer.motion(
-                self,
-                None,
-                &MotionEvent {
-                    location: new_loc,
-                    serial: SERIAL_COUNTER.next_serial(),
-                    time: event.time(),
-                },
-            );
-            pointer.frame(self);
-            if self.udev_gpu.is_some() {
-                self.request_redraw();
-            }
+        // Compositor-owned modal UI takes the motion before any client sees it.
+        if self.modal_pointer_motion(
+            |state| {
+                let pointer = state.seat.get_pointer().unwrap();
+                state.clamp_input_device_position(
+                    &device,
+                    pointer.current_location() + event.delta(),
+                )
+            },
+            event.time(),
+        ) {
             return;
         }
 
@@ -251,32 +212,7 @@ impl Tide {
             return;
         };
 
-        #[cfg(feature = "screencast")]
-        if self.screencast_picker.is_some() {
-            self.screencast_picker_pointer_to(pos, event.time());
-            return;
-        }
-        if self.live_overview.is_some() {
-            self.overview_pointer_motion(pos, event.time());
-            return;
-        }
-
-        if self.minimap_peek.is_some() {
-            let pointer = self.seat.get_pointer().unwrap();
-            self.update_minimap_pointer(pos);
-            pointer.motion(
-                self,
-                None,
-                &MotionEvent {
-                    location: pos,
-                    serial: SERIAL_COUNTER.next_serial(),
-                    time: event.time(),
-                },
-            );
-            pointer.frame(self);
-            if self.udev_gpu.is_some() {
-                self.request_redraw();
-            }
+        if self.modal_pointer_motion(|_| pos, event.time()) {
             return;
         }
 

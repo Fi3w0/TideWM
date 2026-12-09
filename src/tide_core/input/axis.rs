@@ -19,15 +19,21 @@ pub(super) fn stack_wheel_delta(amount: f64, discrete: Option<f64>, viewport: f6
         .unwrap_or(amount * 3.0)
 }
 
+/// Vertical scroll in pixels: the continuous amount, or the discrete v120
+/// steps scaled to 15 px per notch.
+pub(super) fn vertical_scroll_amount<I: InputBackend>(event: &I::PointerAxisEvent) -> f64 {
+    event
+        .amount(Axis::Vertical)
+        .unwrap_or_else(|| event.amount_v120(Axis::Vertical).unwrap_or(0.0) * 15.0 / 120.)
+}
+
 impl Tide {
     pub(super) fn handle_pointer_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent)
     where
         I::Device: MappedInputDevice,
     {
-        // The picker is modal: its grid scrolls, no client hears it.
-        #[cfg(feature = "screencast")]
-        if self.screencast_picker.is_some() {
-            self.handle_screencast_picker_wheel(&event);
+        // The picker and the overview own the wheel; no client hears it.
+        if self.modal_wheel::<I>(&event) {
             return;
         }
         // Navigation can move a new client under a stationary mouse.
@@ -38,16 +44,9 @@ impl Tide {
         let horizontal_amount = event
             .amount(Axis::Horizontal)
             .unwrap_or_else(|| event.amount_v120(Axis::Horizontal).unwrap_or(0.0) * 15.0 / 120.);
-        let vertical_amount = event
-            .amount(Axis::Vertical)
-            .unwrap_or_else(|| event.amount_v120(Axis::Vertical).unwrap_or(0.0) * 15.0 / 120.);
+        let vertical_amount = vertical_scroll_amount::<I>(&event);
         let horizontal_amount_discrete = event.amount_v120(Axis::Horizontal);
         let vertical_amount_discrete = event.amount_v120(Axis::Vertical);
-
-        if self.live_overview.is_some() {
-            self.overview_wheel(vertical_amount);
-            return;
-        }
 
         if matches!(self.session_lock, SessionLock::Unlocked)
             && self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean

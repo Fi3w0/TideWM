@@ -44,7 +44,7 @@
     "src/tide_core/config/spatial.rs": 1914,
     "src/tide_core/ebb.rs": 635,
     "src/tide_core/input/grab_start.rs": 461,
-    "src/tide_core/input/keyboard.rs": 442,
+    "src/tide_core/input/keyboard.rs": 432,
     "src/tide_core/ipc.rs": 2423,
     "src/tide_core/layout.rs": 3109,
     "src/tide_core/layout_scroll.rs": 1785,

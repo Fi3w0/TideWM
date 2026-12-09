@@ -72,54 +72,9 @@ impl Tide {
             return;
         }
 
-        // The screencast source picker is modal: a press selects a
-        // source, its buttons act on release, a press outside the
-        // panel cancels, and nothing reaches a client while it is open.
-        #[cfg(feature = "screencast")]
-        if self.screencast_picker.is_some() {
-            let loc = self.seat.get_pointer().unwrap().current_location();
-            let pressed = button_state == ButtonState::Pressed;
-            self.handle_screencast_picker_button((loc.x, loc.y), pressed);
-            return;
-        }
-
-        // The live overview takes the press: a card picks its
-        // window, an empty row its workspace, outside the rows
-        // closes. The release is swallowed with it.
-        if self.live_overview.is_some() {
-            if button_state == ButtonState::Pressed {
-                self.input.suppressed_pointer_buttons.insert(button);
-                let location = self.seat.get_pointer().unwrap().current_location();
-                self.overview_button(button, location);
-            }
-            return;
-        }
-
-        // The minimap peek is compositor-owned modal chrome with no
-        // client "under" it in any meaningful sense -- consume the
-        // button fully rather than routing it through
-        // `pointer.button()`, which is the call that runs grab
-        // dispatch. This also means `minimap_click_travel`'s own
-        // use of the peek's tracked `last_location` (never
-        // `current_location()` from inside a grab callback) is the
-        // only pointer-position read this path needs.
-        if self.minimap_peek.is_some() {
-            if button_state == ButtonState::Pressed {
-                self.input.suppressed_pointer_buttons.insert(button);
-                self.minimap_click_travel();
-            }
-            return;
-        }
-
-        // A waiting `pick-window` or `pick-color` owns the next
-        // press: the left button answers with the window or the
-        // pixel under the pointer, any other button cancels. The
-        // click is consumed here, never forwarded or turned into a
-        // grab, and the position was tracked by motion, not read
-        // from a grab.
-        if button_state == ButtonState::Pressed && self.pick_waiting() {
-            self.input.suppressed_pointer_buttons.insert(button);
-            self.answer_pick(button, pointer.current_location());
+        // Compositor-owned modal UI (picker, overview, minimap peek) and a
+        // waiting pick take the press before any client or grab.
+        if self.modal_button(button, button_state) {
             return;
         }
 
