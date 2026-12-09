@@ -9,6 +9,8 @@ mod output_move;
 mod output_owner;
 mod resize;
 mod retile;
+#[cfg(debug_assertions)]
+mod retile_invariants;
 mod retile_scroll;
 mod snap;
 
