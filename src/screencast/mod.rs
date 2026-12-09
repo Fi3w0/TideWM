@@ -26,6 +26,10 @@ mod portal;
 mod portal_session;
 pub(crate) mod restore;
 mod restore_resolve;
+mod stream_rate;
+mod stream_rate_pod;
+
+pub(crate) use stream_rate::set_configured_max_fps;
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -50,6 +54,8 @@ pub(crate) struct OutputSnapshot {
     pub(crate) name: String,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Live refresh of the output, in millihertz, when it has one.
+    pub(crate) refresh_mhz: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -57,6 +63,8 @@ pub(crate) struct WindowSnapshot {
     pub(crate) id: u64,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Live refresh of the output the window is on, in millihertz.
+    pub(crate) refresh_mhz: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +79,8 @@ pub(crate) struct SourceChoice {
     pub(crate) source_type: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Live refresh of the output behind the source, in millihertz.
+    pub(crate) refresh_mhz: Option<u32>,
     pub(crate) label: String,
     pub(crate) identity: Option<restore::RestoreTarget>,
     pub(crate) remember: bool,
@@ -220,6 +230,7 @@ impl ScreencastState {
                     name: output.name(),
                     width,
                     height,
+                    refresh_mhz: stream_rate::output_refresh_mhz(output),
                 })
             })
             .collect();
@@ -274,18 +285,25 @@ impl ScreencastState {
 }
 
 impl Tide {
+    /// Starts screencasting with the frame cap from the loaded config.
+    pub(crate) fn init_screencast(&mut self, loop_handle: &LoopHandle<'static, Tide>) {
+        set_configured_max_fps(self.config.screencast.max_fps);
+        self.screencast = init(loop_handle, self.space.outputs());
+    }
+
     /// The size a window stream negotiates: exactly the buffer a capture of
     /// it fills (`window_capture_target`), the window with its popups and
     /// shadow margins at its output's scale. `None` for a window too large
     /// to capture, which is then left out of the list.
     pub(crate) fn screencast_window_snapshot(&self, surface: &WlSurface) -> Option<WindowSnapshot> {
         let id = *self.foreign_toplevel_numeric_ids.get(surface)?;
-        let (_output, size) = self.window_capture_target(surface)?;
+        let (output, size) = self.window_capture_target(surface)?;
         // `window_capture_size` keeps both edges between 1 and its cap.
         Some(WindowSnapshot {
             id,
             width: size.w as u32,
             height: size.h as u32,
+            refresh_mhz: stream_rate::output_refresh_mhz(&output),
         })
     }
 

@@ -15,7 +15,7 @@
 use std::{
     os::fd::BorrowedFd,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc, Arc,
     },
     thread::JoinHandle,
@@ -26,7 +26,10 @@ use pipewire as pw;
 use pw::{properties::properties, spa};
 use spa::pod::Pod;
 
-use super::{FrameTarget, ScreencastEvent, ScreencastFrame, ScreencastSource};
+use super::{
+    stream_rate::StreamRate, stream_rate_pod, FrameTarget, ScreencastEvent, ScreencastFrame,
+    ScreencastSource,
+};
 
 /// Publish only a complete captured frame. A requested capture is asynchronous;
 /// until it arrives, a zero-sized chunk tells the consumer no image is ready.
@@ -69,10 +72,6 @@ fn copy_shm_frame(
     total_bytes
 }
 
-// One source of truth for the fixed format offered below and its producer
-// clock. This is the stream's negotiated rate, not an output refresh rate.
-pub(super) const STREAM_FRAMERATE: u32 = 30;
-
 /// Wait until the next frame boundary measured from a fixed stream epoch.
 /// Round upwards to nanoseconds so a boundary is never retriggered early.
 /// Missed frames are skipped in constant time, without a catch-up burst.
@@ -89,11 +88,8 @@ fn memfd_buffer_layout(width: u32, height: u32) -> (i32, i32) {
     )
 }
 
-fn next_frame_delay(elapsed: Duration) -> Duration {
-    crate::frame_clock::next_frame_delay(
-        elapsed,
-        std::num::NonZeroU32::new(STREAM_FRAMERATE * 1_000).expect("stream rate is nonzero"),
-    )
+fn next_frame_delay(elapsed: Duration, millihertz: std::num::NonZeroU32) -> Duration {
+    crate::frame_clock::next_frame_delay(elapsed, millihertz)
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +131,7 @@ pub(super) fn start(
     width: u32,
     height: u32,
     draw_cursor: bool,
+    rate: StreamRate,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     on_exit: super::ipc::ExitSlot,
 ) -> Result<(StreamHandle, u32), String> {
@@ -168,6 +165,7 @@ pub(super) fn start(
                 width,
                 height,
                 draw_cursor,
+                rate,
                 compositor,
                 stop_rx,
                 started_tx.clone(),
@@ -238,11 +236,13 @@ enum ConnectionOutcome {
     DaemonLost,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     source: ScreencastSource,
     width: u32,
     height: u32,
     draw_cursor: bool,
+    rate: StreamRate,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     stop: mpsc::Receiver<()>,
     started: mpsc::SyncSender<Result<u32, String>>,
@@ -255,6 +255,7 @@ fn run(
         width,
         height,
         draw_cursor,
+        rate,
         &compositor,
         &stop,
         &started,
@@ -278,6 +279,7 @@ fn run_connection(
     width: u32,
     height: u32,
     draw_cursor: bool,
+    rate: StreamRate,
     compositor: &smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     stop: &mpsc::Receiver<()>,
     started: &mpsc::SyncSender<Result<u32, String>>,
@@ -321,6 +323,11 @@ fn run_connection(
     let source_for_process = source.clone();
     let target_for_process = target.clone();
     let compositor_for_process = compositor.clone();
+    // Producer rate in millihertz: the limit until a format is negotiated,
+    // then what the client chose. Written by `param_changed`, read by the
+    // trigger loop below; both run on this thread.
+    let pace_mhz = Arc::new(AtomicU32::new(rate.initial_pace_mhz().get()));
+    let pace_for_format = pace_mhz.clone();
     let _listener = stream
         .add_local_listener::<()>()
         .state_changed(move |stream, _, _, new| match new {
@@ -338,6 +345,13 @@ fn run_connection(
         .param_changed(move |stream, _, id, param| {
             if id != spa::param::ParamType::Format.as_raw() || param.is_none() {
                 return;
+            }
+            if let Some((framerate, max_framerate)) =
+                param.and_then(stream_rate_pod::negotiated_rates)
+            {
+                let pace = rate.pace_mhz(framerate, max_framerate);
+                pace_for_format.store(pace.get(), Ordering::Release);
+                tracing::debug!(mhz = pace.get(), "Screencast format negotiated");
             }
             // The generic PipeWire allocator cannot provide DMA-BUFs for this
             // stream. Advertise MemFd only; DMA-BUF requires TideWM to allocate
@@ -461,8 +475,8 @@ fn run_connection(
         .register()
         .map_err(|err| err.to_string())?;
 
-    fn format_properties(width: u32, height: u32) -> Vec<pw::spa::pod::Property> {
-        vec![
+    fn format_properties(width: u32, height: u32, rate: StreamRate) -> Vec<pw::spa::pod::Property> {
+        let mut properties = vec![
             pw::spa::pod::property!(
                 pw::spa::param::format::FormatProperties::MediaType,
                 Id,
@@ -483,22 +497,16 @@ fn run_connection(
                 Rectangle,
                 pw::spa::utils::Rectangle { width, height }
             ),
-            pw::spa::pod::property!(
-                pw::spa::param::format::FormatProperties::VideoFramerate,
-                Fraction,
-                pw::spa::utils::Fraction {
-                    num: STREAM_FRAMERATE,
-                    denom: 1
-                }
-            ),
-        ]
+        ];
+        properties.extend(stream_rate_pod::framerate_properties(rate));
+        properties
     }
 
     // Omitting a modifier advertises the format as SHM/MemFd-only.
     let format_plain = pw::spa::pod::Object {
         type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
         id: pw::spa::param::ParamType::EnumFormat.as_raw(),
-        properties: format_properties(width, height),
+        properties: format_properties(width, height, rate),
     };
     let plain_values = pw::spa::pod::serialize::PodSerializer::serialize(
         std::io::Cursor::new(Vec::new()),
@@ -552,7 +560,9 @@ fn run_connection(
                 let _ = stream.trigger_process();
             }
             let now = Instant::now();
-            next_trigger = now + next_frame_delay(now.saturating_duration_since(frame_epoch));
+            let pace = std::num::NonZeroU32::new(pace_mhz.load(Ordering::Acquire))
+                .unwrap_or(rate.initial_pace_mhz());
+            next_trigger = now + next_frame_delay(now.saturating_duration_since(frame_epoch), pace);
         }
         if Instant::now() >= deadline && stream.node_id() == pw::constants::ID_ANY {
             let _ = started.try_send(Err("PipeWire did not assign a node id".into()));

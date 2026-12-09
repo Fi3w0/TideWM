@@ -2045,8 +2045,9 @@ Needs the `screencast` build feature. When an app asks to share the screen, Tide
 | `chooser_timeout` | duration | `120s` | How long the chooser may take before TideWM kills it. Clamped to 1 s through 10 min. |
 | `restore` | bool | `true` | Honour and return portal restore tokens so a remembered share survives a relog. `false` never skips the picker and never returns a token. |
 | `remember_default` | bool | `true` | Whether "remember" starts on: the value the built-in picker uses and the `remember.default` a chooser sees. |
+| `max_fps` | integer | none | Highest frame rate a screencast offers and sends, 1 to 1000. Without it a cast runs at the refresh rate of the output it shows (a window cast uses the output the window was on when it started), and a client that asks for less, such as OBS set to 60, gets what it asked for. A value outside 1 to 1000 is ignored with a warning. An output with an unknown refresh rate falls back to 30. |
 
-All keys hot-reload and apply to the next request. A request with only one possible source (for example one monitor and nothing else allowed) is answered without asking anyone.
+All keys hot-reload and apply to the next request (`max_fps` to the next cast). A request with only one possible source (for example one monitor and nothing else allowed) is answered without asking anyone.
 
 **Restore tokens.** The portal backend speaks ScreenCast interface version 4. When an app asks to persist its choice (`persist_mode` 1 or 2) and the share is remembered, `Start` returns a `restore_data` token `("tidewm", 1, <a{sv}>)` that xdg-desktop-portal keeps in its permission store; TideWM writes no file. The token names a monitor by connector plus the EDID make, model and serial when the monitor reports them, a window by `app_id`, or the virtual display. On the next `Start` with a valid token, TideWM skips the picker and shares the same source: a monitor is found again by its EDID identity even if its connector was renamed, and a window is found by `app_id` only when exactly one open window has it (none or several open the picker). A token never widens: a window token never becomes a monitor share, and a token for a source type the app did not request is ignored. Tokens from another backend, an unknown version, malformed or oversized data, and any token when `persist_mode` is 0 are ignored and the picker opens. `block_capture` window rules still apply while the stream runs. A chooser sees `remember.supported` (the `restore` setting) and `remember.default`, and its `remember` answer overrides the default.
 
@@ -2908,7 +2909,7 @@ An array of live screencast sessions, ordered by ascending `id` (empty when no c
 | `client` | object | `{"pid": N \| null, "app": "..." \| null}`; either field is `null` when the portal or D-Bus caller did not supply it. |
 | `started_at` | integer | Unix timestamp in seconds when the stream started. |
 | `size` | `[w, h]`, integers | Negotiated stream dimensions in pixels. |
-| `fps` | integer or null | Negotiated stream frame rate (`30` for PipeWire streams), or `null` when unknown. |
+| `fps` | integer or null | Highest frame rate the stream offers: the refresh rate of the output it shows, lowered by `screencast { max_fps }` (`30` when the refresh is unknown). A client may negotiate less. `null` when unknown. |
 | `cursor_mode` | string | `embedded` or `hidden`. |
 | `node_id` | integer or null | PipeWire node id, or `null` when none. |
 

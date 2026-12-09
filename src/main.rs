@@ -1147,7 +1147,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `init_winit`/`init_udev` runs.
     #[cfg(feature = "screencast")]
     {
-        state.screencast = crate::screencast::init(&event_loop.handle(), state.space.outputs());
+        state.init_screencast(&event_loop.handle());
     }
 
     // No output/backend dependency (unlike screencast above), but grouped

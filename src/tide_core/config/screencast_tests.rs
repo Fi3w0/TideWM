@@ -11,6 +11,7 @@ fn defaults_use_the_built_in_picker() {
     assert_eq!(config.chooser_timeout_ms, 120_000);
     assert!(config.restore);
     assert!(config.remember_default);
+    assert_eq!(config.max_fps, None);
 }
 
 #[test]
@@ -85,5 +86,33 @@ fn wave_block_lowers_into_the_config() {
     assert_eq!(config.screencast.chooser_timeout_ms, 5_000);
     assert!(!config.screencast.restore);
     assert!(!config.screencast.remember_default);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn max_fps_accepts_one_to_a_thousand_and_keeps_the_previous_value_otherwise() {
+    let mut config = ScreencastConfig::default();
+    apply_screencast_block(&mut config, &[assign("max_fps", "60")]);
+    assert_eq!(config.max_fps, Some(60));
+    for bad in ["0", "1001", "-5", "fast", "59.9", ""] {
+        apply_screencast_block(&mut config, &[assign("max_fps", bad)]);
+        assert_eq!(config.max_fps, Some(60), "{bad:?} must be ignored");
+    }
+    apply_screencast_block(&mut config, &[assign("max_fps", "1")]);
+    assert_eq!(config.max_fps, Some(1));
+    apply_screencast_block(&mut config, &[assign("max_fps", "1000")]);
+    assert_eq!(config.max_fps, Some(1_000));
+}
+
+#[test]
+fn max_fps_lowers_from_a_wave_block() {
+    let entries = crate::wave::evaluate(
+        "screencast {\n max_fps = 120\n}\n",
+        std::path::Path::new("screencast.wave"),
+    )
+    .unwrap();
+    let raw = super::super::lower_entries(&entries);
+    let (config, warnings) = super::super::Config::from_raw(raw);
+    assert_eq!(config.screencast.max_fps, Some(120));
     assert!(warnings.is_empty(), "{warnings:?}");
 }

@@ -10,6 +10,11 @@ use crate::waves::Entry;
 const MIN_TIMEOUT_MS: u32 = 1_000;
 const MAX_TIMEOUT_MS: u32 = 600_000;
 
+/// Accepted `max_fps` range. Real displays refresh between a few hertz and a
+/// few hundred; 1000 leaves room without letting a typo ask for millions.
+const MIN_MAX_FPS: u32 = 1;
+const MAX_MAX_FPS: u32 = 1_000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScreencastConfig {
     /// External program that picks the source, empty for the built-in
@@ -24,6 +29,9 @@ pub struct ScreencastConfig {
     pub restore: bool,
     /// Initial state of the "remember" choice for pickers and choosers.
     pub remember_default: bool,
+    /// Highest frame rate a cast offers and sends. `None` follows the refresh
+    /// rate of the output being shown.
+    pub max_fps: Option<u32>,
 }
 
 impl Default for ScreencastConfig {
@@ -33,6 +41,7 @@ impl Default for ScreencastConfig {
             chooser_timeout_ms: 120_000,
             restore: true,
             remember_default: true,
+            max_fps: None,
         }
     }
 }
@@ -61,6 +70,12 @@ pub(super) fn apply_screencast_block(config: &mut ScreencastConfig, body: &[Entr
             },
             "restore" => set_bool(&mut config.restore, key, value),
             "remember_default" => set_bool(&mut config.remember_default, key, value),
+            "max_fps" => match value.trim().parse::<u32>() {
+                Ok(fps) if (MIN_MAX_FPS..=MAX_MAX_FPS).contains(&fps) => config.max_fps = Some(fps),
+                _ => tracing::warn!(
+                    "Invalid screencast max_fps = {value}; expected {MIN_MAX_FPS} to {MAX_MAX_FPS}, keeping previous value"
+                ),
+            },
         });
     }
 }
