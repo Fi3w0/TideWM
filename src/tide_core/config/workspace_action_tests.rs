@@ -232,3 +232,99 @@ fn workspace_rule_output_parses_folds_and_matches_like_output_blocks() {
         Some("SN-99")
     ));
 }
+
+fn orientation_rule(workspace: u32, value: &str) -> (WorkspaceRule, Vec<String>) {
+    let mut warnings = Vec::new();
+    let rule = lower_workspace_rule_block_with(
+        &[
+            waves::Entry::Assign("workspace".into(), workspace.to_string()),
+            waves::Entry::Assign("orientation".into(), value.into()),
+        ],
+        &mut warnings,
+    );
+    (rule, warnings)
+}
+
+#[test]
+fn workspace_rule_orientation_parses_and_rejects_bad_values() {
+    use crate::scroll::Orientation::{Horizontal, Vertical};
+    assert_eq!(
+        orientation_rule(2, "vertical").0.orientation,
+        Some(Vertical)
+    );
+    assert_eq!(
+        orientation_rule(2, " Horizontal ").0.orientation,
+        Some(Horizontal)
+    );
+    let (rule, warnings) = orientation_rule(2, "diagonal");
+    assert_eq!(rule.orientation, None);
+    assert_eq!(
+        warnings,
+        vec!["workspace_rule: orientation \"diagonal\" is not horizontal/vertical; ignored"]
+    );
+    let mut folded = WorkspaceRule::default();
+    merge_workspace_rule(&mut folded, &orientation_rule(2, "vertical").0);
+    merge_workspace_rule(&mut folded, &WorkspaceRule::default());
+    assert_eq!(folded.orientation, Some(Vertical));
+}
+
+#[test]
+fn scroll_orientation_resolves_rule_then_global_per_workspace() {
+    use crate::scroll::Orientation::{Horizontal, Vertical};
+    let mut config = Config::test_default();
+    config.workspace_rules = vec![
+        orientation_rule(2, "vertical").0,
+        orientation_rule(3, "horizontal").0,
+        orientation_rule(3, "vertical").0,
+        WorkspaceRule {
+            workspace: Some(4),
+            ..WorkspaceRule::default()
+        },
+    ];
+    // Global horizontal: only rules change anything, the last one wins.
+    assert_eq!(config.scroll_orientation(1), Horizontal);
+    assert_eq!(config.scroll_orientation(2), Vertical);
+    assert_eq!(config.scroll_orientation(3), Vertical);
+    assert_eq!(config.scroll_orientation(4), Horizontal);
+    // Global vertical: a horizontal rule opts its workspace back out.
+    config.scroll.orientation = Vertical;
+    config
+        .workspace_rules
+        .push(orientation_rule(5, "horizontal").0);
+    assert_eq!(config.scroll_orientation(1), Vertical);
+    assert_eq!(config.scroll_orientation(5), Horizontal);
+    let overrides = config.workspace_orientation_overrides();
+    assert_eq!(overrides.len(), 3);
+    assert_eq!(overrides[&3], Vertical);
+}
+
+#[test]
+fn sections_ignore_orientation_rules_and_say_so() {
+    use crate::scroll::Orientation::{Horizontal, Vertical};
+    let entries = crate::wave::evaluate(
+        "scroll {\n workspaces = sections\n}\nworkspace_rule {\n workspace = 2\n orientation = vertical\n}\n",
+        std::path::Path::new("test.wave"),
+    )
+    .expect("config should evaluate");
+    let raw = lower_entries(&entries);
+    let ((config, _), warnings) = warnings::capture(|| Config::from_raw(raw));
+    assert_eq!(config.scroll_orientation(2), Horizontal);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("orientation is ignored with scroll.workspaces = sections")),
+        "{warnings:?}"
+    );
+    let entries = crate::wave::evaluate(
+        "workspace_rule {\n workspace = 2\n orientation = vertical\n}\n",
+        std::path::Path::new("test.wave"),
+    )
+    .expect("config should evaluate");
+    let raw = lower_entries(&entries);
+    let ((config, _), warnings) = warnings::capture(|| Config::from_raw(raw));
+    assert_eq!(config.scroll_orientation(2), Vertical);
+    assert!(
+        warnings.iter().all(|w| !w.contains("orientation")),
+        "{warnings:?}"
+    );
+}
