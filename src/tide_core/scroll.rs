@@ -8,7 +8,10 @@
 //! Classic ignores this metadata, which keeps engine switches lossless.
 use std::collections::{HashMap, HashSet};
 
+mod orientation;
 mod strips;
+
+pub use orientation::{resolve_orientation, Orientation};
 
 use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -20,13 +23,6 @@ pub enum WorkspaceMode {
     #[default]
     Separate,
     Sections,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Orientation {
-    #[default]
-    Horizontal,
-    Vertical,
 }
 
 /// How a Scroll column's windows share the vertical axis.
@@ -252,6 +248,8 @@ pub fn previous_preset(presets: &[f64], current: f64) -> Option<f64> {
 #[derive(Default)]
 pub struct ScrollState {
     pub config: Option<ScrollConfig>,
+    /// `workspace_rule { orientation }` per workspace number.
+    pub orientation_overrides: HashMap<u32, Orientation>,
     /// Per-retile snapshot of full-output extents; FullscreenEntry remains authoritative.
     pub fullscreen_extents: HashMap<WlSurface, f64>,
     offsets: HashMap<(String, u32), f64>,

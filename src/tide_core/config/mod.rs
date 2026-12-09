@@ -907,7 +907,7 @@ impl Config {
             ),
             window_rules: raw.window_rules,
             layer_rules: raw.layer_rules,
-            workspace_rules: raw.workspace_rules,
+            workspace_rules: workspace_rules::checked(raw.workspace_rules, &raw.scroll),
             modes,
             env,
         };

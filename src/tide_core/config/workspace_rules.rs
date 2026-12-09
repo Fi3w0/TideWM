@@ -8,6 +8,7 @@ const WORKSPACE_RULE_KEYS: &[&str] = &[
     "workspace",
     "output",
     "layout",
+    "orientation",
     "on_created_empty",
     "snap",
     "shader",
@@ -40,6 +41,9 @@ pub struct WorkspaceRule {
     /// actively choosing something for *this* output's instance of the
     /// workspace, not the workspace's own resting default.
     pub layout: Option<LayoutAlgorithm>,
+    /// Per-workspace Scroll strip orientation override. Ignored when
+    /// `scroll.workspaces = sections`, except on scratchpad workspaces.
+    pub orientation: Option<crate::scroll::Orientation>,
     /// Layered as a base underneath any matching `rule { }`
     /// override for a window that happens to live on this workspace (see
     /// `Tide::border_config_for_surface`), not merged field-by-field
@@ -87,6 +91,15 @@ pub(super) fn lower_workspace_rule_block_with(
                         warnings,
                         "workspace_rule",
                         format!("layout {value:?} is not bsp/master/cascade/floating; ignored"),
+                    ),
+                },
+                "orientation" => match value.trim().to_ascii_lowercase().as_str() {
+                    "horizontal" => rule.orientation = Some(crate::scroll::Orientation::Horizontal),
+                    "vertical" => rule.orientation = Some(crate::scroll::Orientation::Vertical),
+                    _ => rule_warn(
+                        warnings,
+                        "workspace_rule",
+                        format!("orientation {value:?} is not horizontal/vertical; ignored"),
                     ),
                 },
                 "on_created_empty" => rule.on_created_empty = Some(value.clone()),
@@ -197,4 +210,57 @@ pub(super) fn lower_workspace_rule_block_with(
 #[cfg(test)]
 pub(super) fn lower_workspace_rule_block(body: &[waves::Entry]) -> WorkspaceRule {
     lower_workspace_rule_block_with(body, &mut Vec::new())
+}
+
+/// The lowered rules, after warning about orientations that cannot apply:
+/// workspaces share one strip under `scroll.workspaces = sections`, so a
+/// rule's orientation is ignored there instead of silently. Scratchpad
+/// workspaces keep their own strip and their rule.
+pub(super) fn checked(
+    rules: Vec<WorkspaceRule>,
+    scroll: &crate::scroll::ScrollConfig,
+) -> Vec<WorkspaceRule> {
+    let ignored = rules.iter().any(|rule| {
+        rule.orientation.is_some()
+            && !rule
+                .workspace
+                .is_some_and(crate::state::is_scratchpad_workspace)
+    });
+    if ignored && scroll.workspaces == crate::scroll::WorkspaceMode::Sections {
+        tracing::warn!("workspace_rule orientation is ignored with scroll.workspaces = sections");
+    }
+    rules
+}
+
+impl Config {
+    /// Per-workspace Scroll orientation overrides, last rule wins per workspace.
+    pub(crate) fn workspace_orientation_overrides(
+        &self,
+    ) -> HashMap<u32, crate::scroll::Orientation> {
+        let mut map = HashMap::new();
+        for rule in &self.workspace_rules {
+            if let (Some(workspace), Some(orientation)) = (rule.workspace, rule.orientation) {
+                map.insert(workspace, orientation);
+            }
+        }
+        map
+    }
+
+    /// Effective Scroll orientation for `workspace`: its `workspace_rule`
+    /// over the global `scroll.orientation`, with sections mode sharing one
+    /// axis (see `scroll::resolve_orientation`).
+    pub(crate) fn scroll_orientation(&self, workspace: u32) -> crate::scroll::Orientation {
+        let rule = self
+            .workspace_rules
+            .iter()
+            .rev()
+            .filter(|rule| rule.workspace == Some(workspace))
+            .find_map(|rule| rule.orientation);
+        crate::scroll::resolve_orientation(
+            self.scroll.orientation,
+            self.scroll.workspaces,
+            rule,
+            crate::state::is_scratchpad_workspace(workspace),
+        )
+    }
 }

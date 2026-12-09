@@ -132,7 +132,7 @@ impl Tide {
                                 let gap = gaps
                                     .max(0)
                                     .min(area.size.w.min(area.size.h).saturating_sub(1) / 2);
-                                let translation = match self.config.scroll.orientation {
+                                let translation = match self.scroll_orientation(workspace) {
                                     crate::scroll::Orientation::Horizontal => (
                                         i64::from(rect.loc.x)
                                             - i64::from(area.loc.x)

@@ -187,7 +187,12 @@ impl PointerGrab<Tide> for TileMoveGrab {
                 let thickness = data.gaps_for(&self.output, self.workspace).max(6);
                 (
                     self.output.clone(),
-                    crate::scroll::drop_hint(rect, zone, data.scroll_drop_orientation(), thickness),
+                    crate::scroll::drop_hint(
+                        rect,
+                        zone,
+                        data.scroll_drop_orientation(self.workspace),
+                        thickness,
+                    ),
                 )
             });
         data.set_drag_preview(hint);

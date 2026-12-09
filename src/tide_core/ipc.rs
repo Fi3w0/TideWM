@@ -1600,7 +1600,7 @@ pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
                 let workspace = state.spatial.workspaces.layout.active_workspace(&output.name());
                 entry["scroll"] = json!({
                     "offset": state.spatial.workspaces.layout.scroll.offset(&output.name(), state.spatial.workspaces.layout.scroll_key(workspace)),
-                    "orientation": match state.config.scroll.orientation { crate::scroll::Orientation::Horizontal => "horizontal", crate::scroll::Orientation::Vertical => "vertical" },
+                    "orientation": state.scroll_orientation(workspace).as_str(),
                     "workspaces": match state.config.scroll.workspaces { crate::scroll::WorkspaceMode::Separate => "separate", crate::scroll::WorkspaceMode::Sections => "sections" },
                 });
             }
@@ -1673,8 +1673,7 @@ fn workspaces_json(state: &Tide) -> serde_json::Value {
                 .spatial
                 .workspaces
                 .layout
-                .windows_in(&output, workspace)
-                .len();
+                .window_count(&output, workspace);
             let floating = state
                 .spatial
                 .workspaces
@@ -1687,6 +1686,7 @@ fn workspaces_json(state: &Tide) -> serde_json::Value {
                 "workspace": workspace,
                 "active": state.spatial.workspaces.layout.active_workspace(&output) == workspace,
                 "window_count": tiled + floating,
+                "scroll_orientation": state.scroll_orientation_name(workspace),
             });
             if let Some(name) = state.workspace_name(&output, workspace) {
                 entry["name"] = json!(name);
