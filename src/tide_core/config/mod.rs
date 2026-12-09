@@ -133,7 +133,9 @@ use workspace_actions::MAX_WORKSPACE_NAME_BYTES;
 use workspace_actions::{
     apply_workspace_rule_output, merge_workspace_rule, parse_workspace_action, parse_workspace_ref,
 };
-pub(crate) use workspace_actions::{output_selector_matches, valid_workspace_name};
+pub(crate) use workspace_actions::{
+    output_selector_matches, unparsed_action_error, valid_workspace_name,
+};
 
 mod lower;
 mod values;

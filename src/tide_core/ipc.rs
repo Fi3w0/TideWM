@@ -1297,7 +1297,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
                 Ok(()) => json!({ "ok": true }),
                 Err(err) => json!({ "ok": false, "error": err }),
             },
-            None => json!({ "ok": false, "error": format!("unknown action: {action}") }),
+            None => json!({ "ok": false, "error": config::unparsed_action_error(&action) }),
         },
         Request::Eval { expression } => match state.eval_expression(&expression) {
             Ok(value) => json!({ "ok": true, "data": value }),
@@ -1322,7 +1322,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
                     .find(|action| config::parse_action(action).is_none())
                     .map(String::as_str)
                     .unwrap_or("unknown");
-                return json!({ "ok": false, "error": format!("unknown action: {invalid}") });
+                return json!({ "ok": false, "error": config::unparsed_action_error(invalid) });
             };
             let count = parsed.len();
             for action in parsed {

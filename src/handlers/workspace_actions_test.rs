@@ -349,10 +349,18 @@ fn runtime_workspace_rename_unset_reload_ext_workspace_and_ocean_refusal() {
         )["ok"],
         false
     );
-    assert_eq!(
-        ipc_action(&mut fixture, "set-workspace-name:bad\nname")["ok"],
-        false
-    );
+    // A control character is reported as a bad name, not an unknown action.
+    for bad in [
+        "set-workspace-name:bad\nname",
+        "set-workspace-name bad\tname",
+        "set-workspace-name --workspace 2 bad\rname",
+    ] {
+        let reply = ipc_action(&mut fixture, bad);
+        assert_eq!(reply["ok"], false, "{bad:?}");
+        assert_eq!(reply["error"], "invalid workspace name", "{bad:?}");
+    }
+    let typo = ipc_action(&mut fixture, "set-workspacename:work");
+    assert_eq!(typo["error"], "unknown action: set-workspacename:work");
     assert_eq!(
         ipc_action(&mut fixture, "set-workspace-name --workspace 0 scratch")["ok"],
         false

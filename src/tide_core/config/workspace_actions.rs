@@ -113,6 +113,20 @@ pub(super) fn parse_workspace_action(action: &str) -> Option<Action> {
     None
 }
 
+/// IPC error text for an action string `parse_action` rejected: a
+/// `set-workspace-name` with arguments names the bad workspace name instead
+/// of reporting an unknown action.
+pub(crate) fn unparsed_action_error(action: &str) -> String {
+    let bad_name = ["set-workspace-name:", "set-workspace-name "]
+        .iter()
+        .any(|prefix| action.starts_with(prefix));
+    if bad_name {
+        "invalid workspace name".to_string()
+    } else {
+        format!("unknown action: {action}")
+    }
+}
+
 fn parse_set_workspace_name(workspace: Option<WorkspaceRef>, raw: &str) -> Option<Action> {
     // Reject control chars before trimming so trailing `\n`/`\r`/`\t` never slips past.
     if !raw.chars().all(|c| !c.is_control()) {

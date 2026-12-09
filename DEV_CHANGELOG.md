@@ -2,6 +2,10 @@
 
 Every TideWM release in full technical detail, newest first. For a short summary of what changed for users, see [CHANGELOG.md](CHANGELOG.md). Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+- `config::unparsed_action_error` (`config/workspace_actions.rs`) builds the IPC error for an action string `parse_action` rejected. A `set-workspace-name` with arguments reports `invalid workspace name`; everything else keeps `unknown action: ...`. Used by both the `action` and `batch` requests in `ipc.rs`. Tests: `workspace_action_tests.rs` and the Classic rename test in `handlers/workspace_actions_test.rs`.
+
 ## 0.92.29: Live overview, spread, portal restore, refresh-rate casts and Wave upgrades
 
 - Spread cards with no place on the real desktop (windows of other workspaces, and Depth Deck parked ones) fade with the zoom. `PlacedWindow` gets `fade` (`0`-`1`, default `1`, `with_fade`): `placement_visual_sample` multiplies the window opacity (and so border, shadow and glass) by `(1 - dim) * fade`, and `window_dim_backing` draws the black backing with `inactive_opacity = fade` and skips it at `fade = 0`. `spread_scene` sets `fade = progress.clamp(0, 1)` for those cards, so on close it follows the zoom spring (`1 - spread_fade` at the open end, `0` at the closed end) and the card is already invisible when the overview ends instead of popping off at half size; the open mirrors it (cards used to pop in at half size at the first frame). Cards of the current workspace keep `fade = 1` and fly back to their real rectangles as before. No new key: it reuses the overview spring, and `animations.enabled = false` still snaps. Tests in `handlers/overview_spread_fade_test.rs`.
