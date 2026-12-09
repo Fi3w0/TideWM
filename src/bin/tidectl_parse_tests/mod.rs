@@ -50,6 +50,11 @@ fn workspace_shorthands_build_action_strings() {
             &["move-workspace-to-index", "3"][..],
             "move-workspace-to-index 3",
         ),
+        (
+            &["hide-layer", "panel", "DP-1"][..],
+            "hide-layer panel DP-1",
+        ),
+        (&["toggle-layer", "panel"][..], "toggle-layer panel"),
     ] {
         assert_eq!(action_of(words), expected, "{words:?}");
     }

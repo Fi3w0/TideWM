@@ -19,9 +19,14 @@ use crate::wave;
 use crate::waves;
 
 mod ebb;
+mod layer_visibility;
 mod overview;
 use ebb::apply_ebb_block;
 pub use ebb::{EbbConfig, EbbMode};
+pub(crate) use layer_visibility::{
+    is_layer_visibility_action, valid_layer_namespace, valid_layer_output,
+};
+pub use layer_visibility::{LayerVisibilityRequest, LayerVisibilityVerb};
 use overview::apply_overview_block;
 pub use overview::{OverviewConfig, OverviewMode, OverviewRequest, SpreadScope};
 
@@ -127,7 +132,7 @@ mod workspace_rules;
 #[cfg(test)]
 use actions::is_depth_action;
 use actions::{depth_action_enabled, parse_keybind};
-pub(crate) use actions::{is_ocean_action, parse_action, valid_scratchpad_name};
+pub(crate) use actions::{is_ocean_action, parse_action};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
 use chord::{parse_modifiers, parse_simple_chord};
 #[cfg(test)]
@@ -135,7 +140,9 @@ use workspace_actions::MAX_WORKSPACE_NAME_BYTES;
 use workspace_actions::{
     apply_workspace_rule_output, merge_workspace_rule, parse_workspace_action, parse_workspace_ref,
 };
-pub(crate) use workspace_actions::{output_selector_matches, valid_workspace_name};
+pub(crate) use workspace_actions::{
+    output_selector_matches, unparsed_action_error, valid_scratchpad_name, valid_workspace_name,
+};
 
 mod lower;
 mod lua_limit;

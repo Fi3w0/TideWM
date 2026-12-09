@@ -386,6 +386,7 @@ impl Tide {
             .layout
             .scroll_section_requests
             .remove(&output.name());
+        self.remove_hidden_layers_on(output);
         let layers: Vec<desktop::LayerSurface> =
             layer_map_for_output(output).layers().cloned().collect();
         if layers.is_empty() {

@@ -2466,6 +2466,7 @@ dependencies = [
  "smithay-drm-extras",
  "tracing",
  "tracing-subscriber",
+ "ttf-parser",
  "wayland-protocols-wlr",
  "wayland-scanner",
  "x11rb",

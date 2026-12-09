@@ -34,6 +34,9 @@ x11rb = { version = "0.14", features = ["record"] }
 notify = "8"
 calloop = { version = "0.14", features = ["signals"] }
 fontdue = "0.9.3"
+# Already in the lock through fontdue (same version and features): reads single glyphs
+# for the system-font fallback without parsing a whole CJK font.
+ttf-parser = { version = "0.21", default-features = false, features = ["opentype-layout"] }
 png = "0.18"
 # Pinned while the floor was Rust 1.86 (0.25.10 requires 1.88); unpinning is
 # now possible but is a separate change.

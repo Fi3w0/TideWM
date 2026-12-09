@@ -18,7 +18,8 @@ QUERIES:
     focused-output      the output keybinds land on (same fields as outputs)
     pointer-output      the output under the mouse, ignoring focus (same fields)
     cursor-position     pointer position in global logical pixels and its output
-    layers              mapped layer-shell surfaces (namespace, layer, output)
+    layers              layer-shell surfaces (namespace, layer, output; hidden ones are marked)
+    hidden-layers       the layer namespaces `hide-layer` is holding out, and on which output
     active-mode         the currently active `mode <name> { }` block, if any
     resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
                         resolve a notification source; ambiguous matches fail
@@ -95,7 +96,9 @@ ACTIONS:
         snap:top-left/top-right/bottom-left/bottom-right, snap:fullscreen,
         toggle-overview, toggle-overview:rows|spread, overview-open[:rows|spread], overview-close,
         set-workspace-name <name> (or --workspace <N|name> <name>), unset-workspace-name,
-        move-workspace-up/down, move-workspace-to-index <n>
+        move-workspace-up/down, move-workspace-to-index <n>,
+        hide-layer <namespace> [output], show-layer <namespace> [output],
+        toggle-layer <namespace> [output]
 
     A few space-separated shorthands, equivalent to the colon syntax above:
         tidectl engine classic|ocean|scroll  switch the live spatial engine
@@ -209,6 +212,8 @@ mod tests {
             "unset-workspace-name",
             "move-workspace-up/down",
             "move-workspace-to-index",
+            "hide-layer <namespace> [output]",
+            "hidden-layers",
         ] {
             assert!(help.contains(command), "{command}");
         }

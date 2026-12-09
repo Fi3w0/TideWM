@@ -150,8 +150,11 @@ enum Request {
     /// The pointer in global logical coordinates plus the output under it.
     /// Read-only: never moves or warps the pointer.
     CursorPosition,
-    /// Every mapped layer-shell surface: namespace, layer, output.
+    /// Every layer-shell surface: namespace, layer, output, and whether it
+    /// is hidden by `hide-layer`.
     Layers,
+    /// The namespaces `hide-layer` is holding out, and on which output.
+    HiddenLayers,
     /// XKB layout group and layout names, for bars showing or switching
     /// the input language. Same shape as niri's `keyboard-layouts`:
     /// `current_idx` is a zero-based index into `names`; `codes` is
@@ -1238,6 +1241,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
         }
         Request::CursorPosition => cursor_position_json(state),
         Request::Layers => json!({ "ok": true, "data": layers_json(state) }),
+        Request::HiddenLayers => json!({ "ok": true, "data": state.hidden_layers_json() }),
         Request::Devices => json!({ "ok": true, "data": state.input_devices() }),
         Request::KeyboardLayouts => match state.keyboard_layouts() {
             Some((group, names)) => json!({ "ok": true, "data": {
@@ -1300,7 +1304,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
                 Ok(()) => json!({ "ok": true }),
                 Err(err) => json!({ "ok": false, "error": err }),
             },
-            None => json!({ "ok": false, "error": format!("unknown action: {action}") }),
+            None => json!({ "ok": false, "error": config::unparsed_action_error(&action) }),
         },
         Request::Eval { expression } => match state.eval_expression(&expression) {
             Ok(value) => json!({ "ok": true, "data": value }),
@@ -1325,7 +1329,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
                     .find(|action| config::parse_action(action).is_none())
                     .map(String::as_str)
                     .unwrap_or("unknown");
-                return json!({ "ok": false, "error": format!("unknown action: {invalid}") });
+                return json!({ "ok": false, "error": config::unparsed_action_error(invalid) });
             };
             let count = parsed.len();
             for action in parsed {
@@ -1352,6 +1356,9 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
         config::Action::OverviewOpen => return state.open_overview().map_err(str::to_string),
         config::Action::OverviewAs(request) => {
             return state.overview_request(request).map_err(str::to_string)
+        }
+        config::Action::LayerVisibility(request) => {
+            return state.layer_visibility_request(&request)
         }
         config::Action::OverviewClose => {
             state.close_overview();

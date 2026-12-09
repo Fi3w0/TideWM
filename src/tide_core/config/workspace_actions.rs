@@ -13,6 +13,11 @@ pub(crate) fn valid_workspace_name(name: &str) -> bool {
         && name.chars().all(|c| !c.is_control())
 }
 
+/// A named scratchpad is a permanent workspace slot, so its name is bounded.
+pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| !c.is_control())
+}
+
 /// The `N` in `"workspace:N"`/`"move-to-workspace:N"` -- a plain number
 /// parses as-is, anything else is deferred as a `workspace_name` alias to
 /// resolve later (`Tide::resolve_workspace_ref`), since parsing here
@@ -111,6 +116,22 @@ pub(super) fn parse_workspace_action(action: &str) -> Option<Action> {
         return parse_set_workspace_name(None, raw);
     }
     None
+}
+
+/// IPC error text for an action string `parse_action` rejected: a
+/// `set-workspace-name` with arguments names the bad workspace name instead
+/// of reporting an unknown action.
+pub(crate) fn unparsed_action_error(action: &str) -> String {
+    let bad_name = ["set-workspace-name:", "set-workspace-name "]
+        .iter()
+        .any(|prefix| action.starts_with(prefix));
+    if bad_name {
+        "invalid workspace name".to_string()
+    } else if super::is_layer_visibility_action(action) {
+        "usage: hide-layer|show-layer|toggle-layer <namespace> [output]".to_string()
+    } else {
+        format!("unknown action: {action}")
+    }
 }
 
 fn parse_set_workspace_name(workspace: Option<WorkspaceRef>, raw: &str) -> Option<Action> {

@@ -3623,6 +3623,11 @@ impl Tide {
                     tracing::debug!(reason, "overview action refused");
                 }
             }
+            Action::LayerVisibility(request) => {
+                if let Err(reason) = self.layer_visibility_request(&request) {
+                    tracing::warn!(reason, "layer visibility action refused");
+                }
+            }
             Action::OverviewClose => self.close_overview(),
             Action::SinkWindow => {
                 if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {

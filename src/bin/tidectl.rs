@@ -748,6 +748,7 @@ const QUERIES: &[&str] = &[
     "pointer-output",
     "cursor-position",
     "layers",
+    "hidden-layers",
     "active-mode",
     "keyboard-layouts",
     "layout",
@@ -887,6 +888,8 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "cursor-position" if rest.is_empty() => Ok(json!({ "request": "cursor-position" })),
         "cursor-position" => Err("usage: tidectl cursor-position [--json]".into()),
         "layers" => Ok(json!({ "request": "layers" })),
+        "hidden-layers" if rest.is_empty() => Ok(json!({ "request": "hidden-layers" })),
+        "hidden-layers" => Err("usage: tidectl hidden-layers [--json]".into()),
         "keyboard-layouts" | "layout" => Ok(json!({ "request": "keyboard-layouts" })),
         "devices" if rest.is_empty() => Ok(json!({ "request": "devices" })),
         "devices" => Err("usage: tidectl devices [--json]".into()),
@@ -1193,6 +1196,7 @@ fn print_response(command: &str, data: &Value) {
             }
         }
         "layers" => print_layers(data),
+        "hidden-layers" => print_hidden_layers(data),
         "binds" => print_binds(data),
         "screencasts" => tidectl_screencast::print_screencasts(data),
         "global-shortcuts" => tidectl_shortcuts::print_global_shortcuts(data),
@@ -1226,11 +1230,27 @@ fn print_layers(data: &Value) {
                 .unwrap_or("?")
                 .to_string()
         };
+        let hidden = if layer["hidden"].as_bool() == Some(true) {
+            "  (hidden)"
+        } else {
+            ""
+        };
         println!(
-            "{}  layer={}  output={}",
+            "{}  layer={}  output={}{hidden}",
             text("namespace"),
             text("layer"),
             text("output")
+        );
+    }
+}
+
+fn print_hidden_layers(data: &Value) {
+    for rule in data.as_array().into_iter().flatten() {
+        println!(
+            "{}  output={}  surfaces={}",
+            rule["namespace"].as_str().unwrap_or("?"),
+            rule["output"].as_str().unwrap_or("all"),
+            rule["surfaces"].as_u64().unwrap_or(0)
         );
     }
 }

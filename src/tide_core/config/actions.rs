@@ -374,6 +374,8 @@ pub enum Action {
     OverviewOpen,
     /// `toggle-overview:<mode>` and `overview-open:<mode>`, rows or spread.
     OverviewAs(super::OverviewRequest),
+    /// `hide-layer`, `show-layer`, `toggle-layer <namespace> [output]`.
+    LayerVisibility(super::LayerVisibilityRequest),
     /// Closes the overview back to the current workspace.
     OverviewClose,
     /// Parks the focused ordinary tiled window in its Classic workspace's
@@ -595,11 +597,6 @@ fn is_typing_key(key_name: &str) -> bool {
     }
 }
 
-/// A named scratchpad is a permanent workspace slot, so its name is bounded.
-pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| !c.is_control())
-}
-
 /// Also the entry point for `ipc.rs`'s `action` request -- the exact same
 /// string syntax used in binds, so anything a keybind can trigger is
 /// IPC-addressable for free, including actions added by later phases.
@@ -611,6 +608,9 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     }
     if let Some(request) = super::overview::parse_overview_action(action) {
         return Some(Action::OverviewAs(request));
+    }
+    if let Some(request) = layer_visibility::parse_layer_visibility_action(action) {
+        return Some(Action::LayerVisibility(request));
     }
     if let Some(name) = action.strip_prefix("move-workspace-to-monitor:") {
         return (!name.trim().is_empty())
