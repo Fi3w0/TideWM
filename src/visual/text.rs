@@ -143,12 +143,7 @@ pub(crate) fn clear_font_cache() {
     super::font_fallback::clear();
 }
 
-/// The bundled font, shared.
-pub(crate) fn bundled_font() -> std::sync::Arc<Font> {
-    static FONT: std::sync::OnceLock<std::sync::Arc<Font>> = std::sync::OnceLock::new();
-    FONT.get_or_init(|| std::sync::Arc::new(crate::toast::font().clone()))
-        .clone()
-}
+pub(crate) use super::bundled_font::{bundled_font, bundled_font_ref};
 
 /// A configured TTF/OTF file (`~/` allowed), parsed once per path; the
 /// bundled font when unset or unreadable, with a warning per failed load.

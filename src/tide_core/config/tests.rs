@@ -2198,7 +2198,6 @@ fn ocean_direct_manipulation_and_reload_card_are_user_configurable() {
              ocean {\n\
                  freeform_windows = false\n\
                  smart_tiling = true\n\
-                 smart_tiling_snap_distance = 96\n\
                  smart_tiling_preserve_size = false\n\
                  canvas_pan_button = middle\n\
                  canvas_pan_requires_modifier = true\n\
@@ -2208,7 +2207,6 @@ fn ocean_direct_manipulation_and_reload_card_are_user_configurable() {
     assert!(!config.show_config_reload_toast);
     assert!(!config.ocean.freeform_windows);
     assert!(config.ocean.smart_tiling);
-    assert_eq!(config.ocean.smart_tiling_snap_distance, 96);
     assert!(!config.ocean.smart_tiling_preserve_size);
     assert_eq!(config.ocean.canvas_pan_button, OceanPanButton::Middle);
     assert!(config.ocean.canvas_pan_requires_modifier);
@@ -2217,10 +2215,21 @@ fn ocean_direct_manipulation_and_reload_card_are_user_configurable() {
     assert!(defaults.show_config_reload_toast);
     assert!(defaults.ocean.freeform_windows);
     assert!(defaults.ocean.smart_tiling);
-    assert_eq!(defaults.ocean.smart_tiling_snap_distance, 64);
     assert!(defaults.ocean.smart_tiling_preserve_size);
     assert_eq!(defaults.ocean.canvas_pan_button, OceanPanButton::Left);
     assert!(!defaults.ocean.canvas_pan_requires_modifier);
+}
+
+#[test]
+fn old_ocean_snap_distance_key_is_ignored_without_failing_the_load() {
+    let entries = wave_entries(
+        "ocean {\n\
+             smart_tiling_snap_distance = 96\n\
+             smart_tiling = false\n\
+         }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert!(!config.ocean.smart_tiling);
 }
 
 #[test]

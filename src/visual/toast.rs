@@ -3,10 +3,9 @@
 //! rasterized text), then handed to the renderer as a single texture. No
 //! layer-shell/notification-daemon dependency: this is TideWM's own UI.
 
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use fontdue::{Font, FontSettings};
+use fontdue::Font;
 use smithay::{
     backend::allocator::Fourcc,
     backend::renderer::element::{
@@ -23,7 +22,6 @@ use crate::raster::{
     blend_color_pixel, draw_text_run, put_pixel, rounded_rect_coverage, TextRun, TextStop,
 };
 
-const FONT_BYTES: &[u8] = include_bytes!("../../assets/fonts/AdwaitaSans-Regular.ttf");
 const FONT_SIZE: f32 = 15.0;
 const LABEL_SIZE: f32 = 9.5;
 // Errors carry a lot more text (a file path plus a parser message) than the
@@ -63,10 +61,7 @@ const BANNER_MIN_WIDTH: i32 = 320;
 
 /// Shared with `tab_strip.rs`, which composites text the same way.
 pub(crate) fn font() -> &'static Font {
-    static FONT: OnceLock<Font> = OnceLock::new();
-    FONT.get_or_init(|| {
-        Font::from_bytes(FONT_BYTES, FontSettings::default()).expect("bundled font is valid")
-    })
+    crate::text::bundled_font_ref()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

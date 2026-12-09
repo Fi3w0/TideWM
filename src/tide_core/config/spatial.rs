@@ -650,8 +650,6 @@ pub struct OceanConfig {
     /// Keeps tiled Ocean move drags inside the reef and reattaches floating
     /// windows released near an existing tile.
     pub smart_tiling: bool,
-    /// Maximum screen-pixel distance for floating-to-tiled attachment.
-    pub smart_tiling_snap_distance: i32,
     /// Preserve a floating window's current size when it is reattached.
     pub smart_tiling_preserve_size: bool,
     /// Empty-canvas camera grab. `Disabled` leaves every button untouched.
@@ -692,7 +690,6 @@ impl Default for OceanConfig {
             camera_step: 480,
             freeform_windows: true,
             smart_tiling: true,
-            smart_tiling_snap_distance: 64,
             smart_tiling_preserve_size: true,
             canvas_pan_button: OceanPanButton::Left,
             canvas_pan_requires_modifier: false,
@@ -1638,17 +1635,6 @@ pub(super) fn apply_ocean_block(cfg: &mut OceanConfig, body: &[waves::Entry]) {
                     },
                     "smart_tiling" => {
                         set_bool(&mut cfg.smart_tiling, "ocean.smart_tiling", value)
-                    },
-                    "smart_tiling_snap_distance" => {
-                        match value.parse::<i32>() {
-                            Ok(value) if (0..=512).contains(&value) => {
-                                cfg.smart_tiling_snap_distance = value
-                            }
-                            _ => tracing::warn!(
-                                value,
-                                "Expected ocean.smart_tiling_snap_distance from 0 to 512, ignoring"
-                            ),
-                        }
                     },
                     "smart_tiling_preserve_size" => set_bool(
                         &mut cfg.smart_tiling_preserve_size,

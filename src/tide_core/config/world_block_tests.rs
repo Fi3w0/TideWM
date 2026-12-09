@@ -872,7 +872,6 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
             assign("shared_canvas", "true"),
             assign("freeform_windows", "false"),
             assign("smart_tiling", "false"),
-            assign("smart_tiling_snap_distance", "128"),
             assign("smart_tiling_preserve_size", "false"),
             assign("canvas_pan_button", "middle"),
             assign("canvas_pan_requires_modifier", "true"),
@@ -895,7 +894,6 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
     assert!(ocean.shared_canvas);
     assert!(!ocean.freeform_windows);
     assert!(!ocean.smart_tiling);
-    assert_eq!(ocean.smart_tiling_snap_distance, 128);
     assert!(!ocean.smart_tiling_preserve_size);
     assert_eq!(ocean.canvas_pan_button, OceanPanButton::Middle);
     assert!(ocean.canvas_pan_requires_modifier);
@@ -939,7 +937,6 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
     apply_ocean_block(
         &mut ocean,
         &[
-            assign("smart_tiling_snap_distance", "0"),
             assign("camera_step", "8192"),
             assign("canvas_grid_size", "32"),
             assign("camera_animation_ms", "5000"),
@@ -951,7 +948,6 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
             assign("zoom_step", "3"),
         ],
     );
-    assert_eq!(ocean.smart_tiling_snap_distance, 0);
     assert_eq!(ocean.camera_step, 8192);
     assert_eq!(ocean.canvas_grid_size, 32);
     assert_eq!(ocean.camera_animation_ms, 5_000);
@@ -967,7 +963,6 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
         &mut ocean,
         &[
             assign("shared_canvas", "maybe"),
-            assign("smart_tiling_snap_distance", "513"),
             assign("canvas_pan_button", "thumb"),
             assign("camera_step", "31"),
             assign("min_zoom", "0.04"),
