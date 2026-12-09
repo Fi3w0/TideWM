@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- With the `accessibility` feature, the screen reader hears and can grab keys on the lock screen again, as on GNOME and KDE, so a blind user can unlock the session. Only the screen reader itself can use the keyboard monitor, so no other program receives those keys. The Ctrl and Alt protection for VT switching stays.
 - Security, with the `accessibility` feature: only the running screen reader (the owner of the bus name `org.gnome.Orca.KeyboardMonitor`) can now grab or watch keys through the keyboard monitor, as on GNOME and KDE. Any other program on the session bus is refused with an access-denied error, so it can no longer read what you type. A screen reader that quits or loses that name loses its grabs.
 - With the `accessibility` feature, the screen reader no longer grabs or sees keys while the focused window holds a keyboard-shortcuts inhibitor, such as a virtual machine or remote desktop, so those keys reach the window.
 

@@ -1,5 +1,5 @@
 //! KeyboardMonitor grab and watch state machine, including the session
-//! lock gate. No real DBus connection.
+//! keyboard-shortcuts inhibitor. No real DBus connection.
 
 use super::*;
 
@@ -357,60 +357,21 @@ fn watch_all(monitor: &AccessibilityState) {
 }
 
 #[test]
-fn a_locked_session_hides_keys_from_watchers_and_fails_open() {
-    use crate::state::SessionLock;
-    // `Locking` takes the same branch; its locker cannot be built here.
-    let (monitor, receiver) = state();
-    watch_all(&monitor);
-    for released in [false, true] {
-        assert_eq!(
-            monitor.process_key_gated(
-                &SessionLock::Locked,
-                DELAY,
-                Duration::ZERO,
-                released,
-                0,
-                Keysym::a,
-                97,
-                30
-            ),
-            KbMonBlock::Pass
-        );
-    }
-    assert_eq!(receiver.try_iter().count(), 0, "a key reached a watcher");
-
-    // Unlocked, the same watcher hears the key and its grab holds.
+fn watchers_and_grabs_keep_working_while_the_session_is_locked() {
+    // The monitor has no notion of the lock: a screen reader (the only
+    // client the DBus ACL admits) must keep hearing keys at the lock
+    // screen, as on GNOME and KDE.
     let (monitor, receiver) = state();
     watch_all(&monitor);
     assert_eq!(
-        monitor.process_key_gated(
-            &SessionLock::Unlocked,
-            DELAY,
-            Duration::ZERO,
-            false,
-            0,
-            Keysym::a,
-            97,
-            30
-        ),
+        monitor.process_key(DELAY, Duration::ZERO, false, 0, Keysym::a, 97, 30),
         KbMonBlock::Block
     );
-    assert_eq!(receiver.try_iter().count(), 1);
-}
-
-#[test]
-fn a_key_grabbed_before_the_lock_is_not_stuck_after_it() {
-    use crate::state::SessionLock;
-    let (monitor, _receiver) = state();
-    watch_all(&monitor);
-    let key = |lock: &SessionLock, released: bool| {
-        monitor.process_key_gated(lock, DELAY, Duration::ZERO, released, 0, Keysym::a, 97, 30)
-    };
-    assert_eq!(key(&SessionLock::Unlocked, false), KbMonBlock::Block);
-    // Released behind the lock screen: the monitor forgets the press.
-    assert_eq!(key(&SessionLock::Locked, true), KbMonBlock::Pass);
-    monitor.grabs.lock().unwrap().clients.clear();
-    assert_eq!(key(&SessionLock::Unlocked, false), KbMonBlock::Pass);
+    assert_eq!(
+        monitor.process_key(DELAY, Duration::from_millis(5), true, 0, Keysym::a, 97, 30),
+        KbMonBlock::Block
+    );
+    assert_eq!(receiver.try_iter().count(), 2);
 }
 
 #[test]
