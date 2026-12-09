@@ -245,7 +245,7 @@ section of [DOCUMENTATION.md](DOCUMENTATION.md).
 - **One palette.** Colors are values: `primary.darken(0.35)` and `primary.lighten(0.15)` derive a whole theme from one line.
 - **Loops and macros.** Nine workspace binds in three lines. Your own bind groups as `fn`.
 - **Reactive config.** Wave runs handlers such as `on "workspace-changed" { }` from the same events as IPC subscriptions. The udev backend also fires `device-added` and `device-removed`. Use `tidectl devices --json` to inspect current input devices.
-- **Timers.** `tide.after(delay, fn)` runs `fn` once after `delay`, `tide.every(interval, fn)` runs it repeatedly, and both return an id that `tide.cancel(id)` takes (it answers `true` if the timer was still live). `delay` and `interval` are a number of milliseconds or a duration value such as `500ms`. See [Timers](#timers).
+- **Timers.** `tide.after(delay, fn)` runs `fn` once after `delay`, `tide.every(interval, fn)` runs it repeatedly, and both return an id that `tide.cancel(id)` takes (it answers `true` if the timer was still live). `delay` and `interval` are a number of milliseconds or a duration variable such as `@delay = 500ms`. See [Timers](#timers).
 - **Live everything.** Hot reload with a diff: the new file evaluates, only the changed sections apply, and a broken edit shows the error while the old config keeps running. `tidectl eval "tide.workspace"` evaluates an expression against the live session.
 
 ## Timers
@@ -256,13 +256,16 @@ script {
     tide.every(30000, function() spawn("refresh-bar") end)
 }
 
+@settle = 2s
+
 on "window-opened" {
-    -- One-shot: tidy up two seconds after a window opens.
-    local id = tide.after(2s, function() action("focus-left") end)
+    -- One-shot: act two seconds after a window opens.
+    local id = tide.after(settle, function() action("focus-left") end)
     -- tide.cancel(id) would stop it before it fires.
 }
 ```
 
+- `delay` and `interval` are a plain number of milliseconds, or a duration value. Lua inside `script { }` and handler bodies is raw, so a `2s` literal does not parse there; write `2000`, or define `@settle = 2s` and pass `settle`.
 - `tide.after(delay, fn)` returns an id. `fn` runs once, `delay` later. `delay` is `0` to `24h`; `0` runs on the next turn of the event loop.
 - `tide.every(interval, fn)` returns an id. `fn` first runs `interval` later, then again every `interval`. `interval` is `16ms` to `24h`. A stalled compositor skips the ticks it missed instead of running them back to back.
 - `tide.cancel(id)` stops a timer and answers `true`, or `false` if the id is unknown or already finished. A timer can cancel itself from inside its own callback.
