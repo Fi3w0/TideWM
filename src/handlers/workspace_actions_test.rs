@@ -884,16 +884,14 @@ fn strip_origins(fixture: &Fixture, output: &str, workspace: u32) -> Vec<(i32, i
 }
 
 fn runs_along(origins: &[(i32, i32)], horizontal: bool) -> bool {
-    let (along, cross): (fn(&(i32, i32)) -> i32, fn(&(i32, i32)) -> i32) = if horizontal {
-        (|o| o.0, |o| o.1)
-    } else {
-        (|o| o.1, |o| o.0)
-    };
-    origins.len() > 1
-        && origins
-            .windows(2)
-            .all(|pair| along(&pair[0]) < along(&pair[1]))
-        && origins.iter().all(|o| cross(o) == cross(&origins[0]))
+    // (along, cross) coordinates of each window origin.
+    let axes: Vec<(i32, i32)> = origins
+        .iter()
+        .map(|&(x, y)| if horizontal { (x, y) } else { (y, x) })
+        .collect();
+    axes.len() > 1
+        && axes.windows(2).all(|pair| pair[0].0 < pair[1].0)
+        && axes.iter().all(|axis| axis.1 == axes[0].1)
 }
 
 fn reported_orientations(fixture: &mut Fixture, output: &str) -> (String, Vec<(u32, String)>) {
