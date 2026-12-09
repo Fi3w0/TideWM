@@ -237,7 +237,7 @@ pub(crate) fn downscale(frame: &ScreencastFrame, size: (i32, i32), radius: f32) 
                     count += 1;
                 }
             }
-            let cover = crate::toast::rounded_rect_coverage_local(
+            let cover = crate::raster::rounded_rect_coverage(
                 dx as i32, dy as i32, 0, 0, dw as i32, dh as i32, radius,
             );
             let o = (dy * dw + dx) * 4;

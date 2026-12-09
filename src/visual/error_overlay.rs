@@ -17,6 +17,11 @@ use smithay::{
     utils::{Logical, Physical, Point, Size, Transform},
 };
 
+use crate::raster::{
+    blend_color_pixel, draw_text_run, put_pixel, rounded_rect_coverage_corner_only, TextRun,
+    TextStop,
+};
+
 pub const PANEL_HEIGHT: i32 = 116;
 const TITLE_SIZE: f32 = 16.0;
 const BODY_SIZE: f32 = 13.0;
@@ -118,7 +123,7 @@ fn build_buffer(
         .max(4.0);
     for y in 0..PANEL_HEIGHT {
         for x in 0..width {
-            let shadow = rounded_rect_coverage(
+            let shadow = rounded_rect_coverage_corner_only(
                 x,
                 y,
                 left - 3,
@@ -130,7 +135,8 @@ fn build_buffer(
             if shadow > 0.0 {
                 put_pixel(&mut pixels, width, x, y, (0, 0, 0, (72.0 * shadow) as u8));
             }
-            let coverage = rounded_rect_coverage(x, y, left, top, card_width, card_height, radius);
+            let coverage =
+                rounded_rect_coverage_corner_only(x, y, left, top, card_width, card_height, radius);
             if coverage <= 0.0 {
                 continue;
             }
@@ -144,7 +150,7 @@ fn build_buffer(
                 (bg[0], bg[1], bg[2], (244.0 * coverage) as u8),
             );
             let stroke = theme.border_width.round().max(1.0) as i32;
-            let inner = rounded_rect_coverage(
+            let inner = rounded_rect_coverage_corner_only(
                 x,
                 y,
                 left + stroke,
@@ -156,7 +162,7 @@ fn build_buffer(
             let border = (coverage - inner).max(0.0);
             if border > 0.0 {
                 let accent = theme.popup_accent(severity == OverlaySeverity::Error, t);
-                blend_text_pixel(&mut pixels, width, x, y, accent, (border * 235.0) as u8);
+                blend_color_pixel(&mut pixels, width, x, y, accent, (border * 235.0) as u8);
             }
         }
     }
@@ -168,7 +174,7 @@ fn build_buffer(
             let distance = (((x - center.0).pow(2) + (y - center.1).pow(2)) as f32).sqrt();
             let coverage = (13.5 - distance).clamp(0.0, 1.0);
             if coverage > 0.0 {
-                blend_text_pixel(&mut pixels, width, x, y, accent, (coverage * 220.0) as u8);
+                blend_color_pixel(&mut pixels, width, x, y, accent, (coverage * 220.0) as u8);
             }
         }
     }
@@ -266,72 +272,26 @@ fn draw_line(
     style: (f32, [u8; 3]),
 ) {
     let (size, rgb) = style;
-    let (width, height) = canvas;
-    let mut pen_x = x0;
-    for ch in text.chars() {
-        let (metrics, bitmap) = font.rasterize(ch, size);
-        let glyph_x = pen_x + metrics.xmin;
-        let glyph_y = baseline - metrics.ymin - metrics.height as i32;
-        for gy in 0..metrics.height {
-            for gx in 0..metrics.width {
-                let coverage = bitmap[gy * metrics.width + gx];
-                let x = glyph_x + gx as i32;
-                let y = glyph_y + gy as i32;
-                if coverage > 0 && x >= 0 && y >= 0 && x < width && y < height {
-                    blend_text_pixel(pixels, width, x, y, rgb, coverage);
-                }
-            }
-        }
-        pen_x += metrics.advance_width.round().max(1.0) as i32;
-        if pen_x >= width - PAD_X {
-            break;
-        }
-    }
-}
-
-fn put_pixel(pixels: &mut [u8], width: i32, x: i32, y: i32, (r, g, b, a): (u8, u8, u8, u8)) {
-    let i = ((y * width + x) * 4) as usize;
-    pixels[i] = b;
-    pixels[i + 1] = g;
-    pixels[i + 2] = r;
-    pixels[i + 3] = a;
-}
-
-fn blend_text_pixel(pixels: &mut [u8], width: i32, x: i32, y: i32, rgb: [u8; 3], coverage: u8) {
-    let i = ((y * width + x) * 4) as usize;
-    let t = coverage as f32 / 255.0;
-    let [r, g, b] = rgb;
-    pixels[i] = (pixels[i] as f32 + (b as f32 - pixels[i] as f32) * t) as u8;
-    pixels[i + 1] = (pixels[i + 1] as f32 + (g as f32 - pixels[i + 1] as f32) * t) as u8;
-    pixels[i + 2] = (pixels[i + 2] as f32 + (r as f32 - pixels[i + 2] as f32) * t) as u8;
-    pixels[i + 3] = pixels[i + 3].max(coverage);
-}
-
-fn rounded_rect_coverage(
-    x: i32,
-    y: i32,
-    left: i32,
-    top: i32,
-    width: i32,
-    height: i32,
-    radius: f32,
-) -> f32 {
-    let fx = (x - left) as f32 + 0.5;
-    let fy = (y - top) as f32 + 0.5;
-    let fw = width as f32;
-    let fh = height as f32;
-    // Clamp each axis's distance from its flat region independently, then
-    // evaluate the corner distance; being inside one axis cannot hide an
-    // out-of-bounds coordinate on the other.
-    let dx = ((fx - fw / 2.0).abs() - (fw / 2.0 - radius)).max(0.0);
-    let dy = ((fy - fh / 2.0).abs() - (fh / 2.0 - radius)).max(0.0);
-    let distance = (dx * dx + dy * dy).sqrt();
-    (radius - distance + 0.5).clamp(0.0, 1.0)
+    draw_text_run(
+        pixels,
+        canvas,
+        TextRun {
+            font,
+            text,
+            size,
+            rgb,
+            pen_x: x0,
+            baseline,
+            clip: (0, 0, i32::MAX, i32::MAX),
+            stop: TextStop::AfterAdvance(canvas.0 - PAD_X),
+        },
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::raster::rounded_rect_coverage_corner_only as rounded_rect_coverage;
 
     /// A point outside one axis remains uncovered even when it lies in the
     /// other axis's flat region.

@@ -18,8 +18,10 @@ use smithay::{
     utils::{Logical, Point, Rectangle, Size, Transform},
 };
 
-use crate::raster::{fill_rect, stroke_rect};
-use crate::toast::rounded_rect_coverage_local;
+use crate::raster::{
+    blend_color_pixel, fill_rect, put_pixel, rounded_rect_coverage, rounded_rect_distance,
+    stroke_rect,
+};
 use crate::ui_theme::mix;
 
 /// Padding around the world content's bounding box, as a fraction of its
@@ -650,7 +652,7 @@ fn paint(
         // Fade the panel's corners out.
         for y in 0..height {
             for x in 0..width {
-                let coverage = rounded_rect_coverage_local(x, y, 0, 0, width, height, panel_radius);
+                let coverage = rounded_rect_coverage(x, y, 0, 0, width, height, panel_radius);
                 if coverage < 1.0 {
                     // Fade color with alpha: the buffer is composited as
                     // premultiplied, so leftover color would show as a hard
@@ -847,7 +849,7 @@ fn draw_rounded_box(
                 // Inside the original box: the fill/border pass below
                 // covers it, so the rim contributes nothing there. This
                 // can't be "outer minus inner" coverage from the same
-                // corner-only SDF `rounded_rect_coverage_local` computes --
+                // corner-only SDF `rounded_rect_coverage` computes --
                 // along a *straight* edge (away from either rect's own
                 // corners) that function returns "fully inside" for both
                 // the inner and outer test, so the difference cancels to
@@ -855,11 +857,11 @@ fn draw_rounded_box(
                 // Skip only what the rounded box itself covers: skipping its
                 // whole square left the corner pixels between box and rim
                 // unpainted, as dark notches.
-                let inside = rounded_rect_coverage_local(x, y, left, top, w, h, radius);
+                let inside = rounded_rect_coverage(x, y, left, top, w, h, radius);
                 if inside >= 1.0 {
                     continue;
                 }
-                let outer = rounded_rect_coverage_local(
+                let outer = rounded_rect_coverage(
                     x,
                     y,
                     left - rim_spread,
@@ -874,7 +876,7 @@ fn draw_rounded_box(
                     let distance = rounded_rect_distance(x, y, left, top, w, h, radius);
                     let falloff = (1.0 - distance / rim_spread.max(1) as f32).clamp(0.0, 1.0);
                     let falloff = falloff * falloff;
-                    blend_pixel(
+                    blend_color_pixel(
                         pixels,
                         canvas_w,
                         x,
@@ -894,12 +896,12 @@ fn draw_rounded_box(
     let (border_color, border_alpha) = border;
     for y in y0..y1 {
         for x in x0..x1 {
-            let coverage = rounded_rect_coverage_local(x, y, left, top, w, h, radius);
+            let coverage = rounded_rect_coverage(x, y, left, top, w, h, radius);
             if coverage <= 0.0 {
                 continue;
             }
             if let Some((fill_color, fill_alpha)) = fill {
-                blend_pixel(
+                blend_color_pixel(
                     pixels,
                     canvas_w,
                     x,
@@ -908,7 +910,7 @@ fn draw_rounded_box(
                     (coverage * fill_alpha as f32) as u8,
                 );
             }
-            let inset = rounded_rect_coverage_local(
+            let inset = rounded_rect_coverage(
                 x,
                 y,
                 left + 1,
@@ -919,7 +921,7 @@ fn draw_rounded_box(
             );
             let ring = (coverage - inset).clamp(0.0, 1.0);
             if ring > 0.0 {
-                blend_pixel(
+                blend_color_pixel(
                     pixels,
                     canvas_w,
                     x,
@@ -930,36 +932,6 @@ fn draw_rounded_box(
             }
         }
     }
-}
-
-/// Distance in pixels from the pixel center to a rounded rectangle's edge,
-/// 0 inside it.
-fn rounded_rect_distance(x: i32, y: i32, left: i32, top: i32, w: i32, h: i32, radius: f32) -> f32 {
-    let (fx, fy) = ((x - left) as f32 + 0.5, (y - top) as f32 + 0.5);
-    let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
-    let radius = radius.min(hw).min(hh).max(0.0);
-    let qx = ((fx - hw).abs() - (hw - radius)).max(0.0);
-    let qy = ((fy - hh).abs() - (hh - radius)).max(0.0);
-    ((qx * qx + qy * qy).sqrt() - radius).max(0.0)
-}
-
-fn put_pixel(pixels: &mut [u8], width: i32, x: i32, y: i32, (r, g, b, a): (u8, u8, u8, u8)) {
-    let i = ((y * width + x) * 4) as usize;
-    // Fourcc::Argb8888 in memory (little-endian) is byte order B, G, R, A.
-    pixels[i] = b;
-    pixels[i + 1] = g;
-    pixels[i + 2] = r;
-    pixels[i + 3] = a;
-}
-
-fn blend_pixel(pixels: &mut [u8], width: i32, x: i32, y: i32, [r, g, b]: [u8; 3], a: u8) {
-    let i = ((y * width + x) * 4) as usize;
-    let t = a as f32 / 255.0;
-    for (channel, target) in [b, g, r].into_iter().enumerate() {
-        let bg = pixels[i + channel] as f32;
-        pixels[i + channel] = (bg + (target as f32 - bg) * t) as u8;
-    }
-    pixels[i + 3] = pixels[i + 3].max(a);
 }
 
 #[cfg(test)]

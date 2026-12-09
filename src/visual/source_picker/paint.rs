@@ -318,7 +318,7 @@ impl Canvas {
 fn rounded_coverage(x: f32, y: f32, (x0, y0, x1, y1): (i32, i32, i32, i32), radius: f32) -> f32 {
     let (w, h) = ((x1 - x0) as f32, (y1 - y0) as f32);
     let radius = radius.min(w / 2.0).min(h / 2.0).max(0.0);
-    crate::toast::rounded_rect_coverage_local(
+    crate::raster::rounded_rect_coverage(
         (x - 0.5) as i32,
         (y - 0.5) as i32,
         x0,
