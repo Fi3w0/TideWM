@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "screencast_action.rs"]
+pub(super) mod screencast_action;
 #[path = "virtual_output_action.rs"]
 mod virtual_output_action;
 
@@ -434,6 +436,8 @@ pub enum Action {
     ToggleTag(String),
     /// Stops one active screencast session by its numeric IPC id.
     ScreencastStop(u64),
+    /// Answers an IPC chooser request; see `screencast_action::Answer`.
+    ScreencastAnswer(screencast_action::Answer),
     Quit,
 }
 
@@ -798,16 +802,8 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     if let Some(name) = action.strip_prefix("toggle-tag:") {
         return (!name.trim().is_empty()).then(|| Action::ToggleTag(name.trim().to_string()));
     }
-    if let Some(id) = action
-        .strip_prefix("screencast-stop:")
-        .or_else(|| action.strip_prefix("screencast-stop "))
-    {
-        return id
-            .trim()
-            .parse::<u64>()
-            .ok()
-            .filter(|id| *id > 0)
-            .map(Action::ScreencastStop);
+    if let Some(parsed) = screencast_action::parse(action) {
+        return Some(parsed);
     }
     match action {
         "move-workspace-to-monitor-left" => Some(Action::MoveWorkspaceToMonitor(Direction::Left)),

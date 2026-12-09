@@ -73,3 +73,35 @@ fn screencast_stop_parses_positive_ids_with_colon_or_space() {
         assert!(parse_action(bad).is_none(), "{bad}");
     }
 }
+
+#[test]
+fn screencast_answer_carries_a_positive_id_and_the_json_untouched() {
+    let json = r#"{"version":1,"selections":[{"kind":"monitor","output":"DP-1"}]}"#;
+    let Some(Action::ScreencastAnswer(answer)) =
+        parse_action(&format!("screencast-answer 7 {json}"))
+    else {
+        panic!("a valid answer parses");
+    };
+    assert_eq!(answer.id, 7);
+    assert_eq!(answer.response, json);
+    // Case and inner spacing survive: only the outer whitespace is trimmed.
+    let Some(Action::ScreencastAnswer(answer)) =
+        parse_action("screencast-answer   9   {\"version\": 1, \"cancelled\": true}  ")
+    else {
+        panic!("extra spaces are tolerated");
+    };
+    assert_eq!(answer.id, 9);
+    assert_eq!(answer.response, r#"{"version": 1, "cancelled": true}"#);
+    for bad in [
+        "screencast-answer",
+        "screencast-answer ",
+        "screencast-answer 7",
+        "screencast-answer 7 ",
+        "screencast-answer 0 {}",
+        "screencast-answer -1 {}",
+        "screencast-answer abc {}",
+        "screencast-answer:7 {}",
+    ] {
+        assert!(parse_action(bad).is_none(), "{bad}");
+    }
+}

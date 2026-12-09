@@ -3210,6 +3210,11 @@ impl Tide {
                     tracing::warn!(id, %err, "Failed to stop screencast");
                 }
             }
+            Action::ScreencastAnswer(answer) => {
+                if let Err(err) = self.answer_screencast_chooser(answer.id, &answer.response) {
+                    tracing::warn!(id = answer.id, %err, "Screencast chooser answer rejected");
+                }
+            }
             Action::CloseApp(app_id) => {
                 if app_id.is_empty() {
                     return;

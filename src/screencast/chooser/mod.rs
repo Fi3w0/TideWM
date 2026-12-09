@@ -13,7 +13,13 @@
 //! missing, exits badly, times out, or says something invalid) falls back to
 //! the built-in picker with a log line and a toast. A cancel from the
 //! chooser is a plain cancel.
+//!
+//! With `screencast { chooser_ipc = true }` the same request goes to a
+//! long-running shell over IPC instead of to a spawned program; see
+//! [`ipc_mode`]. The answer takes the same validation and the same
+//! fallbacks.
 
+mod ipc_mode;
 pub(crate) mod offer;
 pub mod protocol;
 mod runner;
@@ -49,6 +55,8 @@ struct Pending {
     choices: Vec<SourceChoice>,
     response: Option<Response>,
     cancel: CancelFlag,
+    /// Set when a shell answers over IPC instead of a spawned program.
+    ipc: Option<ipc_mode::Awaiting>,
 }
 
 impl Drop for Pending {
@@ -69,6 +77,15 @@ pub(crate) struct Slot {
 
 impl Slot {
     fn begin(&self, choices: Vec<SourceChoice>, response: Response) -> (u64, CancelFlag) {
+        self.begin_with(choices, response, None)
+    }
+
+    fn begin_with(
+        &self,
+        choices: Vec<SourceChoice>,
+        response: Response,
+        ipc: Option<ipc_mode::Awaiting>,
+    ) -> (u64, CancelFlag) {
         let token = self.next_token.get() + 1;
         self.next_token.set(token);
         let cancel = CancelFlag::default();
@@ -78,6 +95,7 @@ impl Slot {
             choices,
             response: Some(response),
             cancel: Arc::clone(&cancel),
+            ipc,
         });
         (token, cancel)
     }
@@ -91,8 +109,11 @@ impl Slot {
         }
     }
 
-    pub(crate) fn clear(&self) {
-        self.pending.take();
+    /// Drops the pending request, cancelling it. Returns its id when it was
+    /// waiting on an IPC shell, so the caller can tell the shell.
+    pub(crate) fn clear(&self) -> Option<u64> {
+        let pending = self.pending.take()?;
+        pending.ipc.is_some().then_some(pending.token)
     }
 
     #[cfg(test)]
@@ -111,8 +132,12 @@ pub(crate) struct Handoff {
 impl Tide {
     /// Stops a chooser still running for an older request.
     pub(crate) fn cancel_screencast_chooser(&mut self) {
-        if let Some(screencast) = &self.screencast {
-            screencast.chooser.clear();
+        let superseded = self
+            .screencast
+            .as_ref()
+            .and_then(|screencast| screencast.chooser.clear());
+        if let Some(id) = superseded {
+            self.close_ipc_chooser_request(id, "superseded");
         }
     }
 
@@ -126,6 +151,9 @@ impl Tide {
         choices: Vec<SourceChoice>,
         response: Response,
     ) -> Option<Handoff> {
+        if self.config.screencast.chooser_ipc {
+            return self.start_ipc_chooser(source_types, app_id, choices, response);
+        }
         let Some(sender) = self.screencast.as_ref().map(|s| s.sender.clone()) else {
             return Some(Handoff { choices, response });
         };
