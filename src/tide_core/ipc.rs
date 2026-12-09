@@ -1347,6 +1347,9 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
     }
     match action {
         config::Action::OverviewOpen => return state.open_overview().map_err(str::to_string),
+        config::Action::OverviewAs(request) => {
+            return state.overview_request(request).map_err(str::to_string)
+        }
         config::Action::OverviewClose => {
             state.close_overview();
             return Ok(());

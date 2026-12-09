@@ -23,6 +23,7 @@ impl Tide {
             return json!({
                 "open": false,
                 "phase": "closed",
+                "mode": null,
                 "output": null,
                 "workspace": null,
                 "selected": null,
@@ -69,6 +70,13 @@ impl Tide {
             .unwrap_or_default();
         report.insert("open".into(), json!(true));
         report.insert("phase".into(), json!(overview.phase(Instant::now()).name()));
+        report.insert(
+            "mode".into(),
+            json!(match overview.mode {
+                crate::config::OverviewMode::Rows => "rows",
+                crate::config::OverviewMode::Spread => "spread",
+            }),
+        );
         report.insert("output".into(), json!(overview.output));
         report.insert("workspace".into(), json!(overview.workspace));
         report.insert(

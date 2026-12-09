@@ -12,10 +12,14 @@ use smithay::backend::renderer::element::solid::SolidColorBuffer;
 use super::{
     model::{CardRef, Phase},
     motion::{SpringParams, SpringState},
+    title_cache::TitleCache,
 };
+use crate::config::OverviewMode;
 
 pub(crate) struct LiveOverview {
     pub(crate) output: String,
+    /// Rows of workspaces, or the flat spread of every window.
+    pub(crate) mode: OverviewMode,
     progress: Cell<SpringState>,
     /// The fractional row the stack scrolls to. Glides when the selection
     /// moves to another row.
@@ -40,6 +44,8 @@ pub(crate) struct LiveOverview {
     pub(crate) dim: Option<SolidColorBuffer>,
     /// Fills for the pin marks, three per pinned card.
     pub(crate) pin_buffers: Vec<SolidColorBuffer>,
+    /// The spread's title lines.
+    pub(crate) titles: TitleCache,
 }
 
 impl LiveOverview {
@@ -61,6 +67,7 @@ impl LiveOverview {
         focus.snap(focus_row);
         Self {
             output,
+            mode: OverviewMode::Rows,
             progress: Cell::new(progress),
             focus: Cell::new(focus),
             closing: false,
@@ -72,7 +79,13 @@ impl LiveOverview {
             animated,
             dim: None,
             pin_buffers: Vec::new(),
+            titles: TitleCache::default(),
         }
+    }
+
+    pub(crate) fn with_mode(mut self, mode: OverviewMode) -> Self {
+        self.mode = mode;
+        self
     }
 
     /// Zoom progress at `now`: 0 is the desktop, 1 is fully open. Can pass

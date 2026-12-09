@@ -23,6 +23,7 @@ pub(crate) mod frost_glass;
 pub(crate) mod minimap;
 pub(crate) mod ocean_canvas;
 pub(crate) mod overview;
+pub(crate) mod overview_title;
 pub(crate) mod raster;
 pub(crate) mod ripple;
 pub(crate) mod shader_effect;

@@ -28,13 +28,19 @@ impl Tide {
     /// the current one even when empty. Scratchpads stay out. With Scroll
     /// sections every workspace shares one strip, so there is one row.
     pub(crate) fn overview_workspaces(&self, output_name: &str) -> Vec<u32> {
-        let active = self.spatial.workspaces.layout.active_workspace(output_name);
         let sections = self.spatial.engine.projection()
             == Some(crate::config::WorkspaceProjection::Scroll)
             && self.config.scroll.workspaces == crate::scroll::WorkspaceMode::Sections;
         if sections {
-            return vec![active];
+            return vec![self.spatial.workspaces.layout.active_workspace(output_name)];
         }
+        self.populated_overview_workspaces(output_name)
+    }
+
+    /// Every populated workspace of `output_name` and the current one, with
+    /// no regard for Scroll sections. The spread lays out all of them.
+    pub(super) fn populated_overview_workspaces(&self, output_name: &str) -> Vec<u32> {
+        let active = self.spatial.workspaces.layout.active_workspace(output_name);
         let mut workspaces: Vec<u32> = self
             .spatial
             .workspaces
@@ -97,6 +103,9 @@ impl Tide {
         let output_name = output.name();
         if overview.output != output_name {
             return None;
+        }
+        if overview.mode == crate::config::OverviewMode::Spread {
+            return self.spread_scene(output, progress);
         }
         let output_geo = self.space.output_geometry(output)?;
         let area = self.output_tiling_area(output).unwrap_or(output_geo);
@@ -216,7 +225,7 @@ impl Tide {
 
     /// Pinned windows follow the real desktop onto every workspace, so the
     /// overview shows each once, in the current workspace's row.
-    fn overview_pinned_previews(&self, output: &Output) -> Vec<PlacedWindow> {
+    pub(super) fn overview_pinned_previews(&self, output: &Output) -> Vec<PlacedWindow> {
         let output_name = output.name();
         let mut result = Vec::new();
         for surface in &self.spatial.workspaces.pinned {
@@ -240,7 +249,7 @@ impl Tide {
         result
     }
 
-    fn overview_emphasis(&self, card: &CardIdentity<'_>) -> CardEmphasis {
+    pub(super) fn overview_emphasis(&self, card: &CardIdentity<'_>) -> CardEmphasis {
         let Some(overview) = self.live_overview.as_ref() else {
             return CardEmphasis::Plain;
         };
@@ -259,9 +268,9 @@ impl Tide {
     }
 }
 
-struct CardIdentity<'a> {
-    output: &'a str,
-    surface: &'a smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+pub(super) struct CardIdentity<'a> {
+    pub(super) output: &'a str,
+    pub(super) surface: &'a smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
 }
 
 /// The screen rectangle a row occupies.
@@ -291,7 +300,7 @@ fn row_rect(
 /// Every other card is paced at `live_fps` (`0` leaves it unpaced). Past
 /// `max_live` such cards, taken nearest the focus first, the rest drop to a
 /// refresh about once a second.
-fn card_throttle(
+pub(super) fn card_throttle(
     config: &crate::config::OverviewConfig,
     in_active_row: bool,
     emphasis: CardEmphasis,

@@ -23,7 +23,7 @@ mod overview;
 use ebb::apply_ebb_block;
 pub use ebb::{EbbConfig, EbbMode};
 use overview::apply_overview_block;
-pub use overview::OverviewConfig;
+pub use overview::{OverviewConfig, OverviewMode, OverviewRequest, SpreadScope};
 
 mod screencast;
 use screencast::apply_screencast_block;

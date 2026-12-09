@@ -31,6 +31,11 @@ impl Tide {
         if overview.closing {
             return true;
         }
+        // A spread with nothing in it has nothing to move over: any key ends it.
+        if self.overview_spread_is_empty() {
+            self.close_overview();
+            return true;
+        }
         match keysym {
             Keysym::Escape => self.close_overview(),
             Keysym::Return | Keysym::KP_Enter | Keysym::space => self.overview_pick_selected(),
@@ -117,7 +122,9 @@ impl Tide {
         });
         overview.workspace = workspace;
         overview.pointer_leads = false;
-        overview.glide_focus_to(row as f64, now);
+        if overview.mode == crate::config::OverviewMode::Rows {
+            overview.glide_focus_to(row as f64, now);
+        }
         if changed {
             self.emit_overview_changed();
         }
