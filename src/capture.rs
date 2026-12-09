@@ -304,6 +304,9 @@ impl Tide {
         // it as busy while reads keep arriving.
         if let Some(surface) = &capture.window {
             self.note_depth_capture(surface);
+            // A window nobody draws gets no frame callbacks, so a capture
+            // keeps its client painting.
+            self.send_hidden_capture_frame(surface, &capture.output);
         }
         self.pending_captures.push(capture);
         self.request_output_redraw(&output);

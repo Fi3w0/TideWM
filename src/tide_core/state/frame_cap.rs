@@ -27,6 +27,12 @@
 //! same slots and the same timer as the rule cap. When both apply the longer
 //! gap wins, and a throttle holds even for a focused window, because it
 //! belongs to the placement and not to the window.
+//!
+//! A hidden window under capture is not in the output's rendered placements,
+//! so `send_window_frames` never reaches it. Each queued capture answers its
+//! frame callbacks directly through `send_hidden_capture_frame`, at the rule
+//! cap if any, and stays silent when `block_capture` applies or the session
+//! is locked.
 
 use std::{
     collections::HashMap,
@@ -49,7 +55,7 @@ use smithay::{
     },
 };
 
-use super::Tide;
+use super::{SessionLock, Tide};
 use crate::config::MaxFps;
 
 /// How long a resolved cap is reused before the window's rules are matched
@@ -227,6 +233,33 @@ impl Tide {
             self.arm_frame_cap_timer(self.start_time + due);
         }
         false
+    }
+
+    /// Answers the frame request of a window a capture is about to read when
+    /// the output is not drawing it. Visible windows get callbacks from
+    /// `send_window_frames` instead; `block_capture` windows and locked
+    /// sessions are left silent.
+    pub(crate) fn send_hidden_capture_frame(&self, surface: &WlSurface, output: &Output) {
+        let Some(window) = self.mapped_toplevel_window(surface) else {
+            return;
+        };
+        if self.render_placements(output).is_some_and(|placements| {
+            placements.iter().any(|placement| {
+                placement
+                    .surface()
+                    .is_some_and(|candidate| candidate == surface)
+            })
+        }) {
+            return;
+        }
+        if self.resolve_window_rules_for(surface).block_capture {
+            return;
+        }
+        if !matches!(self.session_lock, SessionLock::Unlocked) {
+            return;
+        }
+        let gap = self.frame_gap(surface, None).unwrap_or(Duration::ZERO);
+        window.send_frame(output, self.start_time.elapsed(), Some(gap), |_, _| None);
     }
 
     /// Arms the one-shot timer for `deadline`, unless one already fires

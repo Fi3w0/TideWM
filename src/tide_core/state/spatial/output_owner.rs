@@ -100,6 +100,32 @@ impl Tide {
             .map(|(output, _)| output)
     }
 
+    /// The output a window belongs to whether or not it is drawn right now:
+    /// a tiled or Scroll window's workspace output, a floating window's tag, a
+    /// parked window-group member's group, or an Ocean window's entry output.
+    /// `output_for_window` answers `None` for a window that is not on screen;
+    /// capture needs the owner so a hidden window can still be rendered.
+    pub(crate) fn owner_output_of_surface(&self, surface: &WlSurface) -> Option<Output> {
+        let name = self
+            .spatial
+            .workspaces
+            .layout
+            .output_of(surface)
+            .or_else(|| {
+                self.spatial
+                    .workspaces
+                    .floating_workspace
+                    .get(surface)
+                    .map(|tag| tag.output.as_str())
+            })
+            .or_else(|| {
+                self.group_of(surface)
+                    .map(|idx| self.groups[idx].output.as_str())
+            })
+            .or_else(|| self.spatial.ocean.entry_output(surface))?;
+        self.output_by_name(name)
+    }
+
     /// Resolves a spawn-only rule output. Persistent output pins deliberately
     /// bypass this helper: their value is always a real connector name.
     pub(crate) fn initial_rule_output(&self, name: &str) -> Option<Output> {
