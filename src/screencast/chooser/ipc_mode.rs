@@ -26,7 +26,7 @@ use smithay::reexports::calloop::{
 use super::{
     offer,
     protocol::{self, Request, Verdict, MAX_RESPONSE_BYTES},
-    Finished, Handoff, Response, Slot,
+    Finished, Handoff, PickerPrompt, Response, Slot,
 };
 use crate::{
     ipc::{EventKind, IpcEvent, SUBSCRIBER_PENDING_CAP},
@@ -112,31 +112,44 @@ impl Tide {
     pub(super) fn start_ipc_chooser(
         &mut self,
         source_types: u32,
-        app_id: Option<String>,
+        prompt: PickerPrompt,
         choices: Vec<SourceChoice>,
         response: Response,
     ) -> Option<Handoff> {
         if self.screencast.is_none() {
-            return Some(Handoff { choices, response });
+            return Some(Handoff {
+                choices,
+                response,
+                prompt,
+            });
         }
         if !self.has_chooser_subscriber() {
             tracing::warn!(
                 "Screencast chooser_ipc is on but no shell subscribed to screencast-choose; showing the built-in picker"
             );
             self.toast_chooser_failure();
-            return Some(Handoff { choices, response });
+            return Some(Handoff {
+                choices,
+                response,
+                prompt,
+            });
         }
 
-        let mut request = offer::build_request(self, source_types, app_id, &choices);
+        let mut request = offer::build_request(self, source_types, prompt.app_id.clone(), &choices);
         let bytes = request.encode_within(EVENT_REQUEST_BYTES);
         let Ok(request_json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            return Some(Handoff { choices, response });
+            return Some(Handoff {
+                choices,
+                response,
+                prompt,
+            });
         };
         let timeout = Duration::from_millis(u64::from(self.config.screencast.chooser_timeout_ms));
 
         let slot = &self.screencast.as_ref()?.chooser;
         let (id, _) = slot.begin_with(
             choices,
+            prompt,
             response,
             Some(Awaiting {
                 request,
@@ -149,6 +162,7 @@ impl Tide {
             return Some(Handoff {
                 choices: std::mem::take(&mut pending.choices),
                 response: pending.response.take()?,
+                prompt: std::mem::take(&mut pending.prompt),
             });
         }
 

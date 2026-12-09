@@ -1350,20 +1350,7 @@ impl Tide {
                         &device,
                         pointer.current_location() + event.delta(),
                     );
-                    self.handle_screencast_picker_motion((new_loc.x, new_loc.y));
-                    pointer.motion(
-                        self,
-                        None,
-                        &MotionEvent {
-                            location: new_loc,
-                            serial: SERIAL_COUNTER.next_serial(),
-                            time: event.time(),
-                        },
-                    );
-                    pointer.frame(self);
-                    if self.udev_gpu.is_some() {
-                        self.request_redraw();
-                    }
+                    self.screencast_picker_pointer_to(new_loc, event.time());
                     return;
                 }
 
@@ -1581,6 +1568,11 @@ impl Tide {
                     return;
                 };
 
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() {
+                    self.screencast_picker_pointer_to(pos, event.time());
+                    return;
+                }
                 if self.live_overview.is_some() {
                     self.overview_pointer_motion(pos, event.time());
                     return;
@@ -1622,7 +1614,7 @@ impl Tide {
                 }
             }
             InputEvent::PointerButton { event, .. } => {
-                self.refresh_scroll_pointer_focus();
+                self.refresh_scroll_pointer_focus_unless_modal();
                 let pointer = self.seat.get_pointer().unwrap();
 
                 let serial = SERIAL_COUNTER.next_serial();
@@ -1659,15 +1651,14 @@ impl Tide {
                     return;
                 }
 
-                // The screencast source picker is modal: a press on a row
-                // shares it, the Cancel button (or the panel's outside)
-                // cancels, and nothing reaches a client while it is open.
+                // The screencast source picker is modal: a press selects a
+                // source, its buttons act on release, a press outside the
+                // panel cancels, and nothing reaches a client while it is open.
                 #[cfg(feature = "screencast")]
                 if self.screencast_picker.is_some() {
-                    if button_state == ButtonState::Pressed {
-                        let loc = self.seat.get_pointer().unwrap().current_location();
-                        self.handle_screencast_picker_button((loc.x, loc.y));
-                    }
+                    let loc = self.seat.get_pointer().unwrap().current_location();
+                    let pressed = button_state == ButtonState::Pressed;
+                    self.handle_screencast_picker_button((loc.x, loc.y), pressed);
                     return;
                 }
 
@@ -2580,6 +2571,12 @@ impl Tide {
                 }
             }
             InputEvent::PointerAxis { event, .. } => {
+                // The picker is modal: its grid scrolls, no client hears it.
+                #[cfg(feature = "screencast")]
+                if self.screencast_picker.is_some() {
+                    self.handle_screencast_picker_wheel(&event);
+                    return;
+                }
                 // Navigation can move a new client under a stationary mouse.
                 // Resolve it before applying its rules or delivering the wheel.
                 self.refresh_scroll_pointer_focus();

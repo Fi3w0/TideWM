@@ -65,7 +65,10 @@ impl Harness {
         let (done_tx, done_rx) = mpsc::channel();
         let handoff = state.start_screencast_chooser_with(
             ALL_TYPES,
-            Some("org.test.Recorder".into()),
+            PickerPrompt {
+                app_id: Some("org.test.Recorder".into()),
+                persist: false,
+            },
             choices,
             tx,
             move |token| {
@@ -76,7 +79,7 @@ impl Harness {
         );
         if let Some(handoff) = handoff {
             // The caller would show the built-in picker; mirror that.
-            state.show_builtin_screencast_picker(handoff.choices, handoff.response);
+            state.show_builtin_screencast_picker(handoff.choices, handoff.response, handoff.prompt);
             return (rx, None);
         }
         (rx, Some(done_rx))
@@ -329,7 +332,7 @@ fn no_chooser_command_leaves_the_request_to_the_built_in_picker() {
     harness
         .fixture
         .state
-        .open_screencast_picker(ALL_TYPES, None, None, tx);
+        .open_screencast_picker(ALL_TYPES, None, None, false, tx);
     assert!(harness.fixture.state.screencast_picker.is_some());
     assert!(!harness
         .fixture
@@ -372,7 +375,7 @@ fn restore_token_skips_the_picker_only_when_it_resolves() {
         .expect("monitor choices carry an identity");
 
     let (tx, rx) = mpsc::sync_channel(1);
-    state.open_screencast_picker(ALL_TYPES, None, Some(monitor_token.clone()), tx);
+    state.open_screencast_picker(ALL_TYPES, None, Some(monitor_token.clone()), false, tx);
     let answered = rx.try_recv().expect("the token answers at once");
     assert_eq!(answered.expect("a source").source_type, MONITOR);
     assert!(state.screencast_picker.is_none());
@@ -380,7 +383,7 @@ fn restore_token_skips_the_picker_only_when_it_resolves() {
     // A window nobody has open resolves to nothing: the picker opens.
     let missing = RestoreTarget::window("org.test.not-running").unwrap();
     let (tx, rx) = mpsc::sync_channel(1);
-    state.open_screencast_picker(ALL_TYPES, None, Some(missing), tx);
+    state.open_screencast_picker(ALL_TYPES, None, Some(missing), false, tx);
     assert!(rx.try_recv().is_err());
     assert!(state.screencast_picker.is_some());
 
@@ -388,7 +391,7 @@ fn restore_token_skips_the_picker_only_when_it_resolves() {
     state.screencast_picker = None;
     state.config.screencast.restore = false;
     let (tx, rx) = mpsc::sync_channel(1);
-    state.open_screencast_picker(ALL_TYPES, None, Some(monitor_token), tx);
+    state.open_screencast_picker(ALL_TYPES, None, Some(monitor_token), false, tx);
     assert!(rx.try_recv().is_err());
     assert!(state.screencast_picker.is_some());
     println!("restore token checked");

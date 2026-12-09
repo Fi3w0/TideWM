@@ -69,8 +69,13 @@ impl Rig {
 
     fn open(&mut self) -> Receiver<Option<SourceChoice>> {
         let (tx, rx) = mpsc::sync_channel(1);
-        self.state()
-            .open_screencast_picker(ALL_TYPES, Some("org.test.Recorder".into()), None, tx);
+        self.state().open_screencast_picker(
+            ALL_TYPES,
+            Some("org.test.Recorder".into()),
+            None,
+            false,
+            tx,
+        );
         rx
     }
 

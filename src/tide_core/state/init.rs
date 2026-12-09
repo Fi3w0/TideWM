@@ -365,6 +365,8 @@ impl Tide {
             depth_deck_overlay: None,
             #[cfg(feature = "screencast")]
             screencast_picker: None,
+            #[cfg(feature = "screencast")]
+            screencast_picker_closing: None,
             welcome_hint: None,
             last_config_event: Instant::now() - Duration::from_secs(1),
             config_reload_timer_armed: false,
