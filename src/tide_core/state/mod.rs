@@ -952,7 +952,7 @@ pub struct MaximizedEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum KeyboardFocusTarget {
+pub(crate) enum KeyboardFocusTarget {
     None,
     Window(WlSurface),
     Layer(WlSurface),

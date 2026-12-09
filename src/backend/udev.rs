@@ -981,7 +981,7 @@ pub fn init_udev(
             let retries = match event {
                 SessionEvent::PauseSession => {
                     let mut dev = device_for_session.borrow_mut();
-                    state.clear_dpms_wake_keys();
+                    state.input_session_paused();
                     tracing::info!("Session paused (VT switch away)");
                     for surface in dev.surfaces.values_mut() {
                         surface.async_state.reset_all();

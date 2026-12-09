@@ -1008,11 +1008,9 @@ mod tests {
     fn bind(mods: Mods, key: &str, action: Action) -> Keybind {
         Keybind {
             mods,
-            held_keysyms: Vec::new(),
             keysym: xkb::keysym_from_name(key, xkb::KEYSYM_CASE_INSENSITIVE),
             action,
-            combo: String::new(),
-            action_text: String::new(),
+            ..crate::config::Config::test_keybind("a", "close-window")
         }
     }
 

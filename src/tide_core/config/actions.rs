@@ -21,6 +21,8 @@ pub struct Keybind {
     /// The action string exactly as written in the config, for the IPC
     /// `binds` query. `action` above is the parsed form.
     pub action_text: String,
+    /// Present for `:hold` / `:hold=<ms>` long-press binds; `None` for ordinary tap binds.
+    pub hold: Option<BindHold>,
 }
 
 impl Keybind {
@@ -31,36 +33,13 @@ impl Keybind {
     pub fn uses_helper_key(&self, keysym: Keysym) -> bool {
         self.held_keysyms.contains(&keysym)
     }
-}
 
-/// Modifier state a keybind requires. Matched against `ModifiersState` ignoring
-/// caps lock / num lock, so those don't break matching.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Mods {
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-    pub logo: bool,
-}
-
-impl Mods {
-    pub fn matches(&self, state: &ModifiersState) -> bool {
-        self.ctrl == state.ctrl
-            && self.alt == state.alt
-            && self.shift == state.shift
-            && self.logo == state.logo
-    }
-
-    /// Whether every configured modifier is present in a physically-held
-    /// modifier set. Extra held modifiers are deliberately allowed so, for
-    /// example, Alt+Shift+drag still behaves like Alt+drag.
-    pub fn is_held_by(&self, held: Self) -> bool {
-        (!self.ctrl || held.ctrl)
-            && (!self.alt || held.alt)
-            && (!self.shift || held.shift)
-            && (!self.logo || held.logo)
+    pub fn effective_hold_ms(&self, default: u32) -> Option<u32> {
+        self.hold.map(|hold| hold.delay_ms.unwrap_or(default))
     }
 }
+
+pub use super::chord::Mods;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -520,10 +499,18 @@ pub(super) fn parse_keybind(
     lint_footguns: bool,
     warnings: &mut Vec<String>,
 ) -> Option<Keybind> {
+    let mut skip = |msg| {
+        warnings::push(warnings, msg);
+        None
+    };
+    let (base_combo, hold) = match split_hold_suffix(combo) {
+        Ok(parsed) => parsed,
+        Err(msg) => return skip(msg),
+    };
     let mut mods = Mods::default();
     let mut ordinary_keys = Vec::new();
 
-    for part in combo.split('+') {
+    for part in base_combo.split('+') {
         match part.to_lowercase().as_str() {
             "super" | "logo" | "mod4" => mods.logo = true,
             "ctrl" | "control" => mods.ctrl = true,
@@ -533,10 +520,6 @@ pub(super) fn parse_keybind(
         }
     }
 
-    let mut skip = |msg| {
-        warnings::push(warnings, msg);
-        None
-    };
     let Some(key_name) = ordinary_keys.pop() else {
         return skip(format!("Keybind \"{combo}\" has no key, skipped"));
     };
@@ -584,8 +567,9 @@ pub(super) fn parse_keybind(
         held_keysyms,
         keysym,
         action,
-        combo: combo.to_string(),
+        combo: base_combo.to_string(),
         action_text,
+        hold,
     })
 }
 

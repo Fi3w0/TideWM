@@ -6,6 +6,8 @@ mod device_config;
 mod devices;
 mod gestures;
 mod grab_start;
+mod hold;
+mod hold_state;
 mod keybind_match;
 mod keyboard;
 mod modal;
@@ -15,6 +17,8 @@ mod pointer_class;
 mod swipe_nav;
 mod tablet;
 mod touch;
+
+pub(crate) use hold::HoldRuntime;
 
 use smithay::{
     backend::{

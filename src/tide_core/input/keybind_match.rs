@@ -30,11 +30,13 @@ pub(super) fn matching_keybind_for_sym<'a>(
     modifiers: &ModifiersState,
     helpers: &HashSet<Keysym>,
     ocean_selected: bool,
+    hold: bool,
 ) -> Option<&'a Keybind> {
     table
         .iter()
         .filter(|bind| {
-            bind.keysym == keysym
+            bind.hold.is_some() == hold
+                && bind.keysym == keysym
                 && bind.mods.matches(modifiers)
                 && bind.held_keys_match(helpers)
                 && (ocean_selected || !crate::config::is_ocean_action(&bind.action))
@@ -49,12 +51,32 @@ pub(super) fn matching_keybind<'a>(
     modifiers: &ModifiersState,
     helpers: &HashSet<Keysym>,
     ocean_selected: bool,
+    hold: bool,
 ) -> Option<&'a Keybind> {
-    matching_keybind_for_sym(table, active, modifiers, helpers, ocean_selected).or_else(|| {
-        latin.and_then(|latin| {
-            matching_keybind_for_sym(table, latin, modifiers, helpers, ocean_selected)
-        })
-    })
+    matching_keybind_for_sym(table, active, modifiers, helpers, ocean_selected, hold).or_else(
+        || {
+            latin.and_then(|latin| {
+                matching_keybind_for_sym(table, latin, modifiers, helpers, ocean_selected, hold)
+            })
+        },
+    )
+}
+
+/// Resolves specificity when both a tap and a hold bind match the same press.
+/// If one requires strictly more helper keys than the other, only the more
+/// specific bind remains active; equal helper counts keep both active.
+pub(crate) fn select_tap_hold<'a>(
+    tap: Option<&'a Keybind>,
+    hold: Option<&'a Keybind>,
+) -> (Option<&'a Keybind>, Option<&'a Keybind>) {
+    match (tap, hold) {
+        (Some(t), Some(h)) => match t.held_keysyms.len().cmp(&h.held_keysyms.len()) {
+            std::cmp::Ordering::Greater => (Some(t), None),
+            std::cmp::Ordering::Less => (None, Some(h)),
+            std::cmp::Ordering::Equal => (Some(t), Some(h)),
+        },
+        other => other,
+    }
 }
 
 /// The keysyms a key press can match a bind against: the active layout's raw
@@ -194,10 +216,12 @@ impl Tide {
         // A held push-to-talk must not stay keyed when its release is lost.
         self.release_global_shortcuts();
         let Some(keyboard) = self.seat.get_keyboard() else {
+            self.clear_key_tracking();
             return;
         };
         let pressed: Vec<_> = keyboard.pressed_keys().into_iter().collect();
         if pressed.is_empty() {
+            self.clear_key_tracking();
             return;
         }
         tracing::debug!(
@@ -226,8 +250,8 @@ impl Tide {
             self.input.minimap_trigger_down = false;
             self.close_minimap_peek();
         }
-        // Helper-key presses have the same filter-closure-only bookkeeping,
+        // Helper-key presses and hold binds have filter-closure bookkeeping,
         // and the synthesized releases above bypass that closure as well.
-        self.input.helper_keys_down.clear();
+        self.clear_key_tracking();
     }
 }

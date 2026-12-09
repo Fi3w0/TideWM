@@ -14,11 +14,12 @@ use smithay::{
 };
 
 use super::{
+    hold::KeyPress,
     keybind_match::{all_layout_syms, keybind_sym_matches, keybind_syms, matching_keybind},
     MappedInputDevice,
 };
 use crate::{
-    config::{Action, Keybind, Mods},
+    config::{Action, Mods},
     state::{SessionLock, Tide},
     toast::{Toast, ToastKind},
 };
@@ -181,10 +182,13 @@ impl Tide {
                 }
 
                 if key_state != KeyState::Pressed {
+                    let released_syms = all_layout_syms(&handle);
+                    if data.hold_release(handle.raw_code().raw(), modifiers, &released_syms) {
+                        return FilterResult::Intercept(());
+                    }
                     if data.release_global_shortcut(handle.raw_code().raw(), time_ms) {
                         return FilterResult::Intercept(());
                     }
-                    let released_syms = all_layout_syms(&handle);
                     let mut released_helper = false;
                     for keysym in &released_syms {
                         released_helper |= data.input.helper_keys_down.remove(keysym);
@@ -262,6 +266,7 @@ impl Tide {
                 {
                     data.input.rescue_keybinds_active = true;
                     data.input.active_mode = None;
+                    data.cancel_pending_holds();
                     data.input.helper_keys_down.clear();
                     data.toast = Toast::new(
                         "Rescue keybinds active until config reload",
@@ -305,6 +310,7 @@ impl Tide {
                         modifiers,
                         &data.input.helper_keys_down,
                         data.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean,
+                        false,
                     )
                     .is_some_and(|bind| {
                         matches!(bind.action, Action::ToggleKeyboardShortcutsInhibit)
@@ -372,38 +378,29 @@ impl Tide {
                 // (reload_config clears it if the name vanishes),
                 // but degrades safely to "nothing matches,
                 // everything forwards" rather than panicking.
-                let table: &[Keybind] = data.keybind_table();
-                let action = matching_keybind(
-                    table,
-                    keysym,
-                    latin_keysym,
-                    modifiers,
-                    &data.input.helper_keys_down,
-                    data.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean,
-                )
-                .map(|bind| bind.action.clone());
-
-                match action {
-                    Some(action) => {
+                let code = handle.raw_code().raw();
+                match data.resolve_keybind_press(keysym, latin_keysym, modifiers, code) {
+                    KeyPress::Fire(action) => {
                         tracing::trace!("Matched keybind action");
-                        let code = handle.raw_code().raw();
                         if !data.press_global_shortcut_bind(&action, code, time_ms) {
                             data.run_action(action);
                         }
                         FilterResult::Intercept(())
                     }
+                    KeyPress::Consumed => FilterResult::Intercept(()),
                     // A portal app's own trigger, when no Wave bind took the key.
-                    None if data.press_global_shortcut(
-                        handle.raw_code().raw(),
-                        keysym,
-                        latin_keysym,
-                        modifiers,
-                        time_ms,
-                    ) =>
+                    KeyPress::NoMatch
+                        if data.press_global_shortcut(
+                            code,
+                            keysym,
+                            latin_keysym,
+                            modifiers,
+                            time_ms,
+                        ) =>
                     {
                         FilterResult::Intercept(())
                     }
-                    None => {
+                    KeyPress::NoMatch => {
                         // Helper keys are ordinary keys too, so a
                         // press in Cyrillic must be recognized as
                         // the same configured Latin helper (and
