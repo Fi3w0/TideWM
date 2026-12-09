@@ -8,7 +8,6 @@
 mod access;
 mod dbus;
 mod inhibit_gate;
-mod lock_gate;
 mod tree;
 
 pub(crate) use tree::{GroupSnapshot, UiSnapshot};

@@ -811,8 +811,7 @@ impl Tide {
             return crate::accessibility::KbMonBlock::Pass;
         }
 
-        accessibility.process_key_gated(
-            &self.session_lock,
+        accessibility.process_key(
             Duration::from_millis(self.config.input.repeat_delay.max(0) as u64),
             time,
             released,
