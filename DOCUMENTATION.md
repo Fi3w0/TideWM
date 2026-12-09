@@ -2051,6 +2051,20 @@ Needs the `screencast` build feature. When an app asks to share the screen, Tide
 
 All keys hot-reload and apply to the next request (`max_fps` to the next cast). A request with only one possible source (for example one monitor and nothing else allowed) is answered without asking anyone.
 
+**The built-in picker.** A centered panel on the focused output, about 860 px wide at scale 1 and narrower on small outputs, scaled with the output. It is titled "Choose what to share with <app id>" (just "Choose what to share" when the app sends no id). When the request offers both monitors and windows, a Screens/Windows switch sits above the cards. Each card shows a live preview of its monitor or window, its name and a detail line (size and refresh rate for a monitor, the app id for a window). A preview that cannot be drawn shows the type icon and "Preview unavailable", and the card can still be picked. The Screens tab also holds a "Share virtual screen" option when the app allows virtual sources. Up to three cards fit in a row, and the cards scroll when there are more than fit. "Allow restoring on future sessions" shows only when the app asks to persist its choice; it starts as `remember_default` and decides whether a restore token is returned. Previews update only while the picker is open: windows are drawn live, and monitors are captured four times a second, with `block_capture` rules applied. Input goes only to the picker while it is open.
+
+| Input | Does |
+| --- | --- |
+| Arrow keys | Move between cards. With nothing selected, Left and Right switch between Screens and Windows, and Up or Down selects the first card. |
+| `Tab` | Switch between Screens and Windows. Each keeps its own selection. |
+| `Enter` | Share the selected source. |
+| `Escape` | Cancel. A click outside the panel cancels too. |
+| `Space` | Toggle "Allow restoring on future sessions". |
+| Click | Select a card or option. Double-click shares it. |
+| Wheel | Scroll the cards. |
+
+Share stays disabled until something is selected.
+
 **Restore tokens.** The portal backend speaks ScreenCast interface version 4. When an app asks to persist its choice (`persist_mode` 1 or 2) and the share is remembered, `Start` returns a `restore_data` token `("tidewm", 1, <a{sv}>)` that xdg-desktop-portal keeps in its permission store; TideWM writes no file. The token names a monitor by connector plus the EDID make, model and serial when the monitor reports them, a window by `app_id`, or the virtual display. On the next `Start` with a valid token, TideWM skips the picker and shares the same source: a monitor is found again by its EDID identity even if its connector was renamed, and a window is found by `app_id` only when exactly one open window has it (none or several open the picker). A token never widens: a window token never becomes a monitor share, and a token for a source type the app did not request is ignored. Tokens from another backend, an unknown version, malformed or oversized data, and any token when `persist_mode` is 0 are ignored and the picker opens. `block_capture` window rules still apply while the stream runs. A chooser sees `remember.supported` (the `restore` setting) and `remember.default`, and its `remember` answer overrides the default.
 
 **Protocol (version 1).** TideWM starts the program with `TIDEWM_CHOOSER=1` in its environment, writes one JSON object on its stdin and closes it, then reads one JSON line from its stdout. The exit status must be 0. The program does not need to read stdin to answer, and anything it prints on stderr goes to the TideWM log at debug level.
