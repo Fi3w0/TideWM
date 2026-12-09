@@ -412,3 +412,29 @@ fn a_key_grabbed_before_the_lock_is_not_stuck_after_it() {
     monitor.grabs.lock().unwrap().clients.clear();
     assert_eq!(key(&SessionLock::Unlocked, false), KbMonBlock::Pass);
 }
+
+#[test]
+fn a_shortcuts_inhibitor_skips_new_keys_but_not_the_release_of_a_seen_press() {
+    let (monitor, _receiver) = state();
+    watch_all(&monitor);
+    let key = Keysym::a;
+    // No inhibitor: nothing is skipped.
+    assert!(!monitor.skips_inhibited_key(false, false, key));
+    // Inhibited: a fresh press and a release of an unseen press are skipped.
+    assert!(monitor.skips_inhibited_key(true, false, key));
+    assert!(monitor.skips_inhibited_key(true, true, key));
+
+    // A press the monitor grabbed before the inhibitor appeared still gets
+    // its release through, so the grab is not left stuck.
+    assert_eq!(
+        monitor.process_key(DELAY, Duration::ZERO, false, 0, key, 97, 30),
+        KbMonBlock::Block
+    );
+    assert!(monitor.skips_inhibited_key(true, false, key));
+    assert!(!monitor.skips_inhibited_key(true, true, key));
+    assert_eq!(
+        monitor.process_key(DELAY, Duration::from_millis(5), true, 0, key, 97, 30),
+        KbMonBlock::Block
+    );
+    assert!(monitor.skips_inhibited_key(true, true, key));
+}

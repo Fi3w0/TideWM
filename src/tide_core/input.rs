@@ -799,11 +799,23 @@ impl Tide {
             )
         });
 
-        self.accessibility.as_ref().unwrap().process_key_gated(
+        // A focused client with an active shortcuts inhibitor owns the
+        // keyboard, so the monitor stands aside (Mutter and KWin do too).
+        let inhibited = self
+            .keyboard_focused_surface()
+            .and_then(|surface| self.seat.keyboard_shortcuts_inhibitor_for_surface(surface))
+            .is_some_and(|inhibitor| inhibitor.is_active());
+        let released = key_state == KeyState::Released;
+        let accessibility = self.accessibility.as_ref().unwrap();
+        if accessibility.skips_inhibited_key(inhibited, released, keysym) {
+            return crate::accessibility::KbMonBlock::Pass;
+        }
+
+        accessibility.process_key_gated(
             &self.session_lock,
             Duration::from_millis(self.config.input.repeat_delay.max(0) as u64),
             time,
-            key_state == KeyState::Released,
+            released,
             mods,
             keysym,
             unichar,

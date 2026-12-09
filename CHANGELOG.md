@@ -2,6 +2,11 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- Security, with the `accessibility` feature: only the running screen reader (the owner of the bus name `org.gnome.Orca.KeyboardMonitor`) can now grab or watch keys through the keyboard monitor, as on GNOME and KDE. Any other program on the session bus is refused with an access-denied error, so it can no longer read what you type. A screen reader that quits or loses that name loses its grabs.
+- With the `accessibility` feature, the screen reader no longer grabs or sees keys while the focused window holds a keyboard-shortcuts inhibitor, such as a virtual machine or remote desktop, so those keys reach the window.
+
 ## 0.92.29 · 2026-12-09: Live overview, spread, portal restore, refresh-rate casts and Wave upgrades
 
 - The spread no longer pops its cards of other workspaces out when it closes (or in when it opens). They fade with the zoom, on the same motion as the cards that fly back to their windows, so nothing is left drawn over the desktop at the end. With animations off nothing changes.
