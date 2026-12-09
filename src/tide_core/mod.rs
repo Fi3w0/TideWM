@@ -4,6 +4,7 @@
 //! the Waves parser. They are re-exported at the crate root so existing module
 //! paths stay stable while the source tree remains grouped by responsibility.
 
+mod actions;
 pub(crate) mod classic_depth;
 pub(crate) mod classic_depth_overview;
 pub(crate) mod config;

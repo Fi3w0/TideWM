@@ -49,6 +49,7 @@ use std::{
     time::Duration,
 };
 
+use super::actions::OceanZoomStep;
 use super::input_device_config::{
     apply_device_calibration, apply_device_overrides, apply_touchpad_config, apply_touchpad_power,
     toggle_touchpad_applies,
@@ -3630,35 +3631,7 @@ impl Tide {
                 }
             }
             Action::OverviewClose => self.close_overview(),
-            Action::SinkWindow => {
-                if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
-                    if !self.config.ocean.depth_enabled {
-                        return;
-                    }
-                    let Some(surface) = self.focused_window_surface() else {
-                        return;
-                    };
-                    let Some(output) = self.primary_output() else {
-                        return;
-                    };
-                    let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size)
-                    else {
-                        return;
-                    };
-                    if self.spatial.ocean.sink_window(
-                        &surface,
-                        &output.name(),
-                        viewport,
-                        self.config.gaps,
-                        self.config.bsp_split_bias,
-                    ) {
-                        self.retile();
-                        self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
-                    }
-                } else {
-                    self.sink_window();
-                }
-            }
+            Action::SinkWindow => self.run_sink_window(),
             Action::Dive => {
                 self.dive();
             }
@@ -3674,241 +3647,17 @@ impl Tide {
             Action::DepthCancel => {
                 self.close_depth_deck();
             }
-            Action::DepthDown => {
-                if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
-                    if !self.config.ocean.depth_enabled {
-                        return;
-                    }
-                    let Some(output) = self.primary_output() else {
-                        return;
-                    };
-                    let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size)
-                    else {
-                        return;
-                    };
-                    if self.spatial.ocean.navigate_depth(
-                        &output.name(),
-                        viewport,
-                        true,
-                        (
-                            Duration::from_millis(self.config.ocean.camera_animation_ms),
-                            self.config.ocean.camera_sway,
-                        ),
-                    ) {
-                        self.request_redraw();
-                    }
-                } else {
-                    self.switch_depth(true);
-                }
-            }
-            Action::DepthUp => {
-                if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
-                    if !self.config.ocean.depth_enabled {
-                        return;
-                    }
-                    let Some(output) = self.primary_output() else {
-                        return;
-                    };
-                    let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size)
-                    else {
-                        return;
-                    };
-                    if self.spatial.ocean.navigate_depth(
-                        &output.name(),
-                        viewport,
-                        false,
-                        (
-                            Duration::from_millis(self.config.ocean.camera_animation_ms),
-                            -self.config.ocean.camera_sway,
-                        ),
-                    ) {
-                        self.request_redraw();
-                    }
-                } else {
-                    self.switch_depth(false);
-                }
-            }
-            Action::OceanPan(direction) => {
-                if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Ocean {
-                    return;
-                }
-                let Some(output) = self.primary_output() else {
-                    return;
-                };
-                let Some(output_geo) = self.space.output_geometry(&output) else {
-                    return;
-                };
-                let reef_resized = self
-                    .spatial
-                    .ocean
-                    .ensure_default_reef(&output.name(), output_geo.size);
-                let camera = self.spatial.ocean.camera(&output.name());
-                let step = self.config.ocean.camera_step as f64 / camera.zoom.max(0.05);
-                let (dx, dy) = match direction {
-                    Direction::Left => (-step, 0.0),
-                    Direction::Right => (step, 0.0),
-                    Direction::Up => (0.0, -step),
-                    Direction::Down => (0.0, step),
-                };
-                self.spatial.ocean.animate_pan(
-                    &output.name(),
-                    dx,
-                    dy,
-                    Duration::from_millis(self.config.ocean.camera_animation_ms),
-                    self.config.ocean.camera_sway,
-                );
-                if reef_resized {
-                    self.retile();
-                } else {
-                    self.request_redraw();
-                }
-            }
-            Action::OceanZoomIn | Action::OceanZoomOut | Action::OceanZoomReset => {
-                if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Ocean
-                    || !self.config.ocean.zoom_enabled
-                {
-                    return;
-                }
-                let Some(output) = self.primary_output() else {
-                    return;
-                };
-                let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size) else {
-                    return;
-                };
-                let current = self.spatial.ocean.camera(&output.name()).zoom;
-                let target = match action {
-                    Action::OceanZoomIn => current * self.config.ocean.zoom_step,
-                    Action::OceanZoomOut => current / self.config.ocean.zoom_step,
-                    Action::OceanZoomReset => 1.0,
-                    _ => unreachable!(),
-                }
-                .clamp(self.config.ocean.min_zoom, self.config.ocean.max_zoom);
-                self.spatial.ocean.zoom_at(
-                    &output.name(),
-                    Point::from((viewport.w as f64 / 2.0, viewport.h as f64 / 2.0)),
-                    target,
-                    Duration::from_millis(self.config.ocean.camera_animation_ms),
-                );
-                self.queue_pointer_focus_refresh();
-                self.request_redraw();
-            }
-            Action::OceanCenterFocused => {
-                if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Ocean {
-                    return;
-                }
-                let Some(surface) = self.focused_window_surface() else {
-                    return;
-                };
-                let Some(output) = self.primary_output() else {
-                    return;
-                };
-                let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size) else {
-                    return;
-                };
-                let Some(rect) = self.spatial.ocean.world_rect(
-                    &surface,
-                    self.config.gaps,
-                    self.config.bsp_split_bias,
-                ) else {
-                    return;
-                };
-                self.spatial.ocean.center_on_rect(
-                    &output.name(),
-                    viewport,
-                    rect,
-                    Duration::from_millis(self.config.ocean.camera_animation_ms),
-                    self.config.ocean.camera_sway,
-                );
-                self.request_redraw();
-            }
-            Action::OceanDredgeWindow => {
-                if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Ocean
-                    || !self.config.ocean.depth_enabled
-                {
-                    return;
-                }
-                let Some(output) = self.primary_output() else {
-                    return;
-                };
-                let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size) else {
-                    return;
-                };
-                if let Some(surface) = self.spatial.ocean.dredge_nearest(
-                    &output.name(),
-                    viewport,
-                    self.config.gaps,
-                    self.config.bsp_split_bias,
-                ) {
-                    self.retile();
-                    self.focus_window(Some(surface.clone()), SERIAL_COUNTER.next_serial());
-                    self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
-                }
-            }
-            Action::OceanSurfaceWindow => {
-                if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Ocean
-                    || !self.config.ocean.depth_enabled
-                {
-                    return;
-                }
-                let Some(surface) = self.focused_window_surface() else {
-                    return;
-                };
-                let Some(output) = self.primary_output() else {
-                    return;
-                };
-                let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size) else {
-                    return;
-                };
-                if let Some(rect) = self.spatial.ocean.surface_window(
-                    &surface,
-                    self.config.gaps,
-                    self.config.bsp_split_bias,
-                ) {
-                    self.retile();
-                    self.spatial.ocean.center_on_rect(
-                        &output.name(),
-                        viewport,
-                        rect,
-                        Duration::from_millis(self.config.ocean.camera_animation_ms),
-                        -self.config.ocean.camera_sway,
-                    );
-                    self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
-                    self.request_redraw();
-                }
-            }
-            Action::OceanBookmark(name) => {
-                if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Ocean {
-                    return;
-                }
-                let Some(output) = self.primary_output() else {
-                    return;
-                };
-                if self.spatial.ocean.animate_to_bookmark(
-                    &output.name(),
-                    &name,
-                    Duration::from_millis(self.config.ocean.camera_animation_ms),
-                    self.config.ocean.camera_sway,
-                ) {
-                    self.request_redraw();
-                } else {
-                    tracing::warn!(bookmark = %name, "Ocean bookmark not found");
-                }
-            }
-            Action::OceanSaveBookmark(name) => {
-                if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Ocean {
-                    return;
-                }
-                let Some(output) = self.primary_output() else {
-                    return;
-                };
-                if !self
-                    .spatial
-                    .ocean
-                    .save_bookmark(&output.name(), name.clone())
-                {
-                    tracing::warn!(bookmark = %name, "Ocean runtime bookmark cap reached");
-                }
-            }
+            Action::DepthDown => self.run_depth_step(true),
+            Action::DepthUp => self.run_depth_step(false),
+            Action::OceanPan(direction) => self.run_ocean_pan(direction),
+            Action::OceanZoomIn => self.run_ocean_zoom(OceanZoomStep::In),
+            Action::OceanZoomOut => self.run_ocean_zoom(OceanZoomStep::Out),
+            Action::OceanZoomReset => self.run_ocean_zoom(OceanZoomStep::Reset),
+            Action::OceanCenterFocused => self.run_ocean_center_focused(),
+            Action::OceanDredgeWindow => self.run_ocean_dredge_window(),
+            Action::OceanSurfaceWindow => self.run_ocean_surface_window(),
+            Action::OceanBookmark(name) => self.run_ocean_bookmark(&name),
+            Action::OceanSaveBookmark(name) => self.run_ocean_save_bookmark(name),
             Action::Quit => {
                 self.loop_signal.stop();
             }
