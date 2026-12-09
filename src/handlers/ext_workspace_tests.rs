@@ -304,15 +304,18 @@ fn the_engine_switch_re_advertises_ocean_slots_and_classic_workspaces() {
         .state
         .migrate_spatial_engine(crate::config::SpatialEngine::Ocean));
     fixture.dispatch();
-    // The Classic list is gone. A live migration does not rebuild the app
-    // order (windows opened before the switch have no slot, for the slot
-    // keys too), so no slot is advertised until the next window opens.
-    assert!(fixture
-        .state
-        .ext_workspace_state
-        .groups
-        .iter()
-        .all(|group| group.workspaces.is_empty()));
+    // The Classic list is gone. The migration seeds the app order, so the
+    // window opened before the switch is advertised as the one slot.
+    assert_eq!(
+        fixture
+            .state
+            .ext_workspace_state
+            .groups
+            .iter()
+            .map(|group| group.workspaces.len())
+            .sum::<usize>(),
+        1
+    );
 
     // A handle the client has not yet dropped switches no Classic workspace.
     let before = active_workspace(&fixture);
