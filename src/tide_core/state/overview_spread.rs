@@ -53,6 +53,7 @@ impl Tide {
     /// The windows the spread shows on `output`, the current workspace's
     /// first. A window appears once: a pinned one in the current workspace,
     /// a tab group by its visible tab only, no scratchpad window.
+    #[allow(clippy::mutable_key_type)] // the dedupe set is keyed by surface handle
     fn spread_candidates(&self, output: &Output) -> Vec<Candidate> {
         let name = output.name();
         let Some(output_geo) = self.space.output_geometry(output) else {
