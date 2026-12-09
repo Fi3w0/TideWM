@@ -2,6 +2,10 @@
 
 What changed in TideWM, in plain words, newest first. Releases are grouped by the stretch of work they came from. Every release in full technical detail lives in [DEV_CHANGELOG.md](DEV_CHANGELOG.md).
 
+## Unreleased
+
+- A shell that is already running can now pick the screen-share source over IPC instead of TideWM spawning a program per request: set `screencast { chooser_ipc = true }`, subscribe to `screencast-choose` (`tidectl subscribe screencast-choose`) and answer with `tidectl screencast answer <id> '<response-json>'`. The request and answer are the same JSON as `chooser_cmd`. With no shell subscribed, no answer in `chooser_timeout`, or an invalid answer, TideWM shows its built-in picker. `share/tidewm/chooser/examples/ipc-chooser.py` is a working example. Monitors in the request now also carry `refresh_mhz`.
+
 ## 0.92.29 · 2026-12-09: Live overview, spread, portal restore, refresh-rate casts and Wave upgrades
 
 - The spread no longer pops its cards of other workspaces out when it closes (or in when it opens). They fade with the zoom, on the same motion as the cards that fly back to their windows, so nothing is left drawn over the desktop at the end. With animations off nothing changes.

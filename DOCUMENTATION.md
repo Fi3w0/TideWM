@@ -2039,12 +2039,13 @@ This is a first-map compatibility path: satellite does not expose the X11 window
 
 ### `screencast { }`
 
-Needs the `screencast` build feature. When an app asks to share the screen, TideWM shows its own picker. A chooser command replaces that picker with any program you like, so a shell can draw the choice in its own style.
+Needs the `screencast` build feature. When an app asks to share the screen, TideWM shows its own picker. A chooser command replaces that picker with any program you like, so a shell can draw the choice in its own style. A long-running shell can take the request over IPC instead (`chooser_ipc`, below).
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `chooser_cmd` | string | empty | Program to run for each source choice. Empty keeps the built-in picker. Split like `spawn` (quotes work, no shell, no `$` or pipes); write `sh -c '...'` when you want a shell. |
-| `chooser_timeout` | duration | `120s` | How long the chooser may take before TideWM kills it. Clamped to 1 s through 10 min. |
+| `chooser_ipc` | bool | `false` | Send each request to a subscribed shell over IPC instead of spawning `chooser_cmd`. See "IPC mode" below. Wins over `chooser_cmd` when both are set. |
+| `chooser_timeout` | duration | `120s` | How long the chooser may take before TideWM kills it (or, in IPC mode, stops waiting for the shell's answer). Clamped to 1 s through 10 min. |
 | `restore` | bool | `true` | Honour and return portal restore tokens so a remembered share survives a relog. `false` never skips the picker and never returns a token. |
 | `remember_default` | bool | `true` | Whether "remember" starts on: the value the built-in picker uses and the `remember.default` a chooser sees. |
 | `max_fps` | integer | none | Highest frame rate a screencast offers and sends, 1 to 1000. Without it a cast runs at the refresh rate of the output it shows (a window cast uses the output the window was on when it started), and a client that asks for less, such as OBS set to 60, gets what it asked for. A value outside 1 to 1000 is ignored with a warning. An output with an unknown refresh rate falls back to 30. |
@@ -2055,7 +2056,7 @@ All keys hot-reload and apply to the next request (`max_fps` to the next cast). 
 
 **Protocol (version 1).** TideWM starts the program with `TIDEWM_CHOOSER=1` in its environment, writes one JSON object on its stdin and closes it, then reads one JSON line from its stdout. The exit status must be 0. The program does not need to read stdin to answer, and anything it prints on stderr goes to the TideWM log at debug level.
 
-Request fields: `version` (1), `type` (`"pick-sources"`), `app.app_id` (the requesting app, when the portal knows it), `source_types` (`monitor`, `window`, `virtual`: what the app allows), `multiple` (always `false`: one source per session), `cursor_modes`, `remember` (`{supported, default}`: `supported` is `false` when `restore = false`, so hide a remember toggle), `preselect` (a selection to highlight first), `timeout_ms`, `outputs` (`name`, `description`, `make`, `model`, `width`, `height`, `scale`, `x`, `y`, `focused`, `pointer`), `windows` (`id`, `app_id`, `title`, `width`, `height`, `output`, `workspace`, `focused`), and `virtual_display` (`width`, `height`, present only when offered). A window `id` is the `window_id` that `tidectl windows` shows; an output is identified by its connector `name`. Text is cut to 256 characters, and the lists are capped at 64 outputs and 256 windows and at 256 KiB in total (windows are dropped from the end of the list, and a dropped window cannot be selected). Window titles are written by the apps, so treat them as untrusted text.
+Request fields: `version` (1), `type` (`"pick-sources"`), `app.app_id` (the requesting app, when the portal knows it), `source_types` (`monitor`, `window`, `virtual`: what the app allows), `multiple` (always `false`: one source per session), `cursor_modes`, `remember` (`{supported, default}`: `supported` is `false` when `restore = false`, so hide a remember toggle), `preselect` (a selection to highlight first), `timeout_ms`, `outputs` (`name`, `description`, `make`, `model`, `width`, `height`, `refresh_mhz` (millihertz, left out when unknown), `scale`, `x`, `y`, `focused`, `pointer`), `windows` (`id`, `app_id`, `title`, `width`, `height`, `output`, `workspace`, `focused`), and `virtual_display` (`width`, `height`, present only when offered). A window `id` is the `window_id` that `tidectl windows` shows; an output is identified by its connector `name`. Text is cut to 256 characters, and the lists are capped at 64 outputs and 256 windows and at 256 KiB in total (windows are dropped from the end of the list, and a dropped window cannot be selected). Window titles are written by the apps, so treat them as untrusted text.
 
 Response, one line of at most 16 KiB:
 
@@ -2070,7 +2071,18 @@ Response, one line of at most 16 KiB:
 
 **When the chooser fails.** If the program cannot start, exits non-zero, runs past `chooser_timeout`, prints nothing or something that is not a valid response, speaks another `version`, exceeds the size limit, or selects something that was not offered, TideWM kills it (its whole process group, SIGTERM then SIGKILL), writes one warning to the log, shows a short error toast and opens the built-in picker for the same request. A `cancelled` answer is not a failure and shows nothing. A newer request replaces a chooser that is still running. If you want a menu tool that exits 1 on Escape to cancel quietly, translate its status into a `cancelled` answer as `examples/dmenu-chooser.py` does.
 
-**Files.** In the source tree and installed under `share/tidewm/chooser/` (`/usr/share/tidewm/chooser/` from the Gentoo ebuild, `/usr/local/share/tidewm/chooser/` from `install.sh`): `request.schema.json` and `response.schema.json` (JSON Schema, 2020-12) describe both sides, and `tidectl chooser-schema request|response` prints the same text from the binary. `share/tidewm/chooser/examples/dmenu-chooser.py` is a small working chooser for any dmenu-style menu (`TIDEWM_CHOOSER_MENU="rofi -dmenu"`), and `sample-request.json` is a complete request.
+**IPC mode.** `screencast { chooser_ipc = true }` is for a shell that is already running (Quickshell and similar) and does not want a process spawn per request. The request and the answer are the same objects as in the protocol above, and the answer goes through the same validation; only the transport differs.
+
+1. The shell subscribes to the `screencast-choose` channel (`{"request":"subscribe","events":["screencast-choose"]}`, or `tidectl subscribe screencast-choose`). The channel is opt-in: a subscription with no names does not receive it and does not count as a shell.
+2. A portal request arrives as `{"event":"screencast-choose","data":{"id":N,"request":{...}}}`. `request` is exactly the object a `chooser_cmd` program reads on stdin (protocol version 1, same limits, though the byte budget inside an event is 128 KiB so a very long window list loses its last windows sooner). `id` is a positive number that is never reused during a session.
+3. The shell shows its picker and answers with the action `screencast-answer <id> <response-json>` (`{"request":"action","action":"screencast-answer 7 {\"version\":1,...}"}`, or `tidectl screencast answer 7 '<response-json>'`). The response is the object a `chooser_cmd` program prints: one offered selection, or `{"version":1,"cancelled":true}`, at most 16 KiB. The reply is `{"ok":true}` once the portal request has been answered (a cancel included), and an IPC error otherwise. An answer is accepted once; an unknown, expired, superseded or already answered id is an error that changes nothing. Keybinds accept the same action string.
+4. `{"event":"screencast-choose-closed","data":{"id":N,"reason":"superseded"|"timeout"|"rejected"}}` tells the shell a request it was shown has ended without its answer, so it can close its picker.
+
+Only one request is pending at a time: a newer portal request replaces the older one (the older id becomes unknown and gets a `superseded` close). TideWM opens the built-in picker for the same request, with one log warning and the same error toast as a failed `chooser_cmd`, when no shell has subscribed to `screencast-choose` when the request arrives, when the subscribed shell disconnects before it answers, when `chooser_timeout` passes without an answer, or when an answer is invalid (not JSON, another `version`, nothing selected, more than one source, not offered, over 16 KiB). The shell gets the error for an invalid answer. A `cancelled` answer cancels the request quietly. With `chooser_ipc = false` (the default) and no `chooser_cmd`, nothing changes: the built-in picker shows.
+
+`share/tidewm/chooser/examples/ipc-chooser.py` is a small working shell side (python3, standard library only) that subscribes and answers every request with the first monitor.
+
+**Files.** In the source tree and installed under `share/tidewm/chooser/` (`/usr/share/tidewm/chooser/` from the Gentoo ebuild, `/usr/local/share/tidewm/chooser/` from `install.sh`): `request.schema.json` and `response.schema.json` (JSON Schema, 2020-12) describe both sides, and `tidectl chooser-schema request|response` prints the same text from the binary. `share/tidewm/chooser/examples/dmenu-chooser.py` is a small working chooser for any dmenu-style menu (`TIDEWM_CHOOSER_MENU="rofi -dmenu"`), and `sample-request.json` is a complete request. `ipc-chooser.py` is the IPC mode example.
 
 **Testing a chooser.** `tidectl chooser-test [--request FILE] [--timeout SECONDS] PROGRAM [ARG...]` runs the program against the sample request (or yours) with the same limits and validation as the compositor and says what TideWM would do with the answer. It does not need a running compositor and exits 1 when TideWM would fall back.
 
@@ -2647,6 +2659,7 @@ rewriting a line removes or changes it completely.
 **Process and session**
 - `spawn:<command>` — args split on whitespace with `'...'`/`"..."` quoting and `\` escapes (see the `spawn` key); no shell
 - `screencast-stop:<id>` (also accepted as `screencast-stop <id>`, shorthand `tidectl screencast stop <id>`) : stops one live screencast session by its numeric id through the same teardown path the portal or Mutter client uses. Refused with an IPC error for unknown ids or builds without the `screencast` feature.
+- `screencast-answer <id> <response-json>` (shorthand `tidectl screencast answer <id> <response-json>`): answers the `screencast-choose` request `<id>` of `screencast { chooser_ipc }` with a chooser response object (see "IPC mode" under `screencast { }`). Refused with an IPC error for an unknown, expired or already answered id, or an invalid response (which also opens the built-in picker for that request).
 - `quit`
 
 ## IPC and `tidectl`
@@ -2938,8 +2951,10 @@ After the ack, each matching change is one
 `{"event": "<name>", "data": ...}` line. These are the channel names used in
 the `events` filter and echoed in the ack: `window`, `workspace`, `focus`,
 `urgent`, `depth`, `config`, `layout`, `device`, `output`, `mode`, `engine`,
-`scroll`, `ebb`, `bell`, `screencast` and `overview`. One channel can carry several events: `window` carries three,
-`depth` three, `ebb` two, `device` two and `screencast` two.
+`scroll`, `ebb`, `bell`, `screencast`, `screencast-choose` and `overview`. A subscription with no names gets every
+channel except `screencast-choose`, which only a subscriber that names it receives (see "IPC mode" under
+`screencast { }`). One channel can carry several events: `window` carries three,
+`depth` three, `ebb` two, `device` two, `screencast` two and `screencast-choose` two.
 
 | Event | Channel | `data` payload |
 | --- | --- | --- |
@@ -2965,6 +2980,8 @@ the `events` filter and echoed in the ack: `window`, `workspace`, `focus`,
 | `system-bell` | `bell` | A `windows` entry for the ringing window, or `null` when the client named no surface or it is no longer mapped; rings less than 50 ms apart are dropped. |
 | `screencast-started` | `screencast` | A `screencasts` entry for the stream that just started. |
 | `screencast-stopped` | `screencast` | A `screencasts` entry for the stream that just ended. |
+| `screencast-choose` | `screencast-choose` | `{id, request}`: a portal screencast request waiting for the shell's picker, only with `screencast { chooser_ipc = true }`. `request` is the chooser request object; answer with `screencast-answer <id> <response-json>`. |
+| `screencast-choose-closed` | `screencast-choose` | `{id, reason}`: that request ended without the shell's answer. `reason` is `superseded`, `timeout` or `rejected`. |
 | `overview-changed` | `overview` | The `overview` query object. Sent when the overview opens, when its selection moves to another window, when it starts to close and when the close zoom has landed (`open` false, `phase` `closed`). |
 
 `output-changed`, `mode-changed`, `engine-changed` and `scroll-changed` are
@@ -3008,6 +3025,8 @@ a client can see:
 | `cancelled` | `pick-window` answered with Escape or a button other than left. `pick-color` answers `null` instead. |
 | `screencast support not built` | `screencasts` or `screencast-stop` on a build compiled without `--features screencast`. |
 | `unknown screencast id: <id>` | `screencast-stop` for an id that does not match any live screencast session. |
+| `no chooser request <id> is waiting for an answer` | `screencast-answer` for an id that is unknown, expired, superseded or already answered. |
+| `invalid chooser answer: <reason>` | `screencast-answer` with a response that fails the chooser protocol checks. The built-in picker opens for the request. |
 | `timed out waiting for a click` | `pick-window` passed its timeout. `pick-color` answers `null` instead. |
 | `replaced by a newer pick request` | A newer pick of either kind replaced this one. |
 | `the session is locked` | A pick was requested while the session is locking or locked, or a `pick-color` click arrived after the session locked. |
