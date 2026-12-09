@@ -1,5 +1,7 @@
 # TideWM Documentation
 
+> Prefer the searchable web wiki, guides, and interactive config sandbox? Visit **[tidewm.fiwlabs.dev](https://tidewm.fiwlabs.dev)**. This file stays as the single-file legacy Markdown reference for offline reading and repo search.
+
 Full reference for configuring and controlling TideWM: every config key, every action string, IPC, and the protocol matrix.
 
 - [Command-line flags](#command-line-flags)

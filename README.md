@@ -7,11 +7,12 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0-5685bd?style=flat-square)](LICENSE)
 ![Status](https://img.shields.io/badge/status-beta-607cbb?style=flat-square)
 ![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20Smithay-3a5ca9?style=flat-square)
+[![Wiki](https://img.shields.io/badge/wiki-tidewm.fiwlabs.dev-2ea3c8?style=flat-square)](https://tidewm.fiwlabs.dev)
 [![Stars](https://img.shields.io/github/stars/Fi3w0/TideWM?style=flat-square&logo=github&label=stars&color=8EDDFF)](https://github.com/Fi3w0/TideWM/stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/ZhkxA83cKk)
 [![Discussions](https://img.shields.io/github/discussions/Fi3w0/TideWM?style=flat-square&logo=github&label=discussions&color=5685bd)](https://github.com/Fi3w0/TideWM/discussions)
 
-[**Install**](#install) · [**Three ways to work**](#three-ways-to-work) · [**Wave config**](#wave-your-best-config) · [**Docs**](DOCUMENTATION.md) · [**Changelog**](CHANGELOG.md)
+[**Install**](#install) · [**Three ways to work**](#three-ways-to-work) · [**Wave config**](#wave-your-best-config) · [**Wiki**](https://tidewm.fiwlabs.dev) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Changelog**](CHANGELOG.md)
 
 </div>
 
@@ -159,7 +160,7 @@ on "workspace-changed" {                # react to your session
 }
 ```
 
-Split it with `include`, format it with `wavefmt`, ask the running session anything with `tidectl eval`. → [The Wave guide](WAVE.md) · [Every key and action](DOCUMENTATION.md)
+Split it with `include`, format it with `wavefmt`, ask the running session anything with `tidectl eval`. → [Wiki and sandbox](https://tidewm.fiwlabs.dev) · [The Wave guide](WAVE.md) · [Legacy Docs (md)](DOCUMENTATION.md)
 
 ## Install
 
@@ -235,7 +236,7 @@ Every bind lives in your `keybinds.wave`; nothing is hidden or hardcoded.
 
 Bug reports from new hardware are the most useful thing you can send right now. I build TideWM with help from AI coding agents and check every change on real hardware before trusting it.
 
-[**Discord**](https://discord.gg/ZhkxA83cKk) · [**Discussions**](https://github.com/Fi3w0/TideWM/discussions) · [**Open an issue**](https://github.com/Fi3w0/TideWM/issues/new/choose) · [**Contribute**](CONTRIBUTING.md) · [**What's verified where**](TECHNICAL_REPORT.md)
+[**Wiki**](https://tidewm.fiwlabs.dev) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Discord**](https://discord.gg/ZhkxA83cKk) · [**Discussions**](https://github.com/Fi3w0/TideWM/discussions) · [**Open an issue**](https://github.com/Fi3w0/TideWM/issues/new/choose) · [**Contribute**](CONTRIBUTING.md) · [**What's verified where**](TECHNICAL_REPORT.md)
 
 <details>
 <summary><b>License</b></summary>
