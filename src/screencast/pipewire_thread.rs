@@ -1,11 +1,10 @@
 //! PipeWire producer for monitor and per-window screencasts.
 //!
-//! Offers mapped MemFd BGRA video. The process callback also handles DMA-BUF
-//! allocations if a future format-negotiation path supplies them.
-//! PipeWire-owned DMA-BUF fds are duplicated and sent to the compositor for
-//! direct GL rendering with an explicit completion fence; SHM continues to
-//! copy the newest owned BGRA readback. No GL, Wayland, or `Tide` value
-//! crosses into this thread.
+//! Offers BGRA video as DMA-BUF in the render GPU's modifiers and as MemFd,
+//! and allocates the negotiated buffers itself (`stream_buffers`). A
+//! DMA-BUF is sent to the compositor, which renders the capture straight
+//! into it and answers after the GL fence; MemFd copies the newest owned
+//! BGRA readback. No GL, Wayland, or `Tide` value crosses into this thread.
 //!
 //! A daemon loss or incompatible size change ends the worker. Reusing the
 //! same public stream while silently creating a new PipeWire node would
@@ -13,7 +12,8 @@
 //! and perform a normal Start that publishes the replacement id.
 
 use std::{
-    os::fd::BorrowedFd,
+    cell::RefCell,
+    rc::Rc,
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc, Arc,
@@ -24,11 +24,14 @@ use std::{
 
 use pipewire as pw;
 use pw::{properties::properties, spa};
-use spa::pod::Pod;
 
 use super::{
-    stream_rate::StreamRate, stream_rate_pod, FrameTarget, ScreencastEvent, ScreencastFrame,
-    ScreencastSource,
+    dmabuf_caps,
+    stream_buffers::BufferPool,
+    stream_format::{self, StreamShape},
+    stream_pods,
+    stream_rate::StreamRate,
+    stream_rate_pod, FrameTarget, ScreencastEvent, ScreencastFrame, ScreencastSource,
 };
 
 /// Publish only a complete captured frame. A requested capture is asynchronous;
@@ -75,30 +78,8 @@ fn copy_shm_frame(
 /// Wait until the next frame boundary measured from a fixed stream epoch.
 /// Round upwards to nanoseconds so a boundary is never retriggered early.
 /// Missed frames are skipped in constant time, without a catch-up burst.
-/// The byte size and row stride of one ARGB8888 MemFd buffer, as the `i32`
-/// values `SPA_PARAM_BUFFERS` carries. The arithmetic saturates instead of
-/// overflowing: an overflow would panic inside a C callback in debug builds.
-/// Real sizes are far below `i32::MAX`.
-fn memfd_buffer_layout(width: u32, height: u32) -> (i32, i32) {
-    let stride = u64::from(width) * 4;
-    let size = stride.saturating_mul(u64::from(height));
-    (
-        i32::try_from(size).unwrap_or(i32::MAX),
-        i32::try_from(stride).unwrap_or(i32::MAX),
-    )
-}
-
 fn next_frame_delay(elapsed: Duration, millihertz: std::num::NonZeroU32) -> Duration {
     crate::frame_clock::next_frame_delay(elapsed, millihertz)
-}
-
-#[derive(Clone, Copy)]
-struct BuffersProperty(u32);
-
-impl BuffersProperty {
-    fn as_raw(self) -> u32 {
-        self.0
-    }
 }
 
 pub(super) struct StreamHandle {
@@ -319,10 +300,25 @@ fn run_connection(
     )
     .map_err(|err| err.to_string())?;
 
+    let shape = StreamShape {
+        width,
+        height,
+        rate,
+    };
+    let export = dmabuf_caps::current(matches!(source, ScreencastSource::Window(_)));
+    let pool = Rc::new(RefCell::new(BufferPool::new(
+        export.as_deref(),
+        width,
+        height,
+    )));
     let started_for_listener = started.clone();
     let source_for_process = source.clone();
     let target_for_process = target.clone();
     let compositor_for_process = compositor.clone();
+    let pool_for_format = pool.clone();
+    let pool_for_add = pool.clone();
+    let pool_for_remove = pool.clone();
+    let pool_for_process = pool.clone();
     // Producer rate in millihertz: the limit until a format is negotiated,
     // then what the client chose. Written by `param_changed`, read by the
     // trigger loop below; both run on this thread.
@@ -343,111 +339,82 @@ fn run_connection(
             _ => {}
         })
         .param_changed(move |stream, _, id, param| {
-            if id != spa::param::ParamType::Format.as_raw() || param.is_none() {
+            if id != spa::param::ParamType::Format.as_raw() {
                 return;
             }
-            if let Some((framerate, max_framerate)) =
-                param.and_then(stream_rate_pod::negotiated_rates)
-            {
+            let Some(param) = param else {
+                return;
+            };
+            if let Some((framerate, max_framerate)) = stream_rate_pod::negotiated_rates(param) {
                 let pace = rate.pace_mhz(framerate, max_framerate);
                 pace_for_format.store(pace.get(), Ordering::Release);
                 tracing::debug!(mhz = pace.get(), "Screencast format negotiated");
             }
-            // The generic PipeWire allocator cannot provide DMA-BUFs for this
-            // stream. Advertise MemFd only; DMA-BUF requires TideWM to allocate
-            // and export buffers from its GBM device.
-            let memfd_mask = 1i32 << spa::buffer::DataType::MemFd.as_raw();
-            let (memfd_size, memfd_stride) = memfd_buffer_layout(width, height);
-            let buffers = pw::spa::pod::object!(
-                pw::spa::utils::SpaTypes::ObjectParamBuffers,
-                pw::spa::param::ParamType::Buffers,
-                pw::spa::pod::property!(BuffersProperty(1), Int, 4i32),
-                pw::spa::pod::property!(BuffersProperty(2), Int, 1i32),
-                pw::spa::pod::property!(BuffersProperty(3), Int, memfd_size),
-                pw::spa::pod::property!(BuffersProperty(4), Int, memfd_stride),
-                pw::spa::pod::property!(
-                    BuffersProperty(6),
-                    pw::spa::pod::Value::Choice(pw::spa::pod::ChoiceValue::Int(
-                        pw::spa::utils::Choice(
-                            pw::spa::utils::ChoiceFlags::empty(),
-                            pw::spa::utils::ChoiceEnum::Flags {
-                                default: memfd_mask,
-                                flags: vec![memfd_mask],
-                            },
-                        ),
-                    ))
-                ),
-            );
-            let Ok(serialized) = pw::spa::pod::serialize::PodSerializer::serialize(
-                std::io::Cursor::new(Vec::new()),
-                &pw::spa::pod::Value::Object(buffers),
-            ) else {
-                return;
-            };
-            let bytes = serialized.0.into_inner();
-            if let Some(pod) = Pod::from_bytes(&bytes) {
-                let _ = stream.update_params(&mut [pod]);
+            stream_format::format_changed(stream, &pool_for_format, param, shape);
+        })
+        .add_buffer(move |stream, _, buffer| {
+            // SAFETY: `buffer` is the live buffer of this `add_buffer` event.
+            let added = unsafe { pool_for_add.borrow_mut().add(buffer) };
+            if let Err(err) = added {
+                stream_format::fall_back(stream, &pool_for_add, shape, &err);
             }
+        })
+        .remove_buffer(move |_, _, buffer| {
+            // SAFETY: `buffer` is the live buffer of this `remove_buffer` event.
+            unsafe { pool_for_remove.borrow_mut().remove(buffer) };
         })
         .process(move |stream, _| {
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;
             };
-            let Some(data) = buffer.datas_mut().first_mut() else {
+            let datas = buffer.datas_mut();
+            let Some(data) = datas.first_mut() else {
                 return;
             };
             // PipeWire reuses buffers and their chunk metadata. Mark this
             // one empty before any fallible branch; only a completed DMA-BUF
             // render or SHM copy below publishes a non-zero size.
             *data.chunk_mut().size_mut() = 0;
-            let expected_stride = width as usize * 4;
+            let fd = data.as_raw().fd;
 
-            if data.type_() == spa::buffer::DataType::DmaBuf && data.fd() >= 0 {
-                // Honor allocator-provided row padding; use packed stride only
-                // when the chunk does not report one.
-                let stride = match data.chunk().stride() {
-                    stride if stride > 0 => stride as u32,
-                    _ => expected_stride as u32,
-                };
-                // SAFETY: PipeWire owns this fd for at least the duration of
-                // the process callback. Duplicate it before sending the
-                // buffer to the compositor thread.
-                let borrowed = unsafe { BorrowedFd::borrow_raw(data.fd()) };
-                if let Ok(fd) = borrowed.try_clone_to_owned() {
-                    let mut builder = smithay::backend::allocator::dmabuf::Dmabuf::builder(
-                        (width as i32, height as i32),
-                        smithay::backend::allocator::Fourcc::Argb8888,
-                        smithay::backend::allocator::Modifier::Linear,
-                        smithay::backend::allocator::dmabuf::DmabufFlags::empty(),
-                    );
-                    if builder.add_plane(fd, data.as_raw().mapoffset, stride) {
-                        if let Some(dmabuf) = builder.build() {
-                            let (done_tx, done_rx) = mpsc::sync_channel(1);
-                            let sent = compositor_for_process
-                                .send(ScreencastEvent::DmabufFrameRequested {
-                                    source: source_for_process.clone(),
-                                    dmabuf,
-                                    draw_cursor,
-                                    done: done_tx,
-                                })
-                                .is_ok();
-                            if sent && done_rx.recv_timeout(Duration::from_millis(100)) == Ok(true)
-                            {
-                                let size = (stride as usize).saturating_mul(height as usize);
-                                let chunk = data.chunk_mut();
-                                *chunk.offset_mut() = 0;
-                                *chunk.stride_mut() = stride as i32;
-                                *chunk.size_mut() = size as u32;
-                                return;
-                            }
-                        }
+            let dmabuf = pool_for_process.borrow().dmabuf(fd).cloned();
+            if let Some(dmabuf) = dmabuf {
+                let (done_tx, done_rx) = mpsc::sync_channel(1);
+                let sent = compositor_for_process
+                    .send(ScreencastEvent::DmabufFrameRequested {
+                        source: source_for_process.clone(),
+                        dmabuf: dmabuf.clone(),
+                        target: target_for_process.clone(),
+                        done: done_tx,
+                    })
+                    .is_ok();
+                let rendered = sent && done_rx.recv_timeout(Duration::from_millis(100)) == Ok(true);
+                if rendered {
+                    let planes = dmabuf.offsets().zip(dmabuf.strides());
+                    for (data, (offset, stride)) in datas.iter_mut().zip(planes) {
+                        let chunk = data.chunk_mut();
+                        *chunk.offset_mut() = offset;
+                        *chunk.stride_mut() = stride as i32;
+                        *chunk.size_mut() = stride.saturating_mul(height);
                     }
+                }
+                // Queue the buffer back before renegotiating.
+                drop(buffer);
+                if pool_for_process.borrow_mut().note_dmabuf_render(rendered) {
+                    stream_format::fall_back(
+                        stream,
+                        &pool_for_process,
+                        shape,
+                        "the renderer could not draw into the negotiated DMA-BUF",
+                    );
                 }
                 return;
             }
 
             target_for_process.request(&compositor_for_process, &source_for_process);
-            let Some(destination) = data.data() else {
+            let expected_stride = width as usize * 4;
+            let mut pool = pool_for_process.borrow_mut();
+            let Some(destination) = pool.memfd_mut(fd) else {
                 return;
             };
 
@@ -475,52 +442,23 @@ fn run_connection(
         .register()
         .map_err(|err| err.to_string())?;
 
-    fn format_properties(width: u32, height: u32, rate: StreamRate) -> Vec<pw::spa::pod::Property> {
-        let mut properties = vec![
-            pw::spa::pod::property!(
-                pw::spa::param::format::FormatProperties::MediaType,
-                Id,
-                pw::spa::param::format::MediaType::Video
-            ),
-            pw::spa::pod::property!(
-                pw::spa::param::format::FormatProperties::MediaSubtype,
-                Id,
-                pw::spa::param::format::MediaSubtype::Raw
-            ),
-            pw::spa::pod::property!(
-                pw::spa::param::format::FormatProperties::VideoFormat,
-                Id,
-                pw::spa::param::video::VideoFormat::BGRA
-            ),
-            pw::spa::pod::property!(
-                pw::spa::param::format::FormatProperties::VideoSize,
-                Rectangle,
-                pw::spa::utils::Rectangle { width, height }
-            ),
-        ];
-        properties.extend(stream_rate_pod::framerate_properties(rate));
-        properties
+    // The stream allocates its own buffers so a DMA-BUF comes from the
+    // render GPU; shared memory is always offered after it.
+    let format_bytes = stream_pods::serialize_all(stream_pods::offered_formats(
+        width,
+        height,
+        rate,
+        pool.borrow().modifiers(),
+    ));
+    let mut params = stream_pods::as_pods(&format_bytes);
+    if params.is_empty() {
+        return Err("invalid serialized video format".into());
     }
-
-    // Omitting a modifier advertises the format as SHM/MemFd-only.
-    let format_plain = pw::spa::pod::Object {
-        type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
-        id: pw::spa::param::ParamType::EnumFormat.as_raw(),
-        properties: format_properties(width, height, rate),
-    };
-    let plain_values = pw::spa::pod::serialize::PodSerializer::serialize(
-        std::io::Cursor::new(Vec::new()),
-        &pw::spa::pod::Value::Object(format_plain),
-    )
-    .map_err(|err| err.to_string())?
-    .0
-    .into_inner();
-    let mut params = [Pod::from_bytes(&plain_values).ok_or("invalid serialized video format")?];
     stream
         .connect(
             spa::utils::Direction::Output,
             None,
-            pw::stream::StreamFlags::DRIVER | pw::stream::StreamFlags::MAP_BUFFERS,
+            pw::stream::StreamFlags::DRIVER | pw::stream::StreamFlags::ALLOC_BUFFERS,
             &mut params,
         )
         .map_err(|err| err.to_string())?;

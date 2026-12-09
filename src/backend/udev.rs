@@ -566,6 +566,9 @@ pub fn init_udev(
     };
     state.sync_tide();
     tracing::info!(path = %selected_path.display(), ?selected_node, ?render_node, "Using GPU for TideWM rendering and scanout");
+    // Screencasts render into DMA-BUFs this GPU allocates.
+    #[cfg(feature = "screencast")]
+    crate::screencast::publish_renderer(gpu_manager.single_renderer(&render_node)?.as_ref());
 
     // Client-facing zwp_linux_dmabuf_v1 global: lets GPU-accelerated
     // clients hand us dmabuf-backed buffers instead of falling back to

@@ -296,7 +296,12 @@ impl Tide {
                 }
                 self.config = new_config;
                 #[cfg(feature = "screencast")]
-                crate::screencast::set_configured_max_fps(self.config.screencast.max_fps);
+                {
+                    crate::screencast::set_configured_max_fps(self.config.screencast.max_fps);
+                    crate::screencast::set_capture_exclusions(
+                        self.config.has_layer_capture_exclusions(),
+                    );
+                }
                 self.frame_cap_reload();
                 if !self.config.tabs.frost {
                     self.clear_tab_frost();

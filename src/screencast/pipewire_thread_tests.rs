@@ -1,17 +1,6 @@
 use super::*;
 
 #[test]
-fn memfd_buffer_sizes_saturate_instead_of_overflowing() {
-    assert_eq!(memfd_buffer_layout(1920, 1080), (1920 * 1080 * 4, 1920 * 4));
-    assert_eq!(memfd_buffer_layout(0, 0), (0, 0));
-    assert_eq!(memfd_buffer_layout(20_000, 30_000), (i32::MAX, 80_000));
-    assert_eq!(
-        memfd_buffer_layout(u32::MAX, u32::MAX),
-        (i32::MAX, i32::MAX)
-    );
-}
-
-#[test]
 fn missing_or_incomplete_capture_never_publishes_video_or_changes_pixels() {
     let mut destination = [0xa5; 16];
     assert_eq!(copy_shm_frame(None, 2, 2, &mut destination), 0);

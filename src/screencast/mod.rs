@@ -20,15 +20,22 @@
 pub(crate) mod chooser;
 mod dbus;
 mod dbus_session;
+mod dmabuf_caps;
+mod dmabuf_request;
 pub(crate) mod ipc;
 mod pipewire_thread;
 mod portal;
 mod portal_session;
 pub(crate) mod restore;
 mod restore_resolve;
+mod stream_buffers;
+mod stream_format;
+mod stream_negotiation;
+mod stream_pods;
 mod stream_rate;
 mod stream_rate_pod;
 
+pub(crate) use dmabuf_caps::{publish_renderer, set_capture_exclusions};
 pub(crate) use stream_rate::set_configured_max_fps;
 
 use std::collections::HashMap;
@@ -165,10 +172,12 @@ pub enum ScreencastEvent {
         restore: Option<restore::RestoreTarget>,
         response: mpsc::SyncSender<Option<SourceChoice>>,
     },
+    /// Render straight into one of the stream's own DMA-BUFs. `target`
+    /// carries the cursor choice and is closed when the stream must restart.
     DmabufFrameRequested {
         source: ScreencastSource,
         dmabuf: smithay::backend::allocator::dmabuf::Dmabuf,
-        draw_cursor: bool,
+        target: FrameTarget,
         done: mpsc::SyncSender<bool>,
     },
     /// An external chooser run ended; see `chooser`.
@@ -288,6 +297,7 @@ impl Tide {
     /// Starts screencasting with the frame cap from the loaded config.
     pub(crate) fn init_screencast(&mut self, loop_handle: &LoopHandle<'static, Tide>) {
         set_configured_max_fps(self.config.screencast.max_fps);
+        set_capture_exclusions(self.config.has_layer_capture_exclusions());
         self.screencast = init(loop_handle, self.space.outputs());
     }
 
@@ -403,46 +413,9 @@ pub fn init<'a>(
             ScreencastEvent::DmabufFrameRequested {
                 source,
                 dmabuf,
-                draw_cursor,
+                target,
                 done,
-            } => {
-                use crate::capture::{CaptureCompletion, PendingCapture};
-                let target = match source {
-                    ScreencastSource::Output(name) => state
-                        .space
-                        .outputs()
-                        .find(|output| output.name() == name)
-                        .cloned()
-                        .map(|output| (output, None)),
-                    ScreencastSource::Window(id) => state
-                        .foreign_toplevel_numeric_ids
-                        .iter()
-                        .find_map(|(surface, candidate)| {
-                            (*candidate == id).then(|| surface.clone())
-                        })
-                        .and_then(|surface| {
-                            state
-                                .capture_output_for_screencast(&surface)
-                                .map(|output| (output, Some(surface)))
-                        }),
-                };
-                let Some((output, window)) = target else {
-                    let _ = done.send(false);
-                    return;
-                };
-                if window.is_none() && state.config.has_layer_capture_exclusions() {
-                    let _ = done.send(false);
-                    return;
-                }
-                state.queue_capture(PendingCapture {
-                    client_id: None,
-                    output,
-                    window,
-                    draw_cursor,
-                    region: None,
-                    completion: CaptureCompletion::PipewireDmabuf { dmabuf, done },
-                });
-            }
+            } => state.queue_screencast_dmabuf(source, dmabuf, target, done),
             ScreencastEvent::SessionStarted(info) => ipc::handle_session_started(state, info),
             ScreencastEvent::SessionStopped(info) => ipc::handle_session_stopped(state, info),
         }

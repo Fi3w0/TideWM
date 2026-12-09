@@ -134,12 +134,16 @@ pub fn init_winit(
     for index in 0..output_count {
         // Same window attributes smithay's own `init()` defaults to,
         // minus its "Smithay" title -- the host shows this title bar.
-        let (backend, winit_evt) = winit::init_from_attributes(
+        // Mutable only to publish the renderer to screencasts below.
+        #[cfg_attr(not(feature = "screencast"), allow(unused_mut))]
+        let (mut backend, winit_evt) = winit::init_from_attributes(
             WindowAttributes::default()
                 .with_surface_size(LogicalSize::new(1280.0, 800.0))
                 .with_title("TideWM")
                 .with_visible(true),
         )?;
+        #[cfg(feature = "screencast")]
+        crate::screencast::publish_renderer(backend.renderer());
 
         let mode = Mode {
             size: backend.window_size(),
