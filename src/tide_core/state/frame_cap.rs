@@ -235,6 +235,14 @@ impl Tide {
         false
     }
 
+    /// A capture of `surface` was queued: Depth counts the window as busy, and
+    /// a window nobody draws gets its frame request answered so its client
+    /// keeps painting for the capture.
+    pub(crate) fn note_window_capture(&mut self, surface: &WlSurface, output: &Output) {
+        self.note_depth_capture(surface);
+        self.send_hidden_capture_frame(surface, output);
+    }
+
     /// Answers the frame request of a window a capture is about to read when
     /// the output is not drawing it. Visible windows get callbacks from
     /// `send_window_frames` instead; `block_capture` windows and locked

@@ -3,8 +3,8 @@
 //! windows to the normal render path, and keeping `block_capture` windows
 //! silent.
 
-use super::{
-    overview_live_test::{action, populate},
+use super::{action, populate};
+use crate::handlers::{
     pointer_fixture::{count, run_isolated, Fixture, NEXT_ID},
     workspace_actions_test::add_window_with_app_id,
 };

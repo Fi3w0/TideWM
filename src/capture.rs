@@ -300,13 +300,10 @@ impl Tide {
             return;
         }
         let output = capture.output.clone();
-        // A captured or screencast window must keep drawing: Depth treats
-        // it as busy while reads keep arriving.
+        // A captured or screencast window must keep drawing: Depth counts it
+        // as busy and a hidden one is answered its frame callbacks.
         if let Some(surface) = &capture.window {
-            self.note_depth_capture(surface);
-            // A window nobody draws gets no frame callbacks, so a capture
-            // keeps its client painting.
-            self.send_hidden_capture_frame(surface, &capture.output);
+            self.note_window_capture(surface, &capture.output);
         }
         self.pending_captures.push(capture);
         self.request_output_redraw(&output);
