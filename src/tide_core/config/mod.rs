@@ -121,13 +121,15 @@ use shaders::{apply_shaders_block, lower_shader_block};
 pub use shaders::{ShaderAssignment, ShaderDefinition, ShaderStage};
 
 mod actions;
+mod chord;
 mod workspace_actions;
 mod workspace_rules;
 #[cfg(test)]
 use actions::is_depth_action;
-use actions::{depth_action_enabled, parse_keybind, parse_modifiers, parse_simple_chord};
+use actions::{depth_action_enabled, parse_keybind};
 pub(crate) use actions::{is_ocean_action, parse_action, valid_scratchpad_name};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
+use chord::{parse_modifiers, parse_simple_chord};
 #[cfg(test)]
 use workspace_actions::MAX_WORKSPACE_NAME_BYTES;
 use workspace_actions::{
