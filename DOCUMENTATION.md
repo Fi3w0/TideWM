@@ -2051,17 +2051,17 @@ Needs the `screencast` build feature. When an app asks to share the screen, Tide
 
 All keys hot-reload and apply to the next request (`max_fps` to the next cast). A request with only one possible source (for example one monitor and nothing else allowed) is answered without asking anyone.
 
-**The built-in picker.** A centered panel on the focused output, about 860 px wide at scale 1 and narrower on small outputs, scaled with the output. It is titled "Choose what to share with <app id>" (just "Choose what to share" when the app sends no id). When the request offers both monitors and windows, a Screens/Windows switch sits above the cards. Each card shows a live preview of its monitor or window, its name and a detail line (size and refresh rate for a monitor, the app id for a window). A preview that cannot be drawn shows the type icon and "Preview unavailable", and the card can still be picked. The Screens tab also holds a "Share virtual screen" option when the app allows virtual sources. Up to three cards fit in a row, and the cards scroll when there are more than fit. "Allow restoring on future sessions" shows only when the app asks to persist its choice; it starts as `remember_default` and decides whether a restore token is returned. Previews update only while the picker is open: windows are drawn live, and monitors are captured four times a second, with `block_capture` rules applied. Input goes only to the picker while it is open.
+**The built-in picker.** A centered panel on the focused output, about 920 px wide at scale 1 and narrower on small outputs, scaled with the output, over a dim on every output. The header names the app that asks ("OBS Studio wants to record your screen") with its icon. The name and icon come from the app's desktop entry and your icon theme. Only PNG icons are shown; an app without one gets a tile with its initials, and an app that sends no id is called "An app". The X at the top right cancels. When the request offers both monitors and windows, Screens and Windows tabs sit under the header, each with its count. The Screens tab draws your monitors in their real arrangement, each with a live preview, its make and model (or connector name) and its resolution and refresh rate, and a "Share a new virtual screen instead" button below them when the app allows virtual sources. The Windows tab shows up to three cards per row, each with a live preview, the app icon, the window title and the app name, and scrolls when there are more than fit. A preview that cannot be drawn shows "Preview unavailable", and the source can still be picked. The "Remember for <app>" switch shows only when the app asks to persist its choice; it starts as `remember_default` and decides whether a restore token is returned. The primary button names the selection ("Share DELL U2720Q", "Share <window title>" or "Share virtual screen"). Previews update only while the picker is open: windows are drawn live, and monitors are captured four times a second, with `block_capture` rules applied. With animations on, the picker fades in and out. Input goes only to the picker while it is open.
 
 | Input | Does |
 | --- | --- |
-| Arrow keys | Move between cards. With nothing selected, Left and Right switch between Screens and Windows, and Up or Down selects the first card. |
+| Arrow keys | Move between sources. With nothing selected, Left and Right switch between Screens and Windows, and Up or Down selects the first source. |
 | `Tab` | Switch between Screens and Windows. Each keeps its own selection. |
 | `Enter` | Share the selected source. |
 | `Escape` | Cancel. A click outside the panel cancels too. |
-| `Space` | Toggle "Allow restoring on future sessions". |
-| Click | Select a card or option. Double-click shares it. |
-| Wheel | Scroll the cards. |
+| `Space` | Flip the "Remember for <app>" switch. |
+| Click | Select a monitor, window or the virtual screen button. Double-click shares it. Close, Cancel, Share and the switch act when the button is released over them. |
+| Wheel | Scroll the sources. |
 
 Share stays disabled until something is selected.
 

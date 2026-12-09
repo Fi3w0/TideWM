@@ -4,7 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
-- The screen-sharing picker is redesigned. It shows which app is asking, splits monitors and windows into Screens and Windows tabs, and gives every source a card with a live preview, its name and its size, refresh rate or app id. "Share virtual screen" is its own option, "Allow restoring on future sessions" shows when the app can remember the choice, and nothing is shared until you press Share, Enter or double-click a card. The mouse wheel and absolute pointer motion (a nested session or a virtual machine) no longer reach the window under the picker.
+- The screen-sharing picker is redesigned. It names the app that is asking, with its real icon, and dims every screen behind it. Screens and Windows get their own tabs. The Screens tab draws your monitors where they really sit, each with a live preview, its make and model and its resolution and refresh rate, plus a "Share a new virtual screen instead" button when the app allows it. The Windows tab shows each window as a card with a live preview, its app icon, title and app name. A switch at the bottom lets the app remember your choice when it supports that, and the Share button names what you picked and stays off until you pick something. Nothing is shared until you press Share, Enter or double-click a source. With animations on, the picker fades in and out. The mouse wheel and absolute pointer motion (a nested session or a virtual machine) no longer reach the window under the picker.
 
 ## 0.92.29 · 2026-12-09: Live overview, spread, portal restore, refresh-rate casts and Wave upgrades
 
