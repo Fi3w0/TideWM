@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- The `ocean { smart_tiling_snap_distance }` setting is gone. It did nothing: a floating window reattaches when the pointer is inside the tile it is released over, whatever the value. A config that still sets it loads as before and logs a warning for the unknown key; delete the line to silence it.
 - Switching from Classic or Scroll to Ocean while windows are open now counts those windows as apps too. Before, an `ext-workspace` bar and the number keys under Ocean only saw windows opened after the switch.
 - With the `accessibility` feature, the screen reader hears and can grab keys on the lock screen again, as on GNOME and KDE, so a blind user can unlock the session. Only the screen reader itself can use the keyboard monitor, so no other program receives those keys. The Ctrl and Alt protection for VT switching stays.
 - Security, with the `accessibility` feature: only the running screen reader (the owner of the bus name `org.gnome.Orca.KeyboardMonitor`) can now grab or watch keys through the keyboard monitor, as on GNOME and KDE. Any other program on the session bus is refused with an access-denied error, so it can no longer read what you type. A screen reader that quits or loses that name loses its grabs.
