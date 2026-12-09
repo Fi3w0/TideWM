@@ -301,6 +301,7 @@ impl Tide {
                     crate::screencast::set_capture_exclusions(
                         self.config.has_layer_capture_exclusions(),
                     );
+                    crate::screencast::set_dmabuf_enabled(self.config.screencast.dmabuf);
                 }
                 self.frame_cap_reload();
                 if !self.config.tabs.frost {

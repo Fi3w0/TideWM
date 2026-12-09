@@ -35,6 +35,10 @@ static EXPORT: Mutex<Option<Arc<DmabufExport>>> = Mutex::new(None);
 /// shared memory only.
 static CAPTURE_EXCLUSIONS: AtomicBool = AtomicBool::new(false);
 
+/// Controlled by `screencast { dmabuf }`. When false, new streams offer
+/// shared memory (MemFd) only.
+static DMABUF_ENABLED: AtomicBool = AtomicBool::new(true);
+
 /// Publishes the renderer that draws captures. Streams started from now on
 /// offer DMA-BUF in its render formats; without a render node they offer
 /// shared memory only.
@@ -66,15 +70,35 @@ pub(crate) fn set_capture_exclusions(present: bool) {
     CAPTURE_EXCLUSIONS.store(present, Ordering::Relaxed);
 }
 
+/// Records whether new streams may offer DMA-BUF buffers.
+pub(crate) fn set_dmabuf_enabled(enabled: bool) {
+    DMABUF_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
 /// What a stream starting now may offer, `None` for shared memory only.
 pub(super) fn current(window: bool) -> Option<Arc<DmabufExport>> {
-    if !window && CAPTURE_EXCLUSIONS.load(Ordering::Relaxed) {
-        return None;
-    }
-    EXPORT
+    let enabled = DMABUF_ENABLED.load(Ordering::Relaxed);
+    let exclusions = CAPTURE_EXCLUSIONS.load(Ordering::Relaxed);
+    let export = EXPORT
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .clone()
+        .clone();
+    offer(export, enabled, exclusions, window)
+}
+
+fn offer(
+    export: Option<Arc<DmabufExport>>,
+    enabled: bool,
+    exclusions: bool,
+    window: bool,
+) -> Option<Arc<DmabufExport>> {
+    if !enabled {
+        return None;
+    }
+    if !window && exclusions {
+        return None;
+    }
+    export
 }
 
 /// The ARGB8888 modifiers of a render format set, in its order.
