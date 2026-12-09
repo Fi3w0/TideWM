@@ -25,6 +25,7 @@ use smithay::{
 };
 
 use crate::config::{LayoutAlgorithm, MasterOrientation, SplitBias};
+use crate::split_ratio;
 
 #[path = "layout_scroll.rs"]
 mod scroll_policy;
@@ -1780,9 +1781,7 @@ fn subtree_minimum(node: &Node, gap: i32) -> (i32, i32) {
 }
 
 /// Clamp a split ratio so both children get at least their minimum footprint
-/// along the chosen axis, when the area can satisfy both. If it cannot, keep
-/// the usual 5%-95% safety range and let the layout overflow rather than
-/// collapsing a child.
+/// along the chosen axis; see `split_ratio::clamp_ratio` for the edge cases.
 fn clamp_split_ratio(
     axis: Axis,
     area: Rectangle<i32, Logical>,
@@ -1790,23 +1789,9 @@ fn clamp_split_ratio(
     first: (i32, i32),
     second: (i32, i32),
 ) -> f32 {
-    let span = match axis {
-        Axis::Horizontal => area.size.w,
-        Axis::Vertical => area.size.h,
-    };
-    let (first_min, second_min) = match axis {
-        Axis::Horizontal => (first.0, second.0),
-        Axis::Vertical => (first.1, second.1),
-    };
-    if span <= 0 {
-        return ratio.clamp(0.05, 0.95);
-    }
-    let low = first_min as f32 / span as f32;
-    let high = 1.0 - second_min as f32 / span as f32;
-    if low <= high {
-        ratio.clamp(low.max(0.05), high.min(0.95))
-    } else {
-        ratio.clamp(0.05, 0.95)
+    match axis {
+        Axis::Horizontal => split_ratio::clamp_ratio(area.size.w, ratio, first.0, second.0),
+        Axis::Vertical => split_ratio::clamp_ratio(area.size.h, ratio, first.1, second.1),
     }
 }
 
