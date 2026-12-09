@@ -20,6 +20,8 @@
 pub(crate) mod chooser;
 mod dbus;
 mod dbus_session;
+mod global_shortcuts_portal;
+mod global_shortcuts_session;
 pub(crate) mod ipc;
 mod pipewire_thread;
 mod portal;
@@ -178,6 +180,7 @@ pub enum ScreencastEvent {
     },
     SessionStarted(ipc::ScreencastSessionInfo),
     SessionStopped(ipc::ScreencastSessionInfo),
+    GlobalShortcuts(crate::tide_core::global_shortcuts::PortalRequest),
 }
 
 /// Screencast subsystem handle.
@@ -288,7 +291,10 @@ impl Tide {
     /// Starts screencasting with the frame cap from the loaded config.
     pub(crate) fn init_screencast(&mut self, loop_handle: &LoopHandle<'static, Tide>) {
         set_configured_max_fps(self.config.screencast.max_fps);
-        self.screencast = init(loop_handle, self.space.outputs());
+        let (signals, signal_queue) =
+            mpsc::sync_channel(crate::tide_core::global_shortcuts::SIGNAL_QUEUE);
+        self.global_shortcuts.attach_portal(signals);
+        self.screencast = init(loop_handle, self.space.outputs(), signal_queue);
     }
 
     /// The size a window stream negotiates: exactly the buffer a capture of
@@ -352,6 +358,7 @@ impl Tide {
 pub fn init<'a>(
     loop_handle: &LoopHandle<'static, Tide>,
     outputs: impl IntoIterator<Item = &'a Output>,
+    shortcut_signals: mpsc::Receiver<crate::tide_core::global_shortcuts::PortalSignal>,
 ) -> Option<ScreencastState> {
     let (sender, source) = channel::channel();
     if let Err(err) = loop_handle.insert_source(source, |event, _, state: &mut Tide| {
@@ -445,6 +452,9 @@ pub fn init<'a>(
             }
             ScreencastEvent::SessionStarted(info) => ipc::handle_session_started(state, info),
             ScreencastEvent::SessionStopped(info) => ipc::handle_session_stopped(state, info),
+            ScreencastEvent::GlobalShortcuts(request) => {
+                state.handle_global_shortcuts_request(request)
+            }
         }
     }) {
         tracing::warn!(%err, "Failed to register screencast compositor channel");
@@ -466,6 +476,7 @@ pub fn init<'a>(
         state.windows.clone(),
         state.sender.clone(),
         state.registry.clone(),
+        shortcut_signals,
     );
     Some(state)
 }

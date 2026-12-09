@@ -670,3 +670,122 @@ fn previous_window_selection_skips_the_focus_and_dead_entries() {
         Some(3)
     );
 }
+
+#[test]
+fn global_shortcut_keys_activate_on_press_and_deactivate_on_release() {
+    use crate::tide_core::global_shortcuts::{
+        PortalRequest, PortalSignal, ShortcutReport, ShortcutRequest,
+    };
+    const SHORTCUT_CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\nbind Super+F10 { \"global-shortcut:test.app:wave\" }\n";
+    if run_isolated(
+        "TIDEWM_GLOBAL_SHORTCUT_KEYS_CHILD",
+        concat!(
+            module_path!(),
+            "::global_shortcut_keys_activate_on_press_and_deactivate_on_release"
+        ),
+        SHORTCUT_CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    fixture
+        .state
+        .handle_global_shortcuts_request(PortalRequest::CreateSession {
+            session: "/session/1".into(),
+            owner: ":1.5".into(),
+            app_id: "test.app".into(),
+            reply,
+        });
+    answer.recv().unwrap().unwrap();
+    let request = |id: &str, trigger: Option<&str>| ShortcutRequest {
+        id: id.into(),
+        description: id.into(),
+        preferred_trigger: trigger.map(str::to_string),
+    };
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    fixture
+        .state
+        .handle_global_shortcuts_request(PortalRequest::Bind {
+            session: "/session/1".into(),
+            owner: ":1.5".into(),
+            shortcuts: vec![
+                request("ptt", Some("LOGO+F9")),
+                request("wave", Some("LOGO+F9")),
+            ],
+            reply,
+        });
+    let reports = answer.recv().unwrap().unwrap();
+    let report = |id: &str, trigger: &str| ShortcutReport {
+        id: id.into(),
+        description: id.into(),
+        trigger_description: trigger.into(),
+    };
+    assert_eq!(
+        reports,
+        vec![report("ptt", "Super+F9"), report("wave", "Super+F10")]
+    );
+
+    let key = |fixture: &mut Fixture, code, state| {
+        fixture
+            .state
+            .process_input_event(InputEvent::<TestMouse>::Keyboard {
+                event: TestKey(code, state),
+            });
+    };
+    const SUPER: u32 = 125;
+    const F9: u32 = 67;
+    const F10: u32 = 68;
+    for code in [F9, F10] {
+        key(&mut fixture, SUPER, KeyState::Pressed);
+        key(&mut fixture, code, KeyState::Pressed);
+        key(&mut fixture, SUPER, KeyState::Released);
+        // The trigger key's release ends the shortcut even after the
+        // modifier went up first.
+        key(&mut fixture, code, KeyState::Released);
+    }
+    // A plain F9 is not the trigger.
+    key(&mut fixture, F9, KeyState::Pressed);
+    key(&mut fixture, F9, KeyState::Released);
+
+    let ids: Vec<(bool, String)> = fixture
+        .state
+        .global_shortcuts
+        .sent
+        .iter()
+        .map(|signal| match signal {
+            PortalSignal::Activated(activation, time) => {
+                assert_eq!(*time, 4);
+                (true, activation.shortcut_id.clone())
+            }
+            PortalSignal::Deactivated(activation, _) => (false, activation.shortcut_id.clone()),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            (true, "ptt".to_string()),
+            (false, "ptt".to_string()),
+            (true, "wave".to_string()),
+            (false, "wave".to_string()),
+        ]
+    );
+
+    // IPC fires a tap; an unknown target is an error.
+    let reply = crate::ipc::test_response(
+        &mut fixture.state,
+        r#"{"request":"action","action":"global-shortcut:test.app:ptt"}"#,
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(fixture.state.global_shortcuts.sent.len(), 6);
+    let reply = crate::ipc::test_response(
+        &mut fixture.state,
+        r#"{"request":"action","action":"global-shortcut:test.app:missing"}"#,
+    );
+    assert_eq!(reply["ok"], false, "{reply}");
+    let listing =
+        crate::ipc::test_response(&mut fixture.state, r#"{"request":"global-shortcuts"}"#);
+    assert_eq!(listing["data"][0]["shortcuts"][1]["source"], "wave");
+}

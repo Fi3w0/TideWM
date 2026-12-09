@@ -16,6 +16,8 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use super::dbus_session::{
     remove_abandoned_session, stop_mutter_stream, watch_disconnects, Stream,
 };
+use super::global_shortcuts_portal::ShortcutsPortal;
+use super::global_shortcuts_session::Signals;
 use super::{
     pipewire_thread, stream_rate::StreamRate, OutputSnapshot, ScreencastEvent, ScreencastSource,
     WindowSnapshot,
@@ -83,10 +85,11 @@ pub(super) fn spawn(
     windows: Arc<Mutex<HashMap<u64, WindowSnapshot>>>,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     ipc_registry: Arc<super::ipc::ScreencastRegistry>,
+    shortcut_signals: Signals,
 ) {
     if let Err(err) = std::thread::Builder::new()
         .name("screencast-dbus".into())
-        .spawn(move || run(outputs, windows, compositor, ipc_registry))
+        .spawn(move || run(outputs, windows, compositor, ipc_registry, shortcut_signals))
     {
         tracing::warn!(%err, "Failed to spawn screencast DBus service thread");
     }
@@ -97,6 +100,7 @@ fn run(
     windows: Arc<Mutex<HashMap<u64, WindowSnapshot>>>,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     ipc_registry: Arc<super::ipc::ScreencastRegistry>,
+    shortcut_signals: Signals,
 ) {
     let sessions = Arc::new(Mutex::new(SessionRegistry::default()));
     let next_id = Arc::new(AtomicU64::new(1));
@@ -108,13 +112,15 @@ fn run(
         sessions: sessions.clone(),
         ipc_registry: ipc_registry.clone(),
     };
+    let (shortcuts_root, shortcut_sessions) = ShortcutsPortal::new(compositor.clone());
     let (portal_root, portal_sessions) =
-        super::portal::Portal::new(outputs, compositor, next_id, ipc_registry);
+        super::portal::Portal::new(outputs, compositor.clone(), next_id, ipc_registry);
 
     let connection = match zbus::blocking::connection::Builder::session()
         .and_then(|builder| builder.serve_at("/org/gnome/Mutter/ScreenCast", root))
         .and_then(|builder| builder.name("org.gnome.Mutter.ScreenCast"))
         .and_then(|builder| builder.serve_at("/org/freedesktop/portal/desktop", portal_root))
+        .and_then(|builder| builder.serve_at("/org/freedesktop/portal/desktop", shortcuts_root))
         .and_then(|builder| builder.build())
     {
         Ok(connection) => connection,
@@ -169,6 +175,8 @@ fn run(
     );
     portal_task.detach();
 
+    let shortcuts = (shortcut_sessions, compositor, shortcut_signals);
+    super::global_shortcuts_session::serve(&connection, shortcuts);
     // Keep the registered interfaces alive; zbus dispatches on its executor.
     loop {
         std::thread::park();

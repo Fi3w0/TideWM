@@ -434,6 +434,9 @@ pub enum Action {
     ToggleTag(String),
     /// Stops one active screencast session by its numeric IPC id.
     ScreencastStop(u64),
+    /// A portal global shortcut, `global-shortcut:<app_id>:<id>`: a Wave
+    /// bind becomes its trigger, IPC fires it once.
+    GlobalShortcut(crate::tide_core::global_shortcuts::ShortcutTarget),
     Quit,
 }
 
@@ -601,7 +604,9 @@ pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
 /// string syntax used in binds, so anything a keybind can trigger is
 /// IPC-addressable for free, including actions added by later phases.
 pub(crate) fn parse_action(action: &str) -> Option<Action> {
-    if let Some(parsed) = parse_workspace_action(action) {
+    if let Some(parsed) = parse_workspace_action(action)
+        .or_else(|| crate::tide_core::global_shortcuts::ShortcutTarget::parse_action(action))
+    {
         return Some(parsed);
     }
     if let Some(request) = super::overview::parse_overview_action(action) {

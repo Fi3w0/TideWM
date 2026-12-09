@@ -184,6 +184,8 @@ enum Request {
     EbbStats,
     /// Active screencast sessions (requires the `screencast` feature).
     Screencasts,
+    /// Portal global shortcut sessions with each shortcut's trigger.
+    GlobalShortcuts,
     /// The live overview's state: open or not, phase, selection and rows.
     Overview,
     /// Answers with the window under the next left click. The reply waits
@@ -1273,6 +1275,7 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
         }
         Request::Perf => json!({ "ok": true, "data": perf_snapshot_json(state) }),
         Request::Screencasts => screencasts_response(state),
+        Request::GlobalShortcuts => json!({ "ok": true, "data": state.global_shortcuts_json() }),
         Request::Overview => json!({ "ok": true, "data": state.overview_report() }),
         // Subscribe is intercepted upstream in `register_connection` before
         // `response_payload` ever runs, since handling it requires the
@@ -1450,6 +1453,7 @@ fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<Str
         Action::EnterMode(name) if !state.config.modes.contains_key(name) => {
             Some(format!("unknown mode: {name}"))
         }
+        Action::GlobalShortcut(target) => state.unknown_global_shortcut(target),
         _ => None,
     }
 }

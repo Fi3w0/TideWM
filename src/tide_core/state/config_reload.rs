@@ -319,6 +319,8 @@ impl Tide {
                 );
                 self.input.rescue_keybinds_active = false;
                 self.input.helper_keys_down.clear();
+                // Wave binds may now name, or take, an app's shortcut.
+                self.refresh_global_shortcuts();
                 // A live `workspace_count` change should show up in the
                 // ext-workspace-v1/IPC workspace listing immediately, same
                 // as everything else hot-reloadable. Cheap no-op diff when
