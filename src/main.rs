@@ -8,6 +8,7 @@ mod accessibility;
 mod backend;
 mod capture;
 mod color_pick;
+mod crash_log;
 mod cursor;
 mod frame_clock;
 mod grabs;
@@ -1020,6 +1021,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(xwayland_settings::HELPER_FLAG)) {
         std::process::exit(xwayland_settings::run_helper());
     }
+    // A session-ending panic must leave a report that survives a relog.
+    crash_log::install();
     let args = parse_args();
 
     // Config validation is a read-only, headless mode: no display, backend
@@ -1033,15 +1036,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // (SDDM) wires stdout to /dev/null and only stderr to
     // wayland-session.log, so the default silently discarded every line a
     // live session ever logged.
+    let log_builder = tracing_subscriber::fmt().with_writer(std::io::stderr);
     if let Ok(env_filter) = tracing_subscriber::EnvFilter::try_from_default_env() {
-        tracing_subscriber::fmt()
-            .with_env_filter(env_filter)
-            .with_writer(std::io::stderr)
-            .init();
+        log_builder.with_env_filter(env_filter).init();
     } else {
-        tracing_subscriber::fmt()
-            .with_writer(std::io::stderr)
-            .init();
+        log_builder.init();
     }
 
     let mut event_loop: EventLoop<'static, Tide> = EventLoop::try_new()?;

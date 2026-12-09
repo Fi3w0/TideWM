@@ -41,7 +41,7 @@ mod stream_pods;
 mod stream_rate;
 mod stream_rate_pod;
 
-pub(crate) use dmabuf_caps::{publish_renderer, set_capture_exclusions};
+pub(crate) use dmabuf_caps::{publish_renderer, set_capture_exclusions, set_dmabuf_enabled};
 pub(crate) use stream_rate::set_configured_max_fps;
 
 use std::collections::HashMap;
@@ -310,6 +310,7 @@ impl Tide {
             mpsc::sync_channel(crate::tide_core::global_shortcuts::SIGNAL_QUEUE);
         self.global_shortcuts.attach_portal(signals);
         set_capture_exclusions(self.config.has_layer_capture_exclusions());
+        set_dmabuf_enabled(self.config.screencast.dmabuf);
         self.screencast = init(loop_handle, self.space.outputs(), signal_queue);
     }
 

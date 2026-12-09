@@ -36,6 +36,9 @@ pub struct ScreencastConfig {
     /// Highest frame rate a cast offers and sends. `None` follows the refresh
     /// rate of the output being shown.
     pub max_fps: Option<u32>,
+    /// Offer DMA-BUF buffers to screencast consumers. Off makes every new
+    /// stream offer shared memory (MemFd) only.
+    pub dmabuf: bool,
 }
 
 impl Default for ScreencastConfig {
@@ -47,6 +50,7 @@ impl Default for ScreencastConfig {
             restore: true,
             remember_default: true,
             max_fps: None,
+            dmabuf: true,
         }
     }
 }
@@ -76,6 +80,7 @@ pub(super) fn apply_screencast_block(config: &mut ScreencastConfig, body: &[Entr
             },
             "restore" => set_bool(&mut config.restore, key, value),
             "remember_default" => set_bool(&mut config.remember_default, key, value),
+            "dmabuf" => set_bool(&mut config.dmabuf, key, value),
             "max_fps" => match value.trim().parse::<u32>() {
                 Ok(fps) if (MIN_MAX_FPS..=MAX_MAX_FPS).contains(&fps) => config.max_fps = Some(fps),
                 _ => tracing::warn!(

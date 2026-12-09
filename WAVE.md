@@ -202,6 +202,19 @@ panel, and opening it restores the configured mode. Keyboard, pointer or
 touch input wakes monitors blanked by a TideWM power action. The waking
 key press is consumed. See the [display power documentation](DOCUMENTATION.md#display-power).
 
+### Screencast settings
+
+```wave
+screencast {
+    dmabuf = true
+}
+```
+
+`dmabuf` is a boolean and defaults to `true`. Setting `dmabuf = false` makes
+new screencast streams offer shared memory (MemFd) only instead of DMA-BUF.
+Changes hot-reload and apply to the next cast. See the `screencast { }`
+section of [DOCUMENTATION.md](DOCUMENTATION.md).
+
 ## The rules that keep it clean
 
 1. A line is a node opener, a leaf, or a statement. Nothing else exists.

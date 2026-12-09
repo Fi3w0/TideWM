@@ -13,8 +13,6 @@
 //! CPU mapping, and copies them into the client-provided SHM buffer. Both
 //! protocols share that whole path; only the completion event differs.
 
-use std::{cell::RefCell, rc::Rc, time::Instant};
-
 use smithay::{
     backend::{
         allocator::{dmabuf::Dmabuf, Fourcc},
@@ -32,12 +30,9 @@ use smithay::{
     desktop::layer_map_for_output,
     input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData},
     output::Output,
-    reexports::{
-        calloop::{generic::Generic, Interest, Mode, PostAction},
-        wayland_server::{
-            backend::ClientId,
-            protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
-        },
+    reexports::wayland_server::{
+        backend::ClientId,
+        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     },
     utils::{
         Buffer as BufferCoords, IsAlive, Logical, Physical, Point, Rectangle, Scale, Size,
@@ -51,7 +46,10 @@ use smithay::{
 };
 use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
+mod direct;
+
 use crate::{backend::udev::OutputRenderElements, state::SessionLock, Tide};
+use direct::{is_direct_dmabuf_completion, run_guarded};
 
 /// A malicious or broken client must not be able to queue an unlimited
 /// number of full-output GL readbacks before the backend renders a frame.
@@ -159,41 +157,6 @@ fn window_capture_layout(
         size.into(),
         Point::from((-bbox.loc.x, -bbox.loc.y)).to_physical_precise_round(Scale::from(scale)),
     ))
-}
-
-/// Hands a directly-rendered DMA-BUF capture back to its consumer once the
-/// render fence is known signaled. Split out so it can run either inline
-/// (fence already reached) or later, from a calloop callback watching the
-/// exported fence FD -- see the `direct_completion` branch of
-/// `render_one_capture`, M-03 in `report.md`.
-fn complete_dmabuf_capture(
-    start_time: Instant,
-    rect: Rectangle<i32, BufferCoords>,
-    completion: CaptureCompletion,
-) {
-    match completion {
-        CaptureCompletion::WlrDmabuf {
-            frame,
-            report_damage,
-            ..
-        } => {
-            if report_damage {
-                frame.damage(0, 0, rect.size.w as u32, rect.size.h as u32);
-            }
-            let elapsed = start_time.elapsed();
-            let secs = elapsed.as_secs();
-            frame.ready(
-                (secs >> 32) as u32,
-                (secs & 0xFFFF_FFFF) as u32,
-                elapsed.subsec_nanos(),
-            );
-        }
-        #[cfg(feature = "screencast")]
-        CaptureCompletion::PipewireDmabuf { done, .. } => {
-            let _ = done.send(true);
-        }
-        _ => unreachable!(),
-    }
 }
 
 /// How a drained capture reports completion to its client. Everything up to
@@ -476,7 +439,16 @@ impl Tide {
         }
 
         for capture in mine {
-            self.render_one_capture(renderer, capture, composite_cursor);
+            // One failed capture must not end the session; dropping the
+            // completion on unwind tells its consumer the frame failed.
+            if let Err(message) =
+                run_guarded(|| self.render_one_capture(renderer, capture, composite_cursor))
+            {
+                tracing::error!(
+                    panic = %message,
+                    "Capture render panicked; dropping this capture"
+                );
+            }
         }
     }
 
@@ -634,15 +606,23 @@ impl Tide {
                 return;
             };
             let mut damage_tracker = toplevel_capture_tracker(size, scale);
-            if let Err(err) = damage_tracker.render_output(
+            let render_result = match damage_tracker.render_output(
                 renderer,
                 &mut target,
                 0,
                 &window_elements,
                 [0.0, 0.0, 0.0, 0.0],
             ) {
-                tracing::warn!(%err, "Failed to render toplevel capture frame");
-                fail!(completion, CaptureFailureReason::Unknown);
+                Ok(result) => result,
+                Err(err) => {
+                    tracing::warn!(%err, "Failed to render toplevel capture frame");
+                    fail!(completion, CaptureFailureReason::Unknown);
+                    return;
+                }
+            };
+            if is_direct_dmabuf_completion(&completion) {
+                drop(target);
+                self.submit_direct_completion(render_result.sync, rect, completion);
                 return;
             }
             self.finish_capture_readback(renderer, target, size, rect, Vec::new(), completion);
@@ -872,72 +852,9 @@ impl Tide {
             }
         };
 
-        let direct_completion = matches!(completion, CaptureCompletion::WlrDmabuf { .. });
-        #[cfg(feature = "screencast")]
-        let direct_completion =
-            direct_completion || matches!(completion, CaptureCompletion::PipewireDmabuf { .. });
-        if direct_completion {
+        if is_direct_dmabuf_completion(&completion) {
             drop(target);
-            // `ready` transfers the buffer back to the client. Unlike the
-            // SHM readback path below, no map/copy operation implicitly
-            // waits for GL, so the render fence must be observed before a
-            // consumer may read/reuse the DMA-BUF. Blocking this thread on
-            // it stalls input and every other client's protocol dispatch
-            // for as long as a slow or wedged GPU takes to signal, so the
-            // fence is exported and watched from the event loop instead of
-            // waited on synchronously -- the same non-blocking completion
-            // niri's screencopy/PipeWire cast paths use for this exact
-            // problem (`Screencopy::submit_after_sync`,
-            // `Cast::queue_after_sync`).
-            let sync = render_result.sync;
-            if sync.is_reached() {
-                complete_dmabuf_capture(self.start_time, rect, completion);
-                return;
-            }
-            match sync.export() {
-                Some(sync_fd) => {
-                    let start_time = self.start_time;
-                    // `insert_source` only returns the source, not the
-                    // callback, on failure, so `completion` is parked in a
-                    // shared cell rather than moved by value -- the failure
-                    // branch below can still recover and complete it
-                    // instead of silently dropping a client's request.
-                    let completion_cell = Rc::new(RefCell::new(Some(completion)));
-                    let callback_cell = Rc::clone(&completion_cell);
-                    let result = self.loop_handle.insert_source(
-                        Generic::new(sync_fd, Interest::READ, Mode::OneShot),
-                        move |_, _, _state: &mut Tide| {
-                            if let Some(completion) = callback_cell.borrow_mut().take() {
-                                complete_dmabuf_capture(start_time, rect, completion);
-                            }
-                            Ok(PostAction::Remove)
-                        },
-                    );
-                    if let Err(err) = result {
-                        tracing::warn!(
-                            %err,
-                            "Failed to watch DMA-BUF capture fence; completing without waiting for it"
-                        );
-                        if let Some(completion) = completion_cell.borrow_mut().take() {
-                            complete_dmabuf_capture(start_time, rect, completion);
-                        }
-                    }
-                }
-                None => {
-                    // The fence exists but this driver can't export it as a
-                    // native fence FD (pre-EGL_ANDROID_native_fence_sync),
-                    // outside this project's declared platform scope
-                    // (recent kernel/Mesa). Fall back to a blocking wait
-                    // rather than hand back a buffer the GPU may not have
-                    // finished writing.
-                    if let Err(err) = sync.wait() {
-                        tracing::warn!(%err, "DMA-BUF capture fence wait failed");
-                        completion.fail(CaptureFailureReason::Unknown);
-                        return;
-                    }
-                    complete_dmabuf_capture(self.start_time, rect, completion);
-                }
-            }
+            self.submit_direct_completion(render_result.sync, rect, completion);
             return;
         }
 
@@ -1107,15 +1024,20 @@ impl Tide {
         }
 
         let buffer = match &completion {
-            CaptureCompletion::Ext(frame) => frame.buffer(),
-            CaptureCompletion::Wlr { buffer, .. } => buffer.clone(),
-            CaptureCompletion::HyprlandToplevel { buffer, .. } => buffer.clone(),
-            CaptureCompletion::WlrDmabuf { .. } => unreachable!(),
+            CaptureCompletion::Ext(frame) => Some(frame.buffer()),
+            CaptureCompletion::Wlr { buffer, .. } => Some(buffer.clone()),
+            CaptureCompletion::HyprlandToplevel { buffer, .. } => Some(buffer.clone()),
+            CaptureCompletion::WlrDmabuf { .. } => None,
             #[cfg(feature = "screencast")]
-            CaptureCompletion::PipewireDmabuf { .. } => unreachable!(),
+            CaptureCompletion::PipewireDmabuf { .. } => None,
             #[cfg(feature = "screencast")]
             CaptureCompletion::Screencast(_) => unreachable!(),
             CaptureCompletion::ColorPick(_) => unreachable!(),
+        };
+        let Some(buffer) = buffer else {
+            tracing::warn!("DMA-BUF capture completion reached the shared-memory readback path");
+            completion.fail(CaptureFailureReason::Unknown);
+            return;
         };
 
         // The client buffer was already validated against the advertised
@@ -1241,10 +1163,20 @@ impl Tide {
             }
             #[cfg(feature = "screencast")]
             (_, CaptureCompletion::Screencast(_)) => unreachable!(),
-            (_, CaptureCompletion::WlrDmabuf { .. }) => unreachable!(),
+            (_, completion @ CaptureCompletion::WlrDmabuf { .. }) => {
+                tracing::warn!(
+                    "DMA-BUF capture completion reached the shared-memory readback path"
+                );
+                completion.fail(CaptureFailureReason::Unknown);
+            }
             (_, CaptureCompletion::ColorPick(_)) => unreachable!(),
             #[cfg(feature = "screencast")]
-            (_, CaptureCompletion::PipewireDmabuf { .. }) => unreachable!(),
+            (_, completion @ CaptureCompletion::PipewireDmabuf { .. }) => {
+                tracing::warn!(
+                    "DMA-BUF capture completion reached the shared-memory readback path"
+                );
+                completion.fail(CaptureFailureReason::Unknown);
+            }
             (Ok(false), completion) => completion.fail(CaptureFailureReason::BufferConstraints),
             (Err(err), completion) => {
                 tracing::warn!(%err, "Failed to access capture target buffer");

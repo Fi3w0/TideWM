@@ -13,6 +13,7 @@ fn defaults_use_the_built_in_picker() {
     assert!(config.restore);
     assert!(config.remember_default);
     assert_eq!(config.max_fps, None);
+    assert!(config.dmabuf);
 }
 
 #[test]
@@ -119,4 +120,20 @@ fn max_fps_lowers_from_a_wave_block() {
     let (config, warnings) = super::super::Config::from_raw(raw);
     assert_eq!(config.screencast.max_fps, Some(120));
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn dmabuf_switch_parses_and_invalid_values_keep_the_previous_one() {
+    let mut config = ScreencastConfig::default();
+    apply_screencast_block(&mut config, &[assign("dmabuf", "false")]);
+    assert!(!config.dmabuf);
+
+    apply_screencast_block(&mut config, &[assign("dmabuf", "banana")]);
+    assert!(!config.dmabuf);
+
+    apply_screencast_block(&mut config, &[assign("dmabuf", "true")]);
+    assert!(config.dmabuf);
+
+    apply_screencast_block(&mut config, &[assign("dmabuf", "banana")]);
+    assert!(config.dmabuf);
 }
