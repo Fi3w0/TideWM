@@ -33,8 +33,10 @@ pub(super) fn layers_json(state: &Tide) -> serde_json::Value {
                     "x": g.loc.x, "y": g.loc.y, "width": g.size.w, "height": g.size.h,
                 })),
                 "pid": state.client_pid(layer.wl_surface()),
+                "hidden": false,
             }));
         }
     }
+    layers.extend(state.hidden_layer_entries());
     json!(layers)
 }

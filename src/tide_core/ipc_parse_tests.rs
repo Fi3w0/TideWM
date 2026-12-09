@@ -14,6 +14,7 @@ fn parameterless_requests_parse_to_their_variants() {
         (r#"{"request":"focused-output"}"#, "FocusedOutput"),
         (r#"{"request":"pointer-output"}"#, "PointerOutput"),
         (r#"{"request":"layers"}"#, "Layers"),
+        (r#"{"request":"hidden-layers"}"#, "HiddenLayers"),
         (r#"{"request":"active-mode"}"#, "ActiveMode"),
         (r#"{"request":"keyboard-layouts"}"#, "KeyboardLayouts"),
         (r#"{"request":"devices"}"#, "Devices"),

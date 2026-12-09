@@ -13,6 +13,11 @@ pub(crate) fn valid_workspace_name(name: &str) -> bool {
         && name.chars().all(|c| !c.is_control())
 }
 
+/// A named scratchpad is a permanent workspace slot, so its name is bounded.
+pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| !c.is_control())
+}
+
 /// The `N` in `"workspace:N"`/`"move-to-workspace:N"` -- a plain number
 /// parses as-is, anything else is deferred as a `workspace_name` alias to
 /// resolve later (`Tide::resolve_workspace_ref`), since parsing here
@@ -122,6 +127,8 @@ pub(crate) fn unparsed_action_error(action: &str) -> String {
         .any(|prefix| action.starts_with(prefix));
     if bad_name {
         "invalid workspace name".to_string()
+    } else if super::is_layer_visibility_action(action) {
+        "usage: hide-layer|show-layer|toggle-layer <namespace> [output]".to_string()
     } else {
         format!("unknown action: {action}")
     }
