@@ -33,6 +33,7 @@ sudo install -Dm644 share/tidewm/chooser/request.schema.json /usr/local/share/ti
 sudo install -Dm644 share/tidewm/chooser/response.schema.json /usr/local/share/tidewm/chooser/response.schema.json
 sudo install -Dm644 share/tidewm/chooser/examples/sample-request.json /usr/local/share/tidewm/chooser/examples/sample-request.json
 sudo install -Dm755 share/tidewm/chooser/examples/dmenu-chooser.py /usr/local/share/tidewm/chooser/examples/dmenu-chooser.py
+sudo install -Dm755 share/tidewm/chooser/examples/ipc-chooser.py /usr/local/share/tidewm/chooser/examples/ipc-chooser.py
 
 # Always supply the data, but preserve an existing administrator profile.
 sudo install -Dm644 share/nvidia/50-tidewm.json /usr/local/share/tidewm/nvidia/50-tidewm.json

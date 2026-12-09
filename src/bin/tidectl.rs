@@ -897,6 +897,12 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "screencasts" if rest.is_empty() => Ok(json!({ "request": "screencasts" })),
         "screencasts" => Err("usage: tidectl screencasts [--json]".into()),
         "screencast" => tidectl_screencast::build_screencast_request(rest),
+        "screencast-answer" => match rest {
+            [id, response @ ..] if !response.is_empty() => {
+                tidectl_screencast::build_answer(id, &response.join(" "))
+            }
+            _ => Err("usage: tidectl screencast-answer <ID> <RESPONSE-JSON>".into()),
+        },
         "overview" => tidectl_overview::build_overview_request(rest),
         "eval" if !rest.is_empty() => Ok(json!({
             "request": "eval",

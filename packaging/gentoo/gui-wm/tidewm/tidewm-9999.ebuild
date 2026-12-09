@@ -90,7 +90,7 @@ src_install() {
 		insinto /usr/share/tidewm/chooser/examples
 		doins share/tidewm/chooser/examples/sample-request.json
 		exeinto /usr/share/tidewm/chooser/examples
-		doexe share/tidewm/chooser/examples/dmenu-chooser.py
+		doexe share/tidewm/chooser/examples/dmenu-chooser.py share/tidewm/chooser/examples/ipc-chooser.py
 	fi
 
 	insinto /usr/share/tidewm/nvidia
