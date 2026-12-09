@@ -4,8 +4,9 @@
 //! The text goes through the same bounded raster the popups and the tab strip
 //! use (`text::draw_line`), which gives every glyph at least one pixel of
 //! advance, so a title full of zero-width characters can neither stall the
-//! pen nor draw outside the buffer. CJK glyphs the bundled font lacks come
-//! out as its fallback glyph, like everywhere else.
+//! pen nor draw outside the buffer. Glyphs the bundled font lacks (CJK) are
+//! drawn from a system font found through fontconfig, like everywhere else
+//! (`font_fallback`); with none installed they come out as its fallback glyph.
 
 use smithay::{
     backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
@@ -134,6 +135,21 @@ mod tests {
         if let Some((first, last)) = ink(&pixels, w, h) {
             assert!(first >= 0 && last < w);
         }
+    }
+
+    /// With a system CJK font installed, different ideographs draw different
+    /// shapes; the bundled font's single fallback box would make them equal.
+    #[test]
+    fn cjk_titles_use_a_system_font_when_one_is_installed() {
+        let bundled = crate::text::bundled_font();
+        if crate::visual::font_fallback::glyph_if_missing(&bundled, '日', 13.0).is_none() {
+            println!("no system font with CJK glyphs, skipped");
+            return;
+        }
+        let (sun, w, h) = title_pixels("日", 40, 1.0, WHITE).unwrap();
+        let (book, _, _) = title_pixels("本", 40, 1.0, WHITE).unwrap();
+        assert!(ink(&sun, w, h).is_some());
+        assert_ne!(sun, book);
     }
 
     #[test]

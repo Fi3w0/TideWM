@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Window titles and other compositor-drawn text show CJK characters (and any other script the bundled font lacks) instead of empty boxes, using a system font found through fontconfig. Latin text looks the same, nothing is loaded when no such character is on screen, and a machine without fontconfig or the font keeps the old boxes.
 - New `hide-layer`, `show-layer` and `toggle-layer <namespace> [output]` actions (keybinds and `tidectl`) hide a layer-shell surface such as a bar or wallpaper by namespace, on one monitor or all of them, without editing the shell's config. A hidden layer is not drawn, takes no input or focus, and gives its reserved space back to windows; showing it restores everything. `tidectl hidden-layers` lists what is hidden, and `tidectl layers` marks hidden surfaces. Nothing is saved: a restart shows everything again.
 - `set-workspace-name` with a control character in the name now answers "invalid workspace name" instead of "unknown action".
 
