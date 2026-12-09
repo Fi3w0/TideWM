@@ -6,10 +6,45 @@
 use super::*;
 use animation::spring_curve_rejection;
 
-/// What the overview shows. Rows are one scaled live row per workspace.
+/// What the overview shows. Rows are one scaled live row per workspace. The
+/// spread is one flat grid of every window. `overview { mode }` takes `rows`
+/// only: the spread is asked for by action (`overview-open:spread`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverviewMode {
     Rows,
+    Spread,
+}
+
+/// `toggle-overview:<mode>` and `overview-open:<mode>`: an overview of a
+/// chosen mode. The bare actions keep opening the rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverviewRequest {
+    Toggle(OverviewMode),
+    Open(OverviewMode),
+}
+
+/// Parses the `:rows` and `:spread` forms of the overview actions.
+pub(super) fn parse_overview_action(action: &str) -> Option<OverviewRequest> {
+    let (verb, mode) = action.split_once(':')?;
+    let mode = match mode.trim() {
+        "rows" => OverviewMode::Rows,
+        "spread" => OverviewMode::Spread,
+        _ => return None,
+    };
+    match verb {
+        "toggle-overview" => Some(OverviewRequest::Toggle(mode)),
+        "overview-open" => Some(OverviewRequest::Open(mode)),
+        _ => None,
+    }
+}
+
+/// Which windows the spread shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpreadScope {
+    /// Every workspace on the output; other workspaces' windows are faded.
+    Output,
+    /// Only the current workspace.
+    Workspace,
 }
 
 /// The overview's zoom spring: mass, stiffness and damping, checked with the
@@ -80,6 +115,16 @@ pub struct OverviewConfig {
     /// Cut each row at its screen edge. Off lets a Scroll strip spill
     /// sideways past the row, like niri's overview.
     pub clip: bool,
+    /// Which windows the spread shows.
+    pub spread_scope: SpreadScope,
+    /// Logical pixels kept free around the spread's grid.
+    pub spread_padding: i32,
+    /// The most a spread card may be larger than its window.
+    pub spread_max_upscale: f32,
+    /// Draw each spread card's title under it.
+    pub spread_titles: bool,
+    /// How much the spread fades cards of other workspaces, `0` for none.
+    pub spread_fade: f32,
 }
 
 impl Default for OverviewConfig {
@@ -95,6 +140,11 @@ impl Default for OverviewConfig {
             max_live_cards: 32,
             selection_ring: true,
             clip: true,
+            spread_scope: SpreadScope::Output,
+            spread_padding: 48,
+            spread_max_upscale: 1.0,
+            spread_titles: true,
+            spread_fade: 0.3,
         }
     }
 }
@@ -139,6 +189,26 @@ pub(super) fn apply_overview_block(cfg: &mut OverviewConfig, body: &[waves::Entr
             },
             "selection_ring" => set_bool(&mut cfg.selection_ring, key, value),
             "clip" => set_bool(&mut cfg.clip, key, value),
+            "spread_scope" => match value.as_str() {
+                "output" => cfg.spread_scope = SpreadScope::Output,
+                "workspace" => cfg.spread_scope = SpreadScope::Workspace,
+                _ => tracing::warn!(value, "Expected overview.spread_scope as output or workspace, ignoring"),
+            },
+            "spread_padding" => match value.parse::<i32>() {
+                Ok(padding) => cfg.spread_padding = padding.clamp(0, 400),
+                Err(_) => tracing::warn!(value, "Expected overview.spread_padding in pixels, ignoring"),
+            },
+            "spread_max_upscale" => {
+                if let Some(upscale) = parse_f32_clamped(value, 0.25, 4.0, key) {
+                    cfg.spread_max_upscale = upscale;
+                }
+            },
+            "spread_titles" => set_bool(&mut cfg.spread_titles, key, value),
+            "spread_fade" => {
+                if let Some(fade) = parse_f32_clamped(value, 0.0, 0.9, key) {
+                    cfg.spread_fade = fade;
+                }
+            },
         });
     }
 }
@@ -173,7 +243,7 @@ mod tests {
 
     #[test]
     fn the_documented_defaults_parse_to_the_defaults() {
-        let written = "overview {\n live = false\n mode = rows\n zoom = 0.5\n curve = \"spring(1, 800, 56.6)\"\n gap = 24\n dim = 0.45\n live_fps = 30\n max_live_cards = 32\n selection_ring = true\n clip = true\n}\n";
+        let written = "overview {\n live = false\n mode = rows\n zoom = 0.5\n curve = \"spring(1, 800, 56.6)\"\n gap = 24\n dim = 0.45\n live_fps = 30\n max_live_cards = 32\n selection_ring = true\n clip = true\n spread_scope = output\n spread_padding = 48\n spread_max_upscale = 1\n spread_titles = true\n spread_fade = 0.3\n}\n";
         assert_eq!(lowered(written), OverviewConfig::default());
     }
 
@@ -213,6 +283,64 @@ mod tests {
         assert_eq!(config.live_fps, 240);
         assert_eq!(config.max_live_cards, 1);
         assert_eq!(lowered("overview {\n live_fps = 0\n}\n").live_fps, 0);
+    }
+
+    #[test]
+    fn the_overview_actions_take_a_mode() {
+        use crate::config::parse_action;
+        let request = |text: &str| match parse_action(text) {
+            Some(crate::config::Action::OverviewAs(request)) => Some(request),
+            _ => None,
+        };
+        assert_eq!(
+            request("toggle-overview:spread"),
+            Some(OverviewRequest::Toggle(OverviewMode::Spread))
+        );
+        assert_eq!(
+            request("toggle-overview:rows"),
+            Some(OverviewRequest::Toggle(OverviewMode::Rows))
+        );
+        assert_eq!(
+            request("overview-open:spread"),
+            Some(OverviewRequest::Open(OverviewMode::Spread))
+        );
+        assert_eq!(
+            request("overview-open:rows"),
+            Some(OverviewRequest::Open(OverviewMode::Rows))
+        );
+        // The bare forms are the rows' own actions, and nonsense is refused.
+        assert!(request("toggle-overview").is_none());
+        assert!(matches!(
+            parse_action("toggle-overview"),
+            Some(crate::config::Action::ToggleOverview)
+        ));
+        assert!(parse_action("overview-open:grid").is_none());
+        assert!(parse_action("overview-close:spread").is_none());
+        assert!(parse_action("toggle-overview:").is_none());
+    }
+
+    #[test]
+    fn the_spread_keys_parse_and_clamp() {
+        let config = lowered(
+            "overview {\n spread_scope = workspace\n spread_padding = 10\n spread_max_upscale = 1.5\n spread_titles = false\n spread_fade = 0.6\n}\n",
+        );
+        assert_eq!(config.spread_scope, SpreadScope::Workspace);
+        assert_eq!(config.spread_padding, 10);
+        assert_eq!(config.spread_max_upscale, 1.5);
+        assert!(!config.spread_titles);
+        assert_eq!(config.spread_fade, 0.6);
+        let config = lowered(
+            "overview {\n spread_padding = 9000\n spread_max_upscale = 90\n spread_fade = 3\n}\n",
+        );
+        assert_eq!(config.spread_padding, 400);
+        assert_eq!(config.spread_max_upscale, 4.0);
+        assert_eq!(config.spread_fade, 0.9);
+        assert_eq!(
+            lowered("overview {\n spread_fade = 0\n}\n").spread_fade,
+            0.0
+        );
+        let config = lowered("overview {\n spread_scope = both\n spread_padding = wide\n}\n");
+        assert_eq!(config, OverviewConfig::default());
     }
 
     #[test]

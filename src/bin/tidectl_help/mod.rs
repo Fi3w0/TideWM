@@ -30,8 +30,9 @@ QUERIES:
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
     screencasts         list live screencast sessions (requires the screencast feature)
-    overview [open|close|toggle]
+    overview [open|close|toggle] [rows|spread]
                         the live overview's state; with a word, open, close or toggle it
+                        (`rows` or `spread` after open or toggle picks the mode)
     chooser-schema request|response
                         print the JSON Schema of the screencast chooser protocol
     chooser-test [--request FILE] [--timeout S] PROGRAM [ARG...]
@@ -90,7 +91,7 @@ ACTIONS:
         focus-column-left-or-last, focus-window-top/bottom, move-column-first/last, move-column-to-index:<n>, toggle-column-tabbed,
         workspace-down/up (focus-workspace-down/up), focus-workspace-previous,
         snap:top-left/top-right/bottom-left/bottom-right, snap:fullscreen,
-        toggle-overview,
+        toggle-overview, toggle-overview:rows|spread, overview-open[:rows|spread], overview-close,
         set-workspace-name <name> (or --workspace <N|name> <name>), unset-workspace-name,
         move-workspace-up/down, move-workspace-to-index <n>
 

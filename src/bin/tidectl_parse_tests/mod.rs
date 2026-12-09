@@ -100,6 +100,20 @@ fn overview_queries_and_runs_the_overview_actions() {
     assert_eq!(action_of(&["overview", "open"]), "overview-open");
     assert_eq!(action_of(&["overview", "close"]), "overview-close");
     assert_eq!(action_of(&["overview", "toggle"]), "toggle-overview");
+    assert_eq!(
+        action_of(&["overview", "open", "spread"]),
+        "overview-open:spread"
+    );
+    assert_eq!(
+        action_of(&["overview", "open", "rows"]),
+        "overview-open:rows"
+    );
+    assert_eq!(
+        action_of(&["overview", "toggle", "spread"]),
+        "toggle-overview:spread"
+    );
+    assert!(build_request(&args(&["overview", "close", "spread"])).is_err());
+    assert!(build_request(&args(&["overview", "open", "grid"])).is_err());
     assert!(build_request(&args(&["overview", "sideways"])).is_err());
     assert!(build_request(&args(&["overview", "open", "now"])).is_err());
     let mut query = args(&["overview", "--json"]);

@@ -14,6 +14,7 @@ use smithay::{
 };
 
 use super::{KeyboardFocusTarget, SessionLock, Tide};
+use crate::config::OverviewMode;
 use crate::tide_core::overview::{
     model::{CardRef, OverviewScene},
     motion::SpringParams,
@@ -94,6 +95,14 @@ impl Tide {
         self.overview_scene(output, overview.progress(now), overview.focus_row(now))
     }
 
+    /// Whether `toggle-overview` goes to the live overview: the rows are on
+    /// and run under this engine, or one is up already (a spread needs no
+    /// `live`, and a bare toggle must close it, not open the schematic over it).
+    pub(crate) fn toggles_live_overview(&self) -> bool {
+        (self.config.overview.live && self.live_overview_supported())
+            || self.live_overview.is_some()
+    }
+
     /// `toggle-overview` with `overview { live = true }`.
     pub(crate) fn toggle_live_overview(&mut self) {
         if self.live_overview.as_ref().is_some_and(|o| !o.closing) {
@@ -106,13 +115,18 @@ impl Tide {
     /// Opens the overview on the primary output. With `live = false` this is
     /// the old schematic overview, unchanged.
     pub(crate) fn open_overview(&mut self) -> Result<(), &'static str> {
-        if !self.config.overview.live {
-            if self.overview.is_none() {
-                self.toggle_overview();
-            }
-            return Ok(());
-        }
-        if !self.live_overview_supported() {
+        self.open_overview_as(OverviewMode::Rows)
+    }
+
+    /// Opens the overview in `mode`. The rows need `overview { live = true }`
+    /// and give way to the schematic overview without it; the spread is asked
+    /// for by name and needs no switch. Under Ocean both fall back to the
+    /// schematic overview. An overview already open in another mode is
+    /// replaced.
+    pub(crate) fn open_overview_as(&mut self, mode: OverviewMode) -> Result<(), &'static str> {
+        if (mode == OverviewMode::Rows && !self.config.overview.live)
+            || !self.live_overview_supported()
+        {
             // Ocean keeps the schematic overview.
             if self.overview.is_none() {
                 self.toggle_overview();
@@ -124,13 +138,16 @@ impl Tide {
         }
         let now = Instant::now();
         if let Some(overview) = self.live_overview.as_mut() {
-            if overview.closing {
-                overview.set_closing(false, now);
-                self.reconcile_keyboard_focus(SERIAL_COUNTER.next_serial());
-                self.emit_overview_changed();
-                self.request_redraw();
+            if overview.mode == mode {
+                if overview.closing {
+                    overview.set_closing(false, now);
+                    self.reconcile_keyboard_focus(SERIAL_COUNTER.next_serial());
+                    self.emit_overview_changed();
+                    self.request_redraw();
+                }
+                return Ok(());
             }
-            return Ok(());
+            self.live_overview = None;
         }
         let Some(output) = self.primary_output() else {
             return Err("no output");
@@ -144,14 +161,17 @@ impl Tide {
         let active = self.spatial.workspaces.layout.active_workspace(&name);
         let row = workspaces.iter().position(|w| *w == active).unwrap_or(0);
         let animated = self.config.animations.enabled;
-        self.live_overview = Some(LiveOverview::new(
-            name.clone(),
-            self.overview_spring_params(),
-            active,
-            row as f64,
-            animated,
-            now,
-        ));
+        self.live_overview = Some(
+            LiveOverview::new(
+                name.clone(),
+                self.overview_spring_params(),
+                active,
+                row as f64,
+                animated,
+                now,
+            )
+            .with_mode(mode),
+        );
         self.select_initial_overview_card(&output);
         // Clients stop seeing the pointer while the rows are up.
         // A layer surface that held the keyboard lets go of it.
@@ -189,7 +209,7 @@ impl Tide {
 
     /// Starts the zoom back to the desktop, staying on the current workspace.
     pub(crate) fn close_overview(&mut self) {
-        if !self.config.overview.live || self.live_overview.is_none() {
+        if self.live_overview.is_none() {
             if self.overview.is_some() {
                 self.toggle_overview();
             }
@@ -270,7 +290,7 @@ impl Tide {
                     .pending_workspace_transitions
                     .contains_key(&overview.output));
         let alive = self.output_by_name(&overview.output).is_some()
-            && self.config.overview.live
+            && (self.config.overview.live || overview.mode == OverviewMode::Spread)
             && self.live_overview_supported()
             && !switched
             && matches!(self.session_lock, SessionLock::Unlocked);

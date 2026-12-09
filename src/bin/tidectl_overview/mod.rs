@@ -3,14 +3,26 @@
 use serde_json::{json, Value};
 
 /// `overview` with no word asks for the state. `open`, `close` and `toggle`
-/// run the same actions a keybind does.
+/// run the same actions a keybind does; `open` and `toggle` take `rows` or
+/// `spread` to choose the mode.
 pub fn build_overview_request(rest: &[String]) -> Result<Value, String> {
+    let usage = || "usage: tidectl overview [open|toggle [rows|spread]|close] [--json]".to_string();
     let action = match rest {
         [] => return Ok(json!({ "request": "overview" })),
-        [word] if word == "open" => "overview-open",
-        [word] if word == "close" => "overview-close",
-        [word] if word == "toggle" => "toggle-overview",
-        _ => return Err("usage: tidectl overview [open|close|toggle] [--json]".into()),
+        [word] if word == "open" => "overview-open".to_string(),
+        [word] if word == "close" => "overview-close".to_string(),
+        [word] if word == "toggle" => "toggle-overview".to_string(),
+        [word, mode]
+            if (word == "open" || word == "toggle") && (mode == "rows" || mode == "spread") =>
+        {
+            let verb = if word == "open" {
+                "overview-open"
+            } else {
+                "toggle-overview"
+            };
+            format!("{verb}:{mode}")
+        }
+        _ => return Err(usage()),
     };
     Ok(json!({ "request": "action", "action": action }))
 }
@@ -37,7 +49,8 @@ pub fn print_overview(data: &Value) {
         return;
     }
     println!(
-        "{} on {} (workspace {})",
+        "{} {} on {} (workspace {})",
+        data["mode"].as_str().unwrap_or("rows"),
         data["phase"].as_str().unwrap_or("open"),
         data["output"].as_str().unwrap_or("?"),
         data["workspace"]

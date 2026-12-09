@@ -372,6 +372,8 @@ pub enum Action {
     /// Opens the overview. With `overview { live = true }` that is the live
     /// rows; otherwise the schematic overview, if it is not already open.
     OverviewOpen,
+    /// `toggle-overview:<mode>` and `overview-open:<mode>`, rows or spread.
+    OverviewAs(super::OverviewRequest),
     /// Closes the overview back to the current workspace.
     OverviewClose,
     /// Parks the focused ordinary tiled window in its Classic workspace's
@@ -645,6 +647,9 @@ pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
 pub(crate) fn parse_action(action: &str) -> Option<Action> {
     if let Some(parsed) = parse_workspace_action(action) {
         return Some(parsed);
+    }
+    if let Some(request) = super::overview::parse_overview_action(action) {
+        return Some(Action::OverviewAs(request));
     }
     if let Some(name) = action.strip_prefix("move-workspace-to-monitor:") {
         return (!name.trim().is_empty())

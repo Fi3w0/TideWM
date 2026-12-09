@@ -913,6 +913,7 @@ impl Tide {
             }
         }
         result.extend(self.overview_pin_marks(output, placements));
+        result.extend(self.overview_title_elements(renderer, output, placements));
         append_windows(
             self,
             renderer,

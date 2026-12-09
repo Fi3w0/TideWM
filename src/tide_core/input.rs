@@ -1647,11 +1647,7 @@ impl Tide {
                     if button_state == ButtonState::Pressed {
                         self.input.suppressed_pointer_buttons.insert(button);
                         let location = self.seat.get_pointer().unwrap().current_location();
-                        if button == BTN_LEFT {
-                            self.overview_click(location);
-                        } else {
-                            self.close_overview();
-                        }
+                        self.overview_button(button, location);
                     }
                     return;
                 }
@@ -3188,20 +3184,8 @@ impl Tide {
                 }
             }
             Action::CloseWindow => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    let window = self
-                        .space
-                        .elements()
-                        .find(|w| {
-                            w.toplevel()
-                                .map(|t| t.wl_surface() == &surface)
-                                .unwrap_or(false)
-                        })
-                        .cloned();
-                    if let Some(window) = window {
-                        window.toplevel().unwrap().send_close();
-                    }
+                if let Some(surface) = self.focused_window_surface() {
+                    self.close_window_surface(&surface);
                 }
             }
             Action::FocusApp(app_id) => {
@@ -3599,6 +3583,11 @@ impl Tide {
             Action::OverviewOpen => {
                 if let Err(reason) = self.open_overview() {
                     tracing::debug!(reason, "overview-open refused");
+                }
+            }
+            Action::OverviewAs(request) => {
+                if let Err(reason) = self.overview_request(request) {
+                    tracing::debug!(reason, "overview action refused");
                 }
             }
             Action::OverviewClose => self.close_overview(),
