@@ -447,8 +447,7 @@ impl TabShape {
             let radius = tab_radius(self.radius, w, h);
             for y in y0..(y0 + h).min(height) {
                 for x in x0..(x0 + w).min(width) {
-                    let coverage =
-                        crate::toast::rounded_rect_coverage_local(x, y, x0, y0, w, h, radius);
+                    let coverage = crate::raster::rounded_rect_coverage(x, y, x0, y0, w, h, radius);
                     pixels[((y * width + x) * 4 + 3) as usize] = (coverage * 255.0).round() as u8;
                 }
             }
@@ -516,7 +515,7 @@ fn fill_tab(
     let span = (hi - lo).max(1.0);
     for y in y0.max(0)..(y0 + h).min(height) {
         for x in x0.max(0)..(x0 + w).min(width) {
-            let coverage = crate::toast::rounded_rect_coverage_local(x, y, x0, y0, w, h, radius);
+            let coverage = crate::raster::rounded_rect_coverage(x, y, x0, y0, w, h, radius);
             if coverage <= 0.0 {
                 continue;
             }
