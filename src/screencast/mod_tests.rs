@@ -12,14 +12,14 @@ fn capture_protection_uses_weak_liveness_not_frame_ownership() {
         registry,
         chooser: Default::default(),
     };
-    let target = FrameTarget::new(false);
+    let target = FrameTarget::new(CursorMode::Hidden);
     state.observe_target(&target);
     state.observe_target(&target);
     assert!(state.has_live_targets());
     assert_eq!(state.active_targets.borrow().len(), 1);
     target.close();
     assert!(!state.has_live_targets());
-    let target = FrameTarget::new(false);
+    let target = FrameTarget::new(CursorMode::Hidden);
     state.observe_target(&target);
     drop(target);
     assert!(!state.has_live_targets());
@@ -27,7 +27,7 @@ fn capture_protection_uses_weak_liveness_not_frame_ownership() {
 
 #[test]
 fn failed_frame_clears_stale_pixels_and_close_is_terminal() {
-    let target = FrameTarget::new(false);
+    let target = FrameTarget::new(CursorMode::Hidden);
     target.complete(Some(Arc::new(ScreencastFrame {
         pixels: vec![1, 2, 3, 4],
         width: 1,
@@ -47,7 +47,7 @@ fn failed_frame_clears_stale_pixels_and_close_is_terminal() {
 #[test]
 fn skipped_frame_keeps_last_picture_and_allows_a_new_request() {
     let (sender, channel) = channel::channel();
-    let target = FrameTarget::new(false);
+    let target = FrameTarget::new(CursorMode::Hidden);
     target.complete(Some(Arc::new(ScreencastFrame {
         pixels: vec![9, 9, 9, 9],
         width: 1,

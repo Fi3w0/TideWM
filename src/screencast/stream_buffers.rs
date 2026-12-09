@@ -21,7 +21,10 @@ use smithay::backend::allocator::{
     Buffer, Fourcc, Modifier,
 };
 
-use super::{dmabuf_caps::DmabufExport, stream_negotiation::Allocation, stream_pods};
+use super::{
+    dmabuf_caps::DmabufExport, stream_cursor_meta::CursorMetas, stream_negotiation::Allocation,
+    stream_pods,
+};
 
 /// DMA-BUF frames in a row the compositor may fail to render (a driver that
 /// allocates a layout it cannot draw into) before the stream moves to
@@ -50,6 +53,8 @@ pub(super) struct BufferPool {
     /// back in `process`.
     dmabufs: HashMap<i64, Dmabuf>,
     memfds: HashMap<i64, Memfd>,
+    /// Cursor meta regions of the buffers that have one.
+    cursor_metas: CursorMetas,
 }
 
 impl BufferPool {
@@ -87,6 +92,7 @@ impl BufferPool {
             dmabuf_failures: 0,
             dmabufs: HashMap::new(),
             memfds: HashMap::new(),
+            cursor_metas: CursorMetas::default(),
         }
     }
 
@@ -202,6 +208,8 @@ impl BufferPool {
                 // SAFETY: PipeWire points every data entry at its chunk.
                 unsafe { set_chunk(data, 0, stride) };
                 self.memfds.insert(data.fd, memfd);
+                // SAFETY: `buffer` is the live buffer of this `add_buffer` call.
+                unsafe { self.cursor_metas.record(data.fd, buffer) };
             }
             Negotiated::DmaBuf(modifier) => {
                 let (dmabuf, _) = self.allocate(&[modifier]).map_err(|err| err.to_string())?;
@@ -223,6 +231,8 @@ impl BufferPool {
                     unsafe { set_chunk(data, offset, stride as i32) };
                 }
                 self.dmabufs.insert(datas[0].fd, dmabuf);
+                // SAFETY: `buffer` is the live buffer of this `add_buffer` call.
+                unsafe { self.cursor_metas.record(datas[0].fd, buffer) };
             }
         }
         Ok(())
@@ -237,12 +247,19 @@ impl BufferPool {
         if let Some(data) = unsafe { buffer_datas(buffer) }.and_then(|datas| datas.first()) {
             self.dmabufs.remove(&data.fd);
             self.memfds.remove(&data.fd);
+            self.cursor_metas.forget(data.fd);
         }
     }
 
     /// The DMA-BUF behind the buffer whose first plane is `fd`.
     pub(super) fn dmabuf(&self, fd: i64) -> Option<&Dmabuf> {
         self.dmabufs.get(&fd)
+    }
+
+    /// The cursor meta bytes of the buffer whose first plane is `fd`, when
+    /// the consumer negotiated one.
+    pub(super) fn cursor_meta_mut(&mut self, fd: i64) -> Option<&mut [u8]> {
+        self.cursor_metas.get_mut(fd)
     }
 
     /// The mapped memory behind the memfd buffer `fd`.

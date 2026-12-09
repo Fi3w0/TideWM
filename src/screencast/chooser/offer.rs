@@ -179,7 +179,11 @@ pub(crate) fn build_request(
         .collect(),
         // The portal backend streams one source per session.
         multiple: false,
-        cursor_modes: vec![CursorMode::Hidden, CursorMode::Embedded],
+        cursor_modes: vec![
+            CursorMode::Hidden,
+            CursorMode::Embedded,
+            CursorMode::Metadata,
+        ],
         remember: Remember {
             supported: state.config.screencast.restore,
             default: state.config.screencast.remember_default,

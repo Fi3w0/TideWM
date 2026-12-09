@@ -4,7 +4,7 @@ fn session_entry() -> Arc<SessionEntry> {
     Arc::new(SessionEntry {
         owner: OwnedUniqueName::try_from(":1.42").unwrap(),
         registered: AtomicBool::new(true),
-        draw_cursor: Mutex::new(Some(false)),
+        cursor_mode: Mutex::new(Some(CursorMode::Hidden)),
         source_types: Mutex::new(Some(SOURCE_TYPE_MONITOR)),
         restore: Mutex::new(restore::SessionRestore::default()),
         stream: Mutex::new(PortalStreamState::Idle),
