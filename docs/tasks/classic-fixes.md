@@ -49,6 +49,26 @@ there and in the `subscribe` help text. The new test
 `tidectl_event_channels_match_event_kind` (ipc tests) reads the tidectl list
 from its source and compares it with `EventKind::ALL`.
 
+## Verification
+
+Gates in this worktree: archcheck 0, fmt 0, clippy `-D warnings` 0, test 0
+(2343 + 132 + 19 + 9 passing, 1 ignored), release build 0, default-features
+`cargo check --all-targets` 0.
+
+Nested (winit, scratch config, classic, gaps 8, debug build, 1100x720 logical,
+kitty clients, overlaps counted from `tidectl windows`):
+
+| windows | overlapping pairs | smallest tile side |
+| --- | --- | --- |
+| 13 | 0 | 74 |
+| 40 | 0 | 74 |
+| 70 | 0 | 53 |
+| 90 (20 opened under Scroll, then back to Classic) | 0 | 53 |
+
+Captures: `classic-13.png`, `classic-40.png`, `classic-90-after-scroll.png`
+in the agent scratchpad. No WARN beyond the D-Bus name notices. Native check
+is outstanding.
+
 ## Tests
 
 - `layout_crowded_tests.rs`: 13 windows (gaps 0, 8, 20) none below 64 px and
@@ -60,8 +80,9 @@ from its source and compares it with `EventKind::ALL`.
 
 ## Behaviour notes for Fi3w0
 
-- Windows beyond what fits above the floor (about 80 on 1920x1080 with gaps
-  8) split the largest tile and get smaller than the floor; they never overlap.
+- Windows beyond what fits above the floor split the largest tile anyway and
+  get smaller than the floor; they never overlap. Nested (1100x720 logical,
+  gaps 8) the smallest tile side was 74 px at 40 windows and 53 px at 70.
 - A Scroll strip with many windows switched to Classic is rebuilt once,
   losing its split ratios.
 - No config option or WAVE.md change.
