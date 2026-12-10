@@ -852,7 +852,7 @@ pub(super) fn lower_output_block(header: &str, body: &[waves::Entry]) -> OutputC
                 None => tracing::warn!(value, "Unknown transform, ignoring"),
             },
             "gaps" => match value.parse() {
-                Ok(n) => cfg.gaps = Some(n),
+                Ok(n) => cfg.gaps = Some(clamp_i32_warn(n, GAP_RANGE.0, GAP_RANGE.1, "output.gaps")),
                 Err(_) => tracing::warn!(value, "Expected a pixel gap value, ignoring"),
             },
             "adaptive_sync" | "vrr" | "variable_refresh_rate" => match parse_adaptive_sync(value) {
