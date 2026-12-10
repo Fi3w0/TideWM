@@ -6,16 +6,21 @@ use std::path::Path;
 /// Reads the compositor's descriptor usage and soft limit from procfs.
 /// Reading procfs rather than asking over IPC keeps the check working when
 /// descriptor exhaustion has already stopped the compositor from accepting
-/// connections.
-pub(super) fn check(socket: &Path) -> Check {
-    match compositor_pid(socket).and_then(compositor_fd_usage) {
+/// connections. `None` when the socket names no live process (a stale
+/// socket), so a stopped compositor adds no line.
+pub(super) fn check(socket: &Path) -> Option<Check> {
+    let pid = compositor_pid(socket)?;
+    if !Path::new(&format!("/proc/{pid}")).exists() {
+        return None;
+    }
+    Some(match compositor_fd_usage(pid) {
         Some((open, soft)) => assessment(open, soft),
         None => Check::new(
             "file descriptors",
             Verdict::Skip,
             "could not read the compositor's fd usage".to_string(),
         ),
-    }
+    })
 }
 
 /// Lowest soft `RLIMIT_NOFILE` that leaves room for a busy session: around

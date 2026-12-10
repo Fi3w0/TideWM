@@ -119,6 +119,7 @@ pub fn run_checks(socket_override: Option<&Path>) -> (Vec<Check>, Option<Diagnos
         .map(Path::to_path_buf)
         .map(Ok)
         .unwrap_or_else(find_socket);
+    let socket_path = socket.as_ref().ok().cloned();
     let (diagnostics, mut checks) = match socket {
         Ok(path) => match request(&path, &json!({ "request": "diagnostics" })) {
             Ok(json) => {
@@ -509,8 +510,10 @@ pub fn run_checks(socket_override: Option<&Path>) -> (Vec<Check>, Option<Diagnos
     }
 
     // --- File descriptors ---------------------------------------------------------------
-    if let Some(diag) = &diagnostics {
-        checks.push(fd_check::check(&diag.socket));
+    // Runs whenever the socket's process is alive, answering IPC or not:
+    // descriptor exhaustion is exactly when the compositor stops answering.
+    if let Some(check) = socket_path.as_deref().and_then(fd_check::check) {
+        checks.push(check);
     }
 
     (checks, diagnostics)

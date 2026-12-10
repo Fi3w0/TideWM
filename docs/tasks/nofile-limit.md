@@ -39,29 +39,38 @@ their Wayland connections.
   limits live in atomics; `restore_on_exec` adds a second `pre_exec` hook to
   `child_command` that calls `setrlimit` with them (atomic loads and one
   syscall, async-signal-safe). Pure helpers: `raise_target`,
-  `usage_percent`, `is_fd_exhaustion`, `WarnLimiter`.
+  `is_fd_exhaustion`, `WarnLimiter`.
 - EMFILE/ENFILE on the IPC accept, on `insert_client` for a new Wayland
   client, and on explicit-sync fence creation now logs one warning per 10
-  seconds with the open count, soft and hard limit, and a count of failures
-  since the last line. Other errors keep their old messages.
-- `AcceptGuard` (`tide_core/state/accept_guard.rs`) wraps Smithay's
-  `ListeningSocketSource`. Found in the nested test with a hard limit of 150:
-  the source returns the `accept` error from its callback and calloop then
-  ends the event loop, so EMFILE on a new client can take the compositor
-  down. The guard turns EMFILE/ENFILE into the rate-limited warning and
-  keeps the loop running (the connection stays queued and is retried).
+  seconds with the soft and hard limit and a count of failures since the
+  last line. Other errors keep their old messages.
+- `tide_core/accept_backoff.rs`: both listening sockets are level
+  triggered, and Smithay's `ListeningSocketSource` returns the `accept` error
+  to calloop, which then ends the event loop (found in the nested test with a
+  hard limit of 150: EMFILE on a new client took the compositor down). A
+  source that only logged and continued would spin at full CPU while the
+  connection stays queued. `AcceptGuard` (Wayland) and `AcceptBackoff::failed`
+  (IPC) log one rate-limited warning, return `PostAction::Disable`, and a
+  one-shot 250 ms timer re-enables the source through its token. Any accept
+  error takes this path (EMFILE, ENFILE, ENOMEM, ENOBUFS, ...) except
+  `ConnectionAborted` and `Interrupted`, which just continue.
+- `fd_limit` conversions between `u64` and `rlim_t` are explicit, so 32-bit
+  glibc (`rlim_t` is `u32`) builds; the i686 target is not installed here, so
+  that was not compiled. The exhaustion warning no longer reports the open
+  count, because reading it needs a descriptor for `/proc/self/fd`.
 - `tidectl perf`: `fds {open, soft_limit, hard_limit}` in `--json` and an
   `open fds` line in the summary.
 - `tidectl doctor`: `file descriptors` check
   (`src/bin/tidectl_diagnostics/fd_check.rs`), reading
-  `/proc/<pid>/fd` and `/proc/<pid>/limits` so it still works when the
-  compositor can no longer accept IPC. Warns at 80% usage or a soft limit
-  under 4096.
+  `/proc/<pid>/fd` and `/proc/<pid>/limits`. It runs whenever the socket's
+  process is alive, whether or not IPC answered, so it is present when the
+  compositor can no longer accept IPC; a stale socket adds no line. Warns at 80% usage or a
+  soft limit under 4096.
 - Docs: DOCUMENTATION.md (perf and doctor paragraphs), TECHNICAL_REPORT.md.
 
 ## How verified
 
-- Unit tests: limit target, cap, usage percent, error classification, warning
+- Unit tests: limit target, cap, error classification, warning
   limiter, fd counting, `/proc/<pid>/limits` parsing, doctor assessment.
 - Spawn test `spawned_children_get_the_original_limit_back`: lowers the soft
   limit to 512, raises it like startup, spawns `sh -c 'cat /proc/self/limits'`
@@ -71,14 +80,18 @@ their Wayland connections.
   showed soft 524288 in `/proc/<pid>/limits`, logged the raise, and a script
   started with `tidectl spawn` printed soft 1024 and hard 524288. The
   xwayland-satellite and X11 helper children also showed 1024. With hard
-  limit 150 and 300 raw connections to the Wayland socket, the compositor
-  logged one `Out of file descriptors` warning and stayed alive; `tidectl
-  perf` printed `open fds`, `tidectl doctor` printed the `file descriptors`
-  check. Before `AcceptGuard`, the same run ended the compositor with
-  `Too many open files`. `AcceptGuard` itself has no unit test (it needs a
-  socket at the limit).
-- Not verified: a native session with about 100 clients (the original
-  repro). Needs `emerge` and a relog by Fi3w0.
+  limit 150 and 300 held connections to the Wayland socket, the compositor
+  filled its 150 descriptors, logged one `Out of file descriptors` warning,
+  stayed alive, and used 6 CPU ticks (60 ms) over 2 s while saturated; after
+  120 clients closed, the queued ones connected and refilled the descriptors.
+  `tidectl perf` printed `open fds` and `tidectl doctor` the
+  `file descriptors` check.
+- Unit test `a_failed_accept_pauses_the_source_then_resumes_it` drives a
+  guarded source that fails three times: it must not be woken again while
+  paused and must deliver its event after the retries.
+- Not verified: the IPC listener's pause (same `AcceptBackoff`, no nested
+  run with an exhausted IPC accept), the 32-bit build, and the original
+  native repro with about 100 clients.
 
 ## Open questions for Fi3w0
 
@@ -95,7 +108,8 @@ DEV_CHANGELOG.md: New `fd_limit` module raises the soft `RLIMIT_NOFILE` to
 the hard limit (capped at 1048576) before the event loop starts and stores
 the original limits in atomics. `child_command` gets a second `pre_exec` hook
 that restores them, so spawned programs keep the usual limit; `fc-match` now
-goes through `child_command` too. EMFILE/ENFILE on IPC accept, Wayland client
-insertion and explicit-sync fences logs one rate-limited warning with usage.
+goes through `child_command` too. Failed accepts pause the listening source
+for 250 ms instead of ending or spinning the loop; EMFILE/ENFILE on accept, Wayland client insertion and
+explicit-sync fences log one rate-limited warning with the limits.
 `tidectl perf` reports `fds`, and `tidectl doctor` has a `file descriptors`
 check read from procfs.
