@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Classic no longer keeps resizing windows forever when their minimum sizes cannot all fit on the workspace; crowded workspaces settle in a couple of rounds.
 - Idle Firefox tabs and the live overview no longer make TideWM draw empty frames, an animated border wakes TideWM once per border step instead of twice, and an animated Depth artwork repaints only the outputs that show it.
 - Screen sharing can stream several sources at once when an app asks, and a chooser can share a region of a monitor (`screencast { chooser_regions = true }`, off by default so single-monitor shares still pick the monitor without asking). The portal backend now speaks ScreenCast version 6.
 - Switching to Classic (or between Classic and Ocean) with many windows on one workspace no longer stalls: 100 windows switch in well under a millisecond of layout time.
