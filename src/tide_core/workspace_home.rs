@@ -10,15 +10,12 @@ use std::collections::HashMap;
 use crate::config::output_selector_matches;
 
 /// Cap on remembered departed outputs so repeated hotplug churn stays bounded.
-#[allow(dead_code)] // wired up in the next commit
 pub const MAX_DEPARTED: usize = 16;
 
 /// Cap on remembered displaced workspace sets.
-#[allow(dead_code)] // wired up in the next commit
 pub const MAX_DISPLACED: usize = 64;
 
 /// A monitor as the home memory knows it.
-#[allow(dead_code)] // wired up in the next commit
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputIdentity {
     pub connector: String,
@@ -28,7 +25,6 @@ pub struct OutputIdentity {
     pub serial: Option<String>,
 }
 
-#[allow(dead_code)] // wired up in the next commit
 impl OutputIdentity {
     /// Builds an identity, normalising an empty or `"Unknown"` serial (ASCII
     /// case-insensitive) to `None` so unreliable EDID defaults never match or
@@ -91,7 +87,6 @@ impl OutputIdentity {
     }
 }
 
-#[allow(dead_code)] // wired up in the next commit
 fn normalize_serial(serial: Option<&str>) -> Option<&str> {
     serial
         .map(str::trim)
@@ -99,7 +94,6 @@ fn normalize_serial(serial: Option<&str>) -> Option<&str> {
 }
 
 /// A workspace displaced from its home monitor, identified by its members.
-#[allow(dead_code)] // wired up in the next commit
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Displaced<S> {
     pub home: OutputIdentity,
@@ -108,7 +102,6 @@ pub struct Displaced<S> {
 }
 
 /// An output that went away: its identity and the workspace it was showing.
-#[allow(dead_code)] // wired up in the next commit
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Departed {
     pub identity: OutputIdentity,
@@ -116,7 +109,6 @@ pub struct Departed {
 }
 
 /// A displaced workspace found at its current slot, ready to move home.
-#[allow(dead_code)] // wired up in the next commit
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Returning<S> {
     pub number: u32,
@@ -127,7 +119,6 @@ pub struct Returning<S> {
 
 /// Remembers displaced workspaces, departed monitor views, and fallback views
 /// while home monitors are disconnected.
-#[allow(dead_code)] // wired up in the next commit
 #[derive(Debug)]
 pub struct WorkspaceHomes<S> {
     displaced: Vec<Displaced<S>>,
@@ -145,7 +136,6 @@ impl<S> Default for WorkspaceHomes<S> {
     }
 }
 
-#[allow(dead_code)] // wired up in the next commit
 impl<S: Clone + PartialEq> WorkspaceHomes<S> {
     /// Records a monitor departure and the workspace it was viewing.
     ///
@@ -320,14 +310,12 @@ impl<S: Clone + PartialEq> WorkspaceHomes<S> {
     }
 }
 
-#[allow(dead_code)] // wired up in the next commit
 struct LocatedGroup<S> {
     output: String,
     slot: u32,
     members: Vec<S>,
 }
 
-#[allow(dead_code)] // wired up in the next commit
 fn pick_returning_group<S>(
     members: Vec<S>,
     arrived_output: &str,

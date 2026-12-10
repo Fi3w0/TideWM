@@ -114,4 +114,10 @@ impl Layouts {
         }
         self.bump_topology_revision();
     }
+
+    /// Drops the remembered active workspace for a disconnected output so a
+    /// different monitor later reusing the connector name starts on workspace 1.
+    pub(crate) fn clear_active_workspace(&mut self, output: &str) {
+        self.active.remove(output);
+    }
 }

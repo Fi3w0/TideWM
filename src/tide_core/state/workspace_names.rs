@@ -249,6 +249,10 @@ impl Tide {
     pub(crate) fn prune_workspace_output(&mut self, output_name: &str) {
         self.spatial
             .workspaces
+            .layout
+            .clear_active_workspace(output_name);
+        self.spatial
+            .workspaces
             .workspace_created_empty_fired
             .retain(|(o, _)| o != output_name);
         self.spatial

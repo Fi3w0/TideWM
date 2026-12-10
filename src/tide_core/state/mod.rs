@@ -62,6 +62,7 @@ mod wayland_socket;
 mod window_surface;
 pub(crate) use visible_stack::VisibleSurface;
 mod workspace;
+mod workspace_home;
 mod workspace_names;
 mod workspace_output;
 mod workspace_reorder;
@@ -148,12 +149,11 @@ use crate::{
 };
 
 // Render elements for whatever should be visible on an output while
-// `session_lock` isn't `Unlocked`: a full-output blank fill, always, plus
-// the registered `LockSurface`'s own content on top once it has one. Shared
-// by both backends (see `Tide::lock_render_elements`), same pattern as
-// `backend/udev.rs`'s own `OutputRenderElements` -- and nested inside that
-// enum as its own `Lock` variant there, rather than duplicating the
-// blank-vs-surface choice per backend.
+// `session_lock` isn't `Unlocked`: a full-output blank fill, always, plus the
+// registered `LockSurface`'s own content on top once it has one. Shared by
+// both backends (see `Tide::lock_render_elements`), same pattern as
+// `backend/udev.rs`'s own `OutputRenderElements` -- nested inside that enum
+// as its own `Lock` variant rather than duplicating the blank-vs-surface choice.
 smithay::backend::renderer::element::render_elements! {
     pub LockRenderElement<R> where R: ImportAll + ImportMem;
     Blank = SolidColorRenderElement,
