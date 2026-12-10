@@ -32,6 +32,8 @@ pub struct Keybind {
     pub action_text: String,
     /// Present for `:hold` / `:hold=<ms>` long-press binds; `None` for ordinary tap binds.
     pub hold: Option<BindHold>,
+    /// `:release`, `:locked`, `:repeat` and `:cooldown=<ms>` (see `bind_flags.rs`).
+    pub flags: BindFlags,
 }
 
 impl Keybind {
@@ -474,7 +476,11 @@ pub(super) fn parse_keybind(
         warnings::push(warnings, msg);
         None
     };
-    let (base_combo, hold) = match split_hold_suffix(combo) {
+    let KeyCombo {
+        base: base_combo,
+        hold,
+        flags,
+    } = match split_key_flags(combo) {
         Ok(parsed) => parsed,
         Err(msg) => return skip(msg),
     };
@@ -541,6 +547,7 @@ pub(super) fn parse_keybind(
         combo: base_combo.to_string(),
         action_text,
         hold,
+        flags,
     })
 }
 

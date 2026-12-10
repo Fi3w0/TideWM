@@ -186,6 +186,9 @@ impl Tide {
                     if data.hold_release(handle.raw_code().raw(), modifiers, &released_syms) {
                         return FilterResult::Intercept(());
                     }
+                    if data.key_release_bind(handle.raw_code().raw()) {
+                        return FilterResult::Intercept(());
+                    }
                     if data.release_global_shortcut(handle.raw_code().raw(), time_ms) {
                         return FilterResult::Intercept(());
                     }
@@ -234,15 +237,14 @@ impl Tide {
 
                 // Locked: no WM keybind fires (Super+anything must
                 // not reach `run_action` while the screen is
-                // supposed to be secured), but VT-switch above
+                // supposed to be secured), except a bind that
+                // opted in with `:locked`; VT-switch above
                 // still works -- that's a hardware/session-level
-                // escape hatch, not something a lock client can or
-                // should be able to withhold. The key still
-                // forwards, landing on whatever `wl_keyboard`
-                // focus `reconcile_keyboard_focus` set (the lock
-                // surface, or nothing yet).
+                // escape hatch a lock client can't withhold. Any
+                // other key forwards to the `wl_keyboard` focus
+                // `reconcile_keyboard_focus` set (lock surface).
                 if !matches!(data.session_lock, SessionLock::Unlocked) {
-                    return FilterResult::Forward;
+                    return data.locked_key_press(&handle, modifiers);
                 }
 
                 let (keysym, latin_keysym) = match keybind_syms(&handle) {
@@ -379,7 +381,7 @@ impl Tide {
                 // but degrades safely to "nothing matches,
                 // everything forwards" rather than panicking.
                 let code = handle.raw_code().raw();
-                match data.resolve_keybind_press(keysym, latin_keysym, modifiers, code) {
+                match data.resolve_keybind_press(keysym, latin_keysym, modifiers, code, false) {
                     KeyPress::Fire(action) => {
                         tracing::trace!("Matched keybind action");
                         if !data.press_global_shortcut_bind(&action, code, time_ms) {
