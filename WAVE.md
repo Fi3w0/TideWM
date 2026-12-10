@@ -206,6 +206,30 @@ bind $mod+P:hold=800 { spawn:wlogout }
 
 An unknown suffix or out-of-range delay pushes a config warning and skips that bind.
 
+### Key bind flags: release, locked, repeat, cooldown
+
+Key combos take more flags after the `:`, one per colon, in any order (case-insensitive). They stack with each other, and the same combo can carry a press bind and a release bind side by side:
+
+```wave
+-- Alt+Tab for a switcher: show it on press, commit when Alt comes up.
+bind Alt+Tab { "spawn:my-switcher show" }
+bind Alt_L:release { "spawn:my-switcher commit" }
+bind Alt_R:release { "spawn:my-switcher commit" }
+
+-- Volume keys that also work on the lock screen, repeating while held.
+bind XF86AudioRaiseVolume:locked:repeat { "spawn:wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+" }
+
+-- No more than one run per second, however fast the key is hit.
+bind $mod+P:cooldown=1000 { spawn:wlogout }
+```
+
+- `:release`: fires when the key comes up instead of when it goes down. The press arms it (the chord's modifiers must be exactly held then) and is swallowed, so a client sees neither half. The release fires even if a modifier was let go first. A modifier key as the trigger (`Alt_L:release`, `Super_L:release`) means that modifier alone, and its press and release still reach clients, since they need the modifier state. A press bind on the same combo is independent. Cannot combine with `:hold` or `:repeat`.
+- `:locked`: also fires while the session is locked (a lock screen is up). Off by default: with a lock, no bind runs unless it has this flag, and only binds that name it are considered. Use it for actions that are safe on a lock screen (volume, brightness, media); the action runs exactly as it would unlocked. Cannot combine with `:hold`.
+- `:repeat`: while the key stays held, fires again after `input { repeat_delay }` and then at `input { repeat_rate }` per second (the keyboard repeat settings; a rate of `0` or less turns it off). Off by default, since a held compositor bind fires once. Letting go of the key or of a modifier of the chord stops it. Only one bind repeats at a time. Cannot combine with `:hold` or `:release`.
+- `:cooldown=<ms>`: the bind may fire at most once per this many milliseconds (`1` to `10000`). A press during the cooldown is swallowed and does nothing. Cannot combine with `:hold`.
+
+An unknown, repeated or clashing flag pushes a config warning and skips that bind.
+
 ### Pointer binds
 
 A combo can end in a pointer button instead of a key: `BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`, `BTN_SIDE`, `BTN_EXTRA`, `BTN_FORWARD`, `BTN_BACK` or `BTN_TASK` (case-insensitive). At least one modifier is required, so a bind never takes ordinary clicks. A flag suffix, in the style of `:hold`, says when it fires:
@@ -225,7 +249,19 @@ bind $mod+Shift+BTN_MIDDLE:release { "spawn:notify-send done" }
 - `:drag`: fires once when the pointer passes that distance while the button is held. `begin-move` and `begin-resize` (only valid with `:drag`) start the same interactive grab `drag_modifier` does; any other action runs once.
 - `:release`: fires on release, whether or not the pointer moved.
 
-A matching press is consumed: the window under the pointer is focused and raised like a click, and the press and its release never reach the client. Modifiers must match exactly; buttons or modifier sets nothing binds behave as before. Pointer binds are top level only (not inside `mode` blocks), take the same actions as keybinds and `tidectl action`, and do not fire over layer surfaces, while an exclusive layer is mapped, on a sleeping Depth `wake = click` window, or while a client holds a pointer lock or confine (games), a lock screen, the rescue keybind table, the overview, the screencast picker, the minimap peek or another grab. `drag_modifier` left and right drags win where they overlap. Wheel binds are not part of this.
+A matching press is consumed: the window under the pointer is focused and raised like a click, and the press and its release never reach the client. Modifiers must match exactly; buttons or modifier sets nothing binds behave as before. Pointer binds are top level only (not inside `mode` blocks), take the same actions as keybinds and `tidectl action`, and do not fire over layer surfaces, while an exclusive layer is mapped, on a sleeping Depth `wake = click` window, or while a client holds a pointer lock or confine (games), a lock screen, the rescue keybind table, the overview, the screencast picker, the minimap peek or another grab. `drag_modifier` left and right drags win where they overlap. Pointer-button binds take no `:locked`, `:repeat` or `:cooldown` flags; see below for wheel binds.
+
+### Wheel binds
+
+A combo can end in a wheel direction, `WheelUp`, `WheelDown`, `WheelLeft` or `WheelRight` (case-insensitive; niri's `WheelScrollUp` spelling works too). At least one modifier is required, so a bind never takes ordinary scrolling:
+
+```wave
+bind $mod+WheelUp { workspace-up }
+bind $mod+WheelDown:cooldown=150 { workspace-down }
+bind $mod+Shift+WheelRight:locked { "spawn:my-tool next" }
+```
+
+Flags: `:cooldown=<ms>` (once per that many milliseconds; recommended for touchpads) and `:locked` (also while the session is locked; off by default). A wheel notch is one step; a high-resolution wheel adds up to whole notches, and touchpad scrolling counts 15 pixels as a notch. Modifiers must match exactly (physically held). A step the bind owns is consumed: the client under the pointer does not scroll, and the built-in Mod+wheel behaviours (Ocean zoom, Scroll stack panning) stand down for that direction. Wheel binds are top level only (not inside `mode` blocks) and take the same actions as keybinds and `tidectl action`. They stand down while the rescue keybind table is active and, unless `:locked`, while the session is locked.
 
 ### Display power settings
 
