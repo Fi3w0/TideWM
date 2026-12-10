@@ -29,6 +29,8 @@ use crate::split_ratio;
 
 #[path = "layout_fit.rs"]
 mod fit;
+#[path = "layout_min_grow.rs"]
+mod min_grow;
 #[path = "layout_minimum.rs"]
 mod minimum;
 #[path = "layout_scroll.rs"]
@@ -37,6 +39,7 @@ mod scroll_policy;
 mod swap;
 
 use self::fit::fits_node;
+pub(crate) use self::min_grow::MinimumRefusal;
 #[cfg(test)]
 use self::minimum::leaf_minimum;
 use self::minimum::Minimums;
@@ -417,6 +420,10 @@ pub struct Layouts {
     /// removal, leaf swap, or workspace-content swap cannot make an old
     /// split path silently address an unrelated node.
     topology_revision: u64,
+    /// Last minimum-size refusal per surface that changed nothing (see
+    /// `make_room_for_minimum`), so identical commits skip the layout work.
+    #[allow(clippy::mutable_key_type)]
+    minimum_refusals: HashMap<WlSurface, u64>,
 }
 
 impl Layouts {
@@ -591,6 +598,7 @@ impl Layouts {
             .is_some_and(|layout| layout.remove(surface));
         debug_assert!(removed, "layout owner index must point at the owning tree");
         self.owners.remove(surface);
+        self.minimum_refusals.remove(surface);
         self.scroll.forget(surface);
         if !removed {
             return;
@@ -1150,34 +1158,6 @@ impl Layouts {
         self.trees
             .get(&(output.to_string(), workspace))?
             .ratio_at(path)
-    }
-
-    /// Grows the nearest BSP split around `surface` by `delta_pixels` on
-    /// `axis`. Used when a client's XDG minimum size is larger than the slot
-    /// the layout produced: a real layout constraint should resize the tree,
-    /// not eject the window into floating. Master/cascade/Scroll return false.
-    pub(crate) fn resize_target_by(
-        &mut self,
-        output: &str,
-        workspace: u32,
-        area: Rectangle<i32, Logical>,
-        surface: &WlSurface,
-        axis: Axis,
-        delta_pixels: f64,
-    ) -> bool {
-        if self.scroll.config.is_some() || self.algorithm(output, workspace) != LayoutAlgorithm::Bsp
-        {
-            return false;
-        }
-        let bias = self.split_bias;
-        let Some(layout) = self.trees.get_mut(&(output.to_string(), workspace)) else {
-            return false;
-        };
-        let changed = layout.resize_target_by(surface, area, bias, axis, delta_pixels);
-        if changed {
-            self.bump_topology_revision();
-        }
-        changed
     }
 
     pub fn set_ratio(&mut self, output: &str, workspace: u32, path: &[Side], ratio: f32) {
