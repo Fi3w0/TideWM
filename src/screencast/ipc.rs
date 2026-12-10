@@ -275,6 +275,16 @@ fn live_window_app_id(state: &Tide, window_id: u64) -> Option<String> {
 pub(crate) fn session_json(state: &Tide, info: &ScreencastSessionInfo) -> serde_json::Value {
     let (kind, target) = match &info.source {
         ScreencastSource::Output(name) => ("output", json!({ "output": name })),
+        ScreencastSource::Region { output, region } => (
+            "region",
+            json!({
+                "output": output,
+                "x": region.x,
+                "y": region.y,
+                "width": region.width,
+                "height": region.height,
+            }),
+        ),
         ScreencastSource::Window(window_id) => {
             let app_id =
                 live_window_app_id(state, *window_id).or_else(|| info.window_app_id.clone());

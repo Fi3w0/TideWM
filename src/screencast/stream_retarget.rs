@@ -74,7 +74,7 @@ impl Retargeter {
         if !resized && !moved {
             return;
         }
-        let window = matches!(request.source, ScreencastSource::Window(_));
+        let shared_memory_only = dmabuf_caps::for_source(&request.source).is_none();
         *self.source.borrow_mut() = request.source;
         self.target.switch_source();
         let renegotiate = {
@@ -82,8 +82,7 @@ impl Retargeter {
             // An output cast with `block_capture` layers needs the CPU
             // readback that blacks them out, so DMA-BUF goes with a move
             // onto such an output.
-            let dmabuf_lost =
-                dmabuf_caps::current(window).is_none() && !pool.modifiers().is_empty();
+            let dmabuf_lost = shared_memory_only && !pool.modifiers().is_empty();
             if dmabuf_lost {
                 pool.disable_dmabuf("the new source needs shared memory");
             }

@@ -20,6 +20,8 @@ pub(crate) fn resolve_choice<'a>(
         RestoreTarget::Monitor(stored) => resolve_monitor(choices, stored),
         RestoreTarget::Window { app_id } => resolve_window(choices, app_id),
         RestoreTarget::Virtual => resolve_virtual(choices),
+        // A region is its monitor narrowed; see `take_restored_choices`.
+        RestoreTarget::Region { .. } => None,
     }
 }
 

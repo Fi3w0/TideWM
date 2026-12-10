@@ -18,7 +18,7 @@ const ALL_TYPES: u32 = MONITOR | WINDOW | VIRTUAL;
 /// The portal's response channel and, when a chooser took the request, the
 /// channel its worker reports on.
 type Started = (
-    Receiver<Option<SourceChoice>>,
+    Receiver<Option<Vec<SourceChoice>>>,
     Option<Receiver<(u64, Finished)>>,
 );
 
@@ -26,6 +26,8 @@ struct Harness {
     fixture: Fixture,
     dir: std::path::PathBuf,
     runs: u32,
+    /// Whether the portal request takes several sources.
+    multiple: bool,
 }
 
 impl Harness {
@@ -39,6 +41,7 @@ impl Harness {
             fixture,
             dir,
             runs: 0,
+            multiple: false,
         }
     }
 
@@ -67,7 +70,8 @@ impl Harness {
             ALL_TYPES,
             PickerPrompt {
                 app_id: Some("org.test.Recorder".into()),
-                persist: false,
+                multiple: self.multiple,
+                ..Default::default()
             },
             choices,
             tx,
@@ -87,7 +91,7 @@ impl Harness {
 
     /// Runs a chooser to completion and applies its result like the
     /// compositor's event loop does.
-    fn run(&mut self, script: &str) -> Receiver<Option<SourceChoice>> {
+    fn run(&mut self, script: &str) -> Receiver<Option<Vec<SourceChoice>>> {
         let (rx, done) = self.start(script);
         let (token, result) = done
             .expect("a chooser was configured")
@@ -120,6 +124,15 @@ printf '{"version":1,"selections":[{"kind":"monitor","output":"%s"}],"remember":
 const PICK_VIRTUAL: &str = r#"cat >/dev/null
 echo '{"version":1,"selections":[{"kind":"virtual"}]}'
 "#;
+const PICK_REGION: &str = r#"cat > "$REQUEST"
+name=$(sed 's/.*"outputs":\[{"name":"\([^"]*\)".*/\1/' "$REQUEST")
+printf '{"version":1,"selections":[{"kind":"region","output":"%s","x":900,"y":100,"width":300,"height":200}]}\n' "$name"
+"#;
+const PICK_MONITOR_AND_WINDOW: &str = r#"cat > "$REQUEST"
+name=$(sed 's/.*"outputs":\[{"name":"\([^"]*\)".*/\1/' "$REQUEST")
+id=$(sed 's/.*"windows":\[{"id":\([0-9]*\).*/\1/' "$REQUEST")
+printf '{"version":1,"selections":[{"kind":"monitor","output":"%s"},{"kind":"window","id":%s}]}\n' "$name" "$id"
+"#;
 const CANCEL: &str = r#"cat >/dev/null
 echo '{"version":1,"cancelled":true}'
 "#;
@@ -142,7 +155,8 @@ fn a_chooser_picks_a_window_a_monitor_or_the_virtual_display() {
     let chosen = rx
         .try_recv()
         .expect("the portal was answered")
-        .expect("a source");
+        .expect("a source")
+        .remove(0);
     let window_id = harness
         .fixture
         .state
@@ -174,14 +188,24 @@ fn a_chooser_picks_a_window_a_monitor_or_the_virtual_display() {
         harness.fixture.state.config.screencast.chooser_timeout_ms
     );
 
-    let monitor = harness.run(PICK_MONITOR).try_recv().unwrap().unwrap();
+    let monitor = harness
+        .run(PICK_MONITOR)
+        .try_recv()
+        .unwrap()
+        .unwrap()
+        .remove(0);
     assert_eq!(monitor.source_type, MONITOR);
     assert_eq!(
         monitor.source,
         ScreencastSource::Output(sent.outputs[0].name.clone())
     );
 
-    let virtual_display = harness.run(PICK_VIRTUAL).try_recv().unwrap().unwrap();
+    let virtual_display = harness
+        .run(PICK_VIRTUAL)
+        .try_recv()
+        .unwrap()
+        .unwrap()
+        .remove(0);
     assert_eq!(virtual_display.source_type, VIRTUAL);
     println!("chooser selections checked");
 }
@@ -201,7 +225,7 @@ fn a_cancel_from_the_chooser_is_a_cancel_not_a_failure() {
     let mut harness = Harness::new();
     let rx = harness.run(CANCEL);
     assert_eq!(
-        rx.try_recv().unwrap().map(|choice| choice.source_type),
+        rx.try_recv().unwrap().map(|choices| choices[0].source_type),
         None
     );
     assert!(
@@ -332,7 +356,7 @@ fn no_chooser_command_leaves_the_request_to_the_built_in_picker() {
     harness
         .fixture
         .state
-        .open_screencast_picker(ALL_TYPES, None, None, false, tx);
+        .open_screencast_picker(ALL_TYPES, Default::default(), Vec::new(), tx);
     assert!(harness.fixture.state.screencast_picker.is_some());
     assert!(!harness
         .fixture
@@ -375,15 +399,20 @@ fn restore_token_skips_the_picker_only_when_it_resolves() {
         .expect("monitor choices carry an identity");
 
     let (tx, rx) = mpsc::sync_channel(1);
-    state.open_screencast_picker(ALL_TYPES, None, Some(monitor_token.clone()), false, tx);
+    state.open_screencast_picker(
+        ALL_TYPES,
+        Default::default(),
+        vec![monitor_token.clone()],
+        tx,
+    );
     let answered = rx.try_recv().expect("the token answers at once");
-    assert_eq!(answered.expect("a source").source_type, MONITOR);
+    assert_eq!(answered.expect("a source")[0].source_type, MONITOR);
     assert!(state.screencast_picker.is_none());
 
     // A window nobody has open resolves to nothing: the picker opens.
     let missing = RestoreTarget::window("org.test.not-running").unwrap();
     let (tx, rx) = mpsc::sync_channel(1);
-    state.open_screencast_picker(ALL_TYPES, None, Some(missing), false, tx);
+    state.open_screencast_picker(ALL_TYPES, Default::default(), vec![missing], tx);
     assert!(rx.try_recv().is_err());
     assert!(state.screencast_picker.is_some());
 
@@ -391,7 +420,7 @@ fn restore_token_skips_the_picker_only_when_it_resolves() {
     state.screencast_picker = None;
     state.config.screencast.restore = false;
     let (tx, rx) = mpsc::sync_channel(1);
-    state.open_screencast_picker(ALL_TYPES, None, Some(monitor_token), false, tx);
+    state.open_screencast_picker(ALL_TYPES, Default::default(), vec![monitor_token], tx);
     assert!(rx.try_recv().is_err());
     assert!(state.screencast_picker.is_some());
     println!("restore token checked");
@@ -448,4 +477,65 @@ fn the_example_script_speaks_the_protocol() {
             None => assert_eq!(verdict, protocol::Verdict::Cancelled),
         }
     }
+}
+
+#[test]
+fn a_chooser_picks_a_region_or_several_sources() {
+    if run_isolated(
+        "TIDEWM_CHOOSER_REGION_CHILD",
+        concat!(
+            module_path!(),
+            "::a_chooser_picks_a_region_or_several_sources"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let mut harness = Harness::new();
+
+    // The fixture output is 1000x600 at scale 1; the region hangs over its
+    // right edge, so the stream gets the 100 pixels on it.
+    let region = harness.run(PICK_REGION).try_recv().unwrap().unwrap();
+    let sent: Request =
+        serde_json::from_slice(&std::fs::read(harness.request_path()).unwrap()).unwrap();
+    assert!(sent.regions && !sent.multiple);
+    assert_eq!(region.len(), 1);
+    let ScreencastSource::Region {
+        output,
+        region: rect,
+    } = &region[0].source
+    else {
+        panic!("a region source, got {:?}", region[0].source);
+    };
+    assert_eq!(output, &sent.outputs[0].name);
+    assert_eq!(
+        (rect.x, rect.y, rect.width, rect.height),
+        (900, 100, 100, 200)
+    );
+    assert_eq!((region[0].width, region[0].height), (100, 200));
+    assert_eq!(region[0].source_type, MONITOR);
+    assert!(matches!(
+        region[0].identity,
+        Some(crate::screencast::restore::RestoreTarget::Region { .. })
+    ));
+
+    // Two selections are a fallback to the built-in picker for a request
+    // that wants one source.
+    let rx = harness.run(PICK_MONITOR_AND_WINDOW);
+    assert!(rx.try_recv().is_err(), "the built-in picker took over");
+    assert!(harness.fixture.state.screencast_picker.is_some());
+    harness.fixture.state.screencast_picker = None;
+
+    harness.multiple = true;
+    let both = harness
+        .run(PICK_MONITOR_AND_WINDOW)
+        .try_recv()
+        .unwrap()
+        .unwrap();
+    let sent: Request =
+        serde_json::from_slice(&std::fs::read(harness.request_path()).unwrap()).unwrap();
+    assert!(sent.multiple);
+    let kinds: Vec<u32> = both.iter().map(|choice| choice.source_type).collect();
+    assert_eq!(kinds, vec![MONITOR, WINDOW]);
+    println!("region and multiple selections checked");
 }

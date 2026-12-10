@@ -4,7 +4,7 @@
 //! lives in `visual::source_picker`; its live thumbnails are fed from
 //! `picker_thumbs`.
 
-use std::{sync::mpsc, time::Instant};
+use std::time::Instant;
 
 use smithay::{
     backend::input::{Axis, InputBackend, InputTime, PointerAxisEvent},
@@ -15,8 +15,11 @@ use smithay::{
 
 use super::{
     app_info::AppDirectory,
-    chooser::{offer::build_choices, PickerPrompt, MONITOR, VIRTUAL},
-    ScreencastSource, SourceChoice,
+    chooser::{
+        offer::{build_choices, region_choice},
+        PickerPrompt, MONITOR, VIRTUAL,
+    },
+    PickResponse, ScreencastSource, SourceChoice,
 };
 use crate::{
     source_picker::{CardText, PickerAction, PickerSetup, SourcePicker},
@@ -29,15 +32,13 @@ const MAX_CARD_TEXT: usize = 512;
 impl Tide {
     /// Answers a portal `Start`: a restore token or a single source answers
     /// at once, a configured chooser may take it, and otherwise the
-    /// built-in picker opens. `persist` is whether the request asked for a
-    /// restore token.
+    /// built-in picker opens.
     pub(crate) fn open_screencast_picker(
         &mut self,
         source_types: u32,
-        app_id: Option<String>,
-        restore: Option<super::restore::RestoreTarget>,
-        persist: bool,
-        response: mpsc::SyncSender<Option<SourceChoice>>,
+        prompt: PickerPrompt,
+        restore: Vec<super::restore::RestoreTarget>,
+        response: PickResponse,
     ) {
         // Replacing a stale picker cancels its pending portal request.
         self.screencast_picker.take();
@@ -55,22 +56,28 @@ impl Tide {
             return;
         };
 
-        let mut choices = build_choices(
+        let choices = build_choices(
             self,
             source_types,
             &ui_output,
             (ui_mode.size.w, ui_mode.size.h),
         );
-        if let Some(restored) = super::restore::take_restored_choice(
+        if let Some(restored) = super::restore::take_restored_choices(
             &choices,
-            restore.as_ref(),
+            &restore,
             self.config.screencast.restore,
+            prompt.multiple,
+            |monitor, region| region_choice(self, monitor, region),
         ) {
             let _ = response.send(Some(restored));
             return;
         }
-        if choices.len() == 1 {
-            let _ = response.send(choices.pop());
+        // One source answers at once, unless a configured chooser could
+        // narrow a monitor to a region (the built-in picker cannot).
+        let chooser = self.config.screencast.chooser_ipc
+            || !self.config.screencast.chooser_cmd.trim().is_empty();
+        if choices.len() == 1 && !(chooser && source_types & MONITOR != 0) {
+            let _ = response.send(Some(choices));
             return;
         }
         if choices.is_empty() {
@@ -79,7 +86,6 @@ impl Tide {
         }
         // An external chooser, when configured, takes the request. It hands
         // it back here if it cannot run.
-        let prompt = PickerPrompt { app_id, persist };
         let Some(handoff) = self.start_screencast_chooser(source_types, prompt, choices, response)
         else {
             return;
@@ -93,7 +99,7 @@ impl Tide {
     pub(crate) fn show_builtin_screencast_picker(
         &mut self,
         choices: Vec<SourceChoice>,
-        response: mpsc::SyncSender<Option<SourceChoice>>,
+        response: PickResponse,
         prompt: PickerPrompt,
     ) {
         self.screencast_picker.take();
@@ -156,7 +162,10 @@ impl Tide {
                     icon: None,
                     desk: None,
                 },
-                (ScreencastSource::Output(name), _) => {
+                (
+                    ScreencastSource::Output(name) | ScreencastSource::Region { output: name, .. },
+                    _,
+                ) => {
                     let output = self.output_by_name(name);
                     CardText {
                         title: output

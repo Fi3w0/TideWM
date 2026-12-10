@@ -37,6 +37,8 @@ pub const MAX_WINDOWS: usize = 256;
 pub const MAX_TEXT_CHARS: usize = 256;
 /// Most selections a response may carry.
 pub const MAX_SELECTIONS: usize = 16;
+/// Longest region edge, in logical pixels.
+pub const MAX_REGION_EDGE: u32 = 32_768;
 
 /// Embedded for `tidectl chooser-schema` and the drift tests.
 #[allow(dead_code)]
@@ -128,9 +130,22 @@ pub struct VirtualDisplay {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Selection {
-    Monitor { output: String },
-    Window { id: u64 },
+    Monitor {
+        output: String,
+    },
+    Window {
+        id: u64,
+    },
     Virtual,
+    /// A rectangle of an offered monitor, in logical pixels from its
+    /// top-left corner. The part on the monitor is streamed.
+    Region {
+        output: String,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -140,9 +155,12 @@ pub struct Request {
     pub kind: String,
     pub app: App,
     pub source_types: Vec<SourceKind>,
-    /// Whether more than one selection is accepted. TideWM streams one
-    /// source per portal session today, so this is false.
+    /// Whether more than one selection is accepted: the application asked
+    /// for several streams.
     pub multiple: bool,
+    /// Whether a `region` of an offered monitor may be selected.
+    #[serde(default)]
+    pub regions: bool,
     pub cursor_modes: Vec<CursorMode>,
     pub remember: Remember,
     /// The source a picker should highlight first.
@@ -221,6 +239,26 @@ impl Request {
             Selection::Virtual => {
                 self.source_types.contains(&SourceKind::Virtual) && self.virtual_display.is_some()
             }
+            Selection::Region {
+                output,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let edge = 1..=MAX_REGION_EDGE;
+                self.regions
+                    && self.source_types.contains(&SourceKind::Monitor)
+                    && edge.contains(width)
+                    && edge.contains(height)
+                    && self
+                        .outputs
+                        .iter()
+                        .find(|candidate| &candidate.name == output)
+                        .is_some_and(|candidate| {
+                            region_overlaps(candidate, *x, *y, *width, *height)
+                        })
+            }
         }
     }
 
@@ -255,6 +293,19 @@ impl Request {
             }
         }
     }
+}
+
+/// Whether a region overlaps `output`'s logical area (its pixel size over
+/// its scale).
+fn region_overlaps(output: &OutputInfo, x: i32, y: i32, width: u32, height: u32) -> bool {
+    let scale = Some(output.scale)
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .unwrap_or(1.0);
+    let (x, y) = (f64::from(x), f64::from(y));
+    x < f64::from(output.width) / scale
+        && y < f64::from(output.height) / scale
+        && x + f64::from(width) > 0.0
+        && y + f64::from(height) > 0.0
 }
 
 fn cut(text: &mut String) {
@@ -310,6 +361,10 @@ fn describe(selection: &Selection) -> String {
         }
         Selection::Window { id } => format!("window {id}"),
         Selection::Virtual => "the virtual display".to_string(),
+        Selection::Region { output, .. } => {
+            let name: String = output.chars().take(64).collect();
+            format!("a region of monitor {name:?}")
+        }
     }
 }
 
