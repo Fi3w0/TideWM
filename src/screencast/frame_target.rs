@@ -24,7 +24,7 @@ pub struct FrameTarget {
 }
 
 impl FrameTarget {
-    pub(super) fn new(mode: CursorMode) -> Self {
+    pub(crate) fn new(mode: CursorMode) -> Self {
         Self {
             frame: Arc::new(Mutex::new(None)),
             draw_cursor: mode.draws_cursor(),
