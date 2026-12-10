@@ -63,32 +63,6 @@ impl Tide {
         self.switch_workspace(&output, workspace);
     }
 
-    /// Moves the focused window to another workspace (no-op under Ocean).
-    pub(super) fn run_move_to_workspace(&mut self, workspace: WorkspaceRef) {
-        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
-            tracing::warn!(
-                ?workspace,
-                "move-to-workspace has no Ocean meaning; window dredge belongs to S4"
-            );
-            return;
-        }
-        self.move_to_workspace_action(workspace);
-    }
-
-    /// `move-to-workspace-follow`: moves the focused window like
-    /// `move-to-workspace`, then reveals its workspace and keeps it focused.
-    /// The switch is immediate, as `focus-window` does it.
-    pub(super) fn run_move_to_workspace_follow(&mut self, workspace: WorkspaceRef) {
-        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
-            tracing::warn!(
-                ?workspace,
-                "move-to-workspace-follow has no Ocean meaning; window dredge belongs to S4"
-            );
-            return;
-        }
-        self.move_to_workspace_follow_action(workspace);
-    }
-
     /// Swaps the active workspace on the primary output with another named output.
     pub(super) fn run_swap_workspaces_with_output(&mut self, name: String) {
         let Some(this_output) = self.primary_output() else {

@@ -230,6 +230,19 @@ bind $mod+P:cooldown=1000 { spawn:wlogout }
 
 An unknown, repeated or clashing flag pushes a config warning and skips that bind.
 
+### Window scopes in binds
+
+A window action normally acts on the focused window. Prefix it with `on <criteria>:` to act on the windows the criteria pick instead, the same string `tidectl` and the IPC `action` request take:
+
+```wave
+bind $mod+Shift+F { "on app=firefox: close-window" }
+bind $mod+M { "on app=mpv: focus-window" }
+bind $mod+Shift+K { "on app=kitty focused=no: close-window" }
+bind $mod+X { "on title='Inbox: Mail': move-to-workspace:9" }
+```
+
+`action("on app=mpv: focus-window")` in an `on "event"` handler or a timer callback works the same way. Quote the whole action (it has spaces) and use single quotes for a value with spaces or a `:` inside it. Criteria are `id`, `app`, `app_regex`, `title`, `title_regex`, `tag`, `pid`, `output`, `workspace` and the flags `focused`, `urgent`, `floating`, `tiled`, `xwayland`, all of which must hold. Most window actions run on every match; `focus-window` (no id), `move-to-workspace-follow` and any scope with `pick=recent` take the most recently focused match only. A bind with an invalid scope is skipped with a config warning that says what is wrong. Workspace, monitor and global actions take no scope. DOCUMENTATION.md, Window scopes, has the full grammar.
+
 ### Pointer binds
 
 A combo can end in a pointer button instead of a key: `BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`, `BTN_SIDE`, `BTN_EXTRA`, `BTN_FORWARD`, `BTN_BACK` or `BTN_TASK` (case-insensitive). At least one modifier is required, so a bind never takes ordinary clicks. A flag suffix, in the style of `:hold`, says when it fires:

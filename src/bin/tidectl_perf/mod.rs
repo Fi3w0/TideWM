@@ -50,6 +50,19 @@ pub fn print_perf_summary(first: &Value, snap: &Value, cpu_pct: Option<f64>, wal
     if let Some(t) = threads {
         println!("  threads:    {:>7}", t);
     }
+    if let Some(fds) = snap.get("fds").filter(|value| value.is_object()) {
+        let number = |key| fds.get(key).and_then(Value::as_u64);
+        match (number("open"), number("soft_limit")) {
+            (Some(open), Some(soft)) => println!(
+                "  open fds:   {:>7} of {} (hard {})",
+                open,
+                soft,
+                number("hard_limit").map_or_else(|| "?".to_string(), |hard| hard.to_string()),
+            ),
+            (Some(open), None) => println!("  open fds:   {:>7}", open),
+            _ => {}
+        }
+    }
     println!(
         "  backend:    {:>7}   engine: {}   profile: {}",
         snap.get("backend").and_then(Value::as_str).unwrap_or("?"),

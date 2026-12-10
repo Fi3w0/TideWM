@@ -103,8 +103,10 @@ pub(super) fn parse_wheel_bind(
         ));
     }
     let Some(parsed) = parse_action(action) else {
-        return skip(format!(
-            "Unknown action \"{action}\" for wheel bind \"{combo}\", skipped"
+        return skip(super::window_scope::unparsed_bind_warning(
+            "wheel bind",
+            action,
+            combo,
         ));
     };
     Some(WheelBind {

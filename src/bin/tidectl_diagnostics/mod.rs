@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 mod config_check;
+mod fd_check;
 mod nvidia_profile;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -118,6 +119,7 @@ pub fn run_checks(socket_override: Option<&Path>) -> (Vec<Check>, Option<Diagnos
         .map(Path::to_path_buf)
         .map(Ok)
         .unwrap_or_else(find_socket);
+    let socket_path = socket.as_ref().ok().cloned();
     let (diagnostics, mut checks) = match socket {
         Ok(path) => match request(&path, &json!({ "request": "diagnostics" })) {
             Ok(json) => {
@@ -505,6 +507,13 @@ pub fn run_checks(socket_override: Option<&Path>) -> (Vec<Check>, Option<Diagnos
                 "could not find compositor process for PSS".to_string(),
             )),
         }
+    }
+
+    // --- File descriptors ---------------------------------------------------------------
+    // Runs whenever the socket's process is alive, answering IPC or not:
+    // descriptor exhaustion is exactly when the compositor stops answering.
+    if let Some(check) = socket_path.as_deref().and_then(fd_check::check) {
+        checks.push(check);
     }
 
     (checks, diagnostics)

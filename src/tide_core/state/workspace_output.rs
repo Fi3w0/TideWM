@@ -81,13 +81,10 @@ impl Tide {
         }
     }
 
-    /// `Action::MoveToWorkspace` for Classic/Scroll: moves the focused window
-    /// onto `workspace_rule { output }` when connected, else keeps its output.
-    pub(crate) fn move_to_workspace_action(&mut self, target: WorkspaceRef) {
+    /// `Action::MoveToWorkspace` for Classic/Scroll: moves `surface` onto
+    /// `workspace_rule { output }` when connected, else keeps its output.
+    pub(crate) fn move_to_workspace_action(&mut self, surface: &WlSurface, target: WorkspaceRef) {
         let Some(workspace) = self.resolve_workspace_ref(&target) else {
-            return;
-        };
-        let Some(surface) = self.focused_window_surface() else {
             return;
         };
         if let Some(bound) = self.workspace_rule_output(workspace) {
@@ -95,38 +92,39 @@ impl Tide {
                 .spatial
                 .workspaces
                 .layout
-                .output_of(&surface)
+                .output_of(surface)
                 .map(str::to_string)
                 .or_else(|| {
                     self.spatial
                         .workspaces
                         .floating_workspace
-                        .get(&surface)
+                        .get(surface)
                         .map(|tag| tag.output.clone())
                 });
             if current_output.as_deref() != Some(bound.name().as_str()) {
-                self.move_window_to_output_workspace(&surface, &bound, workspace);
+                self.move_window_to_output_workspace(surface, &bound, workspace);
                 return;
             }
         }
-        self.move_to_workspace(&surface, workspace);
+        self.move_to_workspace(surface, workspace);
     }
 
     /// `Action::MoveToWorkspaceFollow`: `move_to_workspace_action`, then
-    /// reveal the moved window's workspace and keep it focused. When the move
+    /// reveal the moved window's workspace and focus it. When the move
     /// crossed to another monitor (`workspace_rule { output }`) the pointer
     /// comes along, as in `focus_monitor`, so focus-follows-mouse does not
     /// hand focus back to the monitor the window left.
-    pub(crate) fn move_to_workspace_follow_action(&mut self, target: WorkspaceRef) {
+    pub(crate) fn move_to_workspace_follow_action(
+        &mut self,
+        surface: &WlSurface,
+        target: WorkspaceRef,
+    ) {
         if self.resolve_workspace_ref(&target).is_none() {
             return;
         }
-        let Some(surface) = self.focused_window_surface() else {
-            return;
-        };
         let before = self.primary_output();
-        self.move_to_workspace_action(target);
-        self.activate_toplevel(&surface);
+        self.move_to_workspace_action(surface, target);
+        self.activate_toplevel(surface);
         if let Some(after) = self
             .focused_output()
             .filter(|after| Some(after) != before.as_ref())
@@ -186,7 +184,7 @@ impl Tide {
             if current == from_active {
                 self.space.unmap_elem(&window);
                 self.retile();
-                self.refocus_after_hide(&from_name);
+                self.refocus_after_moving_away(surface, &from_name);
             } else {
                 self.retile();
             }
@@ -249,7 +247,7 @@ impl Tide {
             self.space.unmap_elem(&window);
         }
         if current == from_active {
-            self.refocus_after_hide(&from_name);
+            self.refocus_after_moving_away(surface, &from_name);
         }
         self.refresh_ext_workspaces();
         self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged {

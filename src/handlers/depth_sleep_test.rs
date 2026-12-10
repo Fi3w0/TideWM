@@ -238,10 +238,10 @@ fn busy_windows_never_sleep() {
         }),
         ("fullscreen", |f, surface, on| {
             if on {
-                f.state.toggle_fullscreen();
+                f.state.toggle_fullscreen(surface.clone());
                 assert!(f.state.fullscreen.contains_key(surface));
             } else {
-                f.state.toggle_fullscreen();
+                f.state.toggle_fullscreen(surface.clone());
             }
         }),
         ("audio stream", |f, _, on| {

@@ -76,3 +76,15 @@ pub(super) fn parse_simple_chord(combo: &str) -> Option<(Mods, Keysym)> {
     let keysym = xkb::keysym_from_name(&key_name?, xkb::KEYSYM_CASE_INSENSITIVE);
     (keysym.raw() != 0).then_some((mods, keysym))
 }
+
+/// Keys almost never meant to be bound bare (no modifier) in the base
+/// keybind table: doing so steals that key from every focused client,
+/// including plain typing. Single ASCII letters/digits plus the common
+/// editing keys. Deliberately excludes F-keys, media keys, and arrows,
+/// which are commonly and safely bound bare.
+pub(super) fn is_typing_key(key_name: &str) -> bool {
+    match key_name.to_lowercase().as_str() {
+        "return" | "enter" | "kp_enter" | "tab" | "space" | "backspace" | "escape" => true,
+        name => name.chars().count() == 1 && name.chars().next().unwrap().is_ascii_alphanumeric(),
+    }
+}
