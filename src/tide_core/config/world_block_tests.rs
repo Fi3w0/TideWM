@@ -871,6 +871,7 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
         &[
             assign("shared_canvas", "true"),
             assign("freeform_windows", "false"),
+            assign("placement", "reef"),
             assign("smart_tiling", "false"),
             assign("smart_tiling_preserve_size", "false"),
             assign("canvas_pan_button", "middle"),
@@ -893,6 +894,7 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
     );
     assert!(ocean.shared_canvas);
     assert!(!ocean.freeform_windows);
+    assert!(!ocean.places_beside());
     assert!(!ocean.smart_tiling);
     assert!(!ocean.smart_tiling_preserve_size);
     assert_eq!(ocean.canvas_pan_button, OceanPanButton::Middle);
@@ -1216,4 +1218,16 @@ fn scroll_preset_lists_sort_dedup_and_reject_bad_lists() {
         )],
     );
     assert_eq!(scroll.preset_widths.as_slice().len(), 16);
+}
+
+#[test]
+fn ocean_placement_defaults_to_beside_and_ignores_unknown_values() {
+    let mut ocean = OceanConfig::default();
+    assert!(ocean.places_beside());
+    apply_ocean_block(&mut ocean, &[assign("placement", "reef")]);
+    assert!(!ocean.places_beside());
+    apply_ocean_block(&mut ocean, &[assign("placement", "nowhere")]);
+    assert!(!ocean.places_beside());
+    apply_ocean_block(&mut ocean, &[assign("placement", "beside")]);
+    assert!(ocean.places_beside());
 }

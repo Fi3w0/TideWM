@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "ocean_placement.rs"]
+mod ocean_placement;
+pub use ocean_placement::OceanPlacement;
+
 /// Which tiling geometry a workspace uses (see `layout::Layouts::layout`).
 /// Not `Deserialize` -- like `Action`, this is resolved from the same
 /// string syntax binds/the `default_layout` config key use (see
@@ -647,6 +651,9 @@ pub struct OceanConfig {
     /// into a freely placed world rectangle. Reefs remain available as local
     /// tiling zones through the ordinary toggle-floating action.
     pub freeform_windows: bool,
+    /// Where a newly mapped window goes: beside the focused one (default) or
+    /// tiled into a reef.
+    pub placement: OceanPlacement,
     /// Keeps tiled Ocean move drags inside the reef and reattaches floating
     /// windows released near an existing tile.
     pub smart_tiling: bool,
@@ -689,6 +696,7 @@ impl Default for OceanConfig {
             shared_canvas: false,
             camera_step: 480,
             freeform_windows: true,
+            placement: OceanPlacement::default(),
             smart_tiling: true,
             smart_tiling_preserve_size: true,
             canvas_pan_button: OceanPanButton::Left,
@@ -1522,6 +1530,13 @@ pub(super) fn apply_ocean_block(cfg: &mut OceanConfig, body: &[waves::Entry]) {
                     },
                     "freeform_windows" => {
                         set_bool(&mut cfg.freeform_windows, "ocean.freeform_windows", value)
+                    },
+                    "placement" => match OceanPlacement::parse(value) {
+                        Some(placement) => cfg.placement = placement,
+                        None => tracing::warn!(
+                            value,
+                            "Expected ocean.placement beside or reef, ignoring"
+                        ),
                     },
                     "smart_tiling" => {
                         set_bool(&mut cfg.smart_tiling, "ocean.smart_tiling", value)
