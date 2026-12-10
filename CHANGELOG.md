@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Classic tiles no longer grow or reshuffle for a window's minimum size: every tile gets its fair share, as in sway, i3 and Hyprland. A window that wants to be larger than its tile is clipped to it, so it never covers its neighbours or takes their clicks, also while it moves or fades out. Crowded workspaces settle at once. Capturing or sharing that window still shows it whole, and floating windows keep their minimum size.
 - Numbers outside a setting's allowed range are still moved to the nearest limit, but now each one shows a config warning naming the key, the value you wrote and the value used (effects, animations, shadows, frost, ripple, physics, overview and window rules). Ranges are unchanged.
 - Window scopes: `on <criteria>: <action>` runs a window action on windows other than the focused one, from binds, `tidectl` and Wave alike, e.g. `on app=firefox: close-window` or `on app=mpv: focus-window`. Criteria: `id`, `app`, `app_regex`, `title`, `title_regex`, `tag`, `pid`, `output`, `workspace`, `focused`, `urgent`, `floating`, `tiled`, `xwayland`; `pick=recent` acts on the most recently used match only. A scoped move never steals focus from another monitor.
 - TideWM no longer runs out of file descriptors with around a hundred clients open (which dropped clients and disconnected the shell and wallpapers): it raises its open-file limit at startup, programs it starts keep the usual limit, and `tidectl perf` and `tidectl doctor` show descriptor usage.
