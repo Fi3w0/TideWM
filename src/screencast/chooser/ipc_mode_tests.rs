@@ -44,7 +44,7 @@ impl Rig {
             fixture.state.ipc.subscribers.insert(
                 1,
                 IpcSubscriber {
-                    _connection_lease: ConnectionLease::for_test(),
+                    _connection_lease: ConnectionLease::detached(),
                     stream: subscriber_end,
                     filter,
                     pending: VecDeque::new(),

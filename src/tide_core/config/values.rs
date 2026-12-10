@@ -199,13 +199,63 @@ fn decode_hex_rgba(hex: &str) -> Option<[f32; 4]> {
 
 pub(super) fn parse_f32_clamped(value: &str, min: f32, max: f32, key: &str) -> Option<f32> {
     match value.parse::<f32>() {
-        Ok(value) if value.is_finite() => Some(value.clamp(min, max)),
+        Ok(parsed) if parsed.is_finite() => Some(clamp_f32_warn(parsed, min, max, key)),
         _ => {
             tracing::warn!(value, key, "Expected a finite numeric value, ignoring");
             None
         }
     }
 }
+
+/// Clamps `value` into `min..=max` and says so, so an out-of-range number
+/// is a visible config warning and not a silent rewrite. `value` must be
+/// finite; callers reject NaN and infinity first.
+pub(super) fn clamp_f32_warn(value: f32, min: f32, max: f32, key: &str) -> f32 {
+    let clamped = value.clamp(min, max);
+    if clamped != value {
+        tracing::warn!(
+            key,
+            value,
+            min,
+            max,
+            "Value is outside the supported range, using {clamped}"
+        );
+    }
+    clamped
+}
+
+/// [`clamp_f32_warn`] for whole numbers (pixel gaps, counts).
+pub(super) fn clamp_i32_warn(value: i32, min: i32, max: i32, key: &str) -> i32 {
+    let clamped = value.clamp(min, max);
+    if clamped != value {
+        tracing::warn!(
+            key,
+            value,
+            min,
+            max,
+            "Value is outside the supported range, using {clamped}"
+        );
+    }
+    clamped
+}
+
+/// Parses an integer and clamps it into `min..=max`, warning when it had
+/// to. A non-number warns and returns `None`.
+pub(super) fn parse_i32_clamped(value: &str, min: i32, max: i32, key: &str) -> Option<i32> {
+    match value.trim().parse::<i32>() {
+        Ok(parsed) => Some(clamp_i32_warn(parsed, min, max, key)),
+        Err(_) => {
+            tracing::warn!(value, key, "Expected an integer, ignoring");
+            None
+        }
+    }
+}
+
+/// Pixel gap range shared by `gaps`, `workspace_gaps` and `output { gaps }`.
+/// A small negative gap (tiles overlapping by a few pixels) stays valid, and
+/// `parse_workspace_gaps` has a test for it; far larger ones invert tile
+/// rectangles. The upper bound matches the snap and Ocean gap clamps.
+pub(super) const GAP_RANGE: (i32, i32) = (-64, 256);
 
 /// Validates the platform-independent subset accepted by Unix `setenv`.
 /// Keeping this beside config lowering turns malformed Wave entries into a
@@ -251,6 +301,13 @@ pub(super) fn set_i32(field: &mut i32, key: &str, value: &str) {
     match value.parse() {
         Ok(n) => *field = n,
         Err(_) => tracing::warn!(key, value, "Expected an integer, ignoring"),
+    }
+}
+
+/// [`set_i32`] that clamps into `min..=max` and warns when it had to.
+pub(super) fn set_i32_clamped(field: &mut i32, key: &str, value: &str, min: i32, max: i32) {
+    if let Some(n) = parse_i32_clamped(value, min, max, key) {
+        *field = n;
     }
 }
 

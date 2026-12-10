@@ -29,12 +29,17 @@ use crate::split_ratio;
 
 #[path = "layout_fit.rs"]
 mod fit;
+#[path = "layout_minimum.rs"]
+mod minimum;
 #[path = "layout_scroll.rs"]
 mod scroll_policy;
 #[path = "layout_swap.rs"]
 mod swap;
 
 use self::fit::fits_node;
+#[cfg(test)]
+use self::minimum::leaf_minimum;
+use self::minimum::Minimums;
 
 #[derive(Clone)]
 enum Node {
@@ -207,7 +212,7 @@ impl BspLayout {
     ) -> Vec<(Window, Rectangle<i32, Logical>)> {
         let mut out = Vec::new();
         if let Some(root) = &self.root {
-            collect(root, area, bias, gap, &mut out);
+            collect(root, area, bias, &Minimums::of_tree(root, gap), &mut out);
         }
         for (_, rect) in &mut out {
             *rect = inset(*rect, gap);
@@ -1534,6 +1539,7 @@ fn collect_split_path(
     mut path: Vec<Side>,
     out: &mut Vec<PathSplit>,
 ) {
+    let minimums = Minimums::of_tree(node, 0);
     for next_side in target_path.iter().copied().map(Some).chain([None]) {
         let Node::Split {
             ratio,
@@ -1543,7 +1549,7 @@ fn collect_split_path(
         else {
             return;
         };
-        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, 0);
+        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, &minimums);
         out.push(PathSplit {
             path: path.clone(),
             axis,
@@ -1593,6 +1599,7 @@ fn collect_resize_splits(
     let Some(target_path) = find_path(node, target) else {
         return;
     };
+    let minimums = Minimums::of_tree(node, 0);
     let mut node = node;
     let mut path = Vec::with_capacity(target_path.len());
     for target_side in target_path {
@@ -1604,7 +1611,7 @@ fn collect_resize_splits(
         else {
             return;
         };
-        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, 0);
+        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, &minimums);
         let hit = SplitHit {
             output: String::new(),
             workspace: 0,
@@ -1642,6 +1649,7 @@ fn hit_test(
     bias: SplitBias,
     mut path: Vec<Side>,
 ) -> Option<SplitHit> {
+    let minimums = Minimums::of_tree(node, gap);
     loop {
         let Node::Split {
             ratio,
@@ -1652,7 +1660,7 @@ fn hit_test(
             return None;
         };
 
-        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, gap);
+        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, &minimums);
         let threshold = (gap as f64).max(4.0);
         let on_border = match axis {
             Axis::Horizontal => {
@@ -1717,7 +1725,7 @@ fn collect(
     node: &Node,
     area: Rectangle<i32, Logical>,
     bias: SplitBias,
-    gap: i32,
+    minimums: &Minimums,
     out: &mut Vec<(Window, Rectangle<i32, Logical>)>,
 ) {
     let mut pending = vec![(node, area)];
@@ -1729,7 +1737,7 @@ fn collect(
                 first,
                 second,
             } => {
-                let (_, first_area, second_area) = split_node(node, area, *ratio, bias, gap);
+                let (_, first_area, second_area) = split_node(node, area, *ratio, bias, minimums);
                 pending.push((second, second_area));
                 pending.push((first, first_area));
             }
@@ -1746,40 +1754,6 @@ fn collect_windows(node: &Node, out: &mut Vec<Window>) {
                 pending.push(second);
                 pending.push(first);
             }
-        }
-    }
-}
-
-/// A leaf's client-declared minimum footprint. Zero-sized minima are not a
-/// constraint; use one pixel so arithmetic stays well-formed.
-fn leaf_minimum(window: &Window) -> (i32, i32) {
-    let minimum = window
-        .toplevel()
-        .map(|toplevel| {
-            with_states(toplevel.wl_surface(), |states| {
-                let mut guard = states.cached_state.get::<SurfaceCachedState>();
-                guard.current().min_size
-            })
-        })
-        .unwrap_or_else(|| (0, 0).into());
-    (minimum.w.max(1), minimum.h.max(1))
-}
-
-/// Component-wise lower bound for a subtree. A split can choose either
-/// orientation, so taking the smaller width and height independently is
-/// deliberately optimistic; it is a feasibility hint for choosing the split
-/// axis, not a promised rectangle. The actual per-node choice below still
-/// falls back to the aspect-driven axis when neither orientation fits.
-fn subtree_minimum(node: &Node, gap: i32) -> (i32, i32) {
-    let gap = gap.max(0);
-    match node {
-        Node::Leaf(window) => leaf_minimum(window),
-        Node::Split { first, second, .. } => {
-            let (fw, fh) = subtree_minimum(first, gap);
-            let (sw, sh) = subtree_minimum(second, gap);
-            let horizontal = (fw.saturating_add(sw).saturating_add(gap), fh.max(sh));
-            let vertical = (fw.max(sw), fh.saturating_add(sh).saturating_add(gap));
-            (horizontal.0.min(vertical.0), horizontal.1.min(vertical.1))
         }
     }
 }
@@ -1804,13 +1778,13 @@ fn split_areas(
     area: Rectangle<i32, Logical>,
     ratio: f32,
     axis: Axis,
-    gap: i32,
+    minimums: &Minimums,
 ) -> (Rectangle<i32, Logical>, Rectangle<i32, Logical>) {
     let Node::Split { first, second, .. } = node else {
         return (area, area);
     };
-    let first_min = subtree_minimum(first, gap);
-    let second_min = subtree_minimum(second, gap);
+    let first_min = minimums.of(first);
+    let second_min = minimums.of(second);
     let ratio = clamp_split_ratio(axis, area, ratio, first_min, second_min);
     match axis {
         Axis::Horizontal => {
@@ -1844,7 +1818,7 @@ fn split_axis_for_node(
     node: &Node,
     area: Rectangle<i32, Logical>,
     bias: SplitBias,
-    gap: i32,
+    minimums: &Minimums,
 ) -> Axis {
     if matches!(bias, SplitBias::Horizontal | SplitBias::Vertical) {
         return split_axis(area, bias);
@@ -1857,10 +1831,12 @@ fn split_axis_for_node(
     else {
         return split_axis(area, bias);
     };
-    let (h_first, h_second) = split_areas(node, area, *ratio, Axis::Horizontal, gap);
-    let horizontal_fits = fits_node(first, h_first, gap) && fits_node(second, h_second, gap);
-    let (v_first, v_second) = split_areas(node, area, *ratio, Axis::Vertical, gap);
-    let vertical_fits = fits_node(first, v_first, gap) && fits_node(second, v_second, gap);
+    let (h_first, h_second) = split_areas(node, area, *ratio, Axis::Horizontal, minimums);
+    let horizontal_fits =
+        fits_node(first, h_first, minimums) && fits_node(second, h_second, minimums);
+    let (v_first, v_second) = split_areas(node, area, *ratio, Axis::Vertical, minimums);
+    let vertical_fits =
+        fits_node(first, v_first, minimums) && fits_node(second, v_second, minimums);
     match (horizontal_fits, vertical_fits) {
         (true, false) => Axis::Horizontal,
         (false, true) => Axis::Vertical,
@@ -1873,13 +1849,13 @@ fn split_node(
     area: Rectangle<i32, Logical>,
     ratio: f32,
     bias: SplitBias,
-    gap: i32,
+    minimums: &Minimums,
 ) -> (Axis, Rectangle<i32, Logical>, Rectangle<i32, Logical>) {
     let Node::Split { first, second, .. } = node else {
         return (split_axis(area, bias), area, area);
     };
-    let axis = split_axis_for_node(node, area, bias, gap);
-    let (first_area, second_area) = split_areas(node, area, ratio, axis, gap);
+    let axis = split_axis_for_node(node, area, bias, minimums);
+    let (first_area, second_area) = split_areas(node, area, ratio, axis, minimums);
     let _ = (first, second);
     (axis, first_area, second_area)
 }

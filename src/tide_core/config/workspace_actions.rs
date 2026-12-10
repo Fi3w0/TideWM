@@ -129,6 +129,8 @@ pub(crate) fn unparsed_action_error(action: &str) -> String {
         "invalid workspace name".to_string()
     } else if super::is_layer_visibility_action(action) {
         "usage: hide-layer|show-layer|toggle-layer <namespace> [output]".to_string()
+    } else if let Some(usage) = super::actions::window_action::usage_error(action) {
+        usage
     } else {
         format!("unknown action: {action}")
     }

@@ -1,6 +1,6 @@
 [package]
 name = "tidewm"
-version = "0.92.65"
+version = "0.92.70"
 edition = "2021"
 license = "GPL-3.0-or-later"
 # Floor: Smithay (since upstream 62ec78db) and mlua 0.12 both require Rust

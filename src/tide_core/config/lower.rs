@@ -151,10 +151,23 @@ pub(super) fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str
         "background_effect" => set_bool(&mut raw.background_effect, key, value),
         "builtin_wallpaper" => set_bool(&mut raw.builtin_wallpaper, key, value),
         "viscosity" => match parse_viscosity(value) {
-            Some(value) => raw.viscosity = value,
+            Some(parsed) => {
+                // `parse_viscosity` clamps; say so when it moved the number.
+                let raw_value = value.parse::<f64>().unwrap_or(parsed);
+                if raw_value != parsed {
+                    tracing::warn!(
+                        key,
+                        value,
+                        "Value is outside the supported range 0.0 to 4.0, using {parsed}"
+                    );
+                }
+                raw.viscosity = parsed;
+            }
             None => tracing::warn!(value, "Expected finite viscosity from 0.0 to 4.0, ignoring"),
         },
-        "backdrop_capture_scale" => set_i32(&mut raw.backdrop_capture_scale, key, value),
+        "backdrop_capture_scale" => {
+            set_i32_clamped(&mut raw.backdrop_capture_scale, key, value, 1, 4)
+        }
         "hardware_cursor" => set_bool(&mut raw.hardware_cursor, key, value),
         "cursor_always_visible" => set_bool(&mut raw.cursor_always_visible, key, value),
         "cursor_hide_after" => {
@@ -185,7 +198,7 @@ pub(super) fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str
                 "lua_memory_limit must be a size from 1MiB to just under 4GiB, keeping the default"
             ),
         },
-        "gaps" => set_i32(&mut raw.gaps, key, value),
+        "gaps" => set_i32_clamped(&mut raw.gaps, key, value, GAP_RANGE.0, GAP_RANGE.1),
         "layout" => raw.default_layout = value.to_string(),
         "adaptive_sync" | "vrr" | "variable_refresh_rate" => raw.adaptive_sync = value.to_string(),
         "allow_tearing" => set_bool(&mut raw.allow_tearing, key, value),

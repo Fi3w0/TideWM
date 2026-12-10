@@ -74,7 +74,7 @@ That is the whole grammar. There is no "rest of the line is the value" rule, so 
 Values are typed:
 
 ```wave
-gaps          = 8                   # number
+gaps          = 8                   # number (-64 to 256; outside that it is clamped with a warning)
 water_effects = true                # bool
 terminal      = "kitty"             # quoted string
 color         = #8EDDFF             # color literal
@@ -206,6 +206,30 @@ bind $mod+P:hold=800 { spawn:wlogout }
 
 An unknown suffix or out-of-range delay pushes a config warning and skips that bind.
 
+### Key bind flags: release, locked, repeat, cooldown
+
+Key combos take more flags after the `:`, one per colon, in any order (case-insensitive). They stack with each other, and the same combo can carry a press bind and a release bind side by side:
+
+```wave
+-- Alt+Tab for a switcher: show it on press, commit when Alt comes up.
+bind Alt+Tab { "spawn:my-switcher show" }
+bind Alt_L:release { "spawn:my-switcher commit" }
+bind Alt_R:release { "spawn:my-switcher commit" }
+
+-- Volume keys that also work on the lock screen, repeating while held.
+bind XF86AudioRaiseVolume:locked:repeat { "spawn:wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+" }
+
+-- No more than one run per second, however fast the key is hit.
+bind $mod+P:cooldown=1000 { spawn:wlogout }
+```
+
+- `:release`: fires when the key comes up instead of when it goes down. The press arms it (the chord's modifiers must be exactly held then) and is swallowed, so a client sees neither half. The release fires even if a modifier was let go first. A modifier key as the trigger (`Alt_L:release`, `Super_L:release`) arms whatever else is held (Shift held before Alt+Tab still commits); name extra modifiers to require them (`Super+Alt_L:release`). Its press and release still reach clients, since they need the modifier state. A press bind on the same combo is independent. Cannot combine with `:hold` or `:repeat`.
+- `:locked`: also fires while the session is locked (a lock screen is up). Off by default: with a lock, no bind runs unless it has this flag, and only binds that name it are considered. Use it for actions that are safe on a lock screen (volume, brightness, media); the action runs exactly as it would unlocked. Cannot combine with `:hold`.
+- `:repeat`: while the key stays held, fires again after `input { repeat_delay }` and then at `input { repeat_rate }` per second (the keyboard repeat settings; a rate of `0` or less turns it off). Off by default, since a held compositor bind fires once. Letting go of the key or of a modifier of the chord stops it. Only one bind repeats at a time. Cannot combine with `:hold` or `:release`, and is dropped with a warning when a `:hold` bind shares the chord (the press is deferred then).
+- `:cooldown=<ms>`: the bind may fire at most once per this many milliseconds (`1` to `10000`). A press during the cooldown is swallowed and does nothing. Cannot combine with `:hold`.
+
+An unknown, repeated or clashing flag pushes a config warning and skips that bind.
+
 ### Pointer binds
 
 A combo can end in a pointer button instead of a key: `BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`, `BTN_SIDE`, `BTN_EXTRA`, `BTN_FORWARD`, `BTN_BACK` or `BTN_TASK` (case-insensitive). At least one modifier is required, so a bind never takes ordinary clicks. A flag suffix, in the style of `:hold`, says when it fires:
@@ -225,7 +249,19 @@ bind $mod+Shift+BTN_MIDDLE:release { "spawn:notify-send done" }
 - `:drag`: fires once when the pointer passes that distance while the button is held. `begin-move` and `begin-resize` (only valid with `:drag`) start the same interactive grab `drag_modifier` does; any other action runs once.
 - `:release`: fires on release, whether or not the pointer moved.
 
-A matching press is consumed: the window under the pointer is focused and raised like a click, and the press and its release never reach the client. Modifiers must match exactly; buttons or modifier sets nothing binds behave as before. Pointer binds are top level only (not inside `mode` blocks), take the same actions as keybinds and `tidectl action`, and do not fire over layer surfaces, while an exclusive layer is mapped, on a sleeping Depth `wake = click` window, or while a client holds a pointer lock or confine (games), a lock screen, the rescue keybind table, the overview, the screencast picker, the minimap peek or another grab. `drag_modifier` left and right drags win where they overlap. Wheel binds are not part of this.
+A matching press is consumed: the window under the pointer is focused and raised like a click, and the press and its release never reach the client. Modifiers must match exactly; buttons or modifier sets nothing binds behave as before. Pointer binds are top level only (not inside `mode` blocks), take the same actions as keybinds and `tidectl action`, and do not fire over layer surfaces, while an exclusive layer is mapped, on a sleeping Depth `wake = click` window, or while a client holds a pointer lock or confine (games), a lock screen, the rescue keybind table, the overview, the screencast picker, the minimap peek or another grab. `drag_modifier` left and right drags win where they overlap. Pointer-button binds take no `:locked`, `:repeat` or `:cooldown` flags; see below for wheel binds.
+
+### Wheel binds
+
+A combo can end in a wheel direction, `WheelUp`, `WheelDown`, `WheelLeft` or `WheelRight` (case-insensitive; niri's `WheelScrollUp` spelling works too). At least one modifier is required, so a bind never takes ordinary scrolling:
+
+```wave
+bind $mod+WheelUp { workspace-up }
+bind $mod+WheelDown:cooldown=150 { workspace-down }
+bind $mod+Shift+WheelRight:locked { "spawn:my-tool next" }
+```
+
+Flags: `:cooldown=<ms>` (once per that many milliseconds; recommended for touchpads) and `:locked` (also while the session is locked; off by default). A wheel notch is one step; a high-resolution wheel adds up to whole notches, and touchpad scrolling counts 15 pixels as a notch. Modifiers must match exactly (physically held). A step the bind owns is consumed: the client under the pointer does not scroll, and the built-in Mod+wheel behaviours (Ocean zoom, Scroll stack panning) stand down for that direction. Wheel binds are top level only (not inside `mode` blocks) and take the same actions as keybinds and `tidectl action`. They stand down while the rescue keybind table is active and, unless `:locked`, while the session is locked.
 
 ### Display power settings
 
@@ -337,6 +373,7 @@ on "window-opened" {
 - **Config Lua is sandboxed.** No file, network, or process access from expressions: `io`, `os`, `loadfile`, `dofile` and `string.dump` are absent, and `load` takes source text only. Config evaluation is deterministic on purpose, because diffing the old and new configs is what makes hot reload safe. Anything that touches the machine goes through TideWM actions (`spawn:...`), never through Lua IO.
 - **Execution and output are bounded.** Each config chunk, event handler, timer callback, and `tidectl eval` runs with its own instruction and wall-clock budget on the compositor thread, and the config Lua state has a heap cap of 256 MiB (change it with the top-level `lua_memory_limit = 512MiB`, a size from `1MiB` to just under `4GiB`; it applies once the config has loaded, so the file itself is read under the default), so one huge allocation, such as a loop that keeps doubling a string, fails with a memory error instead of taking the compositor's memory, and the compositor logs the first such script once per process (a large real config uses about 120 KiB). Includes are bounded by nesting depth, file count, aggregate source bytes, and generated entries. A handler can queue at most 256 actions, and `spawn()`/`action()` are unavailable outside an active handler. Eval results reject table cycles and stop at 64 levels, 10,000 values, or a 1 MiB JSON response instead of exhausting the compositor's stack or memory.
 - **String patterns are bounded.** The instruction budget cannot interrupt Lua's own `string.find`, `match`, `gmatch` and `gsub`, so the sandbox runs TideWM's own copy of Lua's pattern matcher (same results and error messages) and counts its work. A call that spends more than 1,000,000 match steps stops with an ordinary config error at the file and line: `pattern too complex`. That takes a pattern that backtracks badly, such as `string.find(string.rep("a", 50000), string.rep("a*", 40) .. "b")`; everyday patterns cost a few steps per byte, so `^(%w+)%s*=%s*(.*)$` on a 10 KiB string, trimming, splitting and `gsub` with a table or function all work. Strings over 256 KiB (`string too long`), patterns over 256 bytes (`pattern too long`) and results over 4 MiB from `gsub` or `string.rep` are refused too. Inside a handler or `tidectl eval` the call also stops at that execution's deadline. Nothing in the shipped examples uses these functions, and a config that hits a limit keeps the previous config on reload like any other error.
+- **Out-of-range numbers are clamped, with a warning.** Numeric settings with a documented range (`gaps` and `workspace_gaps` -64 to 256, `viscosity` 0 to 4, `backdrop_capture_scale` 1 to 4, `border.width` 0 to 64, `rounding` radii 0 to 512, `shadow.softness` 0 to 256, and the like) are moved to the nearest bound, and the move shows up in `tidectl diagnostics` and the warning panel with the key and the value used. Non-numbers are ignored with a warning, as before.
 - **A bare duration number is milliseconds.** `duration = 600` and `duration = 600ms` are the same value; the unit suffix is optional on a leaf assignment (it just isn't inferred inside an expression — see "Durations are values" below).
 - **Loops use `$i`.** A loop variable references through the same `$` in strings. It looks like a config variable and is not one, which is exactly why it uses the same marker.
 - **Misspelled settings and blocks produce warnings.** A close match gets a spelling hint in the config panel, `tidectl diagnostics`, and `TideWM --validate`. The warning names the source file and line when available, including for entries from an include. A block such as `theme { }` stays silent when it only defines computation fields and its name is far from known TideWM blocks. A renamed block such as `corners` gives its replacement name.
@@ -410,7 +447,7 @@ Surface `[a, b]` lists emit as Lua table constructors and serialize back as the 
 
 ### Strings inside binds
 
-A bind action line is a bare token, a quoted string, or a full expression that evaluates to a string. `$wave(...)` splice works in all three. Actions with spaces or flags (such as `"set-workspace-name --workspace 2 web"`, `"move-workspace-to-index 3"`, or `"spawn:kitty --class term"`, `"hide-layer panel DP-1"`) should be quoted so spaces do not split the token; single-token forms like `move-workspace-up`, `unset-workspace-name`, and `move-workspace-to-index:3` work unquoted. The layer actions `hide-layer`, `show-layer` and `toggle-layer` take a layer namespace and an optional output (`bind $mod+B { toggle-layer:panel }`); the state lasts for the session and is not a config key. `toggle-output-shader` and `toggle-output-shader:<name>` turn the full-screen custom shaders (a `shader "<name>" { scope = output }` definition) on and off the same way (`bind $mod+G { toggle-output-shader:gray }`). The overview's mode is a colon form too: `bind $mod+O { toggle-overview:spread }` opens the flat window grid, `toggle-overview:rows` the workspace rows; keys for them live in an `overview { }` block (`spread_scope`, `spread_padding`, `spread_max_upscale`, `spread_titles`, `spread_fade`, listed in DOCUMENTATION.md). Inside `workspace_rule { }`, `orientation = vertical` (or `horizontal`) sets the Scroll strip direction of that workspace number, overriding `scroll { orientation }`. Also inside it, quote `output = "Dell Inc. DELL U2720Q 8YJ0Q13"` when matching a monitor description with spaces. A bind can also become an app's portal global shortcut: `bind Super+F9 { "global-shortcut:com.discordapp.Discord:push-to-talk" }` fires that shortcut on press and ends it on release (quote it, since the target holds colons and dots; `tidectl global-shortcuts` lists the ids).
+A bind action line is a bare token, a quoted string, or a full expression that evaluates to a string. `$wave(...)` splice works in all three. Actions with spaces, commas or flags (such as `"set-workspace-name --workspace 2 web"`, `"move-workspace-to-index 3"`, `"move-window-to 100 50"` (a comma would split `bind X { a, b }`, so quote `"move-window-to:100,50"` too), or `"spawn:kitty --class term"`, `"hide-layer panel DP-1"`) should be quoted so spaces do not split the token; single-token forms like `move-workspace-up`, `unset-workspace-name`, `move-workspace-to-index:3`, `resize-window-to:800x600` and `kill-window` work unquoted. The layer actions `hide-layer`, `show-layer` and `toggle-layer` take a layer namespace and an optional output (`bind $mod+B { toggle-layer:panel }`); the state lasts for the session and is not a config key. `toggle-output-shader` and `toggle-output-shader:<name>` turn the full-screen custom shaders (a `shader "<name>" { scope = output }` definition) on and off the same way (`bind $mod+G { toggle-output-shader:gray }`). The overview's mode is a colon form too: `bind $mod+O { toggle-overview:spread }` opens the flat window grid, `toggle-overview:rows` the workspace rows; keys for them live in an `overview { }` block (`spread_scope`, `spread_padding`, `spread_max_upscale`, `spread_titles`, `spread_fade`, listed in DOCUMENTATION.md). Inside `workspace_rule { }`, `orientation = vertical` (or `horizontal`) sets the Scroll strip direction of that workspace number, overriding `scroll { orientation }`. Also inside it, quote `output = "Dell Inc. DELL U2720Q 8YJ0Q13"` when matching a monitor description with spaces. A bind can also become an app's portal global shortcut: `bind Super+F9 { "global-shortcut:com.discordapp.Discord:push-to-talk" }` fires that shortcut on press and ends it on release (quote it, since the target holds colons and dots; `tidectl global-shortcuts` lists the ids).
 
 ### Comments
 

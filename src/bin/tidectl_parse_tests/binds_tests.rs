@@ -60,3 +60,55 @@ fn format_bind_line_appends_the_pointer_trigger_to_the_combo() {
         "Super+BTN_MIDDLE:drag -> begin-move"
     );
 }
+
+#[test]
+fn format_bind_line_spells_key_and_wheel_flags_like_the_config() {
+    assert_eq!(
+        format_bind_line(&json!({
+            "mode": null,
+            "combo": "XF86AudioMute",
+            "action": "spawn:true",
+            "hold": false,
+            "hold_ms": null,
+            "release": false,
+            "locked": true,
+            "repeat": false,
+            "cooldown_ms": 250,
+        })),
+        "XF86AudioMute:locked:cooldown=250 -> spawn:true"
+    );
+    assert_eq!(
+        format_bind_line(&json!({
+            "mode": null,
+            "combo": "Alt_L",
+            "action": "close-window",
+            "release": true,
+            "repeat": false,
+        })),
+        "Alt_L:release -> close-window"
+    );
+    assert_eq!(
+        format_bind_line(&json!({
+            "mode": null,
+            "combo": "Super+WheelUp",
+            "action": "workspace-up",
+            "release": false,
+            "locked": false,
+            "cooldown_ms": 100,
+            "trigger": "wheel",
+            "wheel": "up",
+        })),
+        "Super+WheelUp:cooldown=100 -> workspace-up"
+    );
+    // A pointer bind's release flag is its trigger, shown once.
+    assert_eq!(
+        format_bind_line(&json!({
+            "mode": null,
+            "combo": "Super+BTN_SIDE",
+            "action": "close-window",
+            "release": true,
+            "trigger": "release",
+        })),
+        "Super+BTN_SIDE:release -> close-window"
+    );
+}
