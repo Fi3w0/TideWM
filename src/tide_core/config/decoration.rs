@@ -695,21 +695,12 @@ pub(super) fn apply_water_glass_block(cfg: &mut WaterGlassConfig, body: &[waves:
                     "Expected static, reactive, or ambient for water_glass.animation, ignoring"
                 ),
             },
-            "speed" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.speed = value.clamp(0.0, 8.0),
-                _ => tracing::warn!(value, "Expected water_glass.speed from 0 to 8, ignoring"),
-            },
-            "amplitude" | "strength" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.amplitude = value.clamp(0.0, 4.0),
-                _ => {
-                    tracing::warn!(
-                        value,
-                        "Expected water_glass.amplitude from 0 to 4, ignoring"
-                    )
-                }
-            },
+            "speed" => set_f32_clamped(&mut cfg.speed, "water_glass.speed", value, 0.0, 8.0),
+            "amplitude" | "strength" => set_f32_clamped(&mut cfg.amplitude, "water_glass.amplitude", value, 0.0, 4.0),
             "settle_ms" | "settle" => match parse_duration_ms(value) {
-                Some(value) => cfg.settle_ms = value.clamp(100, 10_000),
+                Some(value) => {
+                    cfg.settle_ms = clamp_warn(value, 100, 10_000, "water_glass.settle_ms")
+                }
                 _ => tracing::warn!(
                     value,
                     "Expected water_glass.settle_ms from 100 to 10000, ignoring"
@@ -727,24 +718,15 @@ pub(super) fn apply_caustics_block(cfg: &mut CausticsConfig, body: &[waves::Entr
         };
         warnings::match_names!(key.as_str(), "key", "caustics", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "intensity" | "strength" | "alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.intensity = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected caustics.intensity from 0 to 1, ignoring"),
-            },
+            "intensity" | "strength" | "alpha" => set_f32_clamped(&mut cfg.intensity, "caustics.intensity", value, 0.0, 1.0),
             "color" => match parse_ripple_color(value) {
                 Some(c) => cfg.color = c,
                 None => tracing::warn!(value, "Expected a hex color for caustics.color, ignoring"),
             },
-            "scale" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.scale = value.clamp(0.1, 8.0),
-                _ => tracing::warn!(value, "Expected caustics.scale from 0.1 to 8, ignoring"),
-            },
-            "speed" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.speed = value.clamp(0.0, 8.0),
-                _ => tracing::warn!(value, "Expected caustics.speed from 0 to 8, ignoring"),
-            },
+            "scale" => set_f32_clamped(&mut cfg.scale, "caustics.scale", value, 0.1, 8.0),
+            "speed" => set_f32_clamped(&mut cfg.speed, "caustics.speed", value, 0.0, 8.0),
             "fps" => match value.parse::<u32>() {
-                Ok(value) => cfg.fps = value.clamp(0, 60),
+                Ok(value) => cfg.fps = clamp_warn(value, 0, 60, "caustics.fps"),
                 _ => tracing::warn!(value, "Expected caustics.fps from 0 to 60, ignoring"),
             },
             "idle_fps" => match parse_u32_list(value) {
@@ -785,70 +767,27 @@ pub(super) fn apply_frost_override_block(cfg: &mut FrostOverrides, body: &[waves
                     "Expected frost.enabled to be true or false, ignoring"
                 ),
             },
-            "liquid" | "liquid_strength" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.liquid = Some(value.clamp(0.0, 1.0)),
-                _ => tracing::warn!(value, "Expected frost.liquid from 0 to 1, ignoring"),
-            },
+            "liquid" | "liquid_strength" => set_opt_f32_clamped(&mut cfg.liquid, "frost.liquid", value, 0.0, 1.0),
             "radius" | "blur_radius" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() => cfg.radius = Some(clamp_f32_warn(value, 0.0, 64.0, "frost.radius")),
                 _ => tracing::warn!(value, "Expected frost.radius from 0 to 64, ignoring"),
             },
-            "strength" | "blur_strength" | "frost" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.strength = Some(value.clamp(0.0, 1.0)),
-                _ => tracing::warn!(value, "Expected frost.strength from 0 to 1, ignoring"),
-            },
-            "opacity" | "glass_opacity" | "background_opacity" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.opacity = Some(value.clamp(0.0, 1.0)),
-                _ => tracing::warn!(value, "Expected frost.opacity from 0 to 1, ignoring"),
-            },
-            "saturation" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.saturation = Some(value.clamp(0.0, 2.0)),
-                _ => tracing::warn!(value, "Expected frost.saturation from 0 to 2, ignoring"),
-            },
-            "contrast" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.contrast = Some(value.clamp(0.0, 2.0)),
-                _ => tracing::warn!(value, "Expected frost.contrast from 0 to 2, ignoring"),
-            },
-            "brightness" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.brightness = Some(value.clamp(0.0, 2.0)),
-                _ => tracing::warn!(value, "Expected frost.brightness from 0 to 2, ignoring"),
-            },
-            "noise" | "grain" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.noise = Some(value.clamp(0.0, 0.25)),
-                _ => tracing::warn!(value, "Expected frost.noise from 0 to 0.25, ignoring"),
-            },
-            "noise_scale" | "grain_scale" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.noise_scale = Some(value.clamp(0.25, 16.0)),
-                _ => {
-                    tracing::warn!(
-                        value,
-                        "Expected frost.noise_scale from 0.25 to 16, ignoring"
-                    )
-                }
-            },
-            "vibrancy" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.vibrancy = Some(value.clamp(0.0, 1.0)),
-                _ => tracing::warn!(value, "Expected frost.vibrancy from 0 to 1, ignoring"),
-            },
-            "vibrancy_darkness" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => {
-                    cfg.vibrancy_darkness = Some(value.clamp(0.0, 1.0))
-                }
-                _ => tracing::warn!(
-                    value,
-                    "Expected frost.vibrancy_darkness from 0 to 1, ignoring"
-                ),
-            },
+            "strength" | "blur_strength" | "frost" => set_opt_f32_clamped(&mut cfg.strength, "frost.strength", value, 0.0, 1.0),
+            "opacity" | "glass_opacity" | "background_opacity" => set_opt_f32_clamped(&mut cfg.opacity, "frost.opacity", value, 0.0, 1.0),
+            "saturation" => set_opt_f32_clamped(&mut cfg.saturation, "frost.saturation", value, 0.0, 2.0),
+            "contrast" => set_opt_f32_clamped(&mut cfg.contrast, "frost.contrast", value, 0.0, 2.0),
+            "brightness" => set_opt_f32_clamped(&mut cfg.brightness, "frost.brightness", value, 0.0, 2.0),
+            "noise" | "grain" => set_opt_f32_clamped(&mut cfg.noise, "frost.noise", value, 0.0, 0.25),
+            "noise_scale" | "grain_scale" => set_opt_f32_clamped(&mut cfg.noise_scale, "frost.noise_scale", value, 0.25, 16.0),
+            "vibrancy" => set_opt_f32_clamped(&mut cfg.vibrancy, "frost.vibrancy", value, 0.0, 1.0),
+            "vibrancy_darkness" => set_opt_f32_clamped(&mut cfg.vibrancy_darkness, "frost.vibrancy_darkness", value, 0.0, 1.0),
             "tint_color" | "color" => match parse_ripple_color(value) {
                 Some(value) => cfg.tint_color = Some(value),
                 None => {
                     tracing::warn!(value, "Expected a hex color for frost.tint_color, ignoring")
                 }
             },
-            "tint_alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.tint_alpha = Some(value.clamp(0.0, 1.0)),
-                _ => tracing::warn!(value, "Expected frost.tint_alpha from 0 to 1, ignoring"),
-            },
+            "tint_alpha" => set_opt_f32_clamped(&mut cfg.tint_alpha, "frost.tint_alpha", value, 0.0, 1.0),
             "corner_radius" | "rounding" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() => cfg.corner_radius = Some(clamp_f32_warn(value, 0.0, 256.0, "frost.corner_radius")),
                 _ => {
@@ -858,15 +797,7 @@ pub(super) fn apply_frost_override_block(cfg: &mut FrostOverrides, body: &[waves
                     )
                 }
             },
-            "corner_softness" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => {
-                    cfg.corner_softness = Some(value.clamp(0.25, 8.0))
-                }
-                _ => tracing::warn!(
-                    value,
-                    "Expected frost.corner_softness from 0.25 to 8, ignoring"
-                ),
-            },
+            "corner_softness" => set_opt_f32_clamped(&mut cfg.corner_softness, "frost.corner_softness", value, 0.25, 8.0),
         });
     }
 }
@@ -911,24 +842,18 @@ pub(super) fn apply_shadow_override_block(cfg: &mut ShadowOverrides, body: &[wav
             },
             "offset_x" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() => {
-                    cfg.offset_x = Some(value.clamp(-512.0, 512.0));
+                    cfg.offset_x = Some(clamp_f32_warn(value, -512.0, 512.0, "shadow.offset_x"));
                 }
                 _ => tracing::warn!(value, "Expected a finite shadow.offset_x, ignoring"),
             },
             "offset_y" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() => {
-                    cfg.offset_y = Some(value.clamp(-512.0, 512.0));
+                    cfg.offset_y = Some(clamp_f32_warn(value, -512.0, 512.0, "shadow.offset_y"));
                 }
                 _ => tracing::warn!(value, "Expected a finite shadow.offset_y, ignoring"),
             },
-            "scale" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.scale = Some(value.clamp(0.0, 1.0)),
-                _ => tracing::warn!(value, "Expected shadow.scale from 0 to 1, ignoring"),
-            },
-            "render_power" | "falloff_power" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.render_power = Some(value.clamp(1.0, 8.0)),
-                _ => tracing::warn!(value, "Expected shadow.render_power from 1 to 8, ignoring"),
-            },
+            "scale" => set_opt_f32_clamped(&mut cfg.scale, "shadow.scale", value, 0.0, 1.0),
+            "render_power" | "falloff_power" => set_opt_f32_clamped(&mut cfg.render_power, "shadow.render_power", value, 1.0, 8.0),
             "sharp" => match parse_bool(value) {
                 Some(value) => cfg.sharp = Some(value),
                 None => {
@@ -962,26 +887,9 @@ pub(super) fn apply_shadow_override_block(cfg: &mut ShadowOverrides, body: &[wav
                 Some(value) => cfg.urgent_color = Some(value),
                 None => tracing::warn!(value, "Expected an urgent shadow RGBA color, ignoring"),
             },
-            "opacity" | "active_opacity" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.opacity = Some(value.clamp(0.0, 1.0)),
-                _ => tracing::warn!(value, "Expected shadow.opacity from 0 to 1, ignoring"),
-            },
-            "inactive_opacity" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => {
-                    cfg.inactive_opacity = Some(value.clamp(0.0, 1.0))
-                }
-                _ => tracing::warn!(
-                    value,
-                    "Expected shadow.inactive_opacity from 0 to 1, ignoring"
-                ),
-            },
-            "urgent_opacity" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.urgent_opacity = Some(value.clamp(0.0, 1.0)),
-                _ => tracing::warn!(
-                    value,
-                    "Expected shadow.urgent_opacity from 0 to 1, ignoring"
-                ),
-            },
+            "opacity" | "active_opacity" => set_opt_f32_clamped(&mut cfg.opacity, "shadow.opacity", value, 0.0, 1.0),
+            "inactive_opacity" => set_opt_f32_clamped(&mut cfg.inactive_opacity, "shadow.inactive_opacity", value, 0.0, 1.0),
+            "urgent_opacity" => set_opt_f32_clamped(&mut cfg.urgent_opacity, "shadow.urgent_opacity", value, 0.0, 1.0),
             "corner_radius" | "rounding" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() => cfg.corner_radius = Some(clamp_f32_warn(value, 0.0, 256.0, "shadow.corner_radius")),
                 _ => tracing::warn!(
@@ -1245,14 +1153,14 @@ pub(super) fn apply_popup_block(cfg: &mut PopupConfig, body: &[waves::Entry]) {
                 cfg.line_width = parse_f32_clamped(value, 1.0, 16.0, "popup.line_width");
             },
             "slide_ms" | "slide_duration" => match parse_duration_ms(value) {
-                Some(ms) if ms > 0 => cfg.slide_ms = Some((ms as u64).clamp(50, 3_000)),
+                Some(ms) if ms > 0 => cfg.slide_ms = Some(clamp_warn(ms as u64, 50, 3_000, "popup.slide_ms")),
                 _ => tracing::warn!(
                     value,
                     "Expected a positive integer for popup.slide_ms, ignoring"
                 ),
             },
             "duration_ms" | "duration" => match parse_duration_ms(value) {
-                Some(ms) if ms > 0 => cfg.duration_ms = Some((ms as u64).clamp(300, 60_000)),
+                Some(ms) if ms > 0 => cfg.duration_ms = Some(clamp_warn(ms as u64, 300, 60_000, "popup.duration_ms")),
                 _ => tracing::warn!(
                     value,
                     "Expected a positive integer for popup.duration_ms, ignoring"
