@@ -1349,7 +1349,7 @@ fn swapped_group_owner(
     }
 }
 
-fn directional_score(
+pub(crate) fn directional_score(
     from: Rectangle<i32, Logical>,
     candidate: Rectangle<i32, Logical>,
     direction: Direction,

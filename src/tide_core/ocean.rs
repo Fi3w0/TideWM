@@ -18,6 +18,8 @@ use smithay::{
     utils::{Logical, Point, Rectangle, Size},
 };
 
+mod view_set;
+
 use crate::{
     config::{OceanConfig, SplitBias},
     layout::{Axis, BspLayout},
