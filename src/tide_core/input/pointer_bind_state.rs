@@ -113,6 +113,11 @@ impl<A: Clone> PointerBindMachine<A> {
         self.pending.as_ref().map(|pending| pending.button)
     }
 
+    /// Where the pending press landed.
+    pub(crate) fn origin(&self) -> Option<(f64, f64)> {
+        self.pending.as_ref().map(|pending| pending.origin)
+    }
+
     pub(crate) fn drag_fired(&self) -> bool {
         self.pending
             .as_ref()

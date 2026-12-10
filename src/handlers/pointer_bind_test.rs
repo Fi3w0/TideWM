@@ -209,3 +209,92 @@ fn pointer_binds_click_drag_release_and_cancel() {
     }
     exercise();
 }
+
+/// A held bind acts on the window the press landed on, not on whatever is
+/// under the pointer when a fast drag crosses the threshold.
+fn exercise_press_origin() {
+    let (mut fixture, _) = Fixture::with_window();
+    assert_eq!(action(&mut fixture, "toggle-floating")["ok"], true);
+    fixture.dispatch();
+    let window = fixture.state.space.elements().next().cloned().unwrap();
+    // Slide the window half off the output so its right half is empty
+    // space the pointer can jump into.
+    fixture
+        .state
+        .space
+        .map_element(window.clone(), (-500, 0), false);
+    park(&mut fixture, 400.0, 300.0);
+    key(&mut fixture, KeyState::Pressed);
+    let pointer = fixture.state.seat.get_pointer().unwrap();
+    assert_eq!(button(&mut fixture, BTN_FORWARD, ButtonState::Pressed), 0);
+    motion(&mut fixture, 200.0, 0.0);
+    assert!(
+        fixture
+            .state
+            .window_under(pointer.current_location())
+            .is_none(),
+        "the pointer left the window"
+    );
+    assert!(pointer.is_grabbed(), "the press origin picks the window");
+    assert_eq!(button(&mut fixture, BTN_FORWARD, ButtonState::Released), 0);
+    key(&mut fixture, KeyState::Released);
+}
+
+#[test]
+fn pointer_bind_drag_grabs_the_window_under_the_press() {
+    if run_isolated(
+        "TIDEWM_POINTER_BIND_CHILD",
+        concat!(
+            module_path!(),
+            "::pointer_bind_drag_grabs_the_window_under_the_press"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    exercise_press_origin();
+}
+
+/// A reload or a lost host focus drops the held bind: its release neither
+/// fires the click nor reaches the client.
+fn exercise_reload_and_focus_loss() {
+    let (mut fixture, location) = Fixture::with_window();
+    park(
+        &mut fixture,
+        f64::from(location.x) + 300.0,
+        f64::from(location.y) + 300.0,
+    );
+    key(&mut fixture, KeyState::Pressed);
+
+    assert_eq!(button(&mut fixture, BTN_MIDDLE, ButtonState::Pressed), 0);
+    fixture.state.reload_config();
+    assert_eq!(button(&mut fixture, BTN_MIDDLE, ButtonState::Released), 0);
+    assert_eq!(mode(&fixture), None, "a reload cancels the held bind");
+
+    assert_eq!(button(&mut fixture, BTN_MIDDLE, ButtonState::Pressed), 0);
+    fixture.state.input_host_focus_lost();
+    assert_eq!(button(&mut fixture, BTN_MIDDLE, ButtonState::Released), 0);
+    assert_eq!(
+        mode(&fixture),
+        None,
+        "losing host focus cancels the held bind"
+    );
+
+    assert_eq!(click(&mut fixture, BTN_EXTRA), 2, "clean state afterwards");
+    key(&mut fixture, KeyState::Released);
+}
+
+#[test]
+fn pointer_bind_is_cancelled_by_reload_and_host_focus_loss() {
+    if run_isolated(
+        "TIDEWM_POINTER_BIND_CHILD",
+        concat!(
+            module_path!(),
+            "::pointer_bind_is_cancelled_by_reload_and_host_focus_loss"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    exercise_reload_and_focus_loss();
+}

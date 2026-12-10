@@ -222,4 +222,11 @@ impl Tide {
         self.clear_key_tracking();
         self.cancel_pointer_bind();
     }
+
+    /// Clears held input after the nested host window loses focus: it
+    /// swallows the key and button releases that happen while it does.
+    pub(crate) fn input_host_focus_lost(&mut self) {
+        self.release_stuck_keys();
+        self.cancel_pointer_bind();
+    }
 }

@@ -134,7 +134,15 @@ impl Tide {
                 return;
             }
         };
-        let under = self.window_under(location);
+        // The bind acts on the window the press landed on; a fast drag may
+        // already be over another one, or none, by the time it crosses the
+        // threshold.
+        let hit = self
+            .input
+            .pointer_bind
+            .origin()
+            .map_or(location, |(x, y)| (x, y).into());
+        let under = self.window_under(hit);
         self.try_drag_grab_as(&pointer, role, button, SERIAL_COUNTER.next_serial(), &under);
     }
 
