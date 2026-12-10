@@ -82,6 +82,18 @@ impl AppDirectory {
         info
     }
 
+    /// The app's name from its desktop entry, without loading its icon.
+    pub(crate) fn name_of(&mut self, app_id: &str) -> Option<String> {
+        let app_id = app_id.trim();
+        if app_id.is_empty() || app_id.len() > MAX_NAME || app_id.contains(['/', '\0']) {
+            return None;
+        }
+        if let Some(found) = self.cache.get(app_id) {
+            return found.name.clone();
+        }
+        self.desktop_entry(app_id)?.name
+    }
+
     fn desktop_entry(&mut self, app_id: &str) -> Option<DesktopEntry> {
         let lower = app_id.to_lowercase();
         for id in [app_id, lower.as_str()] {

@@ -55,6 +55,8 @@ const LABEL_PAD: i32 = 10;
 const LABEL_RADIUS: f32 = 8.0;
 /// Gap between the rectangle and its label.
 const LABEL_GAP: i32 = 8;
+/// Distance from the top of the output to the requester's chip.
+const CAPTION_TOP: i32 = 28;
 /// Widest label text kept, in logical pixels.
 const LABEL_MAX_TEXT: i32 = 320;
 
@@ -69,6 +71,9 @@ pub(crate) struct RegionView {
     /// Its size in the pixels a capture of it would have, as the picked
     /// region's stream gets them.
     pub(crate) stream: Option<(i32, i32)>,
+    /// A line naming who asked for the pick, shown at the top of the
+    /// output, for a request from a sandboxed app.
+    pub(crate) caption: Option<String>,
 }
 
 /// The label's text: the logical size, then the stream's pixels.
@@ -97,6 +102,8 @@ pub(crate) struct RegionOverlay {
     dims: HashMap<String, [SolidColorBuffer; 4]>,
     outline: [SolidColorBuffer; 4],
     label: Option<Label>,
+    /// The requester's line, one chip per output since scales differ.
+    captions: HashMap<String, Label>,
 }
 
 impl RegionOverlay {
@@ -119,6 +126,9 @@ impl RegionOverlay {
             (x0, y0, x1, y1)
         });
 
+        if let Some(text) = view.caption.as_deref() {
+            elements.extend(self.caption_element(renderer, view, text));
+        }
         if let (Some(rect), true) = (view.selection, style.size_label) {
             elements.extend(self.label_element(renderer, view, rect));
         }
@@ -160,6 +170,30 @@ impl RegionOverlay {
         elements
     }
 
+    /// The requester's chip, centred near the top of the output.
+    fn caption_element(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        view: &RegionView,
+        text: &str,
+    ) -> Option<OutputRenderElements> {
+        let fresh = self
+            .captions
+            .get(&view.output)
+            .is_some_and(|label| label.text == text && label.scale == view.scale);
+        if !fresh {
+            self.captions.insert(
+                view.output.clone(),
+                draw_label(text.to_string(), view.scale),
+            );
+        }
+        let label = self.captions.get(&view.output)?;
+        let (w, h) = label.size;
+        let x = ((view.size.0 - w) / 2).max(0);
+        let y = CAPTION_TOP.min((view.size.1 - h).max(0));
+        chip_element(renderer, label, view.scale, (x, y))
+    }
+
     /// The size chip under the rectangle's bottom-right corner, or above
     /// it, or inside it when neither fits on the output.
     fn label_element(
@@ -189,22 +223,31 @@ impl RegionOverlay {
         } else {
             (rect.loc.y + rect.size.h - LABEL_GAP - h).clamp(0, (view.size.1 - h).max(0))
         };
-        let k = view.scale;
-        MemoryRenderBufferRenderElement::from_buffer(
-            renderer,
-            (x as f64 * k, y as f64 * k),
-            &label.buffer,
-            None,
-            // The whole buffer, stretched over the label's logical size.
-            Some(Rectangle::from_size(
-                (f64::from(label.pixels.0), f64::from(label.pixels.1)).into(),
-            )),
-            Some(Size::from((w, h))),
-            Kind::Unspecified,
-        )
-        .ok()
-        .map(OutputRenderElements::Composited)
+        chip_element(renderer, label, view.scale, (x, y))
     }
+}
+
+/// `label` drawn with its top-left corner at the logical point `at`.
+fn chip_element(
+    renderer: &mut GlesRenderer,
+    label: &Label,
+    k: f64,
+    at: (i32, i32),
+) -> Option<OutputRenderElements> {
+    MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        (at.0 as f64 * k, at.1 as f64 * k),
+        &label.buffer,
+        None,
+        // The whole buffer, stretched over the label's logical size.
+        Some(Rectangle::from_size(
+            (f64::from(label.pixels.0), f64::from(label.pixels.1)).into(),
+        )),
+        Some(Size::from(label.size)),
+        Kind::Unspecified,
+    )
+    .ok()
+    .map(OutputRenderElements::Composited)
 }
 
 /// A solid fill over the physical rect `(x, y, w, h)`, or nothing when it

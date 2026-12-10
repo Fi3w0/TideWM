@@ -107,7 +107,12 @@ impl Tide {
         let tool_desc = event.tool();
         if self.region_pick.is_some() {
             self.region_pick_pointer_to(location, event.time());
-            // A client that had the pen in range still hears it leave.
+            // A pen that leaves range lets go of the drag, as lifting the
+            // tip does, so the drag never waits for a tip-up that will not
+            // come. A client that had the pen in range still hears it leave.
+            if event.state() == ProximityState::Out {
+                self.region_pick_pen_tip(false);
+            }
             if let (ProximityState::Out, Some(tool)) =
                 (event.state(), tablet_seat.get_tool(&tool_desc))
             {

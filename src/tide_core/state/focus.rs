@@ -149,6 +149,9 @@ pub(crate) struct InputState {
     /// Active compositor-consumed touchpad gesture. `None` means gesture
     /// events continue through the ordinary client protocol path.
     pub(crate) compositor_gesture: Option<CompositorGesture>,
+    /// A touchpad gesture began while the region drag ran and was kept from
+    /// clients; its update and end must not reach one that never saw it begin.
+    pub(crate) gesture_swallowed: bool,
     /// Mouse presses consumed by compositor-owned modal UI whose matching
     /// release must not be delivered to a client after that UI closes and
     /// pointer focus is restored. Entries are button codes, not device-

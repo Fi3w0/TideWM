@@ -110,16 +110,21 @@ impl Tide {
     }
 
     /// Answers with `picked` when its output is still where the drag saw
-    /// it; an output that moved or went away cancels instead.
+    /// it, at the same scale and transform; an output that moved, resized,
+    /// rescaled or turned cancels instead.
     pub(super) fn accept_region_pick(&mut self, picked: PickedRegion) {
-        let still_there = self
-            .output_by_name(&picked.output)
-            .and_then(|output| self.space.output_geometry(&output))
-            .is_some_and(|geometry| {
-                geometry.loc == picked.origin
-                    && picked.rect.loc.x + picked.rect.size.w <= geometry.size.w
-                    && picked.rect.loc.y + picked.rect.size.h <= geometry.size.h
+        let still_there = self.output_by_name(&picked.output).is_some_and(|output| {
+            let look_kept = picked.look.is_none_or(|look| {
+                look.scale == output.current_scale().fractional_scale()
+                    && look.transform == output.current_transform()
             });
+            look_kept
+                && self.space.output_geometry(&output).is_some_and(|geometry| {
+                    geometry.loc == picked.origin
+                        && picked.rect.loc.x + picked.rect.size.w <= geometry.size.w
+                        && picked.rect.loc.y + picked.rect.size.h <= geometry.size.h
+                })
+        });
         if still_there {
             self.end_region_pick(Ok(picked));
         } else {
@@ -130,6 +135,18 @@ impl Tide {
     /// Ends the pick, if one runs, without a region.
     pub(crate) fn cancel_region_pick(&mut self, reason: &str) {
         self.end_region_pick(Err(reason));
+    }
+
+    /// Ends a region drag the screencast picker asked for, once the picker
+    /// is gone or replaced: nobody is left to hear the answer.
+    #[cfg(feature = "screencast")]
+    pub(crate) fn cancel_picker_region_pick(&mut self) {
+        if matches!(
+            self.region_pick.as_ref().map(|pick| &pick.requester),
+            Some(RegionRequester::Picker)
+        ) {
+            self.cancel_region_pick("the screencast picker was replaced");
+        }
     }
 
     /// Ends whichever pick runs, a click pick or a region drag.

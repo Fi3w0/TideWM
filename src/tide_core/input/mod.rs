@@ -161,6 +161,22 @@ impl Tide {
             return;
         }
 
+        let gesture = match &event {
+            InputEvent::GestureSwipeBegin { .. }
+            | InputEvent::GesturePinchBegin { .. }
+            | InputEvent::GestureHoldBegin { .. } => Some(modal::GesturePhase::Begin),
+            InputEvent::GestureSwipeUpdate { .. } | InputEvent::GesturePinchUpdate { .. } => {
+                Some(modal::GesturePhase::Update)
+            }
+            InputEvent::GestureSwipeEnd { .. }
+            | InputEvent::GesturePinchEnd { .. }
+            | InputEvent::GestureHoldEnd { .. } => Some(modal::GesturePhase::End),
+            _ => None,
+        };
+        if gesture.is_some_and(|phase| self.region_pick_swallows_gesture(phase)) {
+            return;
+        }
+
         match event {
             InputEvent::Keyboard { event, .. } => self.handle_keyboard::<I>(event),
             InputEvent::PointerMotion { event, .. } => self.handle_pointer_motion::<I>(event),

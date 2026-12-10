@@ -58,6 +58,67 @@ fn a_reply_with_no_usable_region_fails() {
     assert!(matches!(parse_picked(&long), Picked::Failed(_)));
 }
 
+#[test]
+fn an_app_that_cancelled_waits_before_it_may_ask_again() {
+    let start = Instant::now();
+    let mut cooldown = Cooldown::default();
+    assert!(!cooldown.active("org.example.A", start));
+    cooldown.start("org.example.A", start);
+    assert!(cooldown.active("org.example.A", start));
+    assert!(cooldown.active("org.example.A", start + COOLDOWN - Duration::from_millis(1)));
+    // Another app, and the same app once the wait is over, are free.
+    assert!(!cooldown.active("org.example.B", start));
+    assert!(!cooldown.active("org.example.A", start + COOLDOWN));
+    // Host applications share the empty id.
+    cooldown.start("", start);
+    assert!(cooldown.active("", start));
+}
+
+#[test]
+fn the_cooldown_remembers_a_bounded_number_of_apps() {
+    let start = Instant::now();
+    let mut cooldown = Cooldown::default();
+    for index in 0..MAX_COOLDOWN_APPS * 3 {
+        cooldown.start(
+            &format!("app.n{index}"),
+            start + Duration::from_millis(index as u64),
+        );
+    }
+    assert!(cooldown.until.len() <= MAX_COOLDOWN_APPS);
+    // The newest is still waiting; the oldest were let go first.
+    let last = MAX_COOLDOWN_APPS * 3 - 1;
+    let now = start + Duration::from_millis(last as u64);
+    assert!(cooldown.active(&format!("app.n{last}"), now));
+    assert!(!cooldown.active("app.n0", now));
+}
+
+#[test]
+fn the_overlay_line_names_the_app_safely() {
+    assert_eq!(
+        requested_by(Some("Firefox"), "org.mozilla.firefox"),
+        "Screenshot requested by Firefox"
+    );
+    assert_eq!(
+        requested_by(None, "org.mozilla.firefox"),
+        "Screenshot requested by org.mozilla.firefox"
+    );
+    assert_eq!(requested_by(None, ""), "Screenshot requested by An app");
+    assert_eq!(
+        requested_by(Some("  \u{1b}[31mEvil\n  "), ""),
+        "Screenshot requested by [31mEvil"
+    );
+    // A name of only control characters falls back to the id.
+    assert_eq!(
+        requested_by(Some("\u{7}\u{8}"), "org.a.B"),
+        "Screenshot requested by org.a.B"
+    );
+    let long = requested_by(Some(&"w".repeat(10_000)), "");
+    assert_eq!(
+        long.chars().count(),
+        "Screenshot requested by ".len() + MAX_CAPTION_NAME
+    );
+}
+
 mod compositor {
     use super::*;
     use crate::handlers::pointer_fixture::{run_isolated, Fixture};
@@ -91,7 +152,10 @@ mod compositor {
         let (ours, theirs) = UnixStream::pair().unwrap();
         fixture
             .state
-            .handle_screenshot_request(ScreenshotRequest::PickRegion { stream: theirs });
+            .handle_screenshot_request(ScreenshotRequest::PickRegion {
+                stream: theirs,
+                caption: "Screenshot requested by Test".into(),
+            });
         assert!(fixture.state.region_pick.is_some());
         fixture
             .state
@@ -142,7 +206,10 @@ mod compositor {
         let (ours, theirs) = UnixStream::pair().unwrap();
         fixture
             .state
-            .handle_screenshot_request(ScreenshotRequest::PickRegion { stream: theirs });
+            .handle_screenshot_request(ScreenshotRequest::PickRegion {
+                stream: theirs,
+                caption: "Screenshot requested by Test".into(),
+            });
         let mut line = String::new();
         let mut ours = ours;
         ours.read_to_string(&mut line).unwrap();
@@ -151,6 +218,78 @@ mod compositor {
             Picked::Failed("the session is locked".into())
         );
         println!("screenshot region checked");
+    }
+
+    fn a_portal_pick_never_replaces_a_running_one() {
+        let (mut fixture, _) = Fixture::with_window();
+        let portal = |fixture: &mut Fixture| {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            fixture
+                .state
+                .handle_screenshot_request(ScreenshotRequest::PickRegion {
+                    stream: theirs,
+                    caption: "Screenshot requested by Test".into(),
+                });
+            ours
+        };
+        let read = |mut ours: UnixStream| {
+            let mut line = String::new();
+            ours.read_to_string(&mut line).unwrap();
+            line
+        };
+
+        // The user's own drag keeps the pointer.
+        let (mine, theirs) = UnixStream::pair().unwrap();
+        fixture
+            .state
+            .begin_ipc_region_pick(theirs, crate::ipc::ConnectionLease::detached(), None);
+        let refused = parse_picked(&read(portal(&mut fixture)));
+        assert_eq!(refused, Picked::Failed("another pick is running".into()));
+        assert!(fixture.state.region_pick.is_some());
+        assert!(fixture
+            .state
+            .region_pick
+            .as_ref()
+            .unwrap()
+            .caption
+            .is_none());
+        fixture.state.cancel_region_pick("cancelled");
+        drop(mine);
+
+        // So does a waiting pick-color.
+        let (colour, theirs) = UnixStream::pair().unwrap();
+        fixture.state.begin_pick(
+            crate::ipc::PickKind::Color,
+            theirs,
+            crate::ipc::ConnectionLease::detached(),
+            None,
+        );
+        let refused = parse_picked(&read(portal(&mut fixture)));
+        assert_eq!(refused, Picked::Failed("another pick is running".into()));
+        assert!(fixture.state.pick_waiting());
+        drop(colour);
+
+        // Idle, the portal gets its drag, with the app's line on the overlay.
+        fixture.state.cancel_all_picks("cancelled");
+        let _waiting = portal(&mut fixture);
+        let pick = fixture.state.region_pick.as_ref().expect("the drag runs");
+        assert_eq!(
+            pick.caption.as_deref(),
+            Some("Screenshot requested by Test")
+        );
+        // And the user can still take the pointer from it.
+        let (_mine, theirs) = UnixStream::pair().unwrap();
+        fixture
+            .state
+            .begin_ipc_region_pick(theirs, crate::ipc::ConnectionLease::detached(), None);
+        assert!(fixture
+            .state
+            .region_pick
+            .as_ref()
+            .unwrap()
+            .caption
+            .is_none());
+        println!("portal pick refusal checked");
     }
 
     #[test]
@@ -166,5 +305,20 @@ mod compositor {
             return;
         }
         the_portal_drags_and_captures_one_output();
+    }
+
+    #[test]
+    fn a_portal_pick_is_refused_while_another_pick_runs() {
+        if run_isolated(
+            "TIDEWM_SCREENSHOT_REFUSAL_CHILD",
+            concat!(
+                module_path!(),
+                "::a_portal_pick_is_refused_while_another_pick_runs"
+            ),
+            CONFIG,
+        ) {
+            return;
+        }
+        a_portal_pick_never_replaces_a_running_one();
     }
 }
