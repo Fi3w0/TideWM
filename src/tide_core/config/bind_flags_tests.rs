@@ -125,3 +125,33 @@ fn wave_binds_with_stacked_flags_land_in_top_level_and_mode_tables() {
     assert!(config.keybinds.iter().any(|bind| bind.flags.release));
     assert!(config.modes["nav"][0].flags.repeat);
 }
+
+#[test]
+fn repeat_beside_a_hold_on_the_same_chord_is_dropped_with_a_warning() {
+    let entries = crate::wave::evaluate(
+        "bind Super+H:repeat { workspace-down }\n\
+         bind Super+H:hold { quit }\n\
+         bind Super+J:repeat { workspace-down }\n\
+         mode nav {\n  bind K:repeat { exit-mode }\n  bind K:hold { exit-mode }\n}\n",
+        std::path::Path::new("test.wave"),
+    )
+    .expect("evaluates");
+    let (raw, mut warnings) =
+        super::super::warnings::capture(|| super::super::lower_entries(&entries));
+    let (config, from_raw) = super::super::Config::from_raw(raw);
+    warnings.extend(from_raw);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings.iter().all(|w| w.contains(":repeat is ignored")));
+    let repeat_of = |combo: &str| {
+        config
+            .keybinds
+            .iter()
+            .find(|bind| bind.combo == combo && bind.hold.is_none())
+            .unwrap()
+            .flags
+            .repeat
+    };
+    assert!(!repeat_of("Super+H"), "dropped beside the hold bind");
+    assert!(repeat_of("Super+J"), "a lone repeat bind keeps it");
+    assert!(!config.modes["nav"].iter().any(|bind| bind.flags.repeat));
+}

@@ -141,7 +141,7 @@ use actions::{depth_action_enabled, parse_keybind};
 pub(crate) use actions::{is_ocean_action, parse_action};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
 pub use bind_flags::BindFlags;
-use bind_flags::{split_key_flags, split_wheel_flags, KeyCombo};
+use bind_flags::{drop_repeat_beside_hold, split_key_flags, split_wheel_flags, KeyCombo};
 use chord::{parse_modifiers, parse_simple_chord};
 pub use hold_suffix::BindHold;
 use hold_suffix::{set_hold_delay, DEFAULT_HOLD_DELAY_MS};
@@ -769,6 +769,7 @@ impl Config {
                 )
             })
             .collect();
+        let keybinds = drop_repeat_beside_hold(keybinds, None, &mut warnings);
         let modes = raw
             .modes
             .iter()
@@ -793,7 +794,10 @@ impl Config {
                         )
                     })
                     .collect();
-                (name.clone(), parsed)
+                (
+                    name.clone(),
+                    drop_repeat_beside_hold(parsed, Some(name), &mut warnings),
+                )
             })
             .collect();
 

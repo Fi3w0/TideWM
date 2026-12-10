@@ -444,7 +444,7 @@ fn press_matching_never_returns_a_release_bind_and_release_matching_only_does() 
 }
 
 #[test]
-fn a_release_bind_on_a_modifier_key_matches_the_other_modifiers_only() {
+fn a_release_bind_on_a_modifier_key_ignores_extra_held_modifiers() {
     let table = [parse_bind("Alt_L:release", "close-window")];
     let none = HashSet::new();
     assert!(is_modifier_keysym(sym("Alt_L")));
@@ -452,10 +452,18 @@ fn a_release_bind_on_a_modifier_key_matches_the_other_modifiers_only() {
     // Pressing Alt_L makes alt true in the state; that is the key itself.
     let alt = mods(false, true, false, false);
     assert!(matching_release_bind(&table, sym("Alt_L"), None, &alt, &none, true, false).is_some());
-    // Another held modifier makes it a different chord.
+    // Other held modifiers do not stop a bare modifier trigger from arming:
+    // Shift held before Alt+Tab must still commit on the Alt release.
     let alt_shift = mods(false, true, true, false);
     assert!(
-        matching_release_bind(&table, sym("Alt_L"), None, &alt_shift, &none, true, false).is_none()
+        matching_release_bind(&table, sym("Alt_L"), None, &alt_shift, &none, true, false).is_some()
+    );
+    // A bind that names a modifier needs it held.
+    let named = [parse_bind("Super+Alt_L:release", "close-window")];
+    assert!(matching_release_bind(&named, sym("Alt_L"), None, &alt, &none, true, false).is_none());
+    let super_alt = mods(false, true, false, true);
+    assert!(
+        matching_release_bind(&named, sym("Alt_L"), None, &super_alt, &none, true, false).is_some()
     );
     // Alt_R is a different key.
     assert!(matching_release_bind(&table, sym("Alt_R"), None, &alt, &none, true, false).is_none());

@@ -23,7 +23,7 @@ bind), a per-bind cooldown, and key repeat for compositor binds (opt-in per bind
   `config/bind_flags.rs` (`BindFlags` on `Keybind`); clashes (`hold` with the others,
   `release` with `repeat`) warn and skip the bind.
 - `:release`: press arms (exact modifiers), release fires, both swallowed. A modifier key as
-  trigger (`Alt_L:release`) matches the other modifiers only and is never swallowed. This
+  trigger (`Alt_L:release`) arms with any other modifiers held (named ones are required) and is never swallowed. This
   is the Alt+Tab commit primitive. Matching in `input/keybind_match.rs`, runtime in
   `input/key_flags.rs`.
 - `:locked`: while the session is locked only binds with this flag are matched (press and
@@ -91,3 +91,12 @@ session lock); `matching_keybind_locked` and `matching_release_bind` extend
 Mod+wheel handling. `input/cooldown.rs` is the pure per-bind cooldown. `state/focus_stamp.rs`
 stamps focus time in the surface data map. `binds` IPC entries and `tidectl binds` carry the
 flags.
+
+## Review fixes
+
+- The key release path now runs hold, `:release`, global-shortcut and helper-key handlers every
+  time and intercepts if any asked to (a hold bind beside a `:release` bind left a stale armed
+  entry that fired on a later plain press).
+- A tap deferred by a hold sibling keeps its `:cooldown`; `:repeat` beside a hold on the same
+  chord is dropped with a config warning.
+- Modifier-key release triggers ignore extra held modifiers.

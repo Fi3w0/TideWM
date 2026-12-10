@@ -183,20 +183,18 @@ impl Tide {
 
                 if key_state != KeyState::Pressed {
                     let released_syms = all_layout_syms(&handle);
-                    if data.hold_release(handle.raw_code().raw(), modifiers, &released_syms) {
-                        return FilterResult::Intercept(());
-                    }
-                    if data.key_release_bind(handle.raw_code().raw()) {
-                        return FilterResult::Intercept(());
-                    }
-                    if data.release_global_shortcut(handle.raw_code().raw(), time_ms) {
-                        return FilterResult::Intercept(());
-                    }
+                    // Every handler sees every release (a combo can have a
+                    // hold or press bind plus a `:release` bind); any of
+                    // them may keep the release from the client.
+                    let code = handle.raw_code().raw();
+                    let mut intercepted = data.hold_release(code, modifiers, &released_syms);
+                    intercepted |= data.key_release_bind(code);
+                    intercepted |= data.release_global_shortcut(code, time_ms);
                     let mut released_helper = false;
                     for keysym in &released_syms {
                         released_helper |= data.input.helper_keys_down.remove(keysym);
                     }
-                    if released_helper {
+                    if intercepted || released_helper {
                         return FilterResult::Intercept(());
                     }
 

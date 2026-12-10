@@ -13,6 +13,7 @@ use smithay::{
 
 use super::{
     hold_state::{HoldId, HoldPress, HoldTracker, PressResult, ReleaseResult},
+    key_flags::Timed,
     keybind_match::{
         is_modifier_keysym, matching_keybind_locked, matching_release_bind, select_tap_hold,
     },
@@ -33,7 +34,7 @@ pub(crate) struct HoldContext {
 /// Live hold tracker and calloop timer tokens stored inside `InputState`.
 #[derive(Default)]
 pub(crate) struct HoldRuntime {
-    tracker: HoldTracker<Action, HoldContext>,
+    tracker: HoldTracker<Timed, HoldContext>,
     timers: HashMap<HoldId, RegistrationToken>,
 }
 
@@ -150,8 +151,15 @@ impl Tide {
                 .unwrap_or(self.config.input.hold_delay);
             HoldPress {
                 code,
-                hold: hold_bind.action.clone(),
-                tap: tap.map(|bind| bind.action.clone()),
+                hold: Timed {
+                    action: hold_bind.action.clone(),
+                    cooldown: None,
+                },
+                // A deferred tap keeps its cooldown; the release checks it.
+                tap: tap_fired.as_ref().map(|fired| Timed {
+                    action: fired.action.clone(),
+                    cooldown: fired.cooldown.clone(),
+                }),
                 mods: hold_bind.mods,
                 helpers: hold_bind.held_keysyms.clone(),
                 delay: Duration::from_millis(u64::from(delay_ms)),
@@ -203,9 +211,9 @@ impl Tide {
             }
             ReleaseResult::Tap { id, action, ctx } => {
                 self.remove_hold_timer(id);
-                if self.hold_context_valid(&ctx) {
+                if self.hold_context_valid(&ctx) && self.cooldown_ready(action.cooldown.as_ref()) {
                     tracing::trace!(id, "Firing deferred tap keybind action on release");
-                    self.run_action(action);
+                    self.run_action(action.action);
                 }
                 true
             }
@@ -223,7 +231,7 @@ impl Tide {
             return;
         }
         tracing::trace!(id, "Firing long-press keybind action");
-        self.run_action(action);
+        self.run_action(action.action);
     }
 
     /// Cancels all pending holds while keeping them tracked so their releases are swallowed.

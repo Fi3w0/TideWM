@@ -113,12 +113,17 @@ fn exercise() {
     key(&mut fixture, KEY_ALT, KeyState::Released);
     assert_eq!(workspace(&fixture), 4, "Alt release commits");
     reset(&mut fixture);
-    // Shift+Alt_L is a different chord than Alt_L alone.
+    // Shift held before Alt (Shift+Alt+Tab) still commits on the Alt release.
     key(&mut fixture, 42, KeyState::Pressed);
     key(&mut fixture, KEY_ALT, KeyState::Pressed);
     key(&mut fixture, KEY_ALT, KeyState::Released);
     key(&mut fixture, 42, KeyState::Released);
-    assert_eq!(workspace(&fixture), 1, "extra modifier does not arm Alt_L");
+    assert_eq!(
+        workspace(&fixture),
+        4,
+        "extra modifier still arms a bare Alt_L"
+    );
+    reset(&mut fixture);
 
     // Cooldown: a burst fires once, a later press fires again.
     key(&mut fixture, KEY_SUPER, KeyState::Pressed);
@@ -224,4 +229,79 @@ fn key_and_wheel_flags_follow_release_cooldown_locked_and_repeat_rules() {
         return;
     }
     exercise();
+}
+
+const HOLD_CONFIG: &str = "engine = classic\n\
+welcome_hint = false\n\
+water_effects = false\n\
+gaps = 0\n\
+animations {\n  enabled = false\n}\n\
+input {\n  hold_delay = 150\n}\n\
+bind Super+F5:hold { workspace:3 }\n\
+bind Super+F5:release { workspace:2 }\n\
+bind Super+F6:cooldown=400 { workspace-down }\n\
+bind Super+F6:hold { workspace:5 }\n";
+
+fn exercise_hold_beside_release() {
+    let (mut fixture, _) = Fixture::with_window();
+    fixture.dispatch();
+
+    // A hold bind and a release bind on one combo: a quick tap fires the
+    // release bind (the hold handler must not keep it from running).
+    key(&mut fixture, KEY_SUPER, KeyState::Pressed);
+    tap(&mut fixture, KEY_F5);
+    key(&mut fixture, KEY_SUPER, KeyState::Released);
+    assert_eq!(
+        workspace(&fixture),
+        2,
+        "release bind fires beside a hold bind"
+    );
+    dispatch_for(&mut fixture, Duration::from_millis(220));
+    assert_eq!(workspace(&fixture), 2, "the cancelled hold stays quiet");
+
+    // Nothing stays armed: a plain F5 afterwards does nothing.
+    reset(&mut fixture);
+    tap(&mut fixture, KEY_F5);
+    assert_eq!(
+        workspace(&fixture),
+        1,
+        "a stale armed release must not fire"
+    );
+
+    // After a hold fires, its release is not left armed either.
+    key(&mut fixture, KEY_SUPER, KeyState::Pressed);
+    key(&mut fixture, KEY_F5, KeyState::Pressed);
+    dispatch_for(&mut fixture, Duration::from_millis(220));
+    assert_eq!(workspace(&fixture), 3, "the hold fires");
+    key(&mut fixture, KEY_F5, KeyState::Released);
+    key(&mut fixture, KEY_SUPER, KeyState::Released);
+    reset(&mut fixture);
+    tap(&mut fixture, KEY_F5);
+    assert_eq!(workspace(&fixture), 1, "no armed release is left behind");
+
+    // A tap deferred by a hold sibling keeps its cooldown.
+    key(&mut fixture, KEY_SUPER, KeyState::Pressed);
+    for _ in 0..3 {
+        tap(&mut fixture, KEY_F6);
+    }
+    assert_eq!(workspace(&fixture), 2, "the cooldown limits deferred taps");
+    dispatch_for(&mut fixture, Duration::from_millis(450));
+    tap(&mut fixture, KEY_F6);
+    assert_eq!(workspace(&fixture), 3, "fires again after the cooldown");
+    key(&mut fixture, KEY_SUPER, KeyState::Released);
+}
+
+#[test]
+fn a_release_bind_runs_beside_a_hold_bind_and_a_deferred_tap_keeps_its_cooldown() {
+    if run_isolated(
+        "TIDEWM_BIND_FLAGS_HOLD_CHILD",
+        concat!(
+            module_path!(),
+            "::a_release_bind_runs_beside_a_hold_bind_and_a_deferred_tap_keeps_its_cooldown"
+        ),
+        HOLD_CONFIG,
+    ) {
+        return;
+    }
+    exercise_hold_beside_release();
 }

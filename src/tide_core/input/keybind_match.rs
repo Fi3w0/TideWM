@@ -113,9 +113,10 @@ pub(super) fn is_modifier_keysym(keysym: Keysym) -> bool {
 }
 
 /// The `:release` bind a press arms, if any. Same chord rules as a press bind,
-/// except that a modifier key as the trigger is matched against the other
-/// modifiers only: pressing `Alt_L` already counts as Alt held, and
-/// `bind Alt_L:release` means Alt alone.
+/// except for a modifier key as the trigger (`Alt_L:release`): its own
+/// modifier is not counted, and the other held modifiers only have to include
+/// the bind's own (`Alt_L:release` also arms with Shift held, `Super+Alt_L:release`
+/// needs Super). A shell's Alt+Tab commit must not depend on what else is held.
 pub(super) fn matching_release_bind<'a>(
     table: &'a [Keybind],
     active: Keysym,
@@ -127,16 +128,26 @@ pub(super) fn matching_release_bind<'a>(
 ) -> Option<&'a Keybind> {
     let find = |keysym: Keysym| {
         let mut others = *modifiers;
-        if let Some(clear) = own_modifier(keysym) {
-            clear(&mut others);
-        }
+        let modifier_trigger = own_modifier(keysym)
+            .map(|clear| clear(&mut others))
+            .is_some();
+        let others_held = crate::config::Mods {
+            ctrl: others.ctrl,
+            alt: others.alt,
+            shift: others.shift,
+            logo: others.logo,
+        };
         table
             .iter()
             .filter(|bind| {
                 bind.flags.release
                     && (!locked_only || bind.flags.locked)
                     && bind.keysym == keysym
-                    && bind.mods.matches(&others)
+                    && if modifier_trigger {
+                        bind.mods.is_held_by(others_held)
+                    } else {
+                        bind.mods.matches(&others)
+                    }
                     && bind.held_keys_match(helpers)
                     && (ocean_selected || !crate::config::is_ocean_action(&bind.action))
             })

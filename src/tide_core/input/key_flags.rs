@@ -31,6 +31,13 @@ pub(super) struct Fired {
     pub cooldown: Option<CooldownSlot>,
 }
 
+/// An action with its cooldown, as the hold tracker keeps it for a deferred tap.
+#[derive(Debug, Clone)]
+pub(super) struct Timed {
+    pub action: Action,
+    pub cooldown: Option<CooldownSlot>,
+}
+
 /// A `:release` bind armed by its press, waiting for that key to come up.
 struct ArmedRelease {
     action: Action,

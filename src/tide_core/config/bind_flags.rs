@@ -3,7 +3,7 @@
 //! order: `bind XF86AudioRaiseVolume:locked:repeat:cooldown=50 { ... }`.
 
 use super::hold_suffix::parse_hold_flag;
-use super::BindHold;
+use super::{warnings, BindHold, Keybind, Keysym, Mods};
 
 /// Shortest allowed `cooldown=<ms>`.
 pub(super) const MIN_COOLDOWN_MS: u32 = 1;
@@ -142,6 +142,36 @@ pub(super) fn split_wheel_flags(combo: &str) -> Result<(&str, BindFlags), String
         }
     }
     Ok((base, flags))
+}
+
+/// A press bind that shares its chord with a `:hold` bind is deferred until
+/// the key comes up, so it cannot repeat. Drops `:repeat` from such a bind and
+/// says so, instead of leaving a flag that silently does nothing.
+pub(super) fn drop_repeat_beside_hold(
+    mut table: Vec<Keybind>,
+    mode: Option<&str>,
+    warnings: &mut Vec<String>,
+) -> Vec<Keybind> {
+    let holds: Vec<(Keysym, Mods, Vec<Keysym>)> = table
+        .iter()
+        .filter(|bind| bind.hold.is_some())
+        .map(|bind| (bind.keysym, bind.mods, bind.held_keysyms.clone()))
+        .collect();
+    for bind in table.iter_mut().filter(|bind| bind.flags.repeat) {
+        let chord = (bind.keysym, bind.mods, bind.held_keysyms.clone());
+        if holds.contains(&chord) {
+            bind.flags.repeat = false;
+            let place = mode.map_or(String::new(), |mode| format!(" in mode \"{mode}\""));
+            warnings::push(
+                warnings,
+                format!(
+                    "Keybind \"{}:repeat\"{place} shares its chord with a :hold bind, which defers the press, so :repeat is ignored",
+                    bind.combo
+                ),
+            );
+        }
+    }
+    table
 }
 
 #[cfg(test)]
