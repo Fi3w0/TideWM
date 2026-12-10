@@ -11,23 +11,23 @@ const FIT_SEARCH_BUDGET: u32 = 256;
 /// Recursively test whether a subtree can fit without overflowing a leaf's
 /// client minimum. Children may choose their own orientation, which is what
 /// distinguishes a real two-row result from the optimistic component-wise
-/// bounds in `subtree_minimum`. The search is bounded: subtrees whose gapless
+/// bounds in `Minimums`. The search is bounded: subtrees whose gapless
 /// optimistic minimum already exceeds the area are rejected without
 /// descending, and the total work is capped by `FIT_SEARCH_BUDGET`.
-pub(super) fn fits_node(node: &Node, area: Rectangle<i32, Logical>, gap: i32) -> bool {
+pub(super) fn fits_node(node: &Node, area: Rectangle<i32, Logical>, minimums: &Minimums) -> bool {
     let mut budget = FIT_SEARCH_BUDGET;
-    fits_node_bounded(node, area, gap, &mut budget)
+    fits_node_bounded(node, area, minimums, &mut budget)
 }
 
 fn fits_node_bounded(
     node: &Node,
     area: Rectangle<i32, Logical>,
-    gap: i32,
+    minimums: &Minimums,
     budget: &mut u32,
 ) -> bool {
     match node {
-        Node::Leaf(window) => {
-            let (min_w, min_h) = leaf_minimum(window);
+        Node::Leaf(_) => {
+            let (min_w, min_h) = minimums.gapless(node);
             area.size.w >= min_w && area.size.h >= min_h
         }
         Node::Split {
@@ -41,14 +41,14 @@ fn fits_node_bounded(
             *budget -= 1;
             // Splits partition the area exactly, so a fit implies the area
             // covers the gapless optimistic minimum; reject early otherwise.
-            let (min_w, min_h) = subtree_minimum(node, 0);
+            let (min_w, min_h) = minimums.gapless(node);
             if area.size.w < min_w || area.size.h < min_h {
                 return false;
             }
             for axis in [Axis::Horizontal, Axis::Vertical] {
-                let (first_area, second_area) = split_areas(node, area, *ratio, axis, gap);
-                if fits_node_bounded(first, first_area, gap, budget)
-                    && fits_node_bounded(second, second_area, gap, budget)
+                let (first_area, second_area) = split_areas(node, area, *ratio, axis, minimums);
+                if fits_node_bounded(first, first_area, minimums, budget)
+                    && fits_node_bounded(second, second_area, minimums, budget)
                 {
                     return true;
                 }
