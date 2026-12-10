@@ -34,6 +34,8 @@ pub struct Keybind {
     pub action_text: String,
     /// Present for `:hold` / `:hold=<ms>` long-press binds; `None` for ordinary tap binds.
     pub hold: Option<BindHold>,
+    /// `:release`, `:locked`, `:repeat` and `:cooldown=<ms>` (see `bind_flags.rs`).
+    pub flags: BindFlags,
 }
 
 impl Keybind {
@@ -496,14 +498,14 @@ pub(super) fn parse_keybind(
         warnings::push(warnings, msg);
         None
     };
-    let (base_combo, hold) = match split_hold_suffix(combo) {
+    let KeyCombo { base, hold, flags } = match split_key_flags(combo) {
         Ok(parsed) => parsed,
         Err(msg) => return skip(msg),
     };
     let mut mods = Mods::default();
     let mut ordinary_keys = Vec::new();
 
-    for part in base_combo.split('+') {
+    for part in base.split('+') {
         match part.to_lowercase().as_str() {
             "super" | "logo" | "mod4" => mods.logo = true,
             "ctrl" | "control" => mods.ctrl = true,
@@ -560,9 +562,10 @@ pub(super) fn parse_keybind(
         held_keysyms,
         keysym,
         action,
-        combo: base_combo.to_string(),
+        combo: base.to_string(),
         action_text,
         hold,
+        flags,
     })
 }
 

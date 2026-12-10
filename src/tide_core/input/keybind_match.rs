@@ -31,11 +31,14 @@ pub(super) fn matching_keybind_for_sym<'a>(
     helpers: &HashSet<Keysym>,
     ocean_selected: bool,
     hold: bool,
+    locked_only: bool,
 ) -> Option<&'a Keybind> {
     table
         .iter()
         .filter(|bind| {
             bind.hold.is_some() == hold
+                && !bind.flags.release
+                && (!locked_only || bind.flags.locked)
                 && bind.keysym == keysym
                 && bind.mods.matches(modifiers)
                 && bind.held_keys_match(helpers)
@@ -53,13 +56,104 @@ pub(super) fn matching_keybind<'a>(
     ocean_selected: bool,
     hold: bool,
 ) -> Option<&'a Keybind> {
-    matching_keybind_for_sym(table, active, modifiers, helpers, ocean_selected, hold).or_else(
-        || {
-            latin.and_then(|latin| {
-                matching_keybind_for_sym(table, latin, modifiers, helpers, ocean_selected, hold)
-            })
-        },
+    matching_keybind_locked(
+        table,
+        active,
+        latin,
+        modifiers,
+        helpers,
+        ocean_selected,
+        hold,
+        false,
     )
+}
+
+/// `matching_keybind`, optionally limited to binds that opted in to working
+/// while the session is locked (`locked_only`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn matching_keybind_locked<'a>(
+    table: &'a [Keybind],
+    active: Keysym,
+    latin: Option<Keysym>,
+    modifiers: &ModifiersState,
+    helpers: &HashSet<Keysym>,
+    ocean_selected: bool,
+    hold: bool,
+    locked_only: bool,
+) -> Option<&'a Keybind> {
+    let find = |keysym| {
+        matching_keybind_for_sym(
+            table,
+            keysym,
+            modifiers,
+            helpers,
+            ocean_selected,
+            hold,
+            locked_only,
+        )
+    };
+    find(active).or_else(|| latin.and_then(find))
+}
+
+/// The modifier a keysym is, if it is one, as the field of `ModifiersState`.
+fn own_modifier(keysym: Keysym) -> Option<fn(&mut ModifiersState)> {
+    match keysym {
+        Keysym::Control_L | Keysym::Control_R => Some(|m| m.ctrl = false),
+        Keysym::Alt_L | Keysym::Alt_R => Some(|m| m.alt = false),
+        Keysym::Shift_L | Keysym::Shift_R => Some(|m| m.shift = false),
+        Keysym::Super_L | Keysym::Super_R => Some(|m| m.logo = false),
+        _ => None,
+    }
+}
+
+/// Whether the key is a modifier key. A release bind on one never swallows
+/// the key, since clients need the modifier state.
+pub(super) fn is_modifier_keysym(keysym: Keysym) -> bool {
+    own_modifier(keysym).is_some()
+}
+
+/// The `:release` bind a press arms, if any. Same chord rules as a press bind,
+/// except for a modifier key as the trigger (`Alt_L:release`): its own
+/// modifier is not counted, and the other held modifiers only have to include
+/// the bind's own (`Alt_L:release` also arms with Shift held, `Super+Alt_L:release`
+/// needs Super). A shell's Alt+Tab commit must not depend on what else is held.
+pub(super) fn matching_release_bind<'a>(
+    table: &'a [Keybind],
+    active: Keysym,
+    latin: Option<Keysym>,
+    modifiers: &ModifiersState,
+    helpers: &HashSet<Keysym>,
+    ocean_selected: bool,
+    locked_only: bool,
+) -> Option<&'a Keybind> {
+    let find = |keysym: Keysym| {
+        let mut others = *modifiers;
+        let modifier_trigger = own_modifier(keysym)
+            .map(|clear| clear(&mut others))
+            .is_some();
+        let others_held = crate::config::Mods {
+            ctrl: others.ctrl,
+            alt: others.alt,
+            shift: others.shift,
+            logo: others.logo,
+        };
+        table
+            .iter()
+            .filter(|bind| {
+                bind.flags.release
+                    && (!locked_only || bind.flags.locked)
+                    && bind.keysym == keysym
+                    && if modifier_trigger {
+                        bind.mods.is_held_by(others_held)
+                    } else {
+                        bind.mods.matches(&others)
+                    }
+                    && bind.held_keys_match(helpers)
+                    && (ocean_selected || !crate::config::is_ocean_action(&bind.action))
+            })
+            .max_by_key(|bind| bind.held_keysyms.len())
+    };
+    find(active).or_else(|| latin.and_then(find))
 }
 
 /// Resolves specificity when both a tap and a hold bind match the same press.

@@ -1,4 +1,4 @@
-//! Long-press (`:hold` / `:hold=<ms>`) suffix parsing and `input.hold_delay` validation.
+//! Long-press (`:hold` / `:hold=<ms>`) flag parsing and `input.hold_delay` validation.
 
 /// Default global long-press threshold in milliseconds.
 pub(super) const DEFAULT_HOLD_DELAY_MS: u32 = 400;
@@ -14,38 +14,30 @@ pub struct BindHold {
     pub delay_ms: Option<u32>,
 }
 
-/// Splits an optional `:hold` or `:hold=<ms>` suffix from a keybind combo string.
-///
-/// Returns `(base_combo, hold)`. A `:` followed by anything other than `hold`
-/// or `hold=<100..=5000>` (case-insensitive keyword, no spaces) returns a
-/// warning message for the caller to push and skip the bind.
-pub(super) fn split_hold_suffix(combo: &str) -> Result<(&str, Option<BindHold>), String> {
-    let Some((base, suffix)) = combo.split_once(':') else {
-        return Ok((combo, None));
-    };
-    if suffix.eq_ignore_ascii_case("hold") {
-        return Ok((base, Some(BindHold { delay_ms: None })));
+/// Parses one flag as a long-press flag. `None` means the flag is not a hold
+/// flag at all (`hold` or `hold=<ms>`, keyword case-insensitive, no spaces);
+/// `Some(Err)` carries the warning for a hold flag with a bad delay.
+pub(super) fn parse_hold_flag(flag: &str, combo: &str) -> Option<Result<BindHold, String>> {
+    if flag.eq_ignore_ascii_case("hold") {
+        return Some(Ok(BindHold { delay_ms: None }));
     }
-    if let Some((keyword, raw_ms)) = suffix.split_once('=') {
-        if keyword.eq_ignore_ascii_case("hold") {
-            if !raw_ms.is_empty() && raw_ms.bytes().all(|b| b.is_ascii_digit()) {
-                if let Ok(ms) = raw_ms.parse::<u32>() {
-                    if (MIN_HOLD_DELAY_MS..=MAX_HOLD_DELAY_MS).contains(&ms) {
-                        return Ok((base, Some(BindHold { delay_ms: Some(ms) })));
-                    }
-                    return Err(format!(
-                        "Hold delay {ms}ms in keybind \"{combo}\" must be {MIN_HOLD_DELAY_MS}..={MAX_HOLD_DELAY_MS}ms, skipped"
-                    ));
-                }
+    let (keyword, raw_ms) = flag.split_once('=')?;
+    if !keyword.eq_ignore_ascii_case("hold") {
+        return None;
+    }
+    if !raw_ms.is_empty() && raw_ms.bytes().all(|b| b.is_ascii_digit()) {
+        if let Ok(ms) = raw_ms.parse::<u32>() {
+            if (MIN_HOLD_DELAY_MS..=MAX_HOLD_DELAY_MS).contains(&ms) {
+                return Some(Ok(BindHold { delay_ms: Some(ms) }));
             }
-            return Err(format!(
-                "Invalid hold delay \"{raw_ms}\" in keybind \"{combo}\" (expected {MIN_HOLD_DELAY_MS}..={MAX_HOLD_DELAY_MS}ms), skipped"
-            ));
+            return Some(Err(format!(
+                "Hold delay {ms}ms in keybind \"{combo}\" must be {MIN_HOLD_DELAY_MS}..={MAX_HOLD_DELAY_MS}ms, skipped"
+            )));
         }
     }
-    Err(format!(
-        "Unknown keybind suffix \":{suffix}\" in keybind \"{combo}\", skipped"
-    ))
+    Some(Err(format!(
+        "Invalid hold delay \"{raw_ms}\" in keybind \"{combo}\" (expected {MIN_HOLD_DELAY_MS}..={MAX_HOLD_DELAY_MS}ms), skipped"
+    )))
 }
 
 /// Applies `input { hold_delay = <ms> }`, keeping the previous value and

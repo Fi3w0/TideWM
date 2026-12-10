@@ -126,10 +126,12 @@ use shaders::{apply_shaders_block, lower_shader_block};
 pub use shaders::{ShaderAssignment, ShaderDefinition, ShaderStage};
 
 mod actions;
+mod bind_flags;
 mod chord;
 mod hold_suffix;
 mod layer_queries;
 mod pointer_bind;
+mod wheel_bind;
 mod workspace_actions;
 mod workspace_rules;
 #[cfg(test)]
@@ -141,9 +143,11 @@ pub(crate) use actions::{is_ocean_action, parse_action};
 pub use actions::{
     Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, MonitorStep, WorkspaceRef,
 };
+pub use bind_flags::BindFlags;
+use bind_flags::{drop_repeat_beside_hold, split_key_flags, split_wheel_flags, KeyCombo};
 use chord::{parse_modifiers, parse_simple_chord};
 pub use hold_suffix::BindHold;
-use hold_suffix::{set_hold_delay, split_hold_suffix, DEFAULT_HOLD_DELAY_MS};
+use hold_suffix::{set_hold_delay, DEFAULT_HOLD_DELAY_MS};
 #[cfg(test)]
 use pointer_bind::parse_pointer_bind;
 pub use pointer_bind::{
@@ -153,6 +157,10 @@ use pointer_bind::{
     is_pointer_combo, lower_pointer_binds, reject_pointer_bind_in_mode, set_bind_drag_threshold,
     DEFAULT_BIND_DRAG_THRESHOLD,
 };
+#[cfg(test)]
+use wheel_bind::parse_wheel_bind;
+use wheel_bind::{is_wheel_combo, lower_wheel_binds, reject_wheel_bind_in_mode};
+pub use wheel_bind::{WheelBind, WheelDirection};
 #[cfg(test)]
 use workspace_actions::MAX_WORKSPACE_NAME_BYTES;
 use workspace_actions::{
@@ -406,6 +414,9 @@ pub struct Config {
     /// Pointer-button binds (`bind $mod+BTN_MIDDLE:drag { begin-move }`), top
     /// level only, sorted by combo then flag so lookups are deterministic.
     pub pointer_binds: Vec<PointerBind>,
+    /// Wheel binds (`bind $mod+WheelUp { ... }`), top level only, sorted like
+    /// `pointer_binds`.
+    pub wheel_binds: Vec<WheelBind>,
     /// Known-safe temporary table activated only by the compositor rescue
     /// chord. It never merges into normal Waves bindings.
     pub rescue_keybinds: Vec<Keybind>,
@@ -734,36 +745,28 @@ impl Config {
         let ocean_selected = raw.spatial_engine.trim().eq_ignore_ascii_case("ocean");
         let classic_depth_enabled = raw.classic_depth.enabled;
         let ocean_depth_enabled = raw.ocean.depth_enabled;
-        let pointer_binds = lower_pointer_binds(
-            &raw.keybinds,
-            sources,
-            |action| {
-                depth_action_enabled(
-                    action,
-                    ocean_selected,
-                    classic_depth_enabled,
-                    ocean_depth_enabled,
-                )
-            },
-            &mut warnings,
-        );
+        let depth_enabled = |action: &Action| {
+            depth_action_enabled(
+                action,
+                ocean_selected,
+                classic_depth_enabled,
+                ocean_depth_enabled,
+            )
+        };
+        let pointer_binds =
+            lower_pointer_binds(&raw.keybinds, sources, depth_enabled, &mut warnings);
+        let wheel_binds = lower_wheel_binds(&raw.keybinds, sources, depth_enabled, &mut warnings);
         let keybinds = raw
             .keybinds
             .iter()
-            .filter(|(combo, _)| !is_pointer_combo(combo))
+            .filter(|(combo, _)| !is_pointer_combo(combo) && !is_wheel_combo(combo))
             .filter_map(|(combo, action)| {
                 let _source = warnings::at(sources.bind(None, combo));
                 parse_keybind(combo, action, true, &mut warnings)
             })
-            .filter(|bind| {
-                depth_action_enabled(
-                    &bind.action,
-                    ocean_selected,
-                    classic_depth_enabled,
-                    ocean_depth_enabled,
-                )
-            })
+            .filter(|bind| depth_enabled(&bind.action))
             .collect();
+        let keybinds = drop_repeat_beside_hold(keybinds, None, &mut warnings);
         let modes = raw
             .modes
             .iter()
@@ -772,21 +775,19 @@ impl Config {
                     .iter()
                     .filter_map(|(combo, action)| {
                         let _source = warnings::at(sources.bind(Some(name), combo));
-                        if reject_pointer_bind_in_mode(combo, name, &mut warnings) {
+                        if reject_pointer_bind_in_mode(combo, name, &mut warnings)
+                            || reject_wheel_bind_in_mode(combo, name, &mut warnings)
+                        {
                             return None;
                         }
                         parse_keybind(combo, action, false, &mut warnings)
                     })
-                    .filter(|bind| {
-                        depth_action_enabled(
-                            &bind.action,
-                            ocean_selected,
-                            classic_depth_enabled,
-                            ocean_depth_enabled,
-                        )
-                    })
+                    .filter(|bind| depth_enabled(&bind.action))
                     .collect();
-                (name.clone(), parsed)
+                (
+                    name.clone(),
+                    drop_repeat_beside_hold(parsed, Some(name), &mut warnings),
+                )
             })
             .collect();
 
@@ -953,6 +954,7 @@ impl Config {
             pseudo_tile_scale: raw.pseudo_tile_scale.clamp(0.05, 1.0),
             keybinds,
             pointer_binds,
+            wheel_binds,
             rescue_keybinds,
             input: raw.input,
             xwayland: raw.xwayland,

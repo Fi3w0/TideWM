@@ -177,6 +177,51 @@ fn binds_lists_top_level_and_mode_binds_sorted() {
 }
 
 #[test]
+fn binds_report_flags_for_keys_and_the_wheel() {
+    let mut config = config::Config::test_default();
+    config.keybinds.clear();
+    config.modes.clear();
+    config.keybinds.push(config::Config::test_keybind(
+        "XF86AudioMute:locked:cooldown=250",
+        "spawn:true",
+    ));
+    config.keybinds.push(config::Config::test_keybind(
+        "Alt_L:release",
+        "close-window",
+    ));
+    config.keybinds.push(config::Config::test_keybind(
+        "Super+H:repeat",
+        "close-window",
+    ));
+    config
+        .keybinds
+        .push(config::Config::test_keybind("Alt_L", "close-window"));
+    config.wheel_binds.push(config::Config::test_wheel_bind(
+        "Super+WheelLeft:cooldown=100",
+        "workspace-up",
+    ));
+    let binds = binds_json(&config);
+    let binds = binds.as_array().unwrap();
+    assert_eq!(binds.len(), 5);
+    // A press bind sorts before the release bind on the same combo.
+    assert_eq!(binds[0]["combo"], "Alt_L");
+    assert_eq!(binds[0]["release"], false);
+    assert_eq!(binds[1]["combo"], "Alt_L");
+    assert_eq!(binds[1]["release"], true);
+    assert_eq!(binds[2]["combo"], "Super+H");
+    assert_eq!(binds[2]["repeat"], true);
+    assert_eq!(binds[2]["locked"], false);
+    assert_eq!(binds[2]["cooldown_ms"], serde_json::Value::Null);
+    assert_eq!(binds[3]["combo"], "XF86AudioMute");
+    assert_eq!(binds[3]["locked"], true);
+    assert_eq!(binds[3]["cooldown_ms"], 250);
+    assert_eq!(binds[4]["combo"], "Super+WheelLeft");
+    assert_eq!(binds[4]["trigger"], "wheel");
+    assert_eq!(binds[4]["wheel"], "left");
+    assert_eq!(binds[4]["cooldown_ms"], 100);
+}
+
+#[test]
 fn binds_reports_hold_and_effective_hold_ms() {
     let mut config = config::Config::test_default();
     config.keybinds.clear();

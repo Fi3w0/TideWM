@@ -9,6 +9,8 @@ use smithay::{
     utils::Point,
 };
 
+#[path = "bind_flags_test.rs"]
+mod bind_flags_test;
 #[cfg(feature = "screencast")]
 #[path = "cast_target_test.rs"]
 mod cast_target_test;

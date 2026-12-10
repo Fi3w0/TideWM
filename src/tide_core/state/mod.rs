@@ -18,6 +18,7 @@ mod ebb;
 mod ebb_trim;
 mod effects;
 mod focus;
+mod focus_stamp;
 mod frame_cap;
 mod frame_tick;
 mod hidden_cast;
