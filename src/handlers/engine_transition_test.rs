@@ -2282,3 +2282,6 @@ ocean {
     assert_fullscreen_matches_owners(&f.state, "ocean to classic");
     println!("shared reef fullscreen checked");
 }
+
+#[path = "engine_switch_scale_test.rs"]
+mod engine_switch_scale_test;
