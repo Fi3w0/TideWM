@@ -265,7 +265,7 @@ pub fn init_winit(
                     // The host taking keyboard focus swallows any key
                     // releases that happen while it holds the keyboard;
                     // reset our (and every client's) idea of what's held.
-                    WinitEvent::Focus(false) => state.release_stuck_keys(),
+                    WinitEvent::Focus(false) => state.input_host_focus_lost(),
                     WinitEvent::CloseRequested => closing = true,
                     _ => (),
                 });

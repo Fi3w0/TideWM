@@ -36,9 +36,14 @@ pub(crate) fn world_to_view_residual(
     rect: Rectangle<i32, Logical>,
     camera: OceanCamera,
 ) -> Point<f64, Logical> {
+    // Consumers round the residual alone (`translated_rect`) or add it to a
+    // follower offset and round once. A residual of exactly +-0.5 (a view
+    // coordinate on a half pixel) would round away from zero and shift a
+    // resting window by a pixel, so it stays just inside that edge.
+    const HALF: f64 = 0.5 - 1e-6;
     let axis = |world: i32, origin: f64| {
         let exact = (world as f64 - origin) * camera.zoom;
-        exact - exact.round()
+        (exact - exact.round()).clamp(-HALF, HALF)
     };
     Point::from((
         axis(rect.loc.x, camera.origin.x),
@@ -77,6 +82,27 @@ mod tests {
                 rounded.loc.y
             );
             assert!(residual.x.abs() <= 0.5 && residual.y.abs() <= 0.5);
+        }
+    }
+
+    #[test]
+    fn a_half_pixel_view_coordinate_does_not_move_a_resting_window() {
+        // Origin 0.5 at zoom 1 puts every window corner on a .5 view
+        // coordinate; negative and positive halves round opposite ways.
+        let cam = OceanCamera {
+            origin: OceanPoint { x: 0.5, y: -2.5 },
+            zoom: 1.0,
+        };
+        for x in -4..4 {
+            let rect = Rectangle::new(Point::from((x, x * 3)), Size::from((300, 200)));
+            let rounded = world_to_view_rect(rect, cam, Point::from((0, 0)));
+            let residual = world_to_view_residual(rect, cam);
+            let resting = crate::placement::translated_rect(rounded, residual);
+            assert_eq!(resting, rounded, "rect {rect:?} moved at a half pixel");
+            assert_eq!(
+                (rounded.loc.x as f64 + residual.x).round() as i32,
+                rounded.loc.x
+            );
         }
     }
 

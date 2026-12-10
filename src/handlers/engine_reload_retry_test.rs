@@ -125,3 +125,29 @@ fn manual_switch_cancels_a_waiting_reload_request() {
     assert_eq!(fixture.state.spatial.engine, SpatialEngine::Ocean);
     println!("manual switch cancelled the retry");
 }
+
+#[test]
+fn manual_switch_to_the_running_engine_cancels_a_waiting_reload_request() {
+    if run_isolated(
+        "TIDEWM_ENGINE_RELOAD_RETRY_CHILD",
+        concat!(
+            module_path!(),
+            "::manual_switch_to_the_running_engine_cancels_a_waiting_reload_request"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    fixture.state.input.compositor_gesture = Some(CompositorGesture::Pinch { scale: 1.0 });
+    write_engine("ocean");
+    fixture.state.reload_config();
+    fixture.state.input.compositor_gesture = None;
+    // The user re-asserts the engine already running; the waiting file
+    // request must not switch away from it afterwards.
+    let reply = action(&mut fixture, "engine:classic");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(!pump_until(&mut fixture, |f| f.state.spatial.engine
+        != SpatialEngine::Classic));
+    println!("manual switch to the running engine cancelled the retry");
+}

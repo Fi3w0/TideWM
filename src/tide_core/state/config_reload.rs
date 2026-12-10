@@ -304,6 +304,8 @@ impl Tide {
                 );
                 self.input.rescue_keybinds_active = false;
                 self.clear_key_tracking();
+                // A held pointer bind carries the old binds' actions.
+                self.cancel_pointer_bind();
                 // Wave binds may now name, or take, an app's shortcut.
                 self.refresh_global_shortcuts();
                 // A live `workspace_count` change should show up in the
