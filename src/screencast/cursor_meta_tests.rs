@@ -106,7 +106,7 @@ fn a_big_bitmap_is_shrunk_to_the_negotiated_size() {
     writer.write(&mut dst, &snapshot(1, (0, 0), image));
 
     let (width, height) = (u32_at(&dst, 32), u32_at(&dst, 36));
-    assert!(width >= 1 && width <= 4 && height >= 1 && height <= 4);
+    assert!((1..=4).contains(&width) && (1..=4).contains(&height));
     assert_eq!(i32_at(&dst, 40), (width * 4) as i32);
     assert!(i32_at(&dst, 16) < width as i32);
     assert!(i32_at(&dst, 20) < height as i32);

@@ -54,7 +54,7 @@ pub(super) fn bitmap_from_shm(
         bgra.extend_from_slice(&pool[start..start + row]);
     }
     if opaque {
-        for pixel in bgra.chunks_exact_mut(4) {
+        for pixel in bgra.as_chunks_mut::<4>().0 {
             pixel[3] = 0xff;
         }
     }
