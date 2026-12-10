@@ -16,8 +16,7 @@ mod shader_presets;
 
 use shader_presets::{Preset, PRESETS, TEMPLATE};
 
-const USAGE: &str =
-    "usage: tidectl shader new <name> [--from <preset>] [--config <path>] [--json]\n       tidectl shader list";
+const USAGE: &str = "usage: tidectl shader new <name> [--from <preset>] [--config <path>] [--json]\n       tidectl shader list [--json]";
 /// Longest definition name `new` accepts, so the file name stays reasonable.
 const MAX_NAME_BYTES: usize = 48;
 
@@ -81,10 +80,18 @@ pub fn create(config: &Path, name: &str, preset: &Preset) -> Result<Created, Str
     })
 }
 
+/// Whether `arg` is the JSON output flag, which the subcommands accept after
+/// their own name as well as before `shader`.
+fn is_json_flag(arg: &str) -> bool {
+    matches!(arg, "--json" | "-j")
+}
+
 /// Runs `tidectl shader ...` and returns what to print.
 pub fn run(args: &[String], json: bool) -> Result<String, String> {
     match args.first().map(String::as_str) {
-        Some("list") if args.len() == 1 => Ok(list(json)),
+        Some("list") if args[1..].iter().all(|arg| is_json_flag(arg)) => {
+            Ok(list(json || args.len() > 1))
+        }
         Some("new") => new(&args[1..], json),
         _ => Err(USAGE.to_string()),
     }
@@ -108,13 +115,14 @@ fn list(json: bool) -> String {
     text
 }
 
-fn new(args: &[String], json: bool) -> Result<String, String> {
+fn new(args: &[String], mut json: bool) -> Result<String, String> {
     let mut name = None;
     let mut from = None;
     let mut config = None;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
+            flag if is_json_flag(flag) => json = true,
             "--from" | "--config" => {
                 let flag = args[index].as_str();
                 index += 1;
@@ -243,5 +251,30 @@ mod tests {
         assert!(run(&args(&["list"]), false)
             .unwrap()
             .contains("tinted-frost"));
+    }
+
+    #[test]
+    fn json_flag_is_accepted_after_the_subcommand() {
+        let args = |parts: &[&str]| parts.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        let listed = run(&args(&["list", "--json"]), false).unwrap();
+        assert!(
+            listed.starts_with('{') && listed.contains("\"presets\""),
+            "{listed}"
+        );
+        assert_eq!(listed, run(&args(&["list"]), true).unwrap());
+        assert_eq!(listed, run(&args(&["list", "-j"]), false).unwrap());
+        assert!(run(&args(&["list", "extra"]), false).is_err());
+
+        let config = temp_config("json");
+        let config_arg = config.to_string_lossy().to_string();
+        let created = run(
+            &args(&["new", "x", "--config", &config_arg, "--json"]),
+            false,
+        )
+        .unwrap();
+        assert!(
+            created.starts_with('{') && created.contains("\"file\""),
+            "{created}"
+        );
     }
 }

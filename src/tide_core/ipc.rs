@@ -1394,6 +1394,10 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
     if let Some(err) = unresolved_action_target(state, &action) {
         return Err(err);
     }
+    #[cfg(not(feature = "screencast"))]
+    if matches!(action, config::Action::ScreencastForget) {
+        return Err("screencast support not built".into());
+    }
     if let config::Action::ScreencastStop(id) = action {
         return state.stop_screencast(id);
     }

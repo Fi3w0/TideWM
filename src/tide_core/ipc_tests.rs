@@ -357,6 +357,13 @@ animations {\n enabled = false\n}\n";
     );
     assert_eq!(stop["ok"], false, "{stop}");
     assert_eq!(stop["error"], "screencast support not built");
+
+    let forget = test_response(
+        &mut fixture.state,
+        r#"{"request":"action","action":"screencast-forget"}"#,
+    );
+    assert_eq!(forget["ok"], false, "{forget}");
+    assert_eq!(forget["error"], "screencast support not built");
 }
 
 #[test]
