@@ -62,37 +62,88 @@ fn a_lone_anchor_gets_its_right_side_top_aligned_one_gap_away() {
 }
 
 #[test]
-fn a_right_side_off_screen_loses_to_a_visible_spot_below() {
+fn a_row_wider_than_the_view_wraps_to_a_new_row_below() {
     let view = r(0, 0, 1920, 1080);
-    let anchor = r(1400, 100, 500, 400);
+    // The right spot would make the row 2110 wide, more than the view.
+    let anchor = r(100, 100, 1700, 400);
     let got = place(Some(anchor), &[anchor], view, GAP);
-    assert_eq!(got, r(1400, 100 + 400 + GAP, 400, 300));
+    assert_eq!(got, r(100, 100 + 400 + GAP, 400, 300));
 }
 
 #[test]
-fn an_off_screen_spot_is_taken_when_nothing_visible_is_free() {
-    // The view only fits the anchor, so every candidate leaves it.
+fn a_row_that_still_fits_the_view_width_keeps_growing_to_the_right() {
+    // The right spot is off screen, but the row would be 910 wide, which
+    // fits the 1920 view: the camera follows instead of starting a row.
+    let view = r(0, 0, 1920, 1080);
+    let anchor = r(1400, 100, 500, 400);
+    let got = place(Some(anchor), &[anchor], view, GAP);
+    assert_eq!(got, r(1400 + 500 + GAP, 100, 400, 300));
+}
+
+#[test]
+fn the_new_row_is_taken_even_when_it_is_off_screen() {
+    // The view only fits the anchor: the row would be wider than the view,
+    // so the next window starts a row under it.
     let view = r(0, 0, 500, 400);
     let anchor = r(0, 0, 500, 400);
     let got = place(Some(anchor), &[anchor], view, GAP);
-    assert_eq!(got, r(500 + GAP, 0, 400, 300));
+    assert_eq!(got, r(0, 400 + GAP, 400, 300));
+}
+
+#[test]
+fn windows_build_a_grid_two_wide_in_a_view_that_holds_two() {
+    // Simulate the whole flow: each new window is focused, the camera is
+    // not moved (view stays), the view holds two 400 wide windows.
+    let view = r(0, 0, 830, 2000);
+    let mut placed: Vec<Rectangle<i32, Logical>> = Vec::new();
+    let mut anchor = None;
+    for _ in 0..6 {
+        let got = place(anchor, &placed, view, GAP);
+        placed.push(got);
+        anchor = Some(got);
+    }
+    let first = placed[0];
+    let step_x = 400 + GAP;
+    let step_y = 300 + GAP;
+    let expected = [
+        (0, 0),
+        (step_x, 0),
+        (0, step_y),
+        (step_x, step_y),
+        (0, 2 * step_y),
+        (step_x, 2 * step_y),
+    ];
+    for (got, (dx, dy)) in placed.iter().zip(expected) {
+        assert_eq!(got.loc, (first.loc.x + dx, first.loc.y + dy).into());
+    }
 }
 
 #[test]
 fn sides_are_tried_right_below_left_above() {
     let view = r(-5000, -5000, 10000, 10000);
     let anchor = r(0, 0, 600, 500);
-    let right = r(600 + GAP, 0, 400, 300);
-    let right_low = r(600 + GAP, 200, 400, 300);
-    let below = r(0, 500 + GAP, 400, 300);
-    let below_right = r(200, 500 + GAP, 400, 300);
-    let left = r(-GAP - 400, 0, 400, 300);
-    let left_low = r(-GAP - 400, 200, 400, 300);
-    let mut taken = vec![anchor, right, right_low];
-    assert_eq!(place(Some(anchor), &taken, view, GAP), below);
-    taken.extend([below, below_right]);
-    assert_eq!(place(Some(anchor), &taken, view, GAP), left);
-    taken.extend([left, left_low]);
+    // Satellite windows 15 away are not `near` (gap + 1) but block the
+    // 10 pixel clearance, so each side can be closed off in turn.
+    let east = r(615, 0, 100, 500);
+    let south = r(-2000, 515, 4000, 100);
+    let west = r(-115, 0, 100, 500);
+    let mut taken = vec![anchor];
+    assert_eq!(
+        place(Some(anchor), &taken, view, GAP),
+        r(600 + GAP, 0, 400, 300)
+    );
+    taken.push(east);
+    // The row cannot continue and the new row is free.
+    assert_eq!(
+        place(Some(anchor), &taken, view, GAP),
+        r(0, 500 + GAP, 400, 300)
+    );
+    taken.push(south);
+    assert_eq!(
+        place(Some(anchor), &taken, view, GAP),
+        r(-GAP - 400, 0, 400, 300)
+    );
+    taken.push(west);
     assert_eq!(
         place(Some(anchor), &taken, view, GAP),
         r(0, -GAP - 300, 400, 300)
@@ -161,7 +212,7 @@ fn a_taken_centre_opens_beside_the_window_nearest_the_centre() {
 }
 
 #[test]
-fn a_dense_grid_opens_beside_its_first_member_with_a_free_side() {
+fn a_dense_grid_starts_a_row_below_the_whole_cluster() {
     let view = r(0, 0, 6000, 4000);
     let mut grid = Vec::new();
     for row in 0..3 {
@@ -176,9 +227,8 @@ fn a_dense_grid_opens_beside_its_first_member_with_a_free_side() {
     }
     let got = place(Some(grid[4]), &grid, view, GAP);
     assert_clear(got, &grid, GAP);
-    // The centre is boxed in; the cluster is walked top row first, and the
-    // top-left window has a free left side.
-    assert_eq!(got, r(1000 - GAP - 400, 1000, 400, 300));
+    // The centre is boxed in: left-aligned with the grid, a gap under it.
+    assert_eq!(got, r(1000, 1000 + 3 * 300 + 2 * GAP + GAP, 400, 300));
 }
 
 #[test]

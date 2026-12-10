@@ -2,11 +2,19 @@
 //!
 //! New windows open beside the focused window (or the cluster it belongs to)
 //! at their own requested size without moving or shrinking existing windows.
+//! A row grows to the right until it would be wider than the view, then the
+//! next window starts a new row under the cluster.
 //! All geometry runs in `i64` (with `i128` for squared distances) and saturates
 //! back to `i32` only at the boundary so extreme world coordinates cannot
 //! overflow or panic.
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
+
+mod geom;
+use geom::{
+    centre_distance_sq, centred_in_view, is_free, is_near, overlaps, saturate_i32, visible_fully,
+    Rect64,
+};
 
 /// Inputs for placing a newly mapped Ocean window beside existing ones.
 #[derive(Debug, Clone, Copy)]
@@ -23,56 +31,6 @@ pub(super) struct BesideRequest<'a> {
     pub view: Rectangle<i32, Logical>,
     /// Configured gap between windows, >= 0 (clamp negatives to 0).
     pub gap: i32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Rect64 {
-    x: i64,
-    y: i64,
-    w: i64,
-    h: i64,
-}
-
-impl Rect64 {
-    fn from_rect(rect: Rectangle<i32, Logical>) -> Self {
-        Self {
-            x: i64::from(rect.loc.x),
-            y: i64::from(rect.loc.y),
-            w: i64::from(rect.size.w),
-            h: i64::from(rect.size.h),
-        }
-    }
-
-    fn left(self) -> i64 {
-        self.x
-    }
-
-    fn top(self) -> i64 {
-        self.y
-    }
-
-    fn right(self) -> i64 {
-        self.x + self.w
-    }
-
-    fn bottom(self) -> i64 {
-        self.y + self.h
-    }
-
-    fn inflated(self, pad: i64) -> Self {
-        Self {
-            x: self.x - pad,
-            y: self.y - pad,
-            w: self.w + 2 * pad,
-            h: self.h + 2 * pad,
-        }
-    }
-
-    /// Canonical sort key so tie-breaking and BFS order do not depend on the
-    /// caller's obstacle slice ordering.
-    fn order_key(self) -> (i64, i64, i64, i64) {
-        (self.y, self.x, self.h, self.w)
-    }
 }
 
 /// Returns the rectangle (always `request.size`) for the new window.
@@ -112,7 +70,30 @@ pub(super) fn beside_rect(request: &BesideRequest<'_>) -> Rectangle<i32, Logical
     // Step 3: build the anchor's `near`-connected cluster in canonical BFS order.
     let cluster = build_cluster(anchor, &obstacles, gap);
 
-    // Step 4, passes 1 and 2: prefer the first free, fully visible candidate;
+    // Step 4a, rows: windows fill a row to the right of the anchor while the
+    // row still fits the view's width, then a new row starts below the whole
+    // cluster, left-aligned with it, so windows build a compact grid. A spot
+    // that is off screen only because the camera sits elsewhere still counts:
+    // the camera follows the new window.
+    let bbox = cluster_bbox(&cluster, anchor);
+    for candidate in member_candidates(anchor, size, gap).into_iter().take(2) {
+        if is_free(candidate, &obstacles, gap)
+            && (visible_fully(candidate, view) || candidate.right() - bbox.left() <= view.w)
+        {
+            return finish(candidate, request.size);
+        }
+    }
+    let new_row = Rect64 {
+        x: bbox.left(),
+        y: bbox.bottom() + gap,
+        w: size.0,
+        h: size.1,
+    };
+    if is_free(new_row, &obstacles, gap) {
+        return finish(new_row, request.size);
+    }
+
+    // Step 4b, passes 1 and 2: prefer the first free, fully visible candidate;
     // keep the first free candidate overall in case none fits on screen.
     let mut first_free: Option<Rect64> = None;
     for &member in &cluster {
@@ -133,7 +114,6 @@ pub(super) fn beside_rect(request: &BesideRequest<'_>) -> Rectangle<i32, Logical
     }
 
     // Step 4, pass 3: try the four edges of the cluster bounding box.
-    let bbox = cluster_bbox(&cluster, anchor);
     for candidate in bbox_candidates(bbox, size, gap) {
         if is_free(candidate, &obstacles, gap) {
             return finish(candidate, request.size);
@@ -145,51 +125,6 @@ pub(super) fn beside_rect(request: &BesideRequest<'_>) -> Rectangle<i32, Logical
         march_right(bbox, anchor, size, &obstacles, gap),
         request.size,
     )
-}
-
-/// Strict intersection with positive area; touching edges do not overlap.
-fn overlaps(a: Rect64, b: Rect64) -> bool {
-    a.left().max(b.left()) < a.right().min(b.right())
-        && a.top().max(b.top()) < a.bottom().min(b.bottom())
-}
-
-/// True when `candidate` clears every obstacle by at least `gap` pixels.
-fn is_free(candidate: Rect64, obstacles: &[Rect64], gap: i64) -> bool {
-    obstacles
-        .iter()
-        .all(|&obs| !overlaps(candidate, obs.inflated(gap)))
-}
-
-/// True when `a` and `b` overlap or sit within `gap` pixels of each other.
-fn is_near(a: Rect64, b: Rect64, gap: i64) -> bool {
-    overlaps(a, b.inflated(gap + 1))
-}
-
-/// True when `candidate` lies completely inside `view`.
-fn visible_fully(candidate: Rect64, view: Rect64) -> bool {
-    candidate.left() >= view.left()
-        && candidate.right() <= view.right()
-        && candidate.top() >= view.top()
-        && candidate.bottom() <= view.bottom()
-}
-
-fn centred_in_view(view: Rect64, (w, h): (i64, i64)) -> Rect64 {
-    Rect64 {
-        x: view.x + (view.w - w) / 2,
-        y: view.y + (view.h - h) / 2,
-        w,
-        h,
-    }
-}
-
-/// Four times the squared distance between rectangle centres.
-///
-/// Doubling avoids half-pixel truncation on odd sizes, and `i128` keeps the
-/// square from overflowing when coordinates sit near opposite `i32` limits.
-fn centre_distance_sq(a: Rect64, b: Rect64) -> i128 {
-    let dx = i128::from((2 * a.x + a.w) - (2 * b.x + b.w));
-    let dy = i128::from((2 * a.y + a.h) - (2 * b.y + b.h));
-    dx * dx + dy * dy
 }
 
 /// Deduplicates and sorts obstacles into canonical order so downstream passes
@@ -380,10 +315,6 @@ fn march_right(
         }
     }
     candidate
-}
-
-fn saturate_i32(value: i64) -> i32 {
-    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 fn finish(rect: Rect64, size: Size<i32, Logical>) -> Rectangle<i32, Logical> {
