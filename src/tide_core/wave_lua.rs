@@ -46,25 +46,19 @@ fn is_memory_error(error: &mlua::Error) -> bool {
 }
 
 /// Lua 5.4 runs precompiled bytecode without verifying it, so a crafted
-/// chunk can corrupt the compositor's memory. Every loader accepts source
-/// text only, and `string.dump` (the usual way to obtain bytecode) is gone.
-/// The wrappers keep each function's arity, because `load` treats an
-/// explicit `nil` environment differently from a missing one.
+/// chunk can corrupt the compositor's memory. `load` accepts source text
+/// only, and `string.dump` (the usual way to obtain bytecode) is gone.
+/// The wrapper keeps `load`'s arity, because it treats an explicit `nil`
+/// environment differently from a missing one. Config Lua has no file
+/// access, so `loadfile` and `dofile` are removed outright.
 const TEXT_ONLY_LOADERS: &str = r##"
-local raw_load, raw_loadfile = load, loadfile
+local raw_load = load
 load = function(chunk, name, _, ...)
     if select("#", ...) > 0 then return raw_load(chunk, name, "t", ...) end
     return raw_load(chunk, name, "t")
 end
-loadfile = function(path, _, ...)
-    if select("#", ...) > 0 then return raw_loadfile(path, "t", ...) end
-    return raw_loadfile(path, "t")
-end
-dofile = function(path)
-    local chunk, err = raw_loadfile(path, "t")
-    if not chunk then error(err, 2) end
-    return chunk()
-end
+loadfile = nil
+dofile = nil
 string.dump = nil
 "##;
 
@@ -117,6 +111,20 @@ mod tests {
                 .unwrap(),
             9
         );
+    }
+
+    #[test]
+    fn config_lua_has_no_file_loaders() {
+        let lua = new_lua().unwrap();
+        assert!(lua
+            .load("return loadfile == nil and dofile == nil")
+            .eval::<bool>()
+            .unwrap());
+        for call in ["loadfile('/etc/hostname')", "dofile('/etc/hostname')"] {
+            let source = format!("script {{\n    {call}\n}}\n");
+            let error = evaluate(&source, Path::new("files.wave")).unwrap_err();
+            assert!(error.contains("nil value"), "{call}: {error}");
+        }
     }
 
     #[test]
