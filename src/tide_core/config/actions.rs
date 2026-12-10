@@ -434,6 +434,10 @@ pub enum Action {
     ToggleTag(String),
     /// Stops one active screencast session by its numeric IPC id.
     ScreencastStop(u64),
+    /// Invalidates every screencast restore token issued so far, so the next
+    /// restore request from any app shows the picker; see
+    /// `screencast::restore_epoch`.
+    ScreencastForget,
     /// Points a live screencast at another window or output without
     /// restarting its stream; see `screencast_action::Target`.
     ScreencastTarget(screencast_action::Target),

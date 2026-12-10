@@ -40,6 +40,7 @@ mod pipewire_thread;
 mod portal;
 mod portal_session;
 pub(crate) mod restore;
+mod restore_epoch;
 mod restore_resolve;
 pub(crate) mod retarget;
 mod shm_copy;

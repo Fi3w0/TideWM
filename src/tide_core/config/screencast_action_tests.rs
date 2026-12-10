@@ -52,6 +52,21 @@ fn screencast_target_rejects_malformed_actions() {
 }
 
 #[test]
+fn screencast_forget_parses_exactly() {
+    assert!(matches!(
+        parse("screencast-forget"),
+        Some(Action::ScreencastForget)
+    ));
+    for bad in [
+        "screencast-forget-x",
+        "screencast-forget 3",
+        "screencast-forgets",
+    ] {
+        assert!(parse(bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
 fn the_other_screencast_actions_still_parse() {
     assert!(matches!(
         parse("screencast-stop:4"),

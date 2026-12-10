@@ -124,6 +124,8 @@ ACTIONS:
         tidectl spawn <cmd...>             same as "spawn:<cmd...>"
         tidectl mode <name>                same as "mode:<name>"
         tidectl screencast stop <ID>       same as "screencast-stop:<ID>"
+        tidectl screencast forget          same as "screencast-forget": invalidate every saved
+                                           restore token so the next share shows the picker
         tidectl screencast target <ID> window <WINDOW-ID|focused>
         tidectl screencast target <ID> output <NAME|focused>
                                            same as "screencast-target <ID> ...": point a live

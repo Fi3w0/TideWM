@@ -70,6 +70,15 @@ impl Tide {
                     tracing::warn!(id, %err, "Failed to stop screencast");
                 }
             }
+            #[cfg(feature = "screencast")]
+            Action::ScreencastForget => match self.forget_screencast_restore() {
+                Ok(epoch) => tracing::info!(epoch, "Forgot screencast restore tokens"),
+                Err(err) => {
+                    tracing::warn!(%err, "Forgot screencast restore tokens for this session only")
+                }
+            },
+            #[cfg(not(feature = "screencast"))]
+            Action::ScreencastForget => tracing::warn!("screencast support not built"),
             Action::ScreencastTarget(target) => {
                 if let Err(err) = self.retarget_screencast(target.id, &target.spec) {
                     tracing::warn!(id = target.id, %err, "Failed to retarget screencast");
