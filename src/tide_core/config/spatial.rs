@@ -1,5 +1,10 @@
 use super::*;
 
+#[path = "ocean_overview.rs"]
+mod ocean_overview;
+use ocean_overview::apply_ocean_overview_block;
+pub use ocean_overview::OceanOverviewConfig;
+
 /// Which tiling geometry a workspace uses (see `layout::Layouts::layout`).
 /// Not `Deserialize` -- like `Action`, this is resolved from the same
 /// string syntax binds/the `default_layout` config key use (see
@@ -679,6 +684,8 @@ pub struct OceanConfig {
     /// Center navigation point shown only after camera movement.
     pub canvas_marker: bool,
     pub canvas_marker_fade_ms: u64,
+    /// `ocean { overview { } }`: the zoomed-out find-a-window overview.
+    pub overview: OceanOverviewConfig,
     pub reefs: Vec<OceanReefConfig>,
     pub bookmarks: Vec<OceanBookmarkConfig>,
 }
@@ -706,6 +713,7 @@ impl Default for OceanConfig {
             canvas_grid_alpha: 0.10,
             canvas_marker: true,
             canvas_marker_fade_ms: 4200,
+            overview: OceanOverviewConfig::default(),
             reefs: Vec::new(),
             bookmarks: Vec::new(),
         }
@@ -1643,6 +1651,9 @@ pub(super) fn apply_ocean_block(cfg: &mut OceanConfig, body: &[waves::Entry]) {
                     },
                 })
             }
+            waves::Entry::Block(keyword, _, entries) if keyword == "overview" => {
+                apply_ocean_overview_block(&mut cfg.overview, entries);
+            }
             waves::Entry::Block(keyword, header, entries) if keyword == "reef" => {
                 if let Some(reef) = lower_ocean_reef(header, entries) {
                     if let Some(existing) = cfg.reefs.iter_mut().find(|item| item.name == reef.name)
@@ -1666,7 +1677,7 @@ pub(super) fn apply_ocean_block(cfg: &mut OceanConfig, body: &[waves::Entry]) {
                     }
                 }
             }
-            _ => warnings::unexpected_entry(entry, "ocean", &["reef", "bookmark"]),
+            _ => warnings::unexpected_entry(entry, "ocean", &["reef", "bookmark", "overview"]),
         }
     }
     if cfg.min_zoom > cfg.max_zoom {
