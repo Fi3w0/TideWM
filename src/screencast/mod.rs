@@ -19,10 +19,16 @@
 
 mod app_info;
 pub(crate) mod chooser;
+mod cursor_meta;
+mod cursor_mode;
+mod cursor_shm;
+mod cursor_slot;
+mod cursor_source;
 mod dbus;
 mod dbus_session;
 mod dmabuf_caps;
 mod dmabuf_request;
+mod frame_target;
 mod global_shortcuts_portal;
 mod global_shortcuts_session;
 mod icon_theme;
@@ -34,14 +40,19 @@ mod portal;
 mod portal_session;
 pub(crate) mod restore;
 mod restore_resolve;
+mod shm_copy;
 mod stream_buffers;
+mod stream_cursor_meta;
 mod stream_format;
 mod stream_negotiation;
 mod stream_pods;
+mod stream_process;
 mod stream_rate;
 mod stream_rate_pod;
 
+pub(crate) use cursor_mode::CursorMode;
 pub(crate) use dmabuf_caps::{publish_renderer, set_capture_exclusions, set_dmabuf_enabled};
+pub use frame_target::FrameTarget;
 pub(crate) use stream_rate::set_configured_max_fps;
 
 use std::collections::HashMap;
@@ -97,66 +108,6 @@ pub(crate) struct SourceChoice {
     pub(crate) label: String,
     pub(crate) identity: Option<restore::RestoreTarget>,
     pub(crate) remember: bool,
-}
-
-#[derive(Clone)]
-pub struct FrameTarget {
-    pub(crate) frame: Arc<Mutex<Option<Arc<ScreencastFrame>>>>,
-    pub(crate) draw_cursor: bool,
-    pending: Arc<AtomicBool>,
-    closed: Arc<AtomicBool>,
-}
-
-impl FrameTarget {
-    fn new(draw_cursor: bool) -> Self {
-        Self {
-            frame: Arc::new(Mutex::new(None)),
-            draw_cursor,
-            pending: Arc::new(AtomicBool::new(false)),
-            closed: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub(crate) fn request(
-        &self,
-        sender: &channel::Sender<ScreencastEvent>,
-        source: &ScreencastSource,
-    ) {
-        if !self.closed.load(Ordering::Acquire)
-            && !self.pending.swap(true, Ordering::AcqRel)
-            && sender
-                .send(ScreencastEvent::FrameRequested {
-                    source: source.clone(),
-                    target: self.clone(),
-                })
-                .is_err()
-        {
-            self.pending.store(false, Ordering::Release);
-        }
-    }
-
-    pub(crate) fn complete(&self, mut frame: Option<Arc<ScreencastFrame>>) {
-        if self.closed.load(Ordering::Acquire) {
-            frame = None;
-        }
-        *self.frame.lock().unwrap() = frame;
-        self.pending.store(false, Ordering::Release);
-    }
-
-    /// Ends a request that produced no new frame while keeping the last one,
-    /// so the stream holds its picture and the next request tries again.
-    pub(crate) fn skip(&self) {
-        self.pending.store(false, Ordering::Release);
-    }
-
-    pub(crate) fn close(&self) {
-        self.closed.store(true, Ordering::Release);
-        self.complete(None);
-    }
-
-    pub(crate) fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Acquire)
-    }
 }
 
 pub(crate) struct ScreencastFrame {

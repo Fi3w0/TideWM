@@ -17,7 +17,7 @@ use pipewire::spa::{
 };
 use smithay::backend::allocator::Modifier;
 
-use super::{stream_rate::StreamRate, stream_rate_pod};
+use super::{cursor_meta, stream_rate::StreamRate, stream_rate_pod};
 
 /// `SPA_PARAM_BUFFERS_*` keys.
 const BUFFERS_BUFFERS: u32 = 1;
@@ -144,6 +144,35 @@ pub(super) fn buffers_param(kind: BufferKind, width: u32, height: u32) -> Object
         type_: SpaTypes::ObjectParamBuffers.as_raw(),
         id: ParamType::Buffers.as_raw(),
         properties,
+    }
+}
+
+/// The `Meta` param that asks PipeWire for a `SPA_META_Cursor` in every
+/// buffer, sized for a pointer bitmap. The consumer picks a size in the
+/// range; a consumer that does not want cursor metadata ignores the param.
+pub(super) fn cursor_meta_param() -> Object {
+    let (default, min, max) = cursor_meta::offered_sizes();
+    let size = |bytes: usize| i32::try_from(bytes).unwrap_or(i32::MAX);
+    Object {
+        type_: SpaTypes::ObjectParamMeta.as_raw(),
+        id: ParamType::Meta.as_raw(),
+        properties: vec![
+            Property::new(
+                spa::sys::SPA_PARAM_META_type,
+                Value::Id(Id(spa::sys::SPA_META_Cursor)),
+            ),
+            Property::new(
+                spa::sys::SPA_PARAM_META_size,
+                Value::Choice(ChoiceValue::Int(Choice(
+                    ChoiceFlags::empty(),
+                    ChoiceEnum::Range {
+                        default: size(default),
+                        min: size(min),
+                        max: size(max),
+                    },
+                ))),
+            ),
+        ],
     }
 }
 

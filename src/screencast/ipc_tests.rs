@@ -10,6 +10,7 @@ use smithay::reexports::calloop::channel;
 use super::*;
 use crate::handlers::pointer_fixture::{run_isolated, Fixture};
 use crate::ipc::{test_response, EventKind, IpcSubscriber};
+use crate::screencast::CursorMode;
 use crate::screencast::ScreencastState;
 
 fn fake_output_info(name: &str) -> ScreencastSessionInfo {
@@ -23,7 +24,7 @@ fn fake_output_info(name: &str) -> ScreencastSessionInfo {
         width: 1920,
         height: 1080,
         fps: Some(144),
-        draw_cursor: true,
+        cursor_mode: CursorMode::Embedded,
         node_id: Some(71),
     }
 }
@@ -39,7 +40,7 @@ fn fake_window_info(window_id: u64, app_id: Option<&str>) -> ScreencastSessionIn
         width: 1280,
         height: 720,
         fps: None,
-        draw_cursor: false,
+        cursor_mode: CursorMode::Metadata,
         node_id: None,
     }
 }
@@ -204,6 +205,7 @@ fn ipc_lists_stops_and_emits_events_for_fake_screencasts() {
     );
     assert_eq!(list[1]["size"], json!([1280, 720]));
     assert_eq!(list[1]["fps"], serde_json::Value::Null);
+    assert_eq!(list[1]["cursor_mode"], "metadata");
 
     // Unknown id is refused with an IPC error.
     let bad = test_response(

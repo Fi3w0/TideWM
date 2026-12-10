@@ -30,7 +30,7 @@ pub(crate) struct ScreencastSessionInfo {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) fps: Option<u32>,
-    pub(crate) draw_cursor: bool,
+    pub(crate) cursor_mode: super::CursorMode,
     pub(crate) node_id: Option<u32>,
 }
 
@@ -238,7 +238,7 @@ pub(crate) fn session_json(state: &Tide, info: &ScreencastSessionInfo) -> serde_
         "started_at": info.started_at,
         "size": [info.width, info.height],
         "fps": info.fps,
-        "cursor_mode": if info.draw_cursor { "embedded" } else { "hidden" },
+        "cursor_mode": info.cursor_mode.as_str(),
         "node_id": info.node_id,
     })
 }

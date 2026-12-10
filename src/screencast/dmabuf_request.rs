@@ -60,6 +60,7 @@ impl Tide {
         if let Some(cast) = &self.screencast {
             cast.observe_target(&target);
         }
+        self.update_cursor_slot(&target, &output, window.as_ref());
         self.queue_capture(PendingCapture {
             client_id: None,
             output,

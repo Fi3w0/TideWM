@@ -376,7 +376,7 @@ impl Tide {
     /// coordinates, with the origin and scale the window is drawn at
     /// (`None` while a Scroll resize stretches it). `None` when `pos` misses
     /// the window and its popups.
-    pub(super) fn placement_local_point(
+    pub(crate) fn placement_local_point(
         &self,
         placement: &crate::placement::PlacedWindow,
         pos: Point<f64, Logical>,

@@ -156,12 +156,12 @@ mod tests {
             "started_at": 1700000010u64,
             "size": [1280, 720],
             "fps": null,
-            "cursor_mode": "hidden",
+            "cursor_mode": "metadata",
             "node_id": null,
         });
         assert_eq!(
             screencast_line(&window),
-            "#2  window  42 (firefox)  1280x720  cursor=hidden  client=com.discordapp.Discord  started=1700000010"
+            "#2  window  42 (firefox)  1280x720  cursor=metadata  client=com.discordapp.Discord  started=1700000010"
         );
     }
 }

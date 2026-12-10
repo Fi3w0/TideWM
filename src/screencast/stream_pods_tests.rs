@@ -126,3 +126,35 @@ fn every_offered_pod_serializes() {
     assert_eq!(bytes.len(), 2);
     assert_eq!(as_pods(&bytes).len(), 2);
 }
+
+#[test]
+fn cursor_meta_param_asks_for_a_sized_cursor_meta() {
+    let object = cursor_meta_param();
+    assert_eq!(object.type_, SpaTypes::ObjectParamMeta.as_raw());
+    assert_eq!(object.id, ParamType::Meta.as_raw());
+
+    // Read the serialized pod back, the way PipeWire sees it.
+    let bytes = serialize(object).expect("pod serializes");
+    let (_, Value::Object(object)) = PodDeserializer::deserialize_any_from(&bytes).unwrap() else {
+        panic!("an object pod");
+    };
+    let property = |key: u32| {
+        object
+            .properties
+            .iter()
+            .find(|property| property.key == key)
+            .map(|property| property.value.clone())
+            .expect("property present")
+    };
+    assert_eq!(
+        property(spa::sys::SPA_PARAM_META_type),
+        Value::Id(Id(spa::sys::SPA_META_Cursor))
+    );
+    let Value::Choice(ChoiceValue::Int(Choice(_, ChoiceEnum::Range { default, min, max }))) =
+        property(spa::sys::SPA_PARAM_META_size)
+    else {
+        panic!("size is an int range");
+    };
+    assert!(min < default && default < max);
+    assert_eq!(min, 52, "one pixel plus both headers");
+}

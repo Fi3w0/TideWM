@@ -30,50 +30,10 @@ use super::{
     stream_buffers::BufferPool,
     stream_format::{self, StreamShape},
     stream_pods,
+    stream_process::FrameProducer,
     stream_rate::StreamRate,
-    stream_rate_pod, FrameTarget, ScreencastEvent, ScreencastFrame, ScreencastSource,
+    stream_rate_pod, CursorMode, FrameTarget, ScreencastEvent, ScreencastSource,
 };
-
-/// Publish only a complete captured frame. A requested capture is asynchronous;
-/// until it arrives, a zero-sized chunk tells the consumer no image is ready.
-/// Validate every row before writing so malformed/truncated frames cannot
-/// publish partly initialized video, while valid black images remain valid.
-fn copy_shm_frame(
-    frame: Option<&ScreencastFrame>,
-    width: u32,
-    height: u32,
-    destination: &mut [u8],
-) -> usize {
-    let Some(frame) = frame else {
-        return 0;
-    };
-    if width == 0 || height == 0 || frame.width != width || frame.height != height {
-        return 0;
-    }
-    let Some(row_bytes) = (width as usize).checked_mul(4) else {
-        return 0;
-    };
-    let stride = frame.stride as usize;
-    let Some(total_bytes) = row_bytes.checked_mul(height as usize) else {
-        return 0;
-    };
-    let Some(source_bytes) = (height as usize - 1)
-        .checked_mul(stride)
-        .and_then(|offset| offset.checked_add(row_bytes))
-    else {
-        return 0;
-    };
-    if stride < row_bytes || source_bytes > frame.pixels.len() || total_bytes > destination.len() {
-        return 0;
-    }
-    for row in 0..height as usize {
-        let source = row * stride;
-        let target = row * row_bytes;
-        destination[target..target + row_bytes]
-            .copy_from_slice(&frame.pixels[source..source + row_bytes]);
-    }
-    total_bytes
-}
 
 /// Wait until the next frame boundary measured from a fixed stream epoch.
 /// Round upwards to nanoseconds so a boundary is never retriggered early.
@@ -111,7 +71,7 @@ pub(super) fn start(
     source: ScreencastSource,
     width: u32,
     height: u32,
-    draw_cursor: bool,
+    cursor_mode: CursorMode,
     rate: StreamRate,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     on_exit: super::ipc::ExitSlot,
@@ -145,7 +105,7 @@ pub(super) fn start(
                 source,
                 width,
                 height,
-                draw_cursor,
+                cursor_mode,
                 rate,
                 compositor,
                 stop_rx,
@@ -222,7 +182,7 @@ fn run(
     source: ScreencastSource,
     width: u32,
     height: u32,
-    draw_cursor: bool,
+    cursor_mode: CursorMode,
     rate: StreamRate,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     stop: mpsc::Receiver<()>,
@@ -235,7 +195,7 @@ fn run(
         source,
         width,
         height,
-        draw_cursor,
+        cursor_mode,
         rate,
         &compositor,
         &stop,
@@ -259,7 +219,7 @@ fn run_connection(
     source: ScreencastSource,
     width: u32,
     height: u32,
-    draw_cursor: bool,
+    cursor_mode: CursorMode,
     rate: StreamRate,
     compositor: &smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     stop: &mpsc::Receiver<()>,
@@ -267,7 +227,7 @@ fn run_connection(
 ) -> Result<ConnectionOutcome, String> {
     let context = pw::context::ContextRc::new(mainloop, None).map_err(|err| err.to_string())?;
     let core = context.connect_rc(None).map_err(|err| err.to_string())?;
-    let target = FrameTarget::new(draw_cursor);
+    let target = FrameTarget::new(cursor_mode);
     let node_name = match &source {
         ScreencastSource::Output(output) => format!("tidewm-screencast-{output}"),
         ScreencastSource::Window(id) => format!("tidewm-screencast-window-{id}"),
@@ -304,6 +264,7 @@ fn run_connection(
         width,
         height,
         rate,
+        cursor_meta: cursor_mode == CursorMode::Metadata,
     };
     let export = dmabuf_caps::current(matches!(source, ScreencastSource::Window(_)));
     let pool = Rc::new(RefCell::new(BufferPool::new(
@@ -312,13 +273,16 @@ fn run_connection(
         height,
     )));
     let started_for_listener = started.clone();
-    let source_for_process = source.clone();
-    let target_for_process = target.clone();
-    let compositor_for_process = compositor.clone();
     let pool_for_format = pool.clone();
     let pool_for_add = pool.clone();
     let pool_for_remove = pool.clone();
-    let pool_for_process = pool.clone();
+    let mut producer = FrameProducer::new(
+        source.clone(),
+        target.clone(),
+        compositor.clone(),
+        pool.clone(),
+        shape,
+    );
     // Producer rate in millihertz: the limit until a format is negotiated,
     // then what the client chose. Written by `param_changed`, read by the
     // trigger loop below; both run on this thread.
@@ -363,82 +327,7 @@ fn run_connection(
             // SAFETY: `buffer` is the live buffer of this `remove_buffer` event.
             unsafe { pool_for_remove.borrow_mut().remove(buffer) };
         })
-        .process(move |stream, _| {
-            let Some(mut buffer) = stream.dequeue_buffer() else {
-                return;
-            };
-            let datas = buffer.datas_mut();
-            let Some(data) = datas.first_mut() else {
-                return;
-            };
-            // PipeWire reuses buffers and their chunk metadata. Mark this
-            // one empty before any fallible branch; only a completed DMA-BUF
-            // render or SHM copy below publishes a non-zero size.
-            *data.chunk_mut().size_mut() = 0;
-            let fd = data.as_raw().fd;
-
-            let dmabuf = pool_for_process.borrow().dmabuf(fd).cloned();
-            if let Some(dmabuf) = dmabuf {
-                let (done_tx, done_rx) = mpsc::sync_channel(1);
-                let sent = compositor_for_process
-                    .send(ScreencastEvent::DmabufFrameRequested {
-                        source: source_for_process.clone(),
-                        dmabuf: dmabuf.clone(),
-                        target: target_for_process.clone(),
-                        done: done_tx,
-                    })
-                    .is_ok();
-                let rendered = sent && done_rx.recv_timeout(Duration::from_millis(100)) == Ok(true);
-                if rendered {
-                    let planes = dmabuf.offsets().zip(dmabuf.strides());
-                    for (data, (offset, stride)) in datas.iter_mut().zip(planes) {
-                        let chunk = data.chunk_mut();
-                        *chunk.offset_mut() = offset;
-                        *chunk.stride_mut() = stride as i32;
-                        *chunk.size_mut() = stride.saturating_mul(height);
-                    }
-                }
-                // Queue the buffer back before renegotiating.
-                drop(buffer);
-                if pool_for_process.borrow_mut().note_dmabuf_render(rendered) {
-                    stream_format::fall_back(
-                        stream,
-                        &pool_for_process,
-                        shape,
-                        "the renderer could not draw into the negotiated DMA-BUF",
-                    );
-                }
-                return;
-            }
-
-            target_for_process.request(&compositor_for_process, &source_for_process);
-            let expected_stride = width as usize * 4;
-            let mut pool = pool_for_process.borrow_mut();
-            let Some(destination) = pool.memfd_mut(fd) else {
-                return;
-            };
-
-            // Clone only the Arc while holding the cross-thread lock; copying
-            // a full frame must never stall the compositor's replacement of
-            // the latest slot.
-            let frame = target_for_process.frame.lock().unwrap().clone();
-            if frame
-                .as_ref()
-                .is_some_and(|frame| frame.width != width || frame.height != height)
-            {
-                // PipeWire negotiated a fixed size for this node. Continuing
-                // after an output modeset would produce an endless black
-                // stream and request needless captures forever; disconnect
-                // this node so the session can be started again at the fresh
-                // dimensions.
-                target_for_process.close();
-            }
-            let written = copy_shm_frame(frame.as_deref(), width, height, destination);
-            let chunk = data.chunk_mut();
-            *chunk.offset_mut() = 0;
-            *chunk.stride_mut() = expected_stride as i32;
-            *chunk.size_mut() = written as u32;
-        })
+        .process(move |stream, _| producer.process(stream))
         .register()
         .map_err(|err| err.to_string())?;
 

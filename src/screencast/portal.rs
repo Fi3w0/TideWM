@@ -21,7 +21,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use super::portal_session::{close_portal_session, SessionObject};
 use super::stream_rate::StreamRate;
-use super::{pipewire_thread, restore, OutputSnapshot, ScreencastEvent};
+use super::{pipewire_thread, restore, CursorMode, OutputSnapshot, ScreencastEvent};
 
 const MAX_PORTAL_SESSIONS: usize = 8;
 
@@ -29,9 +29,6 @@ const SOURCE_TYPE_MONITOR: u32 = 1;
 const SOURCE_TYPE_WINDOW: u32 = 2;
 const SOURCE_TYPE_VIRTUAL: u32 = 4;
 const SOURCE_TYPES: u32 = SOURCE_TYPE_MONITOR | SOURCE_TYPE_WINDOW | SOURCE_TYPE_VIRTUAL;
-/// `AvailableCursorModes` bits this backend can actually satisfy: `Hidden`
-/// (1) and `Embedded` (2). `Metadata` (4) is not implemented.
-const CURSOR_MODES: u32 = 1 | 2;
 
 pub(super) struct SessionEntry {
     pub(super) owner: OwnedUniqueName,
@@ -39,7 +36,7 @@ pub(super) struct SessionEntry {
     /// use the session until object-server registration has succeeded.
     registered: AtomicBool,
     /// `None` until `SelectSources` runs; `Start` requires it.
-    draw_cursor: Mutex<Option<bool>>,
+    cursor_mode: Mutex<Option<CursorMode>>,
     source_types: Mutex<Option<u32>>,
     restore: Mutex<restore::SessionRestore>,
     stream: Mutex<PortalStreamState>,
@@ -200,7 +197,7 @@ impl Portal {
 
     #[zbus(property)]
     fn available_cursor_modes(&self) -> u32 {
-        CURSOR_MODES
+        super::cursor_mode::PORTAL_MODES
     }
 
     // Claims support for interface version 4 (adds `source_type` to each
@@ -239,7 +236,7 @@ impl Portal {
         let entry = Arc::new(SessionEntry {
             owner,
             registered: AtomicBool::new(false),
-            draw_cursor: Mutex::new(None),
+            cursor_mode: Mutex::new(None),
             source_types: Mutex::new(None),
             restore: Mutex::new(restore::SessionRestore::default()),
             stream: Mutex::new(PortalStreamState::Idle),
@@ -322,11 +319,12 @@ impl Portal {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         }
 
-        let cursor_mode = options
-            .get("cursor_mode")
-            .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(1);
-        *entry.draw_cursor.lock().unwrap() = Some(cursor_mode & 2 != 0);
+        // A mode that is not one advertised ends the session, per the spec.
+        let Some(cursor_mode) = CursorMode::from_portal_options(&options) else {
+            tracing::warn!("Portal screencast requested an unsupported cursor mode");
+            return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
+        };
+        *entry.cursor_mode.lock().unwrap() = Some(cursor_mode);
         *entry.source_types.lock().unwrap() = Some(types);
         *entry.restore.lock().unwrap() = restore::SessionRestore::from_options(&options);
 
@@ -350,7 +348,7 @@ impl Portal {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         };
 
-        let Some(draw_cursor) = *entry.draw_cursor.lock().unwrap() else {
+        let Some(cursor_mode) = *entry.cursor_mode.lock().unwrap() else {
             tracing::warn!(%session_handle, "Portal screencast Start called before SelectSources");
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         };
@@ -397,7 +395,7 @@ impl Portal {
                 source,
                 width,
                 height,
-                draw_cursor,
+                cursor_mode,
                 rate,
                 compositor,
                 exit_for_worker,
@@ -431,7 +429,7 @@ impl Portal {
             width,
             height,
             fps: Some(rate.offered_fps()),
-            draw_cursor,
+            cursor_mode,
             node_id: Some(node_id),
         };
         let conn = emitter.connection().clone();

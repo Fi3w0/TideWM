@@ -194,7 +194,7 @@ impl Tide {
                 }
                 continue;
             };
-            let target = FrameTarget::new(false);
+            let target = FrameTarget::new(super::CursorMode::Hidden);
             target.pending.store(true, Ordering::Release);
             targets.insert(choice, target.clone());
             self.queue_capture(PendingCapture {

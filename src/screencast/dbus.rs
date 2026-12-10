@@ -19,8 +19,8 @@ use super::dbus_session::{
 use super::global_shortcuts_portal::ShortcutsPortal;
 use super::global_shortcuts_session::Signals;
 use super::{
-    pipewire_thread, stream_rate::StreamRate, OutputSnapshot, ScreencastEvent, ScreencastSource,
-    WindowSnapshot,
+    pipewire_thread, stream_rate::StreamRate, CursorMode, OutputSnapshot, ScreencastEvent,
+    ScreencastSource, WindowSnapshot,
 };
 
 const MAX_SESSIONS: usize = 32;
@@ -320,7 +320,7 @@ pub(super) struct RecordedStream {
     source: ScreencastSource,
     width: u32,
     height: u32,
-    cursor_mode: u32,
+    cursor_mode: CursorMode,
     /// Rate offered by the stream started last, for `tidectl screencasts`.
     rate: Option<StreamRate>,
     pipewire: Option<pipewire_thread::StreamHandle>,
@@ -381,14 +381,13 @@ impl Session {
             })?;
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        // Mutter defines 0 = hidden, 1 = embedded, 2 = metadata. TideWM's
-        // SHM transport supports hidden and embedded; metadata requests fall
-        // back to embedded so the viewer does not lose the pointer entirely.
-        let requested_cursor_mode = properties
+        // Mutter defines 0 = hidden, 1 = embedded, 2 = metadata. A missing or
+        // unknown value keeps a monitor cast's pointer visible.
+        let cursor_mode = properties
             .get("cursor-mode")
             .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(1);
-        let cursor_mode = if requested_cursor_mode == 0 { 0 } else { 1 };
+            .and_then(CursorMode::from_mutter)
+            .unwrap_or(CursorMode::Embedded);
         let path = OwnedObjectPath::try_from(format!("/org/gnome/Mutter/ScreenCast/Stream/u{id}"))
             .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
         if !take_stream_slot(&self.stream_slots) {
@@ -404,7 +403,7 @@ impl Session {
                 Stream {
                     width: width as i32,
                     height: height as i32,
-                    cursor_mode,
+                    cursor_mode: cursor_mode.mutter_value(),
                 },
             )
             .await
@@ -465,7 +464,8 @@ impl Session {
         let cursor_mode = properties
             .get("cursor-mode")
             .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(0);
+            .and_then(CursorMode::from_mutter)
+            .unwrap_or(CursorMode::Hidden);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let path = OwnedObjectPath::try_from(format!("/org/gnome/Mutter/ScreenCast/Stream/u{id}"))
             .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
@@ -482,7 +482,7 @@ impl Session {
                 Stream {
                     width: width as i32,
                     height: height as i32,
-                    cursor_mode,
+                    cursor_mode: cursor_mode.mutter_value(),
                 },
             )
             .await
@@ -591,7 +591,7 @@ impl Session {
                     stream.source.clone(),
                     width,
                     height,
-                    stream.cursor_mode != 0,
+                    stream.cursor_mode,
                     StreamRate::for_refresh(refresh_mhz),
                 ));
             }
@@ -603,7 +603,7 @@ impl Session {
             std::thread::scope(|scope| {
                 let jobs: Vec<_> = specifications
                     .into_iter()
-                    .map(|(path, source, width, height, draw_cursor, rate)| {
+                    .map(|(path, source, width, height, cursor_mode, rate)| {
                         let compositor = compositor.clone();
                         scope.spawn(move || {
                             let exit_slot = super::ipc::ExitSlot::new();
@@ -611,7 +611,7 @@ impl Session {
                                 source,
                                 width,
                                 height,
-                                draw_cursor,
+                                cursor_mode,
                                 rate,
                                 compositor,
                                 exit_slot.clone(),
@@ -659,7 +659,7 @@ impl Session {
                     width: stream.width,
                     height: stream.height,
                     fps: stream.rate.map(StreamRate::offered_fps),
-                    draw_cursor: stream.cursor_mode != 0,
+                    cursor_mode: stream.cursor_mode,
                     node_id: Some(node_id),
                 };
                 stream.pipewire = Some(handle);

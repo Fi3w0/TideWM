@@ -62,6 +62,7 @@ pub enum SourceKind {
 pub enum CursorMode {
     Hidden,
     Embedded,
+    Metadata,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

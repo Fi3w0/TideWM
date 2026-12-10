@@ -33,7 +33,7 @@
     "multiple": { "type": "boolean", "description": "Whether more than one selection is accepted. Always false today." },
     "cursor_modes": {
       "type": "array",
-      "items": { "enum": ["hidden", "embedded"] }
+      "items": { "enum": ["hidden", "embedded", "metadata"] }
     },
     "remember": {
       "type": "object",

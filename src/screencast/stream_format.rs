@@ -18,9 +18,22 @@ pub(super) struct StreamShape {
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) rate: StreamRate,
+    /// Ask for a `SPA_META_Cursor` in every buffer (metadata cursor mode).
+    pub(super) cursor_meta: bool,
 }
 
 impl StreamShape {
+    /// The params that follow a chosen buffer type: its `Buffers` layout,
+    /// plus the cursor meta when this stream carries the pointer.
+    /// `update_params` replaces the whole set, so they go out together.
+    fn buffer_params(self, kind: BufferKind) -> Vec<pipewire::spa::pod::Object> {
+        let mut params = vec![stream_pods::buffers_param(kind, self.width, self.height)];
+        if self.cursor_meta {
+            params.push(stream_pods::cursor_meta_param());
+        }
+        params
+    }
+
     fn offered_formats(
         self,
         modifiers: &[smithay::backend::allocator::Modifier],
@@ -61,15 +74,11 @@ pub(super) fn format_changed(
                 let kind = BufferKind::DmaBuf {
                     planes: allocation.planes,
                 };
-                vec![stream_pods::buffers_param(kind, shape.width, shape.height)]
+                shape.buffer_params(kind)
             }
             FormatStep::MemFd => {
                 pool.negotiate(Negotiated::MemFd);
-                vec![stream_pods::buffers_param(
-                    BufferKind::MemFd,
-                    shape.width,
-                    shape.height,
-                )]
+                shape.buffer_params(BufferKind::MemFd)
             }
             FormatStep::FallBack => {
                 pool.disable_dmabuf("no buffer could be allocated in the chosen modifier");

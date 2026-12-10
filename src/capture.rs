@@ -28,7 +28,7 @@ use smithay::{
         },
     },
     desktop::layer_map_for_output,
-    input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData},
+    input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::{
         backend::ClientId,
@@ -46,6 +46,7 @@ use smithay::{
 };
 use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
+mod cursor_status;
 mod direct;
 
 use crate::{backend::udev::OutputRenderElements, state::SessionLock, Tide};
@@ -317,6 +318,7 @@ impl Tide {
         if let Some(cast) = &self.screencast {
             cast.observe_target(&target);
         }
+        self.update_cursor_slot(&target, &output, None);
         self.queue_capture(PendingCapture {
             client_id: None,
             output,
@@ -337,6 +339,7 @@ impl Tide {
         if let Some(cast) = &self.screencast {
             cast.observe_target(&target);
         }
+        self.update_cursor_slot(&target, &output, Some(&surface));
         self.queue_capture(PendingCapture {
             client_id: None,
             output,
@@ -680,22 +683,7 @@ impl Tide {
             }
         }
         if !locked && composite_cursor && draw_cursor {
-            let idle_hidden = self.config.cursor_hide_after_ms > 0
-                && self.input.last_pointer_motion.elapsed()
-                    >= std::time::Duration::from_millis(self.config.cursor_hide_after_ms as u64);
-            // Pointer-lock coordinates are stale; never capture a frozen glyph.
-            let pointer_locked = self.pointer_is_locked();
-            let forced_visible = CursorImageStatus::Named(CursorIcon::Default);
-            let hidden = CursorImageStatus::Hidden;
-            let cursor_status = if idle_hidden || pointer_locked {
-                &hidden
-            } else if matches!(self.input.cursor_status, CursorImageStatus::Hidden)
-                && self.config.cursor_always_visible
-            {
-                &forced_visible
-            } else {
-                &self.input.cursor_status
-            };
+            let cursor_status = self.capture_cursor_status();
             let output_scale = output.current_scale();
             let scale = output_scale.fractional_scale();
             let output_loc = self
@@ -708,7 +696,7 @@ impl Tide {
                 .get_pointer()
                 .map(|pointer| pointer.current_location())
                 .unwrap_or_default();
-            match cursor_status {
+            match &cursor_status {
                 CursorImageStatus::Surface(cursor_surface) => {
                     let hotspot = with_states(cursor_surface, |states| {
                         states
