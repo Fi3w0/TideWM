@@ -215,20 +215,24 @@ impl Tide {
                     &new_config.loaded_entries,
                 );
                 let mut migrated_engine = false;
+                let mut engine_notice = None;
                 // The file's engine is a request; `self.spatial.engine` is
-                // what runs. Whenever they differ, translate every live
-                // window to the requested engine in place (S6). A refused
-                // migration keeps the running engine and leaves the request
-                // in `config`, so the next reload tries again. The notice
-                // goes to a toast, not the persistent warning panel -- this
-                // is the user's intent, not a config problem.
-                if new_config.spatial_engine != self.spatial.engine {
-                    migrated_engine = self.migrate_spatial_engine(new_config.spatial_engine);
-                    if !migrated_engine {
-                        warnings.push(
-                            "Spatial-engine migration needs a live output; keeping the current engine"
-                                .to_string(),
-                        );
+                // what runs. Every reload applies it, so a live
+                // `tidectl engine` switch lasts until the next reload (S6).
+                // A refused switch keeps the running engine, retries until
+                // the block clears, and tells the user why in a toast, not
+                // the persistent warning panel: it is the user's intent,
+                // not a config problem.
+                if new_config.spatial_engine == self.spatial.engine {
+                    self.engine_retry = None;
+                } else {
+                    match self.try_migrate_spatial_engine(new_config.spatial_engine) {
+                        Ok(()) => migrated_engine = true,
+                        Err(block) => {
+                            engine_notice = Some(
+                                self.defer_engine_migration(new_config.spatial_engine, &block),
+                            );
+                        }
                     }
                 }
                 if new_config.ocean.reefs != self.config.ocean.reefs
@@ -558,15 +562,10 @@ impl Tide {
                 // message) instead of the persistent warning panel, which is
                 // reserved for footguns and would otherwise sit on screen
                 // until a further clean reload.
-                let migration_toast = if migrated_engine {
-                    let message = format!(
-                        "Migrated live windows to the {} engine",
-                        match self.spatial.engine {
-                            crate::config::SpatialEngine::Classic => "classic",
-                            crate::config::SpatialEngine::Scroll => "scroll",
-                            crate::config::SpatialEngine::Ocean => "ocean",
-                        }
-                    );
+                let migration_toast = if let Some(message) = migrated_engine
+                    .then(|| self.engine_migrated_message())
+                    .or(engine_notice)
+                {
                     Toast::new(&message, ToastKind::Info, ui_theme, toast_output_width)
                 } else {
                     (self.config.show_config_reload_toast && warnings.is_empty())

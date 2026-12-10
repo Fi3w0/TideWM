@@ -1,6 +1,8 @@
 //! Spatial coordination shared by every engine: placement, floating, output ownership and moves.
 
 mod engine_switch;
+mod engine_switch_block;
+pub(crate) use engine_switch_block::EngineSwitchBlock;
 mod float_body;
 mod floating;
 mod floating_place;

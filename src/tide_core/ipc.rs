@@ -1419,12 +1419,8 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
     }
     if let config::Action::SetEngine(target) = action {
         return state
-            .migrate_spatial_engine(target)
-            .then_some(())
-            .ok_or_else(|| {
-                "engine switch requires a live output, unlocked session and no active grab"
-                    .to_string()
-            });
+            .try_migrate_spatial_engine(target)
+            .map_err(|block| format!("engine switch refused: {}", block.reason()));
     }
     if matches!(action, config::Action::Quit) {
         state
