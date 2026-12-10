@@ -1,5 +1,7 @@
 //! Client minimum footprints of BSP subtrees, memoized for one layout pass.
 
+use std::marker::PhantomData;
+
 use super::*;
 
 #[cfg(test)]
@@ -56,11 +58,15 @@ fn combine(first: (i32, i32), second: (i32, i32), gap: i32) -> (i32, i32) {
 /// search visits. Recomputing them there walked the subtree and locked each
 /// leaf's surface state on every visit, so one layout of a deep tree cost
 /// far more than its window count (100 windows: 28 ms in a release build).
-/// The answers are identical; they are just looked up. A pass holds the
-/// tree immutably, so node addresses are stable keys for its lifetime.
-pub(super) struct Minimums {
+/// The answers are identical; they are just looked up. The memo borrows the
+/// tree for its whole life, so node addresses stay valid keys and it cannot
+/// outlive the pass that built it.
+pub(super) struct Minimums<'tree> {
     gap: i32,
     by_node: HashMap<*const Node, Footprints>,
+    /// False only for the test-only uncached walk.
+    memoized: bool,
+    tree: PhantomData<&'tree Node>,
 }
 
 #[derive(Clone, Copy)]
@@ -70,8 +76,8 @@ struct Footprints {
     gapless: (i32, i32),
 }
 
-impl Minimums {
-    pub(super) fn of_tree(root: &Node, gap: i32) -> Self {
+impl<'tree> Minimums<'tree> {
+    pub(super) fn of_tree(root: &'tree Node, gap: i32) -> Self {
         let gap = gap.max(0);
         let mut by_node = HashMap::new();
         // Iterative post-order, like `collect`: deep chains must not
@@ -103,7 +109,12 @@ impl Minimums {
                 }
             }
         }
-        Self { gap, by_node }
+        Self {
+            gap,
+            by_node,
+            memoized: true,
+            tree: PhantomData,
+        }
     }
 
     /// No memo: every query walks the subtree, as layout did before.
@@ -112,23 +123,36 @@ impl Minimums {
         Self {
             gap: gap.max(0),
             by_node: HashMap::new(),
+            memoized: false,
+            tree: PhantomData,
         }
     }
 
     /// `node`'s minimum with this pass's gap between split children.
     pub(super) fn of(&self, node: &Node) -> (i32, i32) {
-        self.by_node
-            .get(&std::ptr::from_ref(node))
-            .map(|footprints| footprints.gapped)
-            .unwrap_or_else(|| subtree_minimum(node, self.gap))
+        match self.by_node.get(&std::ptr::from_ref(node)) {
+            Some(footprints) => footprints.gapped,
+            None => self.walk(node, self.gap),
+        }
     }
 
     /// `node`'s minimum with no gaps; a leaf's is its client minimum.
     pub(super) fn gapless(&self, node: &Node) -> (i32, i32) {
-        self.by_node
-            .get(&std::ptr::from_ref(node))
-            .map(|footprints| footprints.gapless)
-            .unwrap_or_else(|| subtree_minimum(node, 0))
+        match self.by_node.get(&std::ptr::from_ref(node)) {
+            Some(footprints) => footprints.gapless,
+            None => self.walk(node, 0),
+        }
+    }
+
+    /// The slow answer for a node the memo does not hold. Every node a pass
+    /// asks about is in its own tree, so a miss on a memoized pass is a bug;
+    /// release builds still answer correctly.
+    fn walk(&self, node: &Node, gap: i32) -> (i32, i32) {
+        debug_assert!(
+            !self.memoized,
+            "subtree minimum asked for a node outside this pass's tree"
+        );
+        subtree_minimum(node, gap)
     }
 }
 
