@@ -322,21 +322,9 @@ impl Tide {
         let Some(window) = self.mapped_toplevel_window(&surface) else {
             return;
         };
-        // A Scroll floater can overlap a neighboring monitor while still
-        // belonging to its own, which is the one that clips it when
-        // rendering. Center against the owner, not whichever output the
-        // rect overlaps most.
-        let owner = (self.spatial.engine.projection()
-            == Some(crate::config::WorkspaceProjection::Scroll))
-        .then(|| {
-            self.spatial
-                .workspaces
-                .floating_workspace
-                .get(&surface)
-                .and_then(|tag| self.output_by_name(&tag.output))
-        })
-        .flatten();
-        let Some(output) = owner.or_else(|| self.output_for_window(&window)) else {
+        // Center against the owning output (see `floating_owner_output`),
+        // not whichever output the rect overlaps most.
+        let Some(output) = self.floating_owner_output(&surface, &window) else {
             return;
         };
         let Some(area) = self.output_tiling_area(&output) else {

@@ -135,9 +135,12 @@ mod workspace_rules;
 #[cfg(test)]
 use actions::is_depth_action;
 pub use actions::screencast_action::TargetSpec as ScreencastTargetSpec;
+pub use actions::window_action::{UrgentChange, WindowAction, WindowSignal};
 use actions::{depth_action_enabled, parse_keybind};
 pub(crate) use actions::{is_ocean_action, parse_action};
-pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
+pub use actions::{
+    Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, MonitorStep, WorkspaceRef,
+};
 use chord::{parse_modifiers, parse_simple_chord};
 pub use hold_suffix::BindHold;
 use hold_suffix::{set_hold_delay, split_hold_suffix, DEFAULT_HOLD_DELAY_MS};
@@ -1569,6 +1572,8 @@ mod action_parse_tests;
 mod keybind_parse_tests;
 #[cfg(test)]
 mod parse_helper_tests;
+#[cfg(test)]
+mod window_action_tests;
 
 #[cfg(test)]
 mod tests;

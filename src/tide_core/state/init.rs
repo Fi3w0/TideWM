@@ -270,6 +270,7 @@ impl Tide {
             start_time,
             display_handle: dh,
             xwayland_satellite_pid: None,
+            monitor_history: super::MonitorHistory::default(),
             xwayland_display: None,
             x11_overlay: crate::x11_overlay::X11OverlayState::default(),
             x11_settings: crate::xwayland_settings::X11SettingsState::default(),
