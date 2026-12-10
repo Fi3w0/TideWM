@@ -27,6 +27,7 @@ mod cursor_source;
 mod dbus;
 mod dbus_session;
 mod dmabuf_caps;
+mod dmabuf_outcome;
 mod dmabuf_request;
 mod frame_target;
 mod global_shortcuts_portal;
@@ -55,6 +56,7 @@ mod target_action;
 
 pub(crate) use cursor_mode::CursorMode;
 pub(crate) use dmabuf_caps::{publish_renderer, set_capture_exclusions, set_dmabuf_enabled};
+pub use dmabuf_outcome::DmabufOutcome;
 pub use frame_target::FrameTarget;
 pub(crate) use stream_rate::set_configured_max_fps;
 
@@ -140,7 +142,7 @@ pub enum ScreencastEvent {
         source: ScreencastSource,
         dmabuf: smithay::backend::allocator::dmabuf::Dmabuf,
         target: FrameTarget,
-        done: mpsc::SyncSender<bool>,
+        done: mpsc::SyncSender<DmabufOutcome>,
     },
     /// An external chooser run ended; see `chooser`.
     ChooserFinished {

@@ -8,7 +8,7 @@ use std::sync::mpsc;
 
 use smithay::backend::allocator::{dmabuf::Dmabuf, Buffer};
 
-use super::{retarget::Retarget, FrameTarget, ScreencastSource};
+use super::{retarget::Retarget, DmabufOutcome, FrameTarget, ScreencastSource};
 use crate::{
     capture::{CaptureCompletion, PendingCapture},
     state::Tide,
@@ -20,7 +20,7 @@ impl Tide {
         source: ScreencastSource,
         dmabuf: Dmabuf,
         target: FrameTarget,
-        done: mpsc::SyncSender<bool>,
+        done: mpsc::SyncSender<DmabufOutcome>,
     ) {
         let requested = source.clone();
         let found = match source {
@@ -32,7 +32,7 @@ impl Tide {
                     .cloned();
                 let Some(output) = output else {
                     // Off or unplugged: hold the last frame until it returns.
-                    let _ = done.send(false);
+                    let _ = done.send(DmabufOutcome::Failed);
                     return;
                 };
                 let size = crate::capture::output_capture_size(&output);
@@ -49,13 +49,13 @@ impl Tide {
         };
         let Some((output, window, size)) = found else {
             target.close();
-            let _ = done.send(false);
+            let _ = done.send(DmabufOutcome::Failed);
             return;
         };
         let excluded = window.is_none() && self.config.has_layer_capture_exclusions();
         let Some(size) = size.filter(|_| !excluded) else {
             target.close();
-            let _ = done.send(false);
+            let _ = done.send(DmabufOutcome::Failed);
             return;
         };
         if size != dmabuf.size() {
@@ -66,7 +66,7 @@ impl Tide {
                     height,
                 });
             }
-            let _ = done.send(false);
+            let _ = done.send(DmabufOutcome::Resized);
             return;
         }
         if let Some(cast) = &self.screencast {

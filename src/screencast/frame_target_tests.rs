@@ -79,3 +79,23 @@ fn retarget_requests_reach_the_worker_through_the_handle() {
     ));
     assert!(worker.take_change(&current, true).is_none());
 }
+
+#[test]
+fn a_completion_racing_a_switch_cannot_store_the_old_frame() {
+    let target = FrameTarget::new(CursorMode::Hidden);
+    target.pending.store(true, Ordering::Release);
+    let old_request = target.for_request();
+
+    // The switch holds the frame lock while it bumps the generation. A
+    // completion that arrives meanwhile waits for the lock and must then
+    // see the new generation instead of storing its frame.
+    let held = target.frame.lock().unwrap();
+    let worker = std::thread::spawn(move || old_request.complete(Some(frame())));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    target.generation.fetch_add(1, Ordering::AcqRel);
+    drop(held);
+    worker.join().unwrap();
+
+    assert!(target.frame.lock().unwrap().is_none());
+    assert!(!target.pending.load(Ordering::Acquire));
+}
