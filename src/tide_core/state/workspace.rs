@@ -474,6 +474,7 @@ impl Tide {
             at_startup,
             tags,
             on_workspace,
+            cast_target: self.is_cast_target(surface),
         })
     }
 

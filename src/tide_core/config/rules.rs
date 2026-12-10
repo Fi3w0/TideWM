@@ -14,6 +14,7 @@ pub(super) const RULE_KEYS: &[&str] = &[
     "xwayland",
     "is_xwayland",
     "urgent",
+    "is_cast_target",
     "initial_class",
     "initial_title",
     "initial_class_regex",
@@ -87,25 +88,10 @@ pub(super) fn rule_warn(warnings: &mut Vec<String>, block: &str, message: String
     warnings::report(warnings, format!("{block}: {message}"));
 }
 
-/// Per-window fullscreen tearing policy inside `rule { allow_tearing = ... }`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TearingPolicy {
-    /// Honor the client's `wp_tearing_control_v1` async presentation hint.
-    Allow,
-    /// Never tear for this window.
-    Deny,
-    /// Allow fullscreen direct-scanout tearing even without a client async hint.
-    Force,
-}
-
-pub(super) fn parse_tearing_policy(value: &str) -> Option<TearingPolicy> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "true" | "on" | "allow" => Some(TearingPolicy::Allow),
-        "false" | "off" | "deny" => Some(TearingPolicy::Deny),
-        "force" | "always" => Some(TearingPolicy::Force),
-        _ => None,
-    }
-}
+mod cast;
+mod tearing;
+pub(super) use tearing::parse_tearing_policy;
+pub use tearing::TearingPolicy;
 
 /// Match facts `resolve_window_rules` needs for one window, bundled so the
 /// function stays under clippy's argument-count lint as match criteria
@@ -135,6 +121,7 @@ pub(crate) struct WindowMatchFacts<'a> {
     /// `Layouts` or `floating_workspace`, or under Ocean. See
     /// `WindowRule::matches_on_workspace`.
     pub on_workspace: Option<u32>,
+    pub cast_target: bool,
 }
 
 /// One `rule { }` entry: match newly-mapped windows by `app_id`/
@@ -193,6 +180,8 @@ pub struct WindowRule {
     /// gathers current urgency (`self.urgent.contains(surface)`) alongside
     /// every other match fact.
     pub urgent: Option<bool>,
+    /// Live match on a window cast capturing the window (see `cast`).
+    pub is_cast_target: Option<bool>,
     /// Live match on the window's *current* workspace number (Hyprland
     /// `onworkspace`, recalled from memory rather than read from a local
     /// clone -- the reference repos are outside this sandbox's allowed
@@ -486,7 +475,17 @@ impl WindowRule {
         let has_tag = self.has_tag_criteria();
         let has_on_workspace = self.has_on_workspace_criteria();
         let has_toplevel_tag = self.has_toplevel_tag_criteria();
-        if !has_live && !has_initial && !has_tag && !has_on_workspace && !has_toplevel_tag {
+        let has_cast = self.is_cast_target.is_some();
+        if !has_live
+            && !has_initial
+            && !has_tag
+            && !has_on_workspace
+            && !has_toplevel_tag
+            && !has_cast
+        {
+            return false;
+        }
+        if has_cast && !self.matches_cast_target(facts.cast_target) {
             return false;
         }
         if has_live
@@ -923,6 +922,7 @@ pub(super) fn lower_window_rule_block_with(
                 },
                 "xwayland" | "is_xwayland" => set_opt_bool(&mut rule.is_xwayland, key, value),
                 "urgent" => set_opt_bool(&mut rule.urgent, key, value),
+                "is_cast_target" => set_opt_bool(&mut rule.is_cast_target, key, value),
                 "initial_class" => rule.initial_class = Some(value.clone()),
                 "initial_title" => rule.initial_title = Some(value.clone()),
                 "initial_class_regex" => match regex::Regex::new(value) {

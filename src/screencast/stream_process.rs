@@ -6,34 +6,43 @@
 //! fence; a memfd copies the newest owned BGRA readback. Runs on the
 //! stream's PipeWire thread only.
 
-use std::{cell::RefCell, rc::Rc, sync::mpsc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::mpsc,
+    time::Duration,
+};
 
 use pipewire::stream::Stream;
+use smithay::backend::allocator::Buffer;
 
 use super::{
     cursor_meta::{clear_cursor, CursorWriter},
+    retarget::Retarget,
     shm_copy::copy_shm_frame,
     stream_buffers::BufferPool,
     stream_format::{self, StreamShape},
-    FrameTarget, ScreencastEvent, ScreencastSource,
+    stream_pods, FrameTarget, ScreencastEvent, ScreencastSource,
 };
 
 pub(super) struct FrameProducer {
-    source: ScreencastSource,
+    /// What the stream captures now; `stream_retarget` replaces it.
+    source: Rc<RefCell<ScreencastSource>>,
     target: FrameTarget,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     pool: Rc<RefCell<BufferPool>>,
-    shape: StreamShape,
+    /// The size the stream negotiates now.
+    shape: Rc<Cell<StreamShape>>,
     cursor: CursorWriter,
 }
 
 impl FrameProducer {
     pub(super) fn new(
-        source: ScreencastSource,
+        source: Rc<RefCell<ScreencastSource>>,
         target: FrameTarget,
         compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
         pool: Rc<RefCell<BufferPool>>,
-        shape: StreamShape,
+        shape: Rc<Cell<StreamShape>>,
     ) -> Self {
         Self {
             source,
@@ -69,7 +78,9 @@ impl FrameProducer {
     }
 
     pub(super) fn process(&mut self, stream: &Stream) {
-        let (width, height) = (self.shape.width, self.shape.height);
+        let shape = self.shape.get();
+        let (width, height) = (shape.width, shape.height);
+        let source = self.source.borrow().clone();
         let Some(mut buffer) = stream.dequeue_buffer() else {
             return;
         };
@@ -86,13 +97,21 @@ impl FrameProducer {
 
         let dmabuf = self.pool.borrow().dmabuf(fd).cloned();
         if let Some(dmabuf) = dmabuf {
+            let buffer_size = dmabuf.size();
+            if (i64::from(buffer_size.w), i64::from(buffer_size.h))
+                != (i64::from(width), i64::from(height))
+            {
+                // Allocated for the size before a retarget; the consumer
+                // replaces it once the new format is negotiated.
+                return;
+            }
             let (done_tx, done_rx) = mpsc::sync_channel(1);
             let sent = self
                 .compositor
                 .send(ScreencastEvent::DmabufFrameRequested {
-                    source: self.source.clone(),
+                    source,
                     dmabuf: dmabuf.clone(),
-                    target: self.target.clone(),
+                    target: self.target.for_request(),
                     done: done_tx,
                 })
                 .is_ok();
@@ -113,29 +132,39 @@ impl FrameProducer {
                 stream_format::fall_back(
                     stream,
                     &self.pool,
-                    self.shape,
+                    shape,
                     "the renderer could not draw into the negotiated DMA-BUF",
                 );
             }
             return;
         }
 
-        self.target.request(&self.compositor, &self.source);
+        let memfd_size = self.pool.borrow().memfd_len(fd);
+        if memfd_size != usize::try_from(stream_pods::memfd_layout(width, height).0).ok() {
+            // Allocated for the size before a retarget.
+            return;
+        }
+        self.target.request(&self.compositor, &source);
         let expected_stride = width as usize * 4;
         // Clone only the Arc while holding the cross-thread lock; copying
         // a full frame must never stall the compositor's replacement of
         // the latest slot.
-        let frame = self.target.frame.lock().unwrap().clone();
-        if frame
+        let mut frame = self.target.frame.lock().unwrap().clone();
+        if let Some(stale) = frame
             .as_ref()
-            .is_some_and(|frame| frame.width != width || frame.height != height)
+            .filter(|frame| frame.width != width || frame.height != height)
         {
-            // PipeWire negotiated a fixed size for this node. Continuing
-            // after an output modeset would produce an endless black
-            // stream and request needless captures forever; disconnect
-            // this node so the session can be started again at the fresh
-            // dimensions.
-            self.target.close();
+            // The source now produces another size (a window resize, an
+            // output modeset). Renegotiate the stream at that size rather
+            // than keep sending black frames; the held frame goes so the
+            // request is made once.
+            self.target.post_resize(Retarget {
+                source,
+                width: stale.width,
+                height: stale.height,
+            });
+            *self.target.frame.lock().unwrap() = None;
+            frame = None;
         }
         let written = {
             let mut pool = self.pool.borrow_mut();

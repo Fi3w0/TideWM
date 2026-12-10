@@ -9,6 +9,9 @@ use smithay::{
     utils::Point,
 };
 
+#[cfg(feature = "screencast")]
+#[path = "cast_target_test.rs"]
+mod cast_target_test;
 #[path = "hidden_capture_test.rs"]
 mod hidden_capture_test;
 #[path = "hold_bind_test.rs"]

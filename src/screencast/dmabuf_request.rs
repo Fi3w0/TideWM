@@ -1,14 +1,14 @@
 //! Queues a render straight into a stream's own DMA-BUF on the compositor
 //! thread. Mirrors the shared-memory request: a missing monitor keeps the
-//! stream, while a gone window, a size the stream did not negotiate or a
-//! new `block_capture` layer rule ends it so the session restarts with a
-//! fitting stream.
+//! stream, a gone window or a new `block_capture` layer rule ends it so the
+//! session restarts with a fitting stream, and a source that now has another
+//! size than the stream negotiated asks the stream to renegotiate.
 
 use std::sync::mpsc;
 
 use smithay::backend::allocator::{dmabuf::Dmabuf, Buffer};
 
-use super::{FrameTarget, ScreencastSource};
+use super::{retarget::Retarget, FrameTarget, ScreencastSource};
 use crate::{
     capture::{CaptureCompletion, PendingCapture},
     state::Tide,
@@ -22,6 +22,7 @@ impl Tide {
         target: FrameTarget,
         done: mpsc::SyncSender<bool>,
     ) {
+        let requested = source.clone();
         let found = match source {
             ScreencastSource::Output(name) => {
                 let output = self
@@ -52,8 +53,19 @@ impl Tide {
             return;
         };
         let excluded = window.is_none() && self.config.has_layer_capture_exclusions();
-        if excluded || size != Some(dmabuf.size()) {
+        let Some(size) = size.filter(|_| !excluded) else {
             target.close();
+            let _ = done.send(false);
+            return;
+        };
+        if size != dmabuf.size() {
+            if let (Ok(width), Ok(height)) = (u32::try_from(size.w), u32::try_from(size.h)) {
+                target.post_resize(Retarget {
+                    source: requested,
+                    width,
+                    height,
+                });
+            }
             let _ = done.send(false);
             return;
         }

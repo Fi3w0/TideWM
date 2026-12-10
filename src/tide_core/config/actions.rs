@@ -434,6 +434,9 @@ pub enum Action {
     ToggleTag(String),
     /// Stops one active screencast session by its numeric IPC id.
     ScreencastStop(u64),
+    /// Points a live screencast at another window or output without
+    /// restarting its stream; see `screencast_action::Target`.
+    ScreencastTarget(screencast_action::Target),
     /// A portal global shortcut, `global-shortcut:<app_id>:<id>`: a Wave
     /// bind becomes its trigger, IPC fires it once.
     GlobalShortcut(crate::tide_core::global_shortcuts::ShortcutTarget),

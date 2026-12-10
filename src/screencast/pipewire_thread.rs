@@ -12,7 +12,7 @@
 //! and perform a normal Start that publishes the replacement id.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -32,7 +32,9 @@ use super::{
     stream_pods,
     stream_process::FrameProducer,
     stream_rate::StreamRate,
-    stream_rate_pod, CursorMode, FrameTarget, ScreencastEvent, ScreencastSource,
+    stream_rate_pod,
+    stream_retarget::Retargeter,
+    CursorMode, FrameTarget, ScreencastEvent, ScreencastSource,
 };
 
 /// Wait until the next frame boundary measured from a fixed stream epoch.
@@ -80,6 +82,10 @@ pub(super) fn start(
     let (stop, stop_rx) = mpsc::channel();
     let alive = Arc::new(AtomicBool::new(true));
     let alive_for_worker = alive.clone();
+    let target = FrameTarget::new(cursor_mode);
+    let target_for_worker = target.clone();
+    on_exit.set_control(target);
+    let on_resize = on_exit.clone();
     let thread_name = match &source {
         ScreencastSource::Output(output) => format!("screencast-pw-{output}"),
         ScreencastSource::Window(id) => format!("screencast-pw-window-{id}"),
@@ -110,6 +116,8 @@ pub(super) fn start(
                 compositor,
                 stop_rx,
                 started_tx.clone(),
+                target_for_worker,
+                on_resize,
             ) {
                 let _ = started_tx.send(Err(err));
             }
@@ -187,6 +195,8 @@ fn run(
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     stop: mpsc::Receiver<()>,
     started: mpsc::SyncSender<Result<u32, String>>,
+    target: FrameTarget,
+    on_resize: super::ipc::ExitSlot,
 ) -> Result<(), String> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|err| err.to_string())?;
@@ -200,6 +210,8 @@ fn run(
         &compositor,
         &stop,
         &started,
+        target,
+        on_resize,
     )? {
         ConnectionOutcome::Stopped => Ok(()),
         ConnectionOutcome::DaemonLost => {
@@ -224,10 +236,11 @@ fn run_connection(
     compositor: &smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     stop: &mpsc::Receiver<()>,
     started: &mpsc::SyncSender<Result<u32, String>>,
+    target: FrameTarget,
+    on_resize: super::ipc::ExitSlot,
 ) -> Result<ConnectionOutcome, String> {
     let context = pw::context::ContextRc::new(mainloop, None).map_err(|err| err.to_string())?;
     let core = context.connect_rc(None).map_err(|err| err.to_string())?;
-    let target = FrameTarget::new(cursor_mode);
     let node_name = match &source {
         ScreencastSource::Output(output) => format!("tidewm-screencast-{output}"),
         ScreencastSource::Window(id) => format!("tidewm-screencast-window-{id}"),
@@ -260,12 +273,15 @@ fn run_connection(
     )
     .map_err(|err| err.to_string())?;
 
-    let shape = StreamShape {
+    // The shape and source change when the stream is retargeted; everything
+    // below reads them through these cells on this one thread.
+    let shape = Rc::new(Cell::new(StreamShape {
         width,
         height,
         rate,
         cursor_meta: cursor_mode == CursorMode::Metadata,
-    };
+    }));
+    let current_source = Rc::new(RefCell::new(source.clone()));
     let export = dmabuf_caps::current(matches!(source, ScreencastSource::Window(_)));
     let pool = Rc::new(RefCell::new(BufferPool::new(
         export.as_deref(),
@@ -277,12 +293,21 @@ fn run_connection(
     let pool_for_add = pool.clone();
     let pool_for_remove = pool.clone();
     let mut producer = FrameProducer::new(
-        source.clone(),
+        current_source.clone(),
         target.clone(),
         compositor.clone(),
         pool.clone(),
-        shape,
+        shape.clone(),
     );
+    let mut retargeter = Retargeter::new(
+        current_source,
+        shape.clone(),
+        pool.clone(),
+        target.clone(),
+        on_resize,
+    );
+    let shape_for_format = shape.clone();
+    let shape_for_add = shape.clone();
     // Producer rate in millihertz: the limit until a format is negotiated,
     // then what the client chose. Written by `param_changed`, read by the
     // trigger loop below; both run on this thread.
@@ -314,13 +339,13 @@ fn run_connection(
                 pace_for_format.store(pace.get(), Ordering::Release);
                 tracing::debug!(mhz = pace.get(), "Screencast format negotiated");
             }
-            stream_format::format_changed(stream, &pool_for_format, param, shape);
+            stream_format::format_changed(stream, &pool_for_format, param, shape_for_format.get());
         })
         .add_buffer(move |stream, _, buffer| {
             // SAFETY: `buffer` is the live buffer of this `add_buffer` event.
             let added = unsafe { pool_for_add.borrow_mut().add(buffer) };
             if let Err(err) = added {
-                stream_format::fall_back(stream, &pool_for_add, shape, &err);
+                stream_format::fall_back(stream, &pool_for_add, shape_for_add.get(), &err);
             }
         })
         .remove_buffer(move |_, _, buffer| {
@@ -361,6 +386,7 @@ fn run_connection(
         if target.is_closed() {
             return Ok(ConnectionOutcome::Stopped);
         }
+        retargeter.poll(&stream);
         match stop.try_recv() {
             Ok(()) | Err(mpsc::TryRecvError::Disconnected) => {
                 return Ok(ConnectionOutcome::Stopped);

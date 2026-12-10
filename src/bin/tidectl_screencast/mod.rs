@@ -1,4 +1,5 @@
-//! `tidectl screencasts` formatting, `tidectl screencast stop <id>` and
+//! `tidectl screencasts` formatting, `tidectl screencast stop <id>`,
+//! `tidectl screencast target <id> window|output <value>` and
 //! `tidectl screencast answer <id> <response-json>` parsing.
 
 use serde_json::{json, Value};
@@ -16,14 +17,40 @@ pub fn build_screencast_request(rest: &[String]) -> Result<Value, String> {
                 "action": format!("screencast-stop:{parsed}"),
             }))
         }
+        [sub, id, kind, value @ ..] if sub == "target" && !value.is_empty() => {
+            build_target(id, kind, &value.join(" "))
+        }
         [sub, id, response @ ..] if sub == "answer" && !response.is_empty() => {
             build_answer(id, &response.join(" "))
         }
         _ => Err(
-            "usage: tidectl screencast stop <ID> | tidectl screencast answer <ID> <RESPONSE-JSON>"
+            "usage: tidectl screencast stop <ID> | tidectl screencast target <ID> \
+window|output <WINDOW-ID|OUTPUT|focused> | tidectl screencast answer <ID> <RESPONSE-JSON>"
                 .into(),
         ),
     }
+}
+
+/// `screencast-target <id> window|output <value>`: the compositor resolves
+/// `focused`, window ids and output names; this only catches a mangled
+/// argument before it is sent.
+pub fn build_target(id: &str, kind: &str, value: &str) -> Result<Value, String> {
+    let id = id
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value > 0)
+        .ok_or("screencast target requires a positive screencast ID")?;
+    let value = value.trim();
+    match kind {
+        "window" if value == "focused" || value.parse::<u64>().is_ok_and(|window| window > 0) => {}
+        "window" => return Err("screencast target window needs a window ID or `focused`".into()),
+        "output" if !value.is_empty() => {}
+        _ => return Err("screencast target needs `window` or `output`".into()),
+    }
+    Ok(json!({
+        "request": "action",
+        "action": format!("screencast-target {id} {kind} {value}"),
+    }))
 }
 
 /// `screencast-answer <id> <json>`: the id from a `screencast-choose` event
@@ -110,6 +137,42 @@ pub fn screencast_line(cast: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screencast_target_builds_the_action_and_rejects_bad_arguments() {
+        let args = |words: &[&str]| words.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let action = |words: &[&str]| {
+            build_screencast_request(&args(words)).map(|request| request["action"].clone())
+        };
+        assert_eq!(
+            action(&["target", "3", "window", "12"]).unwrap(),
+            "screencast-target 3 window 12"
+        );
+        assert_eq!(
+            action(&["target", "3", "window", "focused"]).unwrap(),
+            "screencast-target 3 window focused"
+        );
+        assert_eq!(
+            action(&["target", "3", "output", "DP-4"]).unwrap(),
+            "screencast-target 3 output DP-4"
+        );
+        assert_eq!(
+            action(&["target", "1", "output", "Some", "Panel"]).unwrap(),
+            "screencast-target 1 output Some Panel"
+        );
+        for bad in [
+            &["target"][..],
+            &["target", "3"],
+            &["target", "3", "window"],
+            &["target", "0", "window", "1"],
+            &["target", "x", "window", "1"],
+            &["target", "3", "window", "0"],
+            &["target", "3", "window", "DP-4"],
+            &["target", "3", "monitor", "DP-4"],
+        ] {
+            assert!(action(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn screencast_stop_validates_positive_id_and_rejects_bad_usage() {

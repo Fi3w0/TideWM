@@ -134,6 +134,7 @@ mod workspace_actions;
 mod workspace_rules;
 #[cfg(test)]
 use actions::is_depth_action;
+pub use actions::screencast_action::TargetSpec as ScreencastTargetSpec;
 use actions::{depth_action_enabled, parse_keybind};
 pub(crate) use actions::{is_ocean_action, parse_action};
 pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
