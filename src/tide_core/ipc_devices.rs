@@ -282,7 +282,7 @@ mod tests {
             state.ipc.subscribers.insert(
                 id,
                 IpcSubscriber {
-                    _connection_lease: ConnectionLease::for_test(),
+                    _connection_lease: ConnectionLease::detached(),
                     stream,
                     filter: HashSet::from([channel]),
                     pending: VecDeque::new(),

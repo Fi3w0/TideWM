@@ -853,7 +853,7 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
         f.state.begin_pick(
             crate::ipc::PickKind::Window,
             server,
-            crate::ipc::ConnectionLease::for_test(),
+            crate::ipc::ConnectionLease::detached(),
             None,
         );
         client

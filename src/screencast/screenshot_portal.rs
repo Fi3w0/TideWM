@@ -1,0 +1,318 @@
+//! `org.freedesktop.impl.portal.Screenshot` backend (version 2), served
+//! beside the ScreenCast and GlobalShortcuts backends at
+//! `/org/freedesktop/portal/desktop` under the same
+//! `org.freedesktop.impl.portal.desktop.tidewm` name.
+//!
+//! `Screenshot` captures every output through the compositor's capture core
+//! and returns the `file://` URI of a PNG in the user's cache directory.
+//! `PickColor` waits for a click through the `pick-color` flow and returns
+//! the pixel under it. Both go through the shared capture path, so
+//! `block_capture` content reads as black and a locked session is refused.
+//! There is no dialog: `interactive` is accepted and the capture is taken
+//! straight away, and a click on a mouse button other than the left one
+//! cancels `PickColor`.
+
+use std::collections::HashMap;
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use smithay::reexports::calloop::channel::Sender;
+use zbus::interface;
+use zbus::message::Header;
+use zbus::object_server::SignalEmitter;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+use super::portal::sender_of;
+use super::screenshot_compose::{compose, Placement};
+use super::screenshot_file::{file_uri, save_png, screenshot_dir};
+use super::screenshot_request::{ScreenshotRequest, Shot};
+use super::{ScreencastEvent, ScreencastFrame};
+use crate::tide_core::global_shortcuts::valid_app_id;
+
+pub(super) const RESPONSE_SUCCESS: u32 = 0;
+pub(super) const RESPONSE_CANCELLED: u32 = 1;
+pub(super) const RESPONSE_OTHER_ERROR: u32 = 2;
+
+pub(super) type Results = (u32, HashMap<String, OwnedValue>);
+
+/// Screenshots rendered or encoded at once. Each holds a few full frames.
+const MAX_SCREENSHOTS: usize = 2;
+/// How long the outputs get to render their frames.
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const MAX_HANDLE_BYTES: usize = 255;
+
+fn failed() -> zbus::fdo::Result<Results> {
+    Ok((RESPONSE_OTHER_ERROR, HashMap::new()))
+}
+
+/// What `Request.Close` reaches: a flag the waiting call checks, and the
+/// pick socket to shut so a click wait ends at once.
+pub(super) struct Cancel {
+    closed: AtomicBool,
+    pub(super) pick: Mutex<Option<UnixStream>>,
+    compositor: Sender<ScreencastEvent>,
+}
+
+impl Cancel {
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        let pick = self.pick.lock().unwrap().take();
+        if let Some(stream) = pick {
+            let _ = stream.shutdown(Shutdown::Both);
+            let _ = self
+                .compositor
+                .send(ScreencastEvent::Screenshot(ScreenshotRequest::PickClosed));
+        }
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+}
+
+/// `org.freedesktop.impl.portal.Request`, exported at the handle for the
+/// length of one call so the frontend can cancel it.
+struct RequestObject {
+    owner: zbus::names::OwnedUniqueName,
+    cancel: Arc<Cancel>,
+}
+
+#[interface(name = "org.freedesktop.impl.portal.Request")]
+impl RequestObject {
+    fn close(&self, #[zbus(header)] header: Header<'_>) -> zbus::fdo::Result<()> {
+        if sender_of(&header)? != self.owner {
+            return Err(zbus::fdo::Error::AccessDenied(
+                "portal request belongs to another D-Bus client".into(),
+            ));
+        }
+        self.cancel.close();
+        Ok(())
+    }
+}
+
+/// Serves the backend on `builder`'s connection.
+pub(super) fn serve(
+    builder: zbus::blocking::connection::Builder<'static>,
+    compositor: Sender<ScreencastEvent>,
+) -> zbus::Result<zbus::blocking::connection::Builder<'static>> {
+    builder.serve_at(
+        "/org/freedesktop/portal/desktop",
+        ScreenshotPortal::new(compositor),
+    )
+}
+
+struct ScreenshotPortal {
+    compositor: Sender<ScreencastEvent>,
+    running: Arc<AtomicUsize>,
+}
+
+impl ScreenshotPortal {
+    fn new(compositor: Sender<ScreencastEvent>) -> Self {
+        Self {
+            compositor,
+            running: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// Exports the request object, runs `call` and removes the object again.
+    async fn request<F, Fut>(
+        &self,
+        handle: &OwnedObjectPath,
+        app_id: &str,
+        header: &Header<'_>,
+        emitter: &SignalEmitter<'_>,
+        call: F,
+    ) -> zbus::fdo::Result<Results>
+    where
+        F: FnOnce(Arc<Cancel>) -> Fut,
+        Fut: std::future::Future<Output = Results>,
+    {
+        if !valid_app_id(app_id) || handle.as_str().len() > MAX_HANDLE_BYTES {
+            tracing::warn!("Refusing a portal request with an oversized handle or app id");
+            return failed();
+        }
+        let cancel = Arc::new(Cancel {
+            closed: AtomicBool::new(false),
+            pick: Mutex::new(None),
+            compositor: self.compositor.clone(),
+        });
+        let object = RequestObject {
+            owner: sender_of(header)?,
+            cancel: cancel.clone(),
+        };
+        let server = emitter.connection().object_server();
+        match server.at(handle, object).await {
+            Ok(true) => {}
+            _ => return failed(),
+        }
+        let results = call(cancel).await;
+        let _ = server.remove::<RequestObject, _>(handle).await;
+        Ok(results)
+    }
+}
+
+/// Holds one of the `MAX_SCREENSHOTS` slots until dropped.
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(running: &Arc<AtomicUsize>) -> Option<Self> {
+        let taken = running.fetch_add(1, Ordering::AcqRel);
+        if taken >= MAX_SCREENSHOTS {
+            running.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self(running.clone()))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[interface(name = "org.freedesktop.impl.portal.Screenshot")]
+impl ScreenshotPortal {
+    // Lowercase per the interface XML, as for the other backends.
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        2
+    }
+
+    async fn screenshot(
+        &self,
+        handle: OwnedObjectPath,
+        app_id: String,
+        _parent_window: String,
+        options: HashMap<String, OwnedValue>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<Results> {
+        let Some(slot) = Slot::take(&self.running) else {
+            tracing::warn!("Refusing a screenshot while others are still running");
+            return failed();
+        };
+        if matches!(
+            options.get("interactive").map(|v| &**v),
+            Some(Value::Bool(true))
+        ) {
+            tracing::debug!("Screenshot asked for interactive mode; capturing directly");
+        }
+        let compositor = self.compositor.clone();
+        self.request(&handle, &app_id, &header, &emitter, |cancel| async move {
+            let _slot = slot;
+            take_screenshot(compositor, cancel).await
+        })
+        .await
+    }
+
+    async fn pick_color(
+        &self,
+        handle: OwnedObjectPath,
+        app_id: String,
+        _parent_window: String,
+        _options: HashMap<String, OwnedValue>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<Results> {
+        let compositor = self.compositor.clone();
+        self.request(&handle, &app_id, &header, &emitter, |cancel| {
+            super::screenshot_pick::pick_color(compositor, cancel)
+        })
+        .await
+    }
+}
+
+async fn take_screenshot(compositor: Sender<ScreencastEvent>, cancel: Arc<Cancel>) -> Results {
+    let (reply, answer) = mpsc::sync_channel(1);
+    let request = ScreenshotRequest::Capture { reply };
+    if compositor
+        .send(ScreencastEvent::Screenshot(request))
+        .is_err()
+    {
+        return (RESPONSE_OTHER_ERROR, HashMap::new());
+    }
+    let outcome = blocking::unblock(move || {
+        let shots = answer
+            .recv()
+            .map_err(|_| "the compositor dropped the request".to_string())?
+            .map_err(str::to_string)?;
+        let dir = screenshot_dir().ok_or("no cache directory for screenshots")?;
+        let frames = wait_for_frames(shots, &cancel)?;
+        if cancel.is_closed() {
+            return Ok(None);
+        }
+        let canvas = compose(frames)?;
+        let path = save_png(&dir, &canvas).map_err(|err| format!("could not save it: {err}"))?;
+        Ok::<_, String>(Some(path))
+    })
+    .await;
+    match outcome {
+        Ok(Some(path)) => {
+            let mut results = HashMap::new();
+            results.insert(
+                "uri".to_string(),
+                OwnedValue::try_from(Value::from(file_uri(&path)))
+                    .expect("a String always converts to OwnedValue"),
+            );
+            (RESPONSE_SUCCESS, results)
+        }
+        Ok(None) => (RESPONSE_CANCELLED, HashMap::new()),
+        Err(reason) => {
+            tracing::warn!(reason, "Portal screenshot failed");
+            (RESPONSE_OTHER_ERROR, HashMap::new())
+        }
+    }
+}
+
+/// Waits until every output has delivered its frame, the caller cancels or
+/// `CAPTURE_TIMEOUT` passes (the outputs that did not answer are closed).
+fn wait_for_frames(
+    shots: Vec<Shot>,
+    cancel: &Cancel,
+) -> Result<Vec<(ScreencastFrame, Placement)>, String> {
+    let deadline = Instant::now() + CAPTURE_TIMEOUT;
+    while shots
+        .iter()
+        .any(|shot| shot.target.pending.load(Ordering::Acquire))
+    {
+        if cancel.is_closed() || Instant::now() >= deadline {
+            for shot in &shots {
+                shot.target.close();
+            }
+            return if cancel.is_closed() {
+                Ok(Vec::new())
+            } else {
+                Err("an output did not render its frame in time".into())
+            };
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    shots
+        .into_iter()
+        .map(|shot| {
+            let frame = shot
+                .target
+                .frame
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or("an output could not be captured")?;
+            let frame = Arc::try_unwrap(frame).unwrap_or_else(|shared| ScreencastFrame {
+                pixels: shared.pixels.clone(),
+                width: shared.width,
+                height: shared.height,
+                stride: shared.stride,
+            });
+            Ok((frame, shot.placement))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "screenshot_portal_tests.rs"]
+mod tests;
