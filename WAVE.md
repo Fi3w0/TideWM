@@ -98,6 +98,7 @@ overview { live = true clip = true }
 overview { live = true; clip = true }
 rule { app_id = kitty max_fps = 30 }
 output eDP-1 { scale = 2 mode = 1920x1080 }
+output HDMI-A-2 { mirror = DP-4 }
 input { touchpad { tap_to_click = true } }
 input { repeat_rate = 25; touchpad { tap_to_click = true } }
 ```
