@@ -17,6 +17,9 @@ use smithay::{
 
 use super::Tide;
 
+#[path = "mirror/mod.rs"]
+pub(crate) mod mirror;
+
 pub(crate) use super::output_modes::{
     default_head_mode, head_modes, mark_serial_unknown, match_mode, output_modes, output_serial,
     set_output_modes, HeadMode,
@@ -100,6 +103,9 @@ pub(crate) struct OutputHeads {
     /// are coalesced into one at the end so clients never see half of it.
     batch: u32,
     dirty: bool,
+    /// Monitors showing another output's picture, and the `wl_output`
+    /// globals a mirror retracts and recreates.
+    pub(crate) mirrors: mirror::MirrorState,
 }
 
 impl Tide {

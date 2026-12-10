@@ -74,7 +74,9 @@ impl Tide {
         self.request_output_redraw_uncounted(output);
     }
 
-    fn request_output_redraw_uncounted(&mut self, output: &Output) {
+    /// Also reaches an output that is out of the space, such as a mirror
+    /// target, which `request_output_redraw` skips.
+    pub(crate) fn request_output_redraw_uncounted(&mut self, output: &Output) {
         self.render.motion.redraw_requests.request_output(output);
         if let Some(wakeup) = &self.render.motion.redraw_wakeup {
             wakeup.ping();
@@ -196,6 +198,10 @@ impl Tide {
     /// persistent error toast redraw forever at the timer's full rate.
     /// Clears the flag as a side effect, since the caller is about to render.
     pub(crate) fn take_redraw_requests(&mut self) -> crate::redraw::RedrawRequests {
-        self.render.motion.redraw_requests.take()
+        let taken = self.render.motion.redraw_requests.take();
+        // A virtual mirror source draws only when asked, so its redraw is
+        // the moment to queue the picture its targets show.
+        self.queue_virtual_mirror_sources(&taken);
+        taken
     }
 }

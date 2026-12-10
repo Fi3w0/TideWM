@@ -13,6 +13,11 @@ pub enum AdaptiveSync {
     OnDemand,
 }
 
+#[path = "output_parse.rs"]
+mod output_parse;
+use output_parse::parse_transform;
+pub(crate) use output_parse::valid_output_selector;
+pub(super) use output_parse::{parse_adaptive_sync, parse_position};
 #[path = "track_layout.rs"]
 mod track_layout;
 pub use track_layout::TrackLayout;
@@ -329,6 +334,10 @@ pub struct OutputConfig {
     /// Per-output tearing override; `None` falls back to global `allow_tearing`.
     /// Setting `Some(false)` also suppresses tearing rules on this monitor.
     pub allow_tearing: Option<bool>,
+    /// `mirror = <source>`: show another output's picture on this one, scaled
+    /// to fit with bars. The value is an output selector (connector or
+    /// `make model serial`), resolved when both outputs exist.
+    pub mirror: Option<String>,
 }
 
 impl OutputConfig {
@@ -372,6 +381,7 @@ impl Default for OutputConfig {
             gaps: None,
             adaptive_sync: None,
             allow_tearing: None,
+            mirror: None,
         }
     }
 }
@@ -853,37 +863,13 @@ pub(super) fn lower_output_block(header: &str, body: &[waves::Entry]) -> OutputC
                 ),
             },
             "allow_tearing" => set_opt_bool(&mut cfg.allow_tearing, key, value),
+            "mirror" => match valid_output_selector(value) {
+                Some(source) => cfg.mirror = Some(source),
+                None => tracing::warn!(
+                    "Expected `mirror` to name another output (a connector or `make model serial`), ignoring"
+                ),
+            },
         });
     }
     cfg
-}
-
-/// `"1920x0"` -> `(1920, 0)`, the same `WxH` shorthand `parse_mode_str`
-/// already uses for resolution, reused here for position.
-pub(super) fn parse_position(s: &str) -> Option<(i32, i32)> {
-    let (x, y) = s.split_once('x')?;
-    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
-}
-
-fn parse_transform(s: &str) -> Option<OutputTransformConfig> {
-    match s {
-        "normal" => Some(OutputTransformConfig::Normal),
-        "90" => Some(OutputTransformConfig::Rotate90),
-        "180" => Some(OutputTransformConfig::Rotate180),
-        "270" => Some(OutputTransformConfig::Rotate270),
-        "flipped" => Some(OutputTransformConfig::Flipped),
-        "flipped-90" => Some(OutputTransformConfig::Flipped90),
-        "flipped-180" => Some(OutputTransformConfig::Flipped180),
-        "flipped-270" => Some(OutputTransformConfig::Flipped270),
-        _ => None,
-    }
-}
-
-pub(super) fn parse_adaptive_sync(s: &str) -> Option<AdaptiveSync> {
-    match s {
-        "off" | "false" => Some(AdaptiveSync::Off),
-        "on" | "true" => Some(AdaptiveSync::On),
-        "on-demand" | "on_demand" | "ondemand" => Some(AdaptiveSync::OnDemand),
-        _ => None,
-    }
 }

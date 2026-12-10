@@ -132,23 +132,7 @@ impl Tide {
             write(&mut hasher);
             hasher.finish()
         };
-        let outputs = self
-            .space
-            .outputs()
-            .map(|output| {
-                let print = fingerprint(&|h| {
-                    let loc = output.current_location();
-                    (loc.x, loc.y).hash(h);
-                    output
-                        .current_mode()
-                        .map(|m| (m.size.w, m.size.h, m.refresh))
-                        .hash(h);
-                    output.current_scale().fractional_scale().to_bits().hash(h);
-                    format!("{:?}", output.current_transform()).hash(h);
-                });
-                (output.name(), print)
-            })
-            .collect();
+        let outputs = self.output_fingerprints();
         let scrolling =
             self.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll);
         let scroll = if scrolling {

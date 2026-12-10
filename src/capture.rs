@@ -30,24 +30,22 @@ use smithay::{
     desktop::layer_map_for_output,
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
-    reexports::wayland_server::{
-        backend::ClientId,
-        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
-    },
+    reexports::wayland_server::{backend::ClientId, protocol::wl_surface::WlSurface},
     utils::{
         Buffer as BufferCoords, IsAlive, Logical, Physical, Point, Rectangle, Scale, Size,
         Transform,
     },
     wayland::{
-        compositor::with_states,
-        image_copy_capture::{CaptureFailureReason, Frame},
+        compositor::with_states, image_copy_capture::CaptureFailureReason,
         shm::with_buffer_contents_mut,
     },
 };
-use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
+mod completion;
 mod cursor_status;
 mod direct;
+
+pub use completion::CaptureCompletion;
 
 use crate::{backend::udev::OutputRenderElements, state::SessionLock, Tide};
 use direct::{is_direct_dmabuf_completion, run_guarded};
@@ -158,94 +156,6 @@ fn window_capture_layout(
         size.into(),
         Point::from((-bbox.loc.x, -bbox.loc.y)).to_physical_precise_round(Scale::from(scale)),
     ))
-}
-
-/// How a drained capture reports completion to its client. Everything up to
-/// this point (render, readback, SHM write) is protocol-independent.
-pub enum CaptureCompletion {
-    /// ext-image-copy-capture-v1: buffer is attached to the frame itself.
-    Ext(Frame),
-    /// wlr-screencopy-unstable-v1: buffer arrives with the `copy` request;
-    /// `report_damage` asks for the v2 full-damage event before `ready`.
-    Wlr {
-        frame: ZwlrScreencopyFrameV1,
-        buffer: WlBuffer,
-        report_damage: bool,
-    },
-    /// hyprland-toplevel-export-v1: one window into an SHM buffer that
-    /// arrives with `copy`; `report_damage` unless the client set
-    /// `ignore_damage`.
-    HyprlandToplevel {
-        frame: crate::protocols::hyprland_toplevel_export::server::hyprland_toplevel_export_frame_v1::HyprlandToplevelExportFrameV1,
-        buffer: WlBuffer,
-        report_damage: bool,
-    },
-    /// wlr-screencopy targeting a client-owned DMA-BUF. The compositor
-    /// renders straight into this buffer and never maps/copies it through
-    /// CPU memory.
-    WlrDmabuf {
-        frame: ZwlrScreencopyFrameV1,
-        dmabuf: smithay::backend::allocator::dmabuf::Dmabuf,
-        report_damage: bool,
-    },
-    /// PipeWire-owned DMA-BUF rendered in place. Completion is signalled
-    /// only after the GL fence, before PipeWire requeues the buffer.
-    #[cfg(feature = "screencast")]
-    PipewireDmabuf {
-        dmabuf: smithay::backend::allocator::dmabuf::Dmabuf,
-        done: std::sync::mpsc::SyncSender<bool>,
-    },
-    /// PipeWire monitor stream: the target is compositor-owned memory, not
-    /// an untrusted Wayland buffer, but it intentionally shares the entire
-    /// render/readback/privacy-exclusion path above the final copy.
-    #[cfg(feature = "screencast")]
-    Screencast(Vec<crate::screencast::FrameTarget>),
-    /// `pick-color`: a one-pixel region of a full output render, read back
-    /// on its own and answered over IPC. Shares the composition, lock and
-    /// `block_capture` handling of every other output capture.
-    ColorPick(crate::color_pick::ColorSample),
-}
-
-impl CaptureCompletion {
-    fn fail(self, reason: CaptureFailureReason) {
-        match self {
-            Self::Ext(frame) => frame.fail(reason),
-            Self::Wlr { frame, .. } => frame.failed(),
-            Self::HyprlandToplevel { frame, .. } => frame.failed(),
-            Self::WlrDmabuf { frame, .. } => frame.failed(),
-            #[cfg(feature = "screencast")]
-            Self::PipewireDmabuf { done, .. } => {
-                let _ = done.send(false);
-            }
-            #[cfg(feature = "screencast")]
-            Self::Screencast(targets) => {
-                for target in targets {
-                    target.complete(None);
-                }
-            }
-            Self::ColorPick(sample) => sample.fail(),
-        }
-    }
-
-    fn output_unavailable(self) {
-        match self {
-            Self::Ext(frame) => frame.fail(CaptureFailureReason::Unknown),
-            Self::Wlr { frame, .. } => frame.failed(),
-            Self::HyprlandToplevel { frame, .. } => frame.failed(),
-            Self::WlrDmabuf { frame, .. } => frame.failed(),
-            #[cfg(feature = "screencast")]
-            Self::PipewireDmabuf { done, .. } => {
-                let _ = done.send(false);
-            }
-            #[cfg(feature = "screencast")]
-            Self::Screencast(targets) => {
-                for target in targets {
-                    target.close();
-                }
-            }
-            Self::ColorPick(sample) => sample.output_unavailable(),
-        }
-    }
 }
 
 /// A validated capture request waiting for a backend render loop (which owns
@@ -529,7 +439,16 @@ impl Tide {
             CaptureCompletion::PipewireDmabuf { dmabuf, .. } => Some(dmabuf.clone()),
             _ => None,
         };
-        let mut texture: Option<GlesTexture> = if direct_dmabuf.is_none() {
+        // A steady mirror renders into the texture its previous frame used.
+        let reused = match &completion {
+            CaptureCompletion::Mirror { target } => {
+                self.output_heads.mirrors.frames.reusable(target, size)
+            }
+            _ => None,
+        };
+        let mut texture: Option<GlesTexture> = if reused.is_some() {
+            reused
+        } else if direct_dmabuf.is_none() {
             match renderer.create_buffer(Fourcc::Argb8888, size) {
                 Ok(texture) => Some(texture),
                 Err(err) => {
@@ -845,6 +764,16 @@ impl Tide {
             self.submit_direct_completion(render_result.sync, rect, completion);
             return;
         }
+        if let CaptureCompletion::Mirror {
+            target: mirror_target,
+        } = &completion
+        {
+            drop(target);
+            if let Some(texture) = texture {
+                self.finish_mirror_capture(texture, size, mirror_target);
+            }
+            return;
+        }
 
         let scale = output.current_scale().fractional_scale();
         let excluded_rects: Vec<Rectangle<i32, BufferCoords>> = self
@@ -1020,7 +949,7 @@ impl Tide {
             CaptureCompletion::PipewireDmabuf { .. } => None,
             #[cfg(feature = "screencast")]
             CaptureCompletion::Screencast(_) => unreachable!(),
-            CaptureCompletion::ColorPick(_) => unreachable!(),
+            CaptureCompletion::ColorPick(_) | CaptureCompletion::Mirror { .. } => unreachable!(),
         };
         let Some(buffer) = buffer else {
             tracing::warn!("DMA-BUF capture completion reached the shared-memory readback path");
@@ -1157,7 +1086,9 @@ impl Tide {
                 );
                 completion.fail(CaptureFailureReason::Unknown);
             }
-            (_, CaptureCompletion::ColorPick(_)) => unreachable!(),
+            (_, CaptureCompletion::ColorPick(_) | CaptureCompletion::Mirror { .. }) => {
+                unreachable!()
+            }
             #[cfg(feature = "screencast")]
             (_, completion @ CaptureCompletion::PipewireDmabuf { .. }) => {
                 tracing::warn!(

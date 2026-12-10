@@ -1301,6 +1301,9 @@ fn output_line(o: &Value) -> String {
         "{name}  {w}x{h}@{:.1}Hz  scale={scale}  pos=({x},{y})  transform={transform}  workspace={workspace}",
         refresh_mhz as f64 / 1000.0
     );
+    if let Some(source) = o.get("mirror_of").and_then(Value::as_str) {
+        line.push_str(&format!("  mirror_of={source}"));
+    }
     // `serial` is null when the monitor reports none.
     for key in ["make", "model", "serial"] {
         if let Some(value) = o.get(key).and_then(Value::as_str) {

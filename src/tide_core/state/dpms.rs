@@ -84,8 +84,8 @@ impl Tide {
     /// from one bind press.
     pub fn toggle_dpms(&mut self) {
         let any_on = self
-            .space
-            .outputs()
+            .powered_outputs()
+            .iter()
             .any(|output| self.wlr_output_power_management_state.is_on(output));
         self.set_all_outputs_power(!any_on);
     }
@@ -98,7 +98,7 @@ impl Tide {
     /// nor the protocol broadcast; a failed transition leaves the tracked
     /// state alone and is retried by the next request.
     pub fn set_all_outputs_power(&mut self, on: bool) {
-        let outputs: Vec<_> = self.space.outputs().cloned().collect();
+        let outputs = self.powered_outputs();
         for output in &outputs {
             if self.wlr_output_power_management_state.is_on(output) != on {
                 self.set_action_output_power(output, on);
