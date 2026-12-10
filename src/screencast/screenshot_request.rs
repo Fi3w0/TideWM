@@ -24,7 +24,7 @@ pub(crate) struct Shot {
 }
 
 pub(crate) enum ScreenshotRequest {
-    /// Capture every output. The answer lists one `Shot` per output, or why
+    /// Capture every powered output. The answer lists one `Shot` per output, or why
     /// nothing can be captured.
     Capture {
         reply: mpsc::SyncSender<Result<Vec<Shot>, &'static str>>,
@@ -42,12 +42,18 @@ impl Tide {
             ScreenshotRequest::Capture { reply } => {
                 let _ = reply.send(self.queue_screenshot_captures());
             }
-            ScreenshotRequest::PickColor { stream } => self.begin_pick(
-                crate::ipc::PickKind::Color,
-                stream,
-                crate::ipc::ConnectionLease::detached(),
-                None,
-            ),
+            ScreenshotRequest::PickColor { stream } => {
+                self.begin_pick(
+                    crate::ipc::PickKind::Color,
+                    stream,
+                    crate::ipc::ConnectionLease::detached(),
+                    None,
+                );
+                // The caller may have closed the request before this event
+                // ran, so its `PickClosed` came first and found nothing to
+                // clear. A pick whose socket is already gone ends here.
+                self.pick_waiting();
+            }
             ScreenshotRequest::PickClosed => {
                 // Drops the pick when its client is gone and puts the pointer
                 // back to normal; a pick from someone still connected stays.
@@ -63,11 +69,16 @@ impl Tide {
         let outputs: Vec<_> = self.space.outputs().cloned().collect();
         let mut shots = Vec::with_capacity(outputs.len());
         for output in outputs {
+            // A powered-off output has nothing to capture: its captures are
+            // closed, so it is left out rather than failing the screenshot.
             let (Some(geometry), Some(_mode)) =
                 (self.space.output_geometry(&output), output.current_mode())
             else {
                 continue;
             };
+            if !self.wlr_output_power_management_state.is_on(&output) {
+                continue;
+            }
             let target = FrameTarget::new(CursorMode::Hidden);
             // `complete` clears this when the frame (or its failure) lands.
             target

@@ -109,3 +109,28 @@ fn a_picture_past_the_limits_is_refused_before_allocating() {
         .unwrap_err()
         .contains("larger than the limit"));
 }
+
+#[test]
+fn fractional_scale_neighbours_abut_with_no_seam() {
+    // 2560x1440 at 1.5 is 1707x960 logical (1706.67 rounds up), so the
+    // right-hand output starts at logical x 1707, which is 2560.5 pixels.
+    let left = (solid(2560, 4, [0, 0, 255, 255]), place(0, 0, 1707, 3, 1.5));
+    let right = (
+        solid(2560, 4, [255, 0, 0, 255]),
+        place(1707, 0, 1707, 3, 1.5),
+    );
+    let canvas = compose(vec![left, right]).unwrap();
+    assert_eq!(canvas.width, 5121);
+    for y in 0..canvas.height {
+        for x in 0..canvas.width {
+            let colour = pixel(&canvas, x, y);
+            assert!(
+                colour == [255, 0, 0] || colour == [0, 0, 255],
+                "black seam at {x},{y}"
+            );
+        }
+    }
+    // The left output keeps its own pixels up to the shared edge.
+    assert_eq!(pixel(&canvas, 2560, 0), [255, 0, 0]);
+    assert_eq!(pixel(&canvas, 2561, 0), [0, 0, 255]);
+}

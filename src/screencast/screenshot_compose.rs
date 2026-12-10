@@ -36,6 +36,8 @@ pub(super) struct Canvas {
 
 struct Piece {
     frame: ScreencastFrame,
+    /// The output is at the picture's scale.
+    native: bool,
     /// Pixel position in the picture.
     x: u64,
     y: u64,
@@ -89,18 +91,19 @@ pub(super) fn compose(shots: Vec<(ScreencastFrame, Placement)>) -> Result<Canvas
     let mut pieces = Vec::with_capacity(shots.len());
     let (mut canvas_w, mut canvas_h) = (0u64, 0u64);
     for (frame, place) in shots {
-        let to_pixels = |logical: i64| (logical as f64 * scale).round() as u64;
-        let x = to_pixels(i64::from(place.x) - i64::from(min_x));
-        let y = to_pixels(i64::from(place.y) - i64::from(min_y));
-        let (width, height) = if (place.scale - scale).abs() < 1e-6 {
-            (frame.width, frame.height)
-        } else {
-            let size = |logical: i32| to_pixels(i64::from(logical)).clamp(1, MAX_EDGE) as u32;
-            (size(place.width), size(place.height))
+        // Each edge is rounded from its own logical position, so outputs that
+        // touch in the layout share an edge here and leave no seam or overlap
+        // even when `logical * scale` is fractional.
+        let edge = |logical: i32, origin: i32| {
+            ((i64::from(logical) - i64::from(origin)) as f64 * scale).round() as u64
         };
+        let (x, y) = (edge(place.x, min_x), edge(place.y, min_y));
+        let width = (edge(place.x + place.width, min_x) - x).clamp(1, MAX_EDGE) as u32;
+        let height = (edge(place.y + place.height, min_y) - y).clamp(1, MAX_EDGE) as u32;
         canvas_w = canvas_w.max(x + u64::from(width));
         canvas_h = canvas_h.max(y + u64::from(height));
         pieces.push(Piece {
+            native: (place.scale - scale).abs() < 1e-6,
             frame,
             x,
             y,
@@ -125,12 +128,15 @@ pub(super) fn compose(shots: Vec<(ScreencastFrame, Placement)>) -> Result<Canvas
     })
 }
 
-/// Copies one piece into the picture, resampling it when it is not already
-/// at the picture's scale.
+/// Copies one piece into the picture. A piece at the picture's scale keeps
+/// its pixels: when the rounded layout rectangle is a pixel larger or smaller
+/// than the frame, the last row or column is repeated or dropped. Any other
+/// piece is resampled to the rectangle.
 fn blit(rgb: &mut [u8], canvas_w: usize, piece: &Piece) -> Result<(), String> {
     let mut rgba = frame_rgba(&piece.frame);
     let (width, height) = (piece.width as usize, piece.height as usize);
-    if (piece.frame.width, piece.frame.height) != (piece.width, piece.height) {
+    let (mut source_w, mut source_h) = (piece.frame.width as usize, piece.frame.height as usize);
+    if !piece.native && (source_w, source_h) != (width, height) {
         let source = ImageBuffer::<Rgba<u8>, _>::from_raw(
             piece.frame.width,
             piece.frame.height,
@@ -144,13 +150,15 @@ fn blit(rgb: &mut [u8], canvas_w: usize, piece: &Piece) -> Result<(), String> {
             imageops::FilterType::Triangle,
         )
         .into_raw();
+        (source_w, source_h) = (width, height);
     }
     for row in 0..height {
         let target = ((piece.y as usize + row) * canvas_w + piece.x as usize) * 3;
-        let source = &rgba[row * width * 4..(row + 1) * width * 4];
+        let line = row.min(source_h - 1) * source_w * 4;
+        let source = rgba[line..line + source_w * 4].as_chunks::<4>().0;
         let out = rgb[target..target + width * 3].as_chunks_mut::<3>().0;
-        for (pixel, out) in source.as_chunks::<4>().0.iter().zip(out) {
-            out.copy_from_slice(&pixel[..3]);
+        for (column, out) in out.iter_mut().enumerate() {
+            out.copy_from_slice(&source[column.min(source_w - 1)][..3]);
         }
     }
     Ok(())

@@ -155,6 +155,14 @@ impl ScreenshotPortal {
     }
 }
 
+/// Whether a screenshot may be taken without asking the user. A host
+/// application has an empty `app_id`; a sandboxed one has been allowed only
+/// when the frontend says it checked the permission store. TideWM has no
+/// confirmation dialog of its own, so every other request is refused.
+fn may_capture(app_id: &str, permission_store_checked: bool) -> bool {
+    app_id.is_empty() || permission_store_checked
+}
+
 /// Holds one of the `MAX_SCREENSHOTS` slots until dropped.
 struct Slot(Arc<AtomicUsize>);
 
@@ -196,11 +204,17 @@ impl ScreenshotPortal {
             tracing::warn!("Refusing a screenshot while others are still running");
             return failed();
         };
-        if matches!(
-            options.get("interactive").map(|v| &**v),
-            Some(Value::Bool(true))
-        ) {
-            tracing::debug!("Screenshot asked for interactive mode; capturing directly");
+        let flag = |key: &str| matches!(options.get(key).map(|v| &**v), Some(Value::Bool(true)));
+        if !may_capture(&app_id, flag("permission_store_checked")) {
+            // `xdg-desktop-portal` only asks the user to allow a sandboxed
+            // app when the request is not interactive; an interactive one is
+            // left to the backend's own dialog, which TideWM does not have.
+            tracing::debug!(
+                app_id,
+                interactive = flag("interactive"),
+                "Refusing a screenshot: the frontend did not check this app's permission"
+            );
+            return failed();
         }
         let compositor = self.compositor.clone();
         self.request(&handle, &app_id, &header, &emitter, |cancel| async move {
@@ -292,25 +306,25 @@ fn wait_for_frames(
         }
         std::thread::sleep(POLL_INTERVAL);
     }
-    shots
+    // An output that was switched off after the request, or whose capture
+    // failed, has no frame: the picture is made from the others.
+    let frames: Vec<_> = shots
         .into_iter()
-        .map(|shot| {
-            let frame = shot
-                .target
-                .frame
-                .lock()
-                .unwrap()
-                .take()
-                .ok_or("an output could not be captured")?;
+        .filter_map(|shot| {
+            let frame = shot.target.frame.lock().unwrap().take()?;
             let frame = Arc::try_unwrap(frame).unwrap_or_else(|shared| ScreencastFrame {
                 pixels: shared.pixels.clone(),
                 width: shared.width,
                 height: shared.height,
                 stride: shared.stride,
             });
-            Ok((frame, shot.placement))
+            Some((frame, shot.placement))
         })
-        .collect()
+        .collect();
+    if frames.is_empty() {
+        return Err("no output could be captured".into());
+    }
+    Ok(frames)
 }
 
 #[cfg(test)]

@@ -20,7 +20,11 @@ browser colour picker (native proof, still owed).
   a `Hidden` cursor `FrameTarget`, so `capture.rs` is untouched.
 - Default scope: all outputs in one image (GNOME and KDE take the whole desktop). The portal spec has
   no output option.
-- No chooser or region primitive exists, so `interactive=true` takes the screenshot directly.
+- No chooser or region primitive exists, so `interactive=true` takes the screenshot directly when allowed.
+- xdg-desktop-portal 1.20.4 (strings in the installed binary show `permission_store_checked` and the
+  `Calling Screenshot with interactive=%d` log line) only runs its own permission prompt for
+  non-interactive requests, so the backend must not shoot for a sandboxed app unless
+  `permission_store_checked` is true. `may_capture` enforces that.
 
 ## What changed
 
@@ -40,6 +44,9 @@ Shared-file edits (kept small):
 
 - `src/screencast/mod.rs`: four `mod` lines, `ScreencastEvent::Screenshot`, one match arm.
 - `src/screencast/dbus.rs`: `ScreenshotPortal::new` and one `serve_at`.
+- Review fixes: permission gate (`may_capture`), powered-off outputs skipped and frameless outputs
+  dropped, `pick_waiting` after `begin_pick` for the close race, shared rounded edges in the compose
+  step (1.5 scale pair test).
 - `src/tide_core/ipc.rs`: `ConnectionLease::for_test` renamed `detached` and also built with the
   `screencast` feature (call sites in 4 test files renamed).
 - `share/xdg-desktop-portal/tidewm.portal`: Screenshot added to `Interfaces=`.
@@ -69,8 +76,8 @@ Shared-file edits (kept small):
 
 ## Open questions for Fi3w0
 
-- Permission: the frontend asks for sandboxed apps when it can; TideWM shows no prompt of its own.
-  Options: (a) as now, trust the frontend; (b) a compositor-drawn "allow this app" confirmation;
+- Permission: sandboxed apps without `permission_store_checked` (all interactive ones) are refused
+  with response 2 until a dialog exists. Options: (a) keep refusing; (b) a compositor-drawn "allow this app" confirmation;
   (c) reuse the chooser IPC for a confirmation. (b) and (c) are look-and-feel, not built.
 - `interactive=true`: no picker exists. Options: (a) keep taking it directly (current); (b) region
   and window selection overlay drawn by the compositor, then the same capture; (c) ask a shell over
