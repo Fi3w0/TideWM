@@ -7,7 +7,6 @@ mod float_body;
 mod floating;
 mod floating_exact;
 mod floating_place;
-mod min_grow;
 mod output_adopt;
 mod output_migrate;
 mod output_move;

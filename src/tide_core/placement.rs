@@ -7,6 +7,9 @@
 //! records from world rectangles and per-output cameras without teaching the
 //! renderer about reefs, bookmarks, or workspace ownership.
 
+#[path = "placement_tile.rs"]
+mod tile;
+
 use std::time::Duration;
 
 use smithay::{
@@ -125,6 +128,12 @@ pub(crate) struct PlacedWindow {
     /// window keeps the rounding it would have uncropped, except on the
     /// sides the region cuts (see `overview::crop::Cut`).
     pub(crate) clip: Option<Rectangle<i32, Logical>>,
+    /// Size of the Classic tile this window was configured to. Classic
+    /// ignores client minimum sizes, so a client may draw larger than its
+    /// tile; the excess is cut off and the border, rounding and shadow
+    /// follow the tile (sway's convention). Popups stay whole. `None`
+    /// leaves the window whole.
+    pub(crate) tile: Option<Size<i32, Logical>>,
     /// Draw the overview's pin mark on this window's card.
     pub(crate) pin_mark: bool,
     /// The window is parked in the Depth Deck. Only the overview draws such
@@ -155,6 +164,7 @@ impl PlacedWindow {
             animate_lifecycle: true,
             emphasis: None,
             clip: None,
+            tile: None,
             pin_mark: false,
             parked: false,
             dim: 0.0,
@@ -177,6 +187,7 @@ impl PlacedWindow {
             animate_lifecycle: true,
             emphasis: None,
             clip: None,
+            tile: None,
             pin_mark: false,
             parked: false,
             dim: 0.0,

@@ -1,4 +1,9 @@
-//! Client minimum footprints of BSP subtrees, memoized for one layout pass.
+//! Minimum footprints of BSP subtrees, memoized for one layout pass.
+//!
+//! Classic ignores client-declared XDG minimum sizes, like sway, i3 and
+//! Hyprland: every tile gets its layout share and a client that draws larger
+//! is clipped to its tile. Its only floors are a pixel per tile and the gaps
+//! between tiles. Ocean reefs still honour client minimums.
 
 use std::marker::PhantomData;
 
@@ -10,10 +15,21 @@ thread_local! {
     static LEAF_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Client minimum reads so far on this thread.
-#[cfg(test)]
-pub(super) fn leaf_reads() -> usize {
-    LEAF_READS.with(std::cell::Cell::get)
+/// Whether a BSP pass reads client-declared XDG minimum sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClientMinimums {
+    /// Ocean reefs: a leaf's footprint is its client's minimum.
+    Honour,
+    /// Classic: every leaf's footprint is one pixel.
+    Ignore,
+}
+
+/// A leaf's footprint under `clients`.
+fn leaf_footprint(window: &Window, clients: ClientMinimums) -> (i32, i32) {
+    match clients {
+        ClientMinimums::Honour => leaf_minimum(window),
+        ClientMinimums::Ignore => (1, 1),
+    }
 }
 
 /// A leaf's client-declared minimum footprint. Zero-sized minima are not a
@@ -38,13 +54,13 @@ pub(super) fn leaf_minimum(window: &Window) -> (i32, i32) {
 /// deliberately optimistic; it is a feasibility hint for choosing the split
 /// axis, not a promised rectangle. The actual per-node choice still falls
 /// back to the aspect-driven axis when neither orientation fits.
-fn subtree_minimum(node: &Node, gap: i32) -> (i32, i32) {
+fn subtree_minimum(node: &Node, gap: i32, clients: ClientMinimums) -> (i32, i32) {
     let gap = gap.max(0);
     match node {
-        Node::Leaf(window) => leaf_minimum(window),
+        Node::Leaf(window) => leaf_footprint(window, clients),
         Node::Split { first, second, .. } => combine(
-            subtree_minimum(first, gap),
-            subtree_minimum(second, gap),
+            subtree_minimum(first, gap, clients),
+            subtree_minimum(second, gap, clients),
             gap,
         ),
     }
@@ -69,6 +85,7 @@ fn combine(first: (i32, i32), second: (i32, i32), gap: i32) -> (i32, i32) {
 /// outlive the pass that built it.
 pub(super) struct Minimums<'tree> {
     gap: i32,
+    clients: ClientMinimums,
     by_node: HashMap<*const Node, Footprints>,
     /// False only for the test-only uncached walk.
     memoized: bool,
@@ -83,7 +100,7 @@ struct Footprints {
 }
 
 impl<'tree> Minimums<'tree> {
-    pub(super) fn of_tree(root: &'tree Node, gap: i32) -> Self {
+    pub(super) fn of_tree(root: &'tree Node, gap: i32, clients: ClientMinimums) -> Self {
         let gap = gap.max(0);
         let mut by_node = HashMap::new();
         // Iterative post-order, like `collect`: deep chains must not
@@ -92,7 +109,7 @@ impl<'tree> Minimums<'tree> {
         while let Some((node, children_done)) = pending.pop() {
             match node {
                 Node::Leaf(window) => {
-                    let minimum = leaf_minimum(window);
+                    let minimum = leaf_footprint(window, clients);
                     let footprints = Footprints {
                         gapped: minimum,
                         gapless: minimum,
@@ -117,6 +134,7 @@ impl<'tree> Minimums<'tree> {
         }
         Self {
             gap,
+            clients,
             by_node,
             memoized: true,
             tree: PhantomData,
@@ -125,9 +143,10 @@ impl<'tree> Minimums<'tree> {
 
     /// No memo: every query walks the subtree, as layout did before.
     #[cfg(test)]
-    pub(super) fn uncached(gap: i32) -> Self {
+    pub(super) fn uncached(gap: i32, clients: ClientMinimums) -> Self {
         Self {
             gap: gap.max(0),
+            clients,
             by_node: HashMap::new(),
             memoized: false,
             tree: PhantomData,
@@ -142,7 +161,7 @@ impl<'tree> Minimums<'tree> {
         }
     }
 
-    /// `node`'s minimum with no gaps; a leaf's is its client minimum.
+    /// `node`'s minimum with no gaps; a leaf's is its own footprint.
     pub(super) fn gapless(&self, node: &Node) -> (i32, i32) {
         match self.by_node.get(&std::ptr::from_ref(node)) {
             Some(footprints) => footprints.gapless,
@@ -158,7 +177,7 @@ impl<'tree> Minimums<'tree> {
             !self.memoized,
             "subtree minimum asked for a node outside this pass's tree"
         );
-        subtree_minimum(node, gap)
+        subtree_minimum(node, gap, self.clients)
     }
 }
 

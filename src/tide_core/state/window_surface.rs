@@ -19,7 +19,8 @@ use super::Tide;
 
 impl Tide {
     /// Popups remain unclipped above compositor decoration; only the
-    /// toplevel's own surface/subsurface tree is rounded.
+    /// toplevel's own surface/subsurface tree is rounded, and only it is
+    /// cropped to a Classic tile it draws past (`PlacedWindow::tile`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn window_surface_elements(
         &mut self,
@@ -28,7 +29,7 @@ impl Tide {
         window: &Window,
         surface: &WlSurface,
         render_location: Point<i32, Logical>,
-        visual_size: Size<i32, Logical>,
+        visual: crate::window_animation::VisualSample,
         alpha: f32,
         rounded_program: Option<GlesTexProgram>,
         floating: bool,
@@ -42,11 +43,8 @@ impl Tide {
         let output_scale = output.current_scale().fractional_scale();
         let scale = Scale::from(output_scale);
         let physical_location = render_location.to_physical_precise_round(output_scale);
-        let natural_size = window.geometry().size;
-        let resize_scale = Scale::from((
-            visual_size.w as f64 / natural_size.w.max(1) as f64,
-            visual_size.h as f64 / natural_size.h.max(1) as f64,
-        ));
+        let fit = placement.tile_fit(visual.size);
+        let resize_scale = Scale::from(fit.scale);
         let resize_active =
             (resize_scale.x - 1.0).abs() > 0.0001 || (resize_scale.y - 1.0).abs() > 0.0001;
         let physical_anchor =
@@ -83,8 +81,14 @@ impl Tide {
         // leaves alone; the cut sides are squared so the cut stays straight.
         rounding.radii = placement.cut().square_cut_corners(rounding.radii);
         let clip = self.rounding_applies(&rounding, floating, fullscreen);
-        let physical_rect = Rectangle::new(render_location + window.geometry().loc, natural_size)
-            .to_physical_precise_round(output_scale);
+        let origin = render_location + window.geometry().loc;
+        // A client drawn larger than its Classic tile is cut to the tile and
+        // rounded at the tile's corners, also while an animation moves the
+        // tile: the cut axis is cropped to the animated rectangle and never
+        // rescaled.
+        let tile_crop = placement.tile_crop(visual.size, origin, output_scale);
+        let physical_rect =
+            Rectangle::new(origin, fit.source).to_physical_precise_round(output_scale);
         let radii = rounding.radii.map(|radius| radius * output_scale as f32);
         let raw_main = render_elements_from_surface_tree(
             renderer,
@@ -112,6 +116,7 @@ impl Tide {
                 scale,
                 resize_scale,
                 &raw_main,
+                tile_crop.map(|crop| Rectangle::new(crop.loc - physical_anchor, crop.size)),
             ) {
                 self.render
                     .gpu
@@ -119,8 +124,15 @@ impl Tide {
                     .insert(surface.clone(), snapshot);
             }
         }
-        // An overview card cut to its row: output-local physical pixels.
-        let crop = self.placement_crop(output, placement);
+        // An overview card cut to its row, a tile cut to its tile:
+        // output-local physical pixels.
+        let crop = match (self.placement_crop(output, placement), tile_crop) {
+            (Some(row), Some(tile)) => Some(
+                row.intersection(tile)
+                    .unwrap_or(Rectangle::new(row.loc, Size::default())),
+            ),
+            (row, tile) => row.or(tile),
+        };
         let mut main = Vec::with_capacity(raw_main.len());
         let saturation = self.depth_saturation(surface);
         let desaturate = saturation < 1.0;

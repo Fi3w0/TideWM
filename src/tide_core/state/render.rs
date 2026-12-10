@@ -475,7 +475,8 @@ impl Tide {
                 )
                 .with_view_offset(view_offset)
                 .with_kind(kind)
-                .with_stack(stack);
+                .with_stack(stack)
+                .with_tile(surface.and_then(|surface| self.classic_tile_size(surface)));
                 // Space's cached output membership is refreshed later in the
                 // backend loop and tracks final geometry, not moving columns.
                 // Scroll resolves its current visible rectangle directly.
@@ -724,7 +725,6 @@ impl Tide {
                     visual.offset.x.round() as i32,
                     visual.offset.y.round() as i32,
                 ));
-                let visual_size = visual.rounded_size_or(window.geometry().size);
                 let render_location =
                     entry.rect.loc - output_geo.loc - window.geometry().loc + visual_offset;
                 if let Some(surface) = surface {
@@ -734,7 +734,7 @@ impl Tide {
                         window,
                         surface,
                         render_location,
-                        visual_size,
+                        visual,
                         alpha,
                         rounded_program.cloned(),
                         entry.is_floating(),
@@ -1043,7 +1043,7 @@ impl Tide {
             visual.offset.x.round() as i32,
             visual.offset.y.round() as i32,
         ));
-        let size = visual.rounded_size_or(placement.window.geometry().size);
+        let size = placement.frame_size(visual.size);
         let logical_rect =
             Rectangle::new(placement.rect.loc - output_geo.loc + visual_offset, size);
         Some(logical_rect.to_physical_precise_round(output_scale))
