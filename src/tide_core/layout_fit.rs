@@ -79,7 +79,8 @@ mod tests {
                 layout.insert(window, None);
             }
             let started = std::time::Instant::now();
-            let rects = layout.layout(area(1920, 1080), 8, SplitBias::Auto);
+            let rects =
+                layout.layout_honouring_client_minimums(area(1920, 1080), 8, SplitBias::Auto);
             let elapsed = started.elapsed();
             assert_eq!(rects.len(), count);
             assert!(

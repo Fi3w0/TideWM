@@ -1125,38 +1125,26 @@ impl Tide {
         }
 
         // A client may refuse a slot because the slot is smaller than its
-        // own XDG minimum size. That is not a "tile-averse" client: it is a
-        // real layout constraint, and Hyprland/niri keep such windows tiled.
-        // Grow the nearest BSP split instead, and never trip the floating
-        // fallback for this case. If the layout cannot grow (master/cascade,
-        // a lone window, or minimums that cannot all fit), leave the window
-        // tiled at its requested minimum rather than ejecting it.
+        // own XDG minimum size. That is not a "tile-averse" client, so never
+        // trip the floating fallback for it. Classic ignores client minimums
+        // in layout, like sway and i3: the window keeps its tile, draws at
+        // its minimum and is clipped to the tile, and nothing is retiled.
         let min_size = smithay::wayland::compositor::with_states(surface, |states| {
             let mut guard = states
                 .cached_state
                 .get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
             guard.current().min_size
         });
-        let width_at_min =
-            client_minimum_constrains_axis(actual.w, expected.w, min_size.w, SIZE_TOLERANCE);
-        let height_at_min =
-            client_minimum_constrains_axis(actual.h, expected.h, min_size.h, SIZE_TOLERANCE);
-        if width_at_min || height_at_min {
+        if client_minimum_constrains_axis(actual.w, expected.w, min_size.w, SIZE_TOLERANCE)
+            || client_minimum_constrains_axis(actual.h, expected.h, min_size.h, SIZE_TOLERANCE)
+        {
             self.tiled_size_refusals.remove(surface);
             self.flutter_floated.remove(surface);
-            let grew = self.make_room_for_client_minimum(
-                surface,
-                min_size,
-                actual,
-                expected,
-                (width_at_min, height_at_min),
-            );
-            tracing::debug!(
+            tracing::trace!(
                 expected = ?expected,
                 actual = ?actual,
                 min = ?min_size,
-                grew,
-                "tiled window constrained by client minimum; keeping tiled"
+                "tiled window drawn at its client minimum; clipped to its tile"
             );
             return;
         }

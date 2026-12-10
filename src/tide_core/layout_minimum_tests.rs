@@ -72,13 +72,18 @@ fn memoized_minimums_lay_out_exactly_like_the_uncached_walk() {
                 for (w, h) in [(1920, 1080), (1200, 900), (800, 1200), (500, 300)] {
                     for gap in [0, 8] {
                         for bias in [SplitBias::Auto, SplitBias::Horizontal, SplitBias::Vertical] {
-                            let root = tree.root.as_ref().unwrap();
-                            assert!(
-                                laid_out(&tree, area(w, h), bias, &Minimums::of_tree(root, gap))
-                                    == laid_out(&tree, area(w, h), bias, &Minimums::uncached(gap)),
-                                "{count} windows, minimums {min_pattern}, insertion \
-                                 {insert_pattern}, {w}x{h}, gap {gap}, {bias:?}"
-                            );
+                            for clients in [ClientMinimums::Honour, ClientMinimums::Ignore] {
+                                let root = tree.root.as_ref().unwrap();
+                                let memo = Minimums::of_tree(root, gap, clients);
+                                let walk = Minimums::uncached(gap, clients);
+                                assert!(
+                                    laid_out(&tree, area(w, h), bias, &memo)
+                                        == laid_out(&tree, area(w, h), bias, &walk),
+                                    "{count} windows, minimums {min_pattern}, insertion \
+                                     {insert_pattern}, {w}x{h}, gap {gap}, {bias:?}, \
+                                     {clients:?}"
+                                );
+                            }
                         }
                     }
                 }
@@ -91,11 +96,40 @@ fn memoized_minimums_lay_out_exactly_like_the_uncached_walk() {
             let tree = build(&mut protocol, count, min_pattern, 0);
             let root = tree.root.as_ref().unwrap();
             let area = area(2560, 1440);
+            let memo = Minimums::of_tree(root, 8, ClientMinimums::Honour);
+            let walk = Minimums::uncached(8, ClientMinimums::Honour);
             assert!(
-                laid_out(&tree, area, SplitBias::Auto, &Minimums::of_tree(root, 8))
-                    == laid_out(&tree, area, SplitBias::Auto, &Minimums::uncached(8)),
+                laid_out(&tree, area, SplitBias::Auto, &memo)
+                    == laid_out(&tree, area, SplitBias::Auto, &walk),
                 "{count} windows, minimums {min_pattern}"
             );
+        }
+    }
+}
+
+#[test]
+fn classic_layout_matches_a_tree_with_no_client_minimums() {
+    let mut protocol = ProtocolFixture::new();
+    for count in 1..=12usize {
+        for min_pattern in 1..4 {
+            for insert_pattern in 0..3 {
+                let plain = build(&mut protocol, count, 0, insert_pattern);
+                let declared = build(&mut protocol, count, min_pattern, insert_pattern);
+                for (w, h) in [(1920, 1080), (1200, 900), (800, 1200), (500, 300)] {
+                    let rects = |tree: &BspLayout| -> Vec<_> {
+                        tree.layout(area(w, h), 8, SplitBias::Auto)
+                            .into_iter()
+                            .map(|(_, rect)| rect)
+                            .collect()
+                    };
+                    assert_eq!(
+                        rects(&declared),
+                        rects(&plain),
+                        "{count} windows, minimums {min_pattern}, insertion \
+                         {insert_pattern}, {w}x{h}"
+                    );
+                }
+            }
         }
     }
 }
@@ -113,13 +147,24 @@ fn one_pass_reads_each_client_minimum_once() {
             LEAF_READS.with(std::cell::Cell::get)
         };
         let area = area(2560, 1440);
+        let reef = reads(&|| {
+            drop(tree.layout_honouring_client_minimums(area, 8, SplitBias::Auto));
+        });
+        assert_eq!(reef, count, "reef layout of {count} windows");
+        let reef_resize = reads(&|| {
+            let resize =
+                tree.resize_splits_with(last, area, SplitBias::Auto, ClientMinimums::Honour);
+            drop(resize);
+        });
+        assert_eq!(reef_resize, count, "reef resize splits of {count} windows");
+        // Classic never asks a client for its minimum.
         let layout = reads(&|| drop(tree.layout(area, 8, SplitBias::Auto)));
-        assert_eq!(layout, count, "layout of {count} windows");
+        assert_eq!(layout, 0, "layout of {count} windows");
         let resize = reads(&|| drop(tree.resize_splits(last, area, SplitBias::Auto)));
-        assert_eq!(resize, count, "resize splits of {count} windows");
+        assert_eq!(resize, 0, "resize splits of {count} windows");
         let hit = reads(&|| {
             drop(tree.hit_test_split(area, 8, (1280.0, 720.0).into(), SplitBias::Auto));
         });
-        assert_eq!(hit, count, "hit test of {count} windows");
+        assert_eq!(hit, 0, "hit test of {count} windows");
     }
 }

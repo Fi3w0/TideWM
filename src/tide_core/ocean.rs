@@ -1248,7 +1248,10 @@ impl OceanSpace {
         split_bias: SplitBias,
     ) -> Vec<(Window, Rectangle<i32, Logical>)> {
         reefs
-            .flat_map(|reef| reef.layout.layout(reef.rect, gap, split_bias))
+            .flat_map(|reef| {
+                reef.layout
+                    .layout_honouring_client_minimums(reef.rect, gap, split_bias)
+            })
             .map(|(window, rect)| {
                 let surface = window.toplevel().map(|toplevel| toplevel.wl_surface());
                 let rect = surface
@@ -1386,7 +1389,7 @@ impl OceanSpace {
             }
             let Some(slot_size) = reef
                 .layout
-                .layout(reef.rect, gap, split_bias)
+                .layout_honouring_client_minimums(reef.rect, gap, split_bias)
                 .into_iter()
                 .find(|(window, _)| {
                     window

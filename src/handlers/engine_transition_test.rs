@@ -2285,6 +2285,3 @@ ocean {
 
 #[path = "engine_switch_scale_test.rs"]
 mod engine_switch_scale_test;
-
-#[path = "classic_min_settle_test.rs"]
-mod classic_min_settle_test;
