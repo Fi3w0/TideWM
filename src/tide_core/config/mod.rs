@@ -657,28 +657,48 @@ impl Config {
                 continue;
             };
             for (index, stage) in definition.stages.iter_mut().enumerate() {
-                stage.path = waves::resolve_include_path(base_dir, stage.file.trim());
-                if !self.source_paths.contains(&stage.path) {
-                    self.source_paths.push(stage.path.clone());
-                }
-                let loaded =
-                    crate::shader_effect::read_fragment_file(&stage.path).and_then(|source| {
-                        crate::shader_effect::validate_fragment_contract(&source)?;
-                        let wrapped = crate::shader_effect::wrap_texture_fragment(
-                            &source,
-                            &stage.params,
-                            &stage.textures,
-                        );
-                        if loaded_bytes + wrapped.len() > crate::shader_effect::MAX_CANDIDATE_BYTES
-                        {
-                            return Err(format!(
-                                "all shader sources together exceed {} bytes",
-                                crate::shader_effect::MAX_CANDIDATE_BYTES
-                            ));
+                // `preset:<name>.frag` is an embedded file: nothing on disk
+                // to resolve or watch.
+                let embedded = stage
+                    .file
+                    .trim()
+                    .strip_prefix(crate::shader_presets::FILE_PREFIX);
+                let read = match embedded {
+                    Some(preset) => {
+                        stage.path = PathBuf::from(stage.file.trim());
+                        crate::shader_presets::file_source(preset)
+                            .map(str::to_string)
+                            .ok_or_else(|| {
+                                format!(
+                                    "no embedded preset file {preset:?} (available: {})",
+                                    crate::shader_presets::file_names()
+                                )
+                            })
+                    }
+                    None => {
+                        stage.path = waves::resolve_include_path(base_dir, stage.file.trim());
+                        if !self.source_paths.contains(&stage.path) {
+                            self.source_paths.push(stage.path.clone());
                         }
-                        loaded_bytes += wrapped.len();
-                        Ok(wrapped)
-                    });
+                        crate::shader_effect::read_fragment_file(&stage.path)
+                    }
+                };
+                let loaded = read.and_then(|source| {
+                    crate::shader_effect::validate_fragment_contract(&source)?;
+                    let wrapped = crate::shader_effect::wrap_texture_fragment(
+                        &source,
+                        &stage.params,
+                        &stage.textures,
+                    );
+                    if loaded_bytes + wrapped.len() > crate::shader_effect::MAX_CANDIDATE_BYTES {
+                        return Err(format!(
+                            "all shader sources together exceed {} bytes",
+                            crate::shader_effect::MAX_CANDIDATE_BYTES
+                        ));
+                    }
+                    loaded_bytes += wrapped.len();
+                    Ok(wrapped)
+                });
                 match loaded {
                     Ok(wrapped) => stage.set_source(wrapped),
                     Err(reason) => {

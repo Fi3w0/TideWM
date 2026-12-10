@@ -1735,7 +1735,7 @@ rule {
 }
 ```
 
-`rule { shader = <name> }` assigns a definition to matching windows, last matching rule wins. `workspace_rule { shader = <name> }` sets a default for every window on that workspace, and a window rule's own `shader` (including `shader = none`) takes precedence over it. Bars, launchers and other layer surfaces only get an effect from an explicit `layer_rule { shader = <name> }`; there `ignore_alpha` masks the effect out of the layer's transparent pixels, and the last stage draws without rounding. An unknown name, or a definition that failed to load and never compiled, leaves the window on its normal render path. The repository ships example files in `share/shaders/` (`tint.frag`, `blur-h.frag`, `blur-v.frag`, `edge-mix.frag`); copy the ones you want next to your `config.wave`.
+`rule { shader = <name> }` assigns a definition to matching windows, last matching rule wins. `workspace_rule { shader = <name> }` sets a default for every window on that workspace, and a window rule's own `shader` (including `shader = none`) takes precedence over it. Bars, launchers and other layer surfaces only get an effect from an explicit `layer_rule { shader = <name> }`; there `ignore_alpha` masks the effect out of the layer's transparent pixels, and the last stage draws without rounding. An unknown name, or a definition that failed to load and never compiled, leaves the window on its normal render path. The repository ships example files in `share/shaders/` (`tint.frag`, `blur-h.frag`, `blur-v.frag`, `edge-mix.frag`) and a few experimental ready-made materials. Use them without copying through `file = "preset:<name>.frag"` (see [Shader presets](#shader-presets-experimental)), or copy the ones you want next to your `config.wave`.
 
 **Definitions.** A later `shader` block with the same name replaces the earlier one whole, so a definition's stages are always the ones written in one block. At most 32 definitions load.
 
@@ -1755,7 +1755,7 @@ A definition that asks for anything unsupported, or breaks a rule below, is left
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `file` | string, required | A `.frag` file. Relative paths resolve from the directory of the main `config.wave` (not the including file); `~/` and absolute paths also work. Must be a regular UTF-8 file of at most 64 KiB; all shader files together are capped at 1 MiB. The file is watched like an include, so saving it reloads the effect. |
+| `file` | string, required | A `.frag` file, or `preset:<name>.frag` for a file embedded in TideWM (not watched). Relative paths resolve from the directory of the main `config.wave` (not the including file); `~/` and absolute paths also work. Must be a regular UTF-8 file of at most 64 KiB; all shader files together are capped at 1 MiB. The file is watched like an include, so saving it reloads the effect. |
 | `params { }` | block | Up to 8 `name = value` uniforms: a number (`float`), a list of 2 to 4 numbers (`vec2`–`vec4`), or a color (`vec4` RGBA). A color whose hex digits are all numbers must be quoted with its `#` (`"#123456"`), or it reads as a number. Names are GLSL identifiers of at most 64 bytes and may not start with `u_`, `gl_` or `tide_`. Changing a value does not recompile. |
 | `source` | `backdrop` or `"get:<name>"` | The stage's `tex`. Defaults to the previous stage's output (the backdrop for the first stage). |
 | `save` | name | Lets later stages read this stage's output with `"get:<name>"`. A name must be saved by an earlier stage before anything reads it, and the last stage cannot save. |
@@ -1825,6 +1825,123 @@ Porting a Hyprland `screen_shader` usually means deleting its `precision` line a
 **Errors and reloads.** A file that can't be read or breaks the contract shows on the config warning panel with its definition, stage and path. A compile failure shows the driver's first error line, with Mesa's line number rewritten to the line in your file. A failed stage never recompiles until its source changes, and until then the effect keeps drawing with the last program that compiled; if none has, the window renders without the effect. At most one new program compiles per frame. Removing a definition or turning `shaders.enabled` off always takes effect immediately.
 
 **Budgets and privacy.** At most 128 windows draw a custom effect at once, and all effect captures and stage textures together are capped at 64 MiB. A window over either cap renders normally with a warning until there is room. Locking the session clears every effect's state and stage textures. Screenshots and screencasts of a whole output include effects exactly as shown on screen. A window captured on its own includes its effect too, unless a `block_capture` window or layer overlaps it, in which case the capture leaves the effect (and any glass) out so blocked content can't show through it. `tidectl perf` reports definitions, compiled programs, compiles and failures, live windows, capture and stage bytes, windows over budget and update counts under `custom_shaders`.
+
+##### Shader presets (experimental)
+
+A few ready-made window shaders ship with TideWM so you can play with glass-like materials without writing GLSL. They are experimental: the look, the parameters and the names may change, and they are separate from the water glass and frost. Nothing uses them until you turn on `shaders { enabled = true }` and assign one with `rule { shader = <name> }` (see above). They cost more GPU than `glass = frost`: each stage is one more pass over the window's backdrop, and a window with an effect keeps its backdrop captured. The blur presets set `render_scale = 4`, so their passes run at a quarter of the window's size (which also keeps the blur smooth); `prism` keeps the default half size. Measure with `tidectl perf` before leaving one on every window.
+
+The files are embedded in the binary, so nothing needs copying: `file = "preset:acrylic.frag"` names a file shipped in `share/shaders/` (`acrylic`, `blur-h`, `blur-v`, `crt`, `edge-mix`, `gradient-tint`, `grayscale`, `prism`, `template`, `tint`; the `.frag` is optional). Embedded files are not watched for edits. To change one, copy it next to your config, or use `tidectl shader new` (below).
+
+Paste one block into `config.wave`, together with `shaders { enabled = true }` and a rule:
+
+**`acrylic`**. A frosted, slightly tinted pane with fine grain, like acrylic material. Three stages, so it costs the most. `tint_strength` (0 to 1) and `tint_color` set the tint, `saturation` boosts (above 1) or drains (below 1) the blurred colors, and `grain` (0 to 0.2) is the noise strength. `radius` in the two blur stages sets how soft the blur is.
+
+```wave
+shader acrylic {
+    render_scale = 4
+    stage {
+        file = "preset:blur-h.frag"
+        params {
+            radius = 3
+        }
+    }
+    stage {
+        file = "preset:blur-v.frag"
+        params {
+            radius = 3
+        }
+    }
+    stage {
+        file = "preset:acrylic.frag"
+        params {
+            tint_color = "#1B2433"
+            tint_strength = 0.25
+            saturation = 1.25
+            grain = 0.04
+        }
+    }
+}
+```
+
+**`tinted-frost`**. The same blur as `acrylic`, pulled toward one color. `strength` (0 to 1) and `tint_color`. Three stages.
+
+```wave
+shader tinted-frost {
+    render_scale = 4
+    stage {
+        file = "preset:blur-h.frag"
+        params {
+            radius = 3
+        }
+    }
+    stage {
+        file = "preset:blur-v.frag"
+        params {
+            radius = 3
+        }
+    }
+    stage {
+        file = "preset:tint.frag"
+        params {
+            strength = 0.3
+            tint_color = "#88CCFF"
+        }
+    }
+}
+```
+
+**`gradient-tint`**. A light blur under a color that fades from `top_color` to `bottom_color`. `strength` (0 to 1) scales the wash, `angle` turns it (0 runs top to bottom, 90 left to right), and each color's alpha weights its end. Three stages.
+
+```wave
+shader gradient-tint {
+    render_scale = 4
+    stage {
+        file = "preset:blur-h.frag"
+        params {
+            radius = 2
+        }
+    }
+    stage {
+        file = "preset:blur-v.frag"
+        params {
+            radius = 2
+        }
+    }
+    stage {
+        file = "preset:gradient-tint.frag"
+        params {
+            top_color = "#5AA9FF"
+            bottom_color = "#B86CFF"
+            strength = 0.35
+            angle = 0
+        }
+    }
+}
+```
+
+**`prism`**. One stage, the cheapest of the four: the middle of the window stays clear and the backdrop bends inward near the border, with the red, green and blue channels pulled apart a little. `bend` (0 to 0.1) is the pull, `split` (0 to 1) the color separation, `edge_width` (0.05 to 1) how far in it reaches.
+
+```wave
+shader prism {
+    stage {
+        file = "preset:prism.frag"
+        params {
+            bend = 0.06
+            split = 0.6
+            edge_width = 0.35
+        }
+    }
+}
+```
+
+```wave
+rule {
+    app_id = kitty
+    shader = acrylic
+}
+```
+
+`tidectl shader new <name> [--from <preset>] [--config <path>]` writes a starter `shaders/<name>.frag` next to `config.wave` and prints the `shader <name> { }` and `rule { }` blocks that use it. Without `--from` the file is a small one-stage wash to edit; with it, the file is the last stage of one of the presets above, and the earlier stages keep pointing at the embedded blur files. It does not edit `config.wave` and refuses to overwrite an existing file. The name starts with a letter and holds letters, digits, `-` or `_` (at most 48 bytes). `tidectl shader list` lists the presets. It works without a running compositor; `--config` picks another config location and `--json` prints the result as JSON.
 
 #### Output shaders
 

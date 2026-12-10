@@ -5219,3 +5219,50 @@ fn keybinds_keep_the_configured_combo_and_action_text() {
     assert_eq!(config.keybinds[0].combo, "Super+Q");
     assert_eq!(config.keybinds[0].action_text, "close-window");
 }
+
+/// Every shipped preset loads through `preset:` files with no warnings, and
+/// the definition each one prints compiles into a fully loaded chain.
+#[test]
+fn shipped_shader_presets_load_from_embedded_files() {
+    let dir = TestDir::new("shader-presets");
+    let mut text = String::from("shaders {\n enabled = true\n}\n");
+    for preset in crate::shader_presets::PRESETS {
+        text.push_str(&crate::shader_presets::definition_block(
+            preset.name,
+            preset,
+            None,
+        ));
+    }
+    text.push_str(&crate::shader_presets::definition_block(
+        "starter",
+        &crate::shader_presets::TEMPLATE,
+        None,
+    ));
+    let entries = wave_entries(&text);
+    let (mut config, mut warnings) = Config::from_raw(lower_entries(&entries));
+    warnings.extend(config.load_shader_sources(&dir.0.join("config.wave")));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        config.shader_definitions.len(),
+        crate::shader_presets::PRESETS.len() + 1
+    );
+    assert!(config.shader_definitions.values().all(|d| d.fully_loaded()));
+    // Embedded files are not watched.
+    assert!(config
+        .source_paths
+        .iter()
+        .all(|path| !path.starts_with("preset:")));
+}
+
+#[test]
+fn unknown_preset_file_warns_with_the_available_names() {
+    let dir = TestDir::new("shader-preset-unknown");
+    let entries = wave_entries("shader x {\n stage {\n file = \"preset:nope.frag\"\n }\n}\n");
+    let (mut config, _) = Config::from_raw(lower_entries(&entries));
+    let warnings = config.load_shader_sources(&dir.0.join("config.wave"));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("nope.frag") && warnings[0].contains("acrylic.frag"),
+        "{warnings:?}"
+    );
+}
