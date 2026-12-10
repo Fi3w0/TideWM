@@ -790,7 +790,7 @@ pub(super) fn apply_frost_override_block(cfg: &mut FrostOverrides, body: &[waves
                 _ => tracing::warn!(value, "Expected frost.liquid from 0 to 1, ignoring"),
             },
             "radius" | "blur_radius" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.radius = Some(value.clamp(0.0, 64.0)),
+                Ok(value) if value.is_finite() => cfg.radius = Some(clamp_f32_warn(value, 0.0, 64.0, "frost.radius")),
                 _ => tracing::warn!(value, "Expected frost.radius from 0 to 64, ignoring"),
             },
             "strength" | "blur_strength" | "frost" => match value.parse::<f32>() {
@@ -850,7 +850,7 @@ pub(super) fn apply_frost_override_block(cfg: &mut FrostOverrides, body: &[waves
                 _ => tracing::warn!(value, "Expected frost.tint_alpha from 0 to 1, ignoring"),
             },
             "corner_radius" | "rounding" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.corner_radius = Some(value.clamp(0.0, 256.0)),
+                Ok(value) if value.is_finite() => cfg.corner_radius = Some(clamp_f32_warn(value, 0.0, 256.0, "frost.corner_radius")),
                 _ => {
                     tracing::warn!(
                         value,
@@ -892,11 +892,11 @@ pub(super) fn apply_shadow_override_block(cfg: &mut ShadowOverrides, body: &[wav
                 ),
             },
             "softness" | "range" | "size" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.softness = Some(value.clamp(0.0, 256.0)),
+                Ok(value) if value.is_finite() => cfg.softness = Some(clamp_f32_warn(value, 0.0, 256.0, "shadow.softness")),
                 _ => tracing::warn!(value, "Expected shadow.softness from 0 to 256, ignoring"),
             },
             "spread" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.spread = Some(value.clamp(-128.0, 256.0)),
+                Ok(value) if value.is_finite() => cfg.spread = Some(clamp_f32_warn(value, -128.0, 256.0, "shadow.spread")),
                 _ => tracing::warn!(value, "Expected shadow.spread from -128 to 256, ignoring"),
             },
             "offset" => match parse_shadow_offset(value) {
@@ -983,7 +983,7 @@ pub(super) fn apply_shadow_override_block(cfg: &mut ShadowOverrides, body: &[wav
                 ),
             },
             "corner_radius" | "rounding" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.corner_radius = Some(value.clamp(0.0, 256.0)),
+                Ok(value) if value.is_finite() => cfg.corner_radius = Some(clamp_f32_warn(value, 0.0, 256.0, "shadow.corner_radius")),
                 _ => tracing::warn!(
                     value,
                     "Expected shadow.corner_radius from 0 to 256, ignoring"
@@ -1021,7 +1021,7 @@ pub(super) fn parse_corner_radii(value: &str) -> Option<[f32; 4]> {
         .map(str::parse::<f32>)
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    let clamp = |value: f32| value.clamp(0.0, 512.0);
+    let clamp = |value: f32| clamp_f32_warn(value, 0.0, 512.0, "rounding.radius");
     match values.as_slice() {
         [one] if one.is_finite() => Some([clamp(*one); 4]),
         [tl, tr, br, bl] if values.iter().all(|value| value.is_finite()) => {

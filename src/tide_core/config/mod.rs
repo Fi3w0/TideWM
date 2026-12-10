@@ -167,10 +167,11 @@ mod warnings;
 use lower::apply_top_level_assign;
 use lower::lower_entries;
 pub(crate) use values::validate_env_entry;
+use values::{clamp_f32_warn, clamp_i32_warn};
 use values::{
     closest_match, decode_hex_rgb, list_items, parse_bool, parse_duration_list, parse_duration_ms,
     parse_duration_ms_including_zero, parse_f32_clamped, parse_list_value, parse_rgba_color,
-    parse_u32_list, set_bool, set_f64, set_i32, set_opt_bool,
+    parse_u32_list, set_bool, set_f64, set_i32, set_i32_clamped, set_opt_bool, GAP_RANGE,
 };
 
 mod files;
@@ -1557,6 +1558,8 @@ mod input_tests;
 mod output_match_tests;
 #[cfg(test)]
 mod pointer_class_tests;
+#[cfg(test)]
+mod range_warning_tests;
 #[cfg(test)]
 mod rule_match_tests;
 

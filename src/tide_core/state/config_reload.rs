@@ -1,9 +1,6 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use smithay::reexports::{
-    calloop::timer::{TimeoutAction, Timer},
-    wayland_server::protocol::wl_surface::WlSurface,
-};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
 use crate::{
     config::Config,
@@ -19,38 +16,6 @@ impl Tide {
             .get::<mlua::Table>("_handlers")
             .and_then(|handlers| handlers.get::<mlua::Value>(name))
             .is_ok_and(|value| matches!(value, mlua::Value::Table(_)))
-    }
-
-    /// Records one relevant filesystem event and ensures a single trailing
-    /// reload runs after the event stream has been quiet for 150ms. Editors
-    /// that truncate then rewrite a file can otherwise make the first event
-    /// load a partial file and have the completed write discarded by a
-    /// leading-edge debounce.
-    pub fn note_config_event(&mut self) {
-        const QUIET: Duration = Duration::from_millis(150);
-        self.last_config_event = Instant::now();
-        if self.config_reload_timer_armed {
-            return;
-        }
-        self.config_reload_timer_armed = true;
-        let result = self.loop_handle.insert_source(
-            Timer::from_duration(QUIET),
-            move |_, _, state: &mut Tide| {
-                let elapsed = state.last_config_event.elapsed();
-                if elapsed >= QUIET {
-                    state.config_reload_timer_armed = false;
-                    state.reload_config();
-                    TimeoutAction::Drop
-                } else {
-                    TimeoutAction::ToDuration(QUIET - elapsed)
-                }
-            },
-        );
-        if let Err(err) = result {
-            self.config_reload_timer_armed = false;
-            tracing::warn!(%err, "Failed to register config debounce timer; reloading immediately");
-            self.reload_config();
-        }
     }
 
     /// Re-anchor watches after a filesystem event may have created a
@@ -175,6 +140,13 @@ impl Tide {
     /// Reloads the config; on failure the previous one stays active and
     /// the error is returned (and kept in `config_error`).
     pub(crate) fn try_reload_config(&mut self) -> Result<(), ConfigError> {
+        // Taken before the files are read: a debounced watcher reload that
+        // is still pending skips itself when this reload already saw every
+        // event it was waiting for (`config_debounce.rs`). A failed reload
+        // applied nothing, so it puts the old stamp back and the pending
+        // watcher reload still runs.
+        let previous_reload_stamp = self.last_config_reload;
+        self.last_config_reload = Instant::now();
         self.sync_tide();
         let outcome = match Config::reload_staged(&self.tide) {
             Ok((staged_lua, mut new_config, mut warnings)) => {
@@ -576,6 +548,7 @@ impl Tide {
             }
             Err(err) => {
                 tracing::warn!(%err, "Failed to reload config, keeping the previous one");
+                self.last_config_reload = previous_reload_stamp;
                 // "Config error {err}" (no colon) rather than "Config
                 // error: {err}" -- err already starts with "in file ... at
                 // line N: ...", matching Hyprland's own on-screen config
