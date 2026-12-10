@@ -1,7 +1,8 @@
 # Region picker: `pick-region` and the picker's region button
 
 Opened 2026-12-10 (worktree agent `region-picker`, branch `wip/region-picker`). Status: built,
-gates green, checked nested. Fi3w0 looks at the nested PNGs before merge; native check pending.
+gates green, checked nested, merged up to the integration line at 0.92.75. Second round (same day):
+Fi3w0's four asks on the picker plus the interactive Screenshot portal, below. Native check pending.
 
 ## Goal
 
@@ -87,17 +88,54 @@ restore tokens like the chooser region path (0.92.71).
   The picker-driven drag shot taken before the chip fix showed a cut chip; `03` is from
   `tidectl pick-region` after the fix (same overlay code).
 - Not verified: native (DRM crosshair cursor, multi-monitor drag clamping on real outputs,
-  fractional scales other than 1.25), a real app through xdg-desktop-portal, touch or pen.
+  fractional scales other than 1.25), a real app through xdg-desktop-portal.
 
-## Open questions for Fi3w0
+## Round 2 (Fi3w0's decisions, 2026-12-10)
 
-1. Lone monitor. A request whose only source is one monitor is still shared at once without the
-   picker (unchanged), so a one-monitor setup without windows offered never sees the region
-   button. Options: (a) keep, (b) open the picker whenever the request allows monitors so the
-   region button is reachable, (c) a `screencast { }` switch, default (a).
-2. Touch and pen cannot drag a region (they are swallowed). Add a touch drag later?
-3. The chip says `464 × 288` in logical pixels; the stream is that times the scale. Show the
-   stream size too (`464 × 288 (580 × 360 px)`)?
+1. Lone monitor: the built-in picker now always opens when the request allows monitors, so the
+   region button is reachable with one monitor. Decision to know: when an external chooser
+   (`chooser_cmd` or `chooser_ipc`) is configured without `chooser_regions`, a lone monitor is
+   still shared at once (as before), because the chooser, not the built-in picker, would be asked.
+   A request whose only source is a window or the virtual screen is still shared at once.
+2. Touch and pen drag the region like the pointer: down starts, motion stretches, up accepts, a tap
+   does not accept. The first contact holds the drag (`DragSource`); a second finger is ignored.
+   A pen's motion and tip stay private from clients during a pick (axis, proximity, tip).
+   `state/region_pick_contact.rs`, `input/modal.rs` (`modal_touch_motion`, `modal_touch_up`),
+   `input/tablet.rs`.
+3. The label reads `464 × 288 (580 × 360 px)`: the stream size is `output_capture_rect` of the drag,
+   the same function `region_choice` uses, so label and stream agree.
+4. `pick-region` action (Wave `bind`, `tidectl action pick-region`, same `Action::PickRegion`).
+   Nobody waits, so it answers with events on a new `region-pick` channel: `region-picked` (the
+   `pick-region` reply fields) and `region-pick-cancelled` (`{reason}`). Only drags the action
+   started send them. 30 s default timeout; one pick at a time (a newer one replaces).
+   `RegionPick` now owns the timer for every requester (`RegionRequester::{Ipc, Event, Picker}`).
+   Files: `state/region_pick_begin.rs` (starts), `state/region_pick.rs` (runs and ends).
+5. Interactive Screenshot portal (Fi3w0's decision, research in `docs/research/others-2026-12-10.md`):
+   `interactive=true` runs the region drag, which is the consent; the screenshot is one capture of
+   that output cropped to the rectangle, saved in the cache dir as before. Escape, another button,
+   timeout, newer pick, hangup or `Request.Close` answer response 1; refusal (locked, picker open)
+   or a vanished output answer 2. Non-interactive is unchanged (host or permission-checked only).
+   Files: `screencast/screenshot_region.rs` (flow and reply parsing), `screenshot_pick::pick_reply`
+   (the socket pair shared with `PickColor`), `screenshot_request.rs` (`PickRegion`,
+   `CaptureRegion`, `Shot::crop`), `screenshot_compose::crop`.
+
+## Round 2 verification
+
+- Gates: see the report below; new tests: touch, pen and action-event tests
+  (`handlers/pick_region_contact_test.rs`), label text, lone-monitor picker, reply parsing and a
+  compositor-side `PickRegion`/`CaptureRegion` test (`screenshot_region_tests.rs`), crop tests.
+- Nested over a private `dbus-run-session`, one TideWM in the live session, a kitty client, input by
+  `zwlr_virtual_pointer_v1`, a Gio client calling `Screenshot` on the backend name: interactive
+  host app drag answers response 0 with a PNG whose pixels are identical to the same rectangle of
+  a full screenshot (no dim, no outline); an interactive sandboxed app without
+  `permission_store_checked` is now accepted and a right click answers 1; `Request.Close` mid-drag
+  answers 1 and frees the pointer (`tidectl pick-region` works right after); non-interactive
+  sandboxed unchecked still 2, checked and host 0 with the full 1375x900 picture. No TideWM WARN.
+- The size label, nested in nested: `/home/fiw/Documents/Proyects/TideWM-worktrees/region-picker/docs/tasks/region-picker-label-drag.png`
+  shows `488 × 328 (610 × 410 px)` at scale 1.25. The interactive crop:
+  `.../docs/tasks/screenshot-portal-interactive-crop.png`. Both untracked.
+- Not verified: touch and pen on real hardware (only fixture events), Escape through the portal
+  (unit-tested path, the nested driver cannot press keys), a Flatpak app, native.
 
 ## Changelog draft
 
@@ -117,3 +155,24 @@ restore tokens like the chooser region path (0.92.71).
   border_width, border_color, size_label }`. Moves for the size ratchet: pick replies to
   `tide_core/ipc_pick.rs`, tidectl pick printing to `tidectl_picks/`, picker tab sorting to
   `source_picker/tabs.rs`, `IpcState::default`.
+- CHANGELOG.md (round 2): The screen share picker always opens when an app asks for a monitor, even
+  with one monitor, so "Share part of a screen" is always there. A finger or a pen can drag the
+  region too, and its size label shows both sizes (`464 × 288 (580 × 360 px)`). Bind `pick-region`
+  to a key (`bind Super+Shift+S { pick-region }`): the result arrives as a `region-picked` or
+  `region-pick-cancelled` event for shells and scripts (`tidectl subscribe region-pick`). Screenshot
+  requests that ask for an interactive pick (screenshot tools in Flatpak) now show the same drag
+  and return the rectangle you pick; Escape cancels.
+- DEV_CHANGELOG.md (round 2): `RegionPick` carries `source: DragSource` (`Pointer`, `Touch(slot)`,
+  `Pen`) and the timeout token for every requester; `RegionRequester::Event` for the new
+  `Action::PickRegion` (`pick-region`), which emits `IpcEvent::RegionPicked` and
+  `RegionPickCancelled` on `EventKind::RegionPick` (`region-pick`, in the default subscription).
+  `state/region_pick_begin.rs` starts picks (IPC, action, picker), `state/region_pick_contact.rs`
+  runs touch and pen contacts, `modal_touch_motion`/`modal_touch_up` and the tablet handlers route
+  them (the pen's motion, proximity and tip stop at the pick). `RegionView::stream` and
+  `label_text` give the label. `open_screencast_picker` opens the built-in picker for a lone
+  monitor unless an external chooser is configured. Screenshot portal: `interactive` runs
+  `ScreenshotRequest::PickRegion` (a socket pair into `begin_ipc_region_pick`, shared with `PickColor`
+  through `screenshot_pick::pick_reply`), then `CaptureRegion` queues one output frame with a
+  `Crop` from `output_capture_rect`, cropped in `screenshot_compose::crop` and written as before;
+  the permission gate now applies only to non-interactive requests. The pick parser tests moved to
+  `tidectl_parse_tests/picks_tests.rs` for the size limit.
