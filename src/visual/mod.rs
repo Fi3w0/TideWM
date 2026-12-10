@@ -29,6 +29,7 @@ pub(crate) mod overview;
 pub(crate) mod overview_title;
 pub(crate) mod picker_thumb;
 pub(crate) mod raster;
+pub(crate) mod region_mask;
 pub(crate) mod ripple;
 pub(crate) mod shader_effect;
 pub(crate) mod shadow;
