@@ -1,6 +1,7 @@
 //! Which windows a scope (`on <criteria>: <action>`) picks. The grammar lives
 //! in `config/window_scope.rs`; this side reads the live facts the criteria
-//! test: window ids, focus, floating state, workspaces and rule facts.
+//! test: window ids, focus, floating state, monitors, workspaces and rule
+//! facts.
 
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
@@ -53,6 +54,18 @@ impl Tide {
             .is_some_and(|want| want != self.is_floating(surface))
         {
             return false;
+        }
+        if let Some(selector) = &scope.output {
+            let output = self
+                .workspace_owner(surface)
+                .and_then(|(name, _)| self.output_by_name(&name))
+                .or_else(|| {
+                    let window = self.mapped_toplevel_window(surface)?;
+                    self.output_for_window(&window)
+                });
+            if !output.is_some_and(|output| self.output_matches_selector(&output, selector)) {
+                return false;
+            }
         }
         if let Some(want) = &scope.workspace {
             // Ocean has no workspaces, so a workspace criterion never holds there.

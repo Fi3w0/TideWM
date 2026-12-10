@@ -39,6 +39,18 @@ fn criteria_fill_the_scope_and_the_rest_is_an_ordinary_action() {
     assert_eq!(parsed.scope.rule.urgent, Some(true));
     assert_eq!(parsed.scope.rule.is_xwayland, Some(false));
 
+    let parsed = scoped(r#"on output="Dell Inc. DELL U2720Q 8YJ0Q13" pick=recent: close-window"#);
+    assert_eq!(
+        parsed.scope.output.as_deref(),
+        Some("Dell Inc. DELL U2720Q 8YJ0Q13")
+    );
+    assert!(parsed.scope.pick_recent);
+    assert!(
+        !scoped("on output=DP-1 pick=all: close-window")
+            .scope
+            .pick_recent
+    );
+
     let parsed = scoped("on tiled workspace=web: toggle-floating");
     assert_eq!(parsed.scope.floating, Some(false));
     assert!(matches!(&parsed.scope.workspace, Some(WorkspaceRef::Name(name)) if name == "web"));
@@ -203,6 +215,12 @@ fn malformed_scopes_explain_what_is_wrong() {
         ("on app=kitty: on id=2: close-window", "another scope"),
         ("on app=kitty: set-urgent:4", "already names its window"),
         ("on app=kitty\n: close-window", "control characters"),
+        ("on output=: close-window", "`output` needs a value"),
+        (
+            "on pick=first app=a: close-window",
+            "`pick` takes recent or all",
+        ),
+        ("on pick: close-window", "`pick` needs a value"),
     ];
     for (text, want) in cases {
         let reason = error(text);
@@ -227,6 +245,16 @@ fn scopes_are_bounded() {
         let reason = error(&text);
         assert!(reason.contains("longer than"), "{reason}");
     }
+    // An unknown key is not echoed back whole.
+    let key = "k".repeat(64 * 1024);
+    let reason = error(&format!("on {key}=1: close-window"));
+    assert!(
+        reason.contains("criterion name is longer than"),
+        "{}",
+        reason.len()
+    );
+    assert!(reason.len() < 200, "{}", reason.len());
+
     let fits = "x".repeat(MAX_SCOPE_VALUE_BYTES);
     assert!(parse_action(&format!("on title={fits}: close-window")).is_some());
 }
@@ -267,4 +295,37 @@ fn wave_binds_carry_a_quoted_scope() {
     };
     assert_eq!(scoped.scope.rule.title.as_deref(), Some("Inbox: Mail"));
     assert_eq!(scoped.scope.rule.app_id.as_deref(), Some("thunderbird"));
+}
+
+#[test]
+fn a_bind_with_an_invalid_scope_reports_the_reason() {
+    let entries = crate::wave::evaluate(
+        "bind Super+X { \"on bogus=1: close-window\" }\n\
+         bind Super+Y { \"on app=kitty: workspace:2\" }\n\
+         bind Super+Z { frobnicate }\n",
+        std::path::Path::new("test.wave"),
+    )
+    .expect("evaluates");
+    let (raw, mut warnings) = super::warnings::capture(|| super::lower_entries(&entries));
+    let (config, from_raw) = Config::from_raw(raw);
+    warnings.extend(from_raw);
+    assert!(config
+        .keybinds
+        .iter()
+        .all(|bind| !matches!(bind.action, Action::Scoped(_))));
+    let find = |combo: &str| {
+        warnings
+            .iter()
+            .find(|warning| warning.contains(combo))
+            .unwrap_or_else(|| panic!("no warning for {combo}: {warnings:?}"))
+            .clone()
+    };
+    let x = find("Super+X");
+    assert!(
+        x.contains("Invalid window scope") && x.contains("unknown scope criterion `bogus`"),
+        "{x}"
+    );
+    let y = find("Super+Y");
+    assert!(y.contains("takes no scope"), "{y}");
+    assert!(find("Super+Z").contains("Unknown action"));
 }

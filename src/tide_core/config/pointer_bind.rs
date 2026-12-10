@@ -167,8 +167,10 @@ pub(super) fn parse_pointer_bind(
         other => match parse_action(other) {
             Some(parsed) => PointerAction::Run(parsed),
             None => {
-                return skip(format!(
-                    "Unknown action \"{action}\" for pointer bind \"{combo}\", skipped"
+                return skip(super::window_scope::unparsed_bind_warning(
+                    "pointer bind",
+                    action,
+                    combo,
                 ))
             }
         },

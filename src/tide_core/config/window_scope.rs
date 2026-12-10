@@ -18,8 +18,8 @@ pub(crate) const MAX_SCOPE_VALUE_BYTES: usize = 256;
 /// from IPC cannot make the compositor build a huge automaton.
 const REGEX_SIZE_LIMIT: usize = 1 << 20;
 
-const CRITERIA: &str =
-    "id, app, app_regex, title, title_regex, tag, pid, workspace, focused, urgent, floating, tiled, xwayland";
+const CRITERIA: &str = "id, app, app_regex, title, title_regex, tag, pid, output, workspace, \
+     focused, urgent, floating, tiled, xwayland, pick";
 
 /// How a scoped action treats several matching windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,9 +42,16 @@ pub struct WindowScope {
     pub rule: WindowRule,
     /// `workspace=`: the window's own workspace, by number or name.
     pub workspace: Option<WorkspaceRef>,
+    /// `output=`: the window's monitor, by connector name or `make model
+    /// serial` description, as `output { }` and `workspace_rule { output }`
+    /// match monitors.
+    pub output: Option<String>,
     pub focused: Option<bool>,
     /// `floating` (`Some(true)`) or `tiled` (`Some(false)`).
     pub floating: Option<bool>,
+    /// `pick=recent`: act only on the most recently focused match, even for
+    /// an action that otherwise runs on every match. `pick=all` is the default.
+    pub pick_recent: bool,
     /// The criteria as written, for messages.
     pub text: String,
 }
@@ -186,6 +193,11 @@ fn split_criteria(body: &str) -> Result<(Vec<Pair>, &str, &str), String> {
         if key.is_empty() {
             return Err(format!("expected a criterion name, found `{c}`"));
         }
+        if key.len() > MAX_SCOPE_VALUE_BYTES {
+            return Err(format!(
+                "a criterion name is longer than {MAX_SCOPE_VALUE_BYTES} bytes"
+            ));
+        }
         let value = if chars.next_if(|&(_, c)| c == '=').is_some() {
             Some(read_value(&mut chars, &key)?)
         } else {
@@ -300,6 +312,14 @@ fn build_scope(pairs: Vec<Pair>) -> Result<WindowScope, String> {
                 }
                 scope.workspace = Some(workspace);
             }
+            "output" => scope.output = Some(needs(value)?),
+            "pick" => {
+                scope.pick_recent = match needs(value)?.as_str() {
+                    "recent" => true,
+                    "all" => false,
+                    other => return Err(format!("`pick` takes recent or all, not `{other}`")),
+                }
+            }
             "focused" => scope.focused = Some(flag(&key, value)?),
             "urgent" => scope.rule.urgent = Some(flag(&key, value)?),
             "floating" => scope.floating = Some(flag(&key, value)?),
@@ -331,4 +351,16 @@ fn regex(key: &str, pattern: &str) -> Result<regex::Regex, String> {
         .size_limit(REGEX_SIZE_LIMIT)
         .build()
         .map_err(|err| format!("invalid `{key}`: {err}"))
+}
+
+/// Config warning for a bind whose action did not parse: the scope's own
+/// reason for an invalid scope, else the usual unknown-action line. `kind`
+/// is `keybind`, `pointer bind` or `wheel bind`.
+pub(super) fn unparsed_bind_warning(kind: &str, action: &str, combo: &str) -> String {
+    match parse_scoped(action) {
+        Some(Err(reason)) => {
+            format!("Invalid window scope in {kind} \"{combo}\": {reason}, skipped")
+        }
+        _ => format!("Unknown action \"{action}\" for {kind} \"{combo}\", skipped"),
+    }
 }

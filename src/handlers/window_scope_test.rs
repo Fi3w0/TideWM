@@ -235,3 +235,131 @@ fn closing_by_scope_sends_close_to_each_match_only() {
     assert!(closed.contains(&toplevel(&a2)), "{closed:?}");
     assert!(!closed.contains(&toplevel(&b)), "{closed:?}");
 }
+
+fn add_output(fixture: &mut Fixture, name: &str, x: i32) -> smithay::output::Output {
+    use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
+    let output = Output::new(
+        name.into(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: "Acme".into(),
+            model: "Panel".into(),
+            serial_number: "SN-7".into(),
+        },
+    );
+    output.change_current_state(
+        Some(Mode {
+            size: (800, 500).into(),
+            refresh: 60_000,
+        }),
+        None,
+        Some(Scale::Integer(1)),
+        Some((x, 0).into()),
+    );
+    fixture.state.connect_output(&output, (x, 0).into());
+    fixture.state.retile();
+    fixture.dispatch();
+    output
+}
+
+#[test]
+fn moving_another_monitors_window_keeps_focus_where_it_is() {
+    if run_isolated(
+        "TIDEWM_WINDOW_SCOPE_FOCUS_CHILD",
+        concat!(
+            module_path!(),
+            "::moving_another_monitors_window_keeps_focus_where_it_is"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    let first_output = fixture.state.space.outputs().next().unwrap().name();
+    add_output(&mut fixture, "second-output", 1000);
+    let (a1, a2, b) = windows(&mut fixture);
+    // `b` goes to the second monitor and keeps focus there.
+    fixture.state.activate_toplevel(&b);
+    fixture
+        .state
+        .run_action(crate::config::Action::MoveWindowToMonitorNamed(
+            "second-output".into(),
+        ));
+    assert_eq!(fixture.state.focused_window_surface(), Some(b.clone()));
+    let on_output = |f: &Fixture, surface: &WlSurface| {
+        f.state
+            .spatial
+            .workspaces
+            .layout
+            .output_of(surface)
+            .map(str::to_string)
+            .or_else(|| {
+                f.state
+                    .spatial
+                    .workspaces
+                    .floating_workspace
+                    .get(surface)
+                    .map(|tag| tag.output.clone())
+            })
+    };
+    assert_eq!(on_output(&fixture, &b).as_deref(), Some("second-output"));
+    assert_eq!(on_output(&fixture, &a1), Some(first_output.clone()));
+
+    // `output=` matches the connector or the `make model serial` description.
+    ipc_ok(&mut fixture, "on output=second-output: tag-window:far");
+    assert!(tagged(&fixture, &b, "far") && !tagged(&fixture, &a1, "far"));
+    ipc_ok(&mut fixture, "on output='acme panel SN-7': tag-window:desc");
+    assert!(tagged(&fixture, &b, "desc") && !tagged(&fixture, &a2, "desc"));
+    ipc_ok(
+        &mut fixture,
+        &format!("on output={first_output} app=alpha workspace=1: tag-window:near"),
+    );
+    assert!(tagged(&fixture, &a1, "near") && tagged(&fixture, &a2, "near"));
+    assert!(!tagged(&fixture, &b, "near"));
+
+    // A floating and a tiled window on the first monitor move away; focus
+    // stays on the second monitor's window.
+    let id_a2 = id(&fixture, &a2);
+    ipc_ok(&mut fixture, &format!("on id={id_a2}: toggle-floating"));
+    assert_eq!(fixture.state.focused_window_surface(), Some(b.clone()));
+    ipc_ok(&mut fixture, &format!("on id={id_a2}: move-to-workspace:3"));
+    assert_eq!(fixture.state.focused_window_surface(), Some(b.clone()));
+    ipc_ok(&mut fixture, "on app=alpha: move-to-workspace:3");
+    assert_eq!(fixture.state.focused_window_surface(), Some(b.clone()));
+    ipc_ok(&mut fixture, "on output=second-output: move-to-scratchpad");
+    assert_ne!(fixture.state.focused_window_surface(), Some(b.clone()));
+
+    // A window on a hidden workspace cannot go fullscreen: refused, not a
+    // silent success.
+    let id_a1 = id(&fixture, &a1);
+    let error = ipc_error(&mut fixture, &format!("on id={id_a1}: toggle-fullscreen"));
+    assert!(error.contains("not on screen"), "{error}");
+    assert!(!fixture.state.fullscreen.contains_key(&a1));
+}
+
+#[test]
+fn pick_recent_narrows_an_every_match_action_to_one_window() {
+    if run_isolated(
+        "TIDEWM_WINDOW_SCOPE_PICK_CHILD",
+        concat!(
+            module_path!(),
+            "::pick_recent_narrows_an_every_match_action_to_one_window"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    let (a1, a2, b) = windows(&mut fixture);
+    fixture.state.activate_toplevel(&a1);
+    fixture.state.activate_toplevel(&b);
+    ipc_ok(&mut fixture, "on app=alpha pick=recent: tag-window:last");
+    assert!(tagged(&fixture, &a1, "last") && !tagged(&fixture, &a2, "last"));
+    ipc_ok(&mut fixture, "on app=alpha pick=all: tag-window:all");
+    assert!(tagged(&fixture, &a1, "all") && tagged(&fixture, &a2, "all"));
+    assert_eq!(
+        ipc_error(&mut fixture, "on app=gamma pick=recent: close-window"),
+        "no window matches app=gamma pick=recent"
+    );
+}

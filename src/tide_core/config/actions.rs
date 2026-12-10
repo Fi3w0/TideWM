@@ -542,8 +542,8 @@ pub(super) fn parse_keybind(
 
     let action_text = action.to_string();
     let Some(action) = parse_action(action) else {
-        return skip(format!(
-            "Unknown action \"{action}\" for keybind \"{combo}\", skipped"
+        return skip(super::window_scope::unparsed_bind_warning(
+            "keybind", action, combo,
         ));
     };
 
