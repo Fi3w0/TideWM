@@ -2,6 +2,7 @@
 
 mod background_effect;
 mod border_pacing;
+pub(crate) use border_pacing::BorderWake;
 mod caustics;
 #[cfg(test)]
 mod caustics_release_tests;
@@ -12,6 +13,7 @@ mod engine_names;
 mod engine_retry;
 use engine_names::{engine_name, tide_workspace_value};
 mod cursor_redraw;
+mod depth_artwork;
 mod depth_sleep;
 mod dpms;
 mod ebb;
@@ -20,6 +22,7 @@ mod effects;
 mod focus;
 mod focus_stamp;
 mod frame_cap;
+mod frame_only_commit;
 mod frame_tick;
 mod hidden_cast;
 #[cfg(test)]

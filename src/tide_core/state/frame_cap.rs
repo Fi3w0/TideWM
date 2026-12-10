@@ -58,6 +58,9 @@ use smithay::{
 use super::{SessionLock, Tide};
 use crate::config::MaxFps;
 
+#[path = "frame_cap_hold.rs"]
+mod hold;
+
 /// How long a resolved cap is reused before the window's rules are matched
 /// again, so a retitled window follows its rule without matching regexes on
 /// every frame. Focus is read live and never cached, and a config reload
@@ -73,6 +76,9 @@ struct Waiting {
     /// The placement's own throttle when it was held, so the timer answers
     /// on the same slot the render path used.
     throttle: Option<Duration>,
+    /// Compositor time before which the timer does not answer, even when
+    /// another window's slot fires it first.
+    not_before: Duration,
 }
 
 #[derive(Default)]
@@ -85,6 +91,8 @@ pub(crate) struct FrameCap {
     waiting: HashMap<WlSurface, Waiting>,
     /// The armed one-shot timer and when it fires.
     timer: Option<(RegistrationToken, Instant)>,
+    /// The session is paused (VT switched away): no output shows frames.
+    session_paused: bool,
 }
 
 /// `true` while any surface of `window` has a frame callback queued.
@@ -144,9 +152,12 @@ impl Tide {
     }
 
     /// Whether a held-back window is still shown, so the timer should
-    /// answer it: mapped on the desktop or drawn as an overview card.
-    fn frame_cap_wanted(&self, surface: &WlSurface) -> bool {
-        surface.is_alive() && (self.window_is_visible(surface) || self.overview_shows(surface))
+    /// answer it: mapped on the desktop or drawn as an overview card, on an
+    /// output that shows frames (`output_shows_frames`).
+    fn frame_cap_wanted(&self, surface: &WlSurface, output: &Output) -> bool {
+        surface.is_alive()
+            && self.output_shows_frames(output)
+            && (self.window_is_visible(surface) || self.overview_shows(surface))
     }
 
     /// The window's cap as a minimum gap between callbacks, or `None` while
@@ -203,6 +214,13 @@ impl Tide {
         throttle: Option<Duration>,
     ) -> bool {
         if !self.frame_cap_in_use() && throttle.is_none() {
+            // A held frame-only commit is answered here instead.
+            let mut state = self.frame_cap.borrow_mut();
+            if let Some(surface) = window.wl_surface().filter(|_| !state.waiting.is_empty()) {
+                if state.waiting.remove(&*surface).is_some() {
+                    state.last_sent.insert(surface.into_owned(), time);
+                }
+            }
             return true;
         }
         let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else {
@@ -229,6 +247,7 @@ impl Tide {
                 window: window.clone(),
                 output: output.clone(),
                 throttle,
+                not_before: Duration::ZERO,
             },
         );
         drop(state);
@@ -318,16 +337,19 @@ impl Tide {
         };
         let mut next: Option<Duration> = None;
         for (surface, held) in waiting {
-            // Windows that died or left the screen never got callbacks to
-            // answer; the same rule the Depth trickle follows.
-            if !self.frame_cap_wanted(&surface) {
+            // Windows that died, left the screen or sit on a dark output get
+            // no answer, like the Depth trickle; nor do ones answered since.
+            if !self.frame_cap_wanted(&surface, &held.output)
+                || !has_pending_callbacks(&held.window)
+            {
                 continue;
             }
             let due = self
                 .frame_gap(&surface, held.throttle)
                 .map_or(Duration::ZERO, |interval| {
                     self.frame_cap_due(&surface, interval, false)
-                });
+                })
+                .max(held.not_before);
             if due > now {
                 next = Some(next.map_or(due, |n| n.min(due)));
                 self.frame_cap.borrow_mut().waiting.insert(surface, held);

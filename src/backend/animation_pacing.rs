@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use smithay::output::Output;
 
-use crate::Tide;
+use crate::{tide_core::state::BorderWake, Tide};
 
 /// Maintenance cadence with nothing to pace. Clocks that become due without
 /// an event (urgent repeats, Depth, cleanup) already tolerate this delay
@@ -21,14 +21,15 @@ pub(crate) struct OutputPacing {
     /// One retrace of the output's live mode.
     pub period: Duration,
     /// Something in this output's scene animates, so the output's own
-    /// frame chain carries it.
+    /// frame chain carries it. A paced border step is not counted here:
+    /// `border` paces it.
     pub animating: bool,
     /// Time until this output's next scheduled caustics frame.
     pub caustics: Option<Duration>,
-    /// Time until the next step of a border paced by `border.animation_fps`
-    /// in this output's scene; `ZERO` when it is due. The output re-arms
-    /// itself only at the refresh rate, so this paces a border-only output.
-    pub border: Option<Duration>,
+    /// The next step of a border paced by `border.animation_fps` in this
+    /// output's scene. The output re-arms itself only at the refresh rate,
+    /// so this paces a border-only output.
+    pub border: Option<BorderWake>,
 }
 
 impl OutputPacing {
@@ -44,7 +45,7 @@ impl OutputPacing {
     /// frame's VBlank draws it.
     pub(crate) fn needs_wake(&self, chain_idle: bool) -> bool {
         self.caustics.is_some_and(|delay| delay.is_zero())
-            || self.border.is_some_and(|delay| delay.is_zero())
+            || self.border.is_some_and(|border| border.delay.is_zero())
             || (self.animating && chain_idle)
     }
 
@@ -60,10 +61,9 @@ impl OutputPacing {
         let placements = animation_active
             .then(|| state.render_placements(output))
             .flatten();
-        let animating = placements
-            .as_deref()
-            .is_some_and(|placements| state.output_has_active_animation(output, placements))
-            || state.output_shader_animated(output);
+        let animating = placements.as_deref().is_some_and(|placements| {
+            state.output_animates_besides_paced_borders(output, placements)
+        }) || state.output_shader_animated(output);
         let border = placements
             .as_deref()
             .and_then(|placements| state.border_step_delay(output, placements));
@@ -102,12 +102,14 @@ pub(crate) fn maintenance_delay(animation_active: bool, outputs: &[OutputPacing]
     }
     for output in outputs {
         // A border-only output draws on its border's steps, not on retraces.
-        // A due step is drawn by the output; the step after it is known one
-        // retrace later. An output with another animation re-arms itself.
-        match output.border {
-            Some(delay) if delay.is_zero() => next = next.min(output.period),
-            Some(delay) if !output.animating => next = next.min(delay),
-            _ => {}
+        // A due step is asked for on this wake and the frame drawn for it
+        // waits for the step after now, so the timer sleeps until that step
+        // instead of waking a retrace later to learn it (two wakes per
+        // step). An output with another animation re-arms itself.
+        match output.border.filter(|_| !output.animating) {
+            Some(border) if border.delay.is_zero() => next = next.min(border.next_step),
+            Some(border) => next = next.min(border.delay),
+            None => {}
         }
     }
     if animation_active && !outputs.iter().any(OutputPacing::shows_animation) {
@@ -218,24 +220,48 @@ mod tests {
         assert_eq!(maintenance_delay(true, &due), Duration::from_micros(16_667));
     }
 
+    fn border(delay_ms: u64, next_step_us: u64) -> Option<BorderWake> {
+        Some(BorderWake {
+            delay: Duration::from_millis(delay_ms),
+            next_step: Duration::from_micros(next_step_us),
+        })
+    }
+
     #[test]
     fn a_border_paced_output_wakes_the_timer_at_its_next_step() {
         let mut paced = output(5_555, false, None);
-        paced.border = Some(Duration::from_millis(12));
+        paced.border = border(12, 12_000);
         let outputs = [paced, output(16_667, false, None)];
         // The border is shown, so no slowest-retrace stepping either.
         assert_eq!(maintenance_delay(true, &outputs), Duration::from_millis(12));
-        // A due step is drawn by the output; the timer waits one retrace.
-        let mut due = output(5_555, true, None);
-        due.border = Some(Duration::ZERO);
+        // Another animation on the output keeps its full-rate chain, so the
+        // border deadline adds no wake of its own, due or not.
+        let mut busy = output(5_555, true, None);
+        busy.border = border(12, 12_000);
+        assert_eq!(maintenance_delay(true, &[busy]), IDLE_MAINTENANCE);
+        busy.border = border(0, 16_000);
+        assert_eq!(maintenance_delay(true, &[busy]), IDLE_MAINTENANCE);
+    }
+
+    #[test]
+    fn a_due_border_step_sleeps_until_the_step_after_it() {
+        // 60 fps border on a 180 Hz output. The wake that finds the step due
+        // asks for the frame; the frame waits for the next step, 16.7 ms on.
+        // Waking one retrace later only to learn that deadline doubled the
+        // timer's rate (about 100 wakes/s for 50 to 60 border frames/s).
+        let mut due = output(5_555, false, None);
+        due.border = border(0, 16_667);
+        assert!(due.needs_wake(true));
         assert_eq!(
             maintenance_delay(true, &[due]),
-            Duration::from_micros(5_555)
+            Duration::from_micros(16_667)
         );
-        // Another animation on the output keeps its full-rate chain, so the
-        // border deadline adds no wake of its own.
-        let mut busy = output(5_555, true, None);
-        busy.border = Some(Duration::from_millis(12));
-        assert_eq!(maintenance_delay(true, &[busy]), IDLE_MAINTENANCE);
+        // A wake that landed late still aims at the step boundary, so the
+        // lateness does not add up across steps.
+        due.border = border(0, 13_000);
+        assert_eq!(
+            maintenance_delay(true, &[due]),
+            Duration::from_micros(13_000)
+        );
     }
 }
