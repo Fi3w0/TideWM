@@ -289,6 +289,8 @@ To log in from a display manager (SDDM, GDM, greetd), run `./install.sh`. It ins
 
 ### Screen sharing
 
+TideWM owns the screencast and portal D-Bus names (`org.gnome.Mutter.ScreenCast`, `org.freedesktop.impl.portal.desktop.tidewm` and `.TideWM`, and with `accessibility` also `org.freedesktop.a11y.Manager`) as a single owner per session bus. A second TideWM on the same bus, such as a nested test session, joins the bus queue and logs one warning ("another TideWM already serves the screencast portal on this bus"); it never replaces the running one and takes the names over only if the owner exits. A nested session on a host bus with another compositor takes only names nobody holds. Run a nested TideWM inside its own `dbus-run-session` anyway if you want to test sharing in it.
+
 Discord, OBS and other screen-sharing apps go through `xdg-desktop-portal`. TideWM ships its own ScreenCast backend, so you don't need the GNOME portal stack:
 
 ```bash
