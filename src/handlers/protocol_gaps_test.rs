@@ -120,12 +120,12 @@ fn system_bell_json_is_null_without_a_surface() {
 #[test]
 fn bell_throttle_accepts_the_first_ring_and_rejects_a_flood() {
     let now = Instant::now();
-    assert!(super::bell_allowed(None, now));
-    assert!(!super::bell_allowed(
+    assert!(super::xdg_system_bell::bell_allowed(None, now));
+    assert!(!super::xdg_system_bell::bell_allowed(
         Some(now),
         now + Duration::from_millis(10)
     ));
-    assert!(super::bell_allowed(
+    assert!(super::xdg_system_bell::bell_allowed(
         Some(now),
         now + Duration::from_millis(60)
     ));
