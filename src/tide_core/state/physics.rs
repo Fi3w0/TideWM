@@ -1229,10 +1229,12 @@ impl Tide {
     /// The backend passes its frame-owned placements, including previews;
     /// durable workspace ownership and Space overlap are not camera visibility.
     /// Completion cleanup remains global in `has_active_animation`.
-    pub(crate) fn output_has_active_animation(
+    /// `paced_borders` counts due `border.animation_fps` steps too.
+    pub(super) fn output_animates(
         &self,
         output: &Output,
         placements: &[crate::placement::PlacedWindow],
+        paced_borders: bool,
     ) -> bool {
         if !matches!(self.session_lock, SessionLock::Unlocked) {
             return false;
@@ -1316,7 +1318,7 @@ impl Tide {
                             .window_buoyancy
                             .get(surface)
                             .is_some_and(crate::buoyancy::BuoyancyState::needs_frame)
-                        || self.border_frame_due(surface, &name)
+                        || self.border_frame_due(surface, &name, paced_borders)
                         || self.surface_has_glass_animation(surface)
                 })
             || self

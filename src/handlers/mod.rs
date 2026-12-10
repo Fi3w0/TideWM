@@ -564,6 +564,10 @@ mod pointer_refresh_test;
 mod frame_throttle_test;
 
 #[cfg(test)]
+#[path = "frame_only_commit_test.rs"]
+mod frame_only_commit_test;
+
+#[cfg(test)]
 mod overview_live_test;
 
 #[cfg(test)]

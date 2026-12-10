@@ -591,6 +591,11 @@ pub fn init_winit(
                     false
                 };
                 state.ebb.watch.frame(!submitted);
+                tracing::trace!(
+                    output = entry.output.name(),
+                    submitted,
+                    "Nested frame finished"
+                );
                 if submitted {
                     state.mark_output_locked_frame(&entry.output);
                 }

@@ -46,6 +46,8 @@ impl Tide {
                     self.window_capture_target(&surface)
                         .map(|(output, size)| (output, Some(surface), Some(size)))
                 }),
+            // Region streams never offer DMA-BUF (`dmabuf_caps::for_source`).
+            ScreencastSource::Region { .. } => None,
         };
         let Some((output, window, size)) = found else {
             target.close();

@@ -104,8 +104,8 @@ fn judge(request: &Request, line: &str) -> Result<String, String> {
     Ok(match verdict {
         Verdict::Cancelled => "ok: cancelled, TideWM ends the request".to_string(),
         Verdict::Selected { selections, .. } => {
-            let first = selections.first().map(describe).unwrap_or_default();
-            format!("ok: TideWM would share {first}")
+            let chosen: Vec<String> = selections.iter().map(describe).collect();
+            format!("ok: TideWM would share {}", chosen.join(", "))
         }
     })
 }
@@ -115,6 +115,13 @@ fn describe(selection: &Selection) -> String {
         Selection::Monitor { output } => format!("monitor {output}"),
         Selection::Window { id } => format!("window {id}"),
         Selection::Virtual => "the virtual display".to_string(),
+        Selection::Region {
+            output,
+            x,
+            y,
+            width,
+            height,
+        } => format!("region {width}x{height}+{x}+{y} of monitor {output}"),
     }
 }
 

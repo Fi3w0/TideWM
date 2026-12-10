@@ -11,11 +11,13 @@ use super::protocol::{
     App, CursorMode, OutputInfo, Remember, Request, Selection, SourceKind, VirtualDisplay,
     WindowInfo, PROTOCOL_VERSION, REQUEST_TYPE,
 };
+use super::PickerPrompt;
 use crate::{
+    capture::{output_capture_rect, output_capture_size},
     screencast::{
         restore::{MonitorIdentity, RestoreTarget},
         stream_rate::output_refresh_mhz,
-        ScreencastSource, SourceChoice,
+        CastRegion, ScreencastSource, SourceChoice,
     },
     state::{output_heads::output_serial, Tide},
 };
@@ -113,12 +115,11 @@ fn monitor_identity(output: &Output) -> Option<RestoreTarget> {
     .map(RestoreTarget::Monitor)
 }
 
-/// Describes `choices` to a chooser. `app_id` is the requesting application
-/// when the portal reported one.
+/// Describes `choices` to a chooser for the request `prompt` describes.
 pub(crate) fn build_request(
     state: &Tide,
     source_types: u32,
-    app_id: Option<String>,
+    prompt: &PickerPrompt,
     choices: &[SourceChoice],
 ) -> Request {
     let pointer = state.pointer_output().map(|output| output.name());
@@ -167,7 +168,9 @@ pub(crate) fn build_request(
     Request {
         version: PROTOCOL_VERSION,
         kind: REQUEST_TYPE.to_string(),
-        app: App { app_id },
+        app: App {
+            app_id: prompt.app_id.clone(),
+        },
         source_types: [
             (MONITOR, SourceKind::Monitor),
             (WINDOW, SourceKind::Window),
@@ -177,8 +180,8 @@ pub(crate) fn build_request(
         .filter(|(bit, _)| source_types & bit != 0)
         .map(|(_, kind)| kind)
         .collect(),
-        // The portal backend streams one source per session.
-        multiple: false,
+        multiple: prompt.multiple,
+        regions: super::offers_regions(state, source_types),
         cursor_modes: vec![
             CursorMode::Hidden,
             CursorMode::Embedded,
@@ -238,6 +241,90 @@ fn window_info(state: &Tide, id: u64, choice: &SourceChoice) -> Option<WindowInf
             .map(|output| output.name()),
         workspace: state.spatial.workspaces.layout.workspace_of(surface),
         focused: state.focused_window_surface().as_ref() == Some(surface),
+    })
+}
+
+/// The choices `selections` name, in order. `None` when any is no longer
+/// available. Selections that end up as the same source (two regions that
+/// clamp to one rectangle) are streamed once.
+pub(crate) fn choices_for(
+    state: &Tide,
+    choices: &[SourceChoice],
+    selections: &[Selection],
+) -> Option<Vec<SourceChoice>> {
+    let resolved: Vec<SourceChoice> = selections
+        .iter()
+        .map(|selection| match selection {
+            Selection::Region {
+                output,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let monitor = choice_for(
+                    choices,
+                    &Selection::Monitor {
+                        output: output.clone(),
+                    },
+                )?;
+                let region = CastRegion::new(
+                    i64::from(*x),
+                    i64::from(*y),
+                    i64::from(*width),
+                    i64::from(*height),
+                )?;
+                region_choice(state, monitor, region)
+            }
+            selection => choice_for(choices, selection).cloned(),
+        })
+        .collect::<Option<_>>()?;
+    let mut unique: Vec<SourceChoice> = Vec::with_capacity(resolved.len());
+    for choice in resolved {
+        if !unique.iter().any(|kept| kept.source == choice.source) {
+            unique.push(choice);
+        }
+    }
+    Some(unique)
+}
+
+/// `region` of the monitor `monitor` offers, clamped to it, as a source
+/// choice. Its stream is the region's size in the monitor's pixels. `None`
+/// when the monitor is gone or the region is off it.
+pub(crate) fn region_choice(
+    state: &Tide,
+    monitor: &SourceChoice,
+    region: CastRegion,
+) -> Option<SourceChoice> {
+    let ScreencastSource::Output(name) = &monitor.source else {
+        return None;
+    };
+    let output = state.output_by_name(name)?;
+    let scale = output.current_scale().fractional_scale();
+    let logical = output_capture_size(&output)?
+        .to_f64()
+        .to_logical(scale, smithay::utils::Transform::Normal)
+        .to_i32_round();
+    let region = region.clamp_to((logical.w, logical.h))?;
+    let rect = output_capture_rect(&output, Some(region.rect()))?;
+    Some(SourceChoice {
+        source: ScreencastSource::Region {
+            output: name.clone(),
+            region,
+        },
+        source_type: MONITOR,
+        width: u32::try_from(rect.size.w).ok()?,
+        height: u32::try_from(rect.size.h).ok()?,
+        refresh_mhz: monitor.refresh_mhz,
+        label: format!("Region of {name} ({})", region.describe()),
+        identity: match &monitor.identity {
+            Some(RestoreTarget::Monitor(monitor)) => Some(RestoreTarget::Region {
+                monitor: monitor.clone(),
+                region,
+            }),
+            _ => None,
+        },
+        remember: monitor.remember,
     })
 }
 

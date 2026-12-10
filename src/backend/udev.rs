@@ -983,6 +983,7 @@ pub fn init_udev(
                 SessionEvent::PauseSession => {
                     let mut dev = device_for_session.borrow_mut();
                     state.input_session_paused();
+                    state.set_frames_paused(true);
                     tracing::info!("Session paused (VT switch away)");
                     for surface in dev.surfaces.values_mut() {
                         surface.async_state.reset_all();
@@ -997,6 +998,7 @@ pub fn init_udev(
                 SessionEvent::ActivateSession => {
                     let mut dev = device_for_session.borrow_mut();
                     tracing::info!("Session resumed (VT switch back)");
+                    state.set_frames_paused(false);
                     let DeviceData { drm, libinput, .. } = &mut *dev;
                     if let Err(error) = super::session::resume_scanout(drm, libinput) {
                         tracing::error!(%error, "Session remains paused after failed scanout recovery");

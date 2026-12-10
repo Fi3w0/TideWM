@@ -30,7 +30,8 @@
       "items": { "enum": ["monitor", "window", "virtual"] },
       "description": "Which kinds of source the application allows."
     },
-    "multiple": { "type": "boolean", "description": "Whether more than one selection is accepted. Always false today." },
+    "multiple": { "type": "boolean", "description": "Whether more than one selection is accepted. True when the application asked for several streams." },
+    "regions": { "type": "boolean", "description": "Whether a region selection is accepted: a rectangle of one offered monitor. Absent means false." },
     "cursor_modes": {
       "type": "array",
       "items": { "enum": ["hidden", "embedded", "metadata"] }

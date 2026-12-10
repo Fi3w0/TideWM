@@ -135,7 +135,7 @@ impl Tide {
             });
         }
 
-        let mut request = offer::build_request(self, source_types, prompt.app_id.clone(), &choices);
+        let mut request = offer::build_request(self, source_types, &prompt, &choices);
         let bytes = request.encode_within(EVENT_REQUEST_BYTES);
         let Ok(request_json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
             return Some(Handoff {

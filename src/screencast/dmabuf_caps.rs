@@ -86,6 +86,16 @@ pub(super) fn current(window: bool) -> Option<Arc<DmabufExport>> {
     offer(export, enabled, exclusions, window)
 }
 
+/// [`current`] for a stream of `source`. A region needs the CPU readback
+/// that crops it, so it always gets shared memory.
+pub(super) fn for_source(source: &super::ScreencastSource) -> Option<Arc<DmabufExport>> {
+    match source {
+        super::ScreencastSource::Output(_) => current(false),
+        super::ScreencastSource::Window(_) => current(true),
+        super::ScreencastSource::Region { .. } => None,
+    }
+}
+
 fn offer(
     export: Option<Arc<DmabufExport>>,
     enabled: bool,
