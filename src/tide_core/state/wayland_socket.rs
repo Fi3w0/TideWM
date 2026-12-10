@@ -10,6 +10,8 @@ use smithay::{
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
 
+use crate::tide_core::accept_backoff::{AcceptBackoff, AcceptGuard};
+
 use super::{ClientState, Tide};
 
 impl Tide {
@@ -37,25 +39,34 @@ impl Tide {
             .expect("Failed to init the client-disconnect event source.");
 
         let sender_for_clients = disconnect_sender.clone();
-        loop_handle
-            .insert_source(listening_socket, move |client_stream, _, state| {
-                // Inside the callback, you should insert the client into the display.
-                //
-                // You may also associate some data with the client when inserting the client.
-                let peer = super::PeerProcess::of_stream(&client_stream);
-                if let Err(err) = state.display_handle.insert_client(
-                    client_stream,
-                    Arc::new(ClientState {
-                        compositor_state: CompositorClientState::default(),
-                        security_context: None,
-                        peer,
-                        disconnect_sender: Some(sender_for_clients.clone()),
-                    }),
-                ) {
-                    tracing::warn!(%err, "Failed to register incoming Wayland client");
-                }
-            })
+        let backoff = AcceptBackoff::new(loop_handle.clone());
+        let socket_token = loop_handle
+            .insert_source(
+                AcceptGuard::new(listening_socket, "Wayland socket accept", backoff.clone()),
+                move |client_stream, _, state| {
+                    // Inside the callback, you should insert the client into the display.
+                    //
+                    // You may also associate some data with the client when inserting the client.
+                    let peer = super::PeerProcess::of_stream(&client_stream);
+                    if let Err(err) = state.display_handle.insert_client(
+                        client_stream,
+                        Arc::new(ClientState {
+                            compositor_state: CompositorClientState::default(),
+                            security_context: None,
+                            peer,
+                            disconnect_sender: Some(sender_for_clients.clone()),
+                        }),
+                    ) {
+                        if crate::fd_limit::is_fd_exhaustion(&err) {
+                            crate::fd_limit::note_if_exhausted("Wayland client accept", &err);
+                        } else {
+                            tracing::warn!(%err, "Failed to register incoming Wayland client");
+                        }
+                    }
+                },
+            )
             .expect("Failed to init the wayland event source.");
+        backoff.attach(socket_token);
 
         // You also need to add the display itself to the event loop, so that client events will be processed by wayland-server.
         loop_handle
