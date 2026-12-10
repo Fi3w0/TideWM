@@ -10,6 +10,12 @@ pub(crate) fn format_bind_line(bind: &Value) -> String {
         (Some(true), None) => " (hold)".into(),
         _ => String::new(),
     };
+    // Pointer-button binds: `Super+BTN_MIDDLE:drag -> begin-move`.
+    let trigger = bind["trigger"]
+        .as_str()
+        .map(|trigger| format!(":{trigger}"))
+        .unwrap_or_default();
+    let combo = format!("{combo}{trigger}");
     match bind["mode"].as_str() {
         Some(mode) => format!("[{mode}] {combo}{hold} -> {action}"),
         None => format!("{combo}{hold} -> {action}"),

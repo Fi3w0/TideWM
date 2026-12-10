@@ -39,6 +39,7 @@ impl Tide {
             },
             event.time(),
         ) {
+            self.cancel_pointer_bind();
             return;
         }
 
@@ -160,6 +161,7 @@ impl Tide {
 
         self.send_pointer_motion(&pointer, new_under.clone(), new_loc, event.time());
         pointer.frame(self);
+        self.pointer_bind_motion();
         self.focus_follows_mouse(new_loc, new_under.as_ref().map(|(s, _)| s));
 
         // After moving, activate any constraint the pointer is now
@@ -213,6 +215,7 @@ impl Tide {
         };
 
         if self.modal_pointer_motion(|_| pos, event.time()) {
+            self.cancel_pointer_bind();
             return;
         }
 
@@ -222,6 +225,7 @@ impl Tide {
         let hovered = under.as_ref().map(|(surface, _)| surface.clone());
         self.send_pointer_motion(&pointer, under, pos, event.time());
         pointer.frame(self);
+        self.pointer_bind_motion();
         self.focus_follows_mouse(pos, hovered.as_ref());
 
         // Only the udev backend composites its own cursor (see

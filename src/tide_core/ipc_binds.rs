@@ -10,7 +10,9 @@ use crate::config::{Config, Keybind};
 /// tap bind sorts before a hold bind on the same combo.
 /// `rescue_keybinds` are deliberately absent: they are not active binds.
 /// `combo` omits the `:hold` suffix; `hold` and `hold_ms` (the effective
-/// threshold, `null` for a tap bind) carry it.
+/// threshold, `null` for a tap bind) carry it. Pointer-button binds come
+/// last, with `button` (the evdev name) and `trigger` (`click`, `drag` or
+/// `release`) added and `combo` omitting the flag.
 pub(crate) fn binds_json(config: &Config) -> serde_json::Value {
     let mut binds: Vec<(Option<&str>, &Keybind)> =
         config
@@ -31,6 +33,19 @@ pub(crate) fn binds_json(config: &Config) -> serde_json::Value {
             bind.action_text.as_str(),
         )
     });
+    // Pointer-button binds follow the keybinds, already sorted by the config.
+    // They carry `button` and `trigger` and no hold; `combo` omits the flag.
+    let pointer = config.pointer_binds.iter().map(|bind| {
+        json!({
+            "mode": null,
+            "combo": bind.combo,
+            "action": bind.action_text,
+            "hold": false,
+            "hold_ms": null,
+            "button": crate::config::pointer_button_name(bind.button),
+            "trigger": bind.trigger.as_str(),
+        })
+    });
     json!(binds
         .into_iter()
         .map(|(mode, bind)| json!({
@@ -40,5 +55,6 @@ pub(crate) fn binds_json(config: &Config) -> serde_json::Value {
             "hold": bind.hold.is_some(),
             "hold_ms": bind.effective_hold_ms(default_hold_ms),
         }))
+        .chain(pointer)
         .collect::<Vec<_>>())
 }

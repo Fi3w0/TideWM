@@ -2,6 +2,7 @@
 
 mod axis;
 mod button;
+mod canvas_pan;
 mod device_config;
 mod devices;
 mod gestures;
@@ -13,12 +14,16 @@ mod keyboard;
 mod modal;
 mod pinch_hold;
 mod pointer;
+mod pointer_bind;
+mod pointer_bind_state;
 mod pointer_class;
+mod pointer_constraint;
 mod swipe_nav;
 mod tablet;
 mod touch;
 
 pub(crate) use hold::HoldRuntime;
+pub(crate) use pointer_bind::PointerBindRuntime;
 
 use smithay::{
     backend::{
@@ -93,6 +98,7 @@ impl Tide {
     /// the next contact starts fresh on whatever is on top.
     pub(crate) fn end_input_sequences(&mut self) {
         self.cancel_touch_sequences();
+        self.cancel_pointer_bind();
         let time = InputTime::now();
         for tool in self.seat.tablet_seat().get_tools().into_values() {
             tool.unset_grab(self, SERIAL_COUNTER.next_serial(), time);

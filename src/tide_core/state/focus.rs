@@ -24,7 +24,6 @@ use smithay::{
     wayland::{
         compositor::{get_parent, with_states},
         fractional_scale::with_fractional_scale,
-        pointer_constraints::with_pointer_constraint,
         shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer},
     },
 };
@@ -126,6 +125,8 @@ pub(crate) struct InputState {
     pub(crate) rescue_keybinds_active: bool,
     pub(crate) helper_keys_down: HashSet<Keysym>,
     pub(crate) hold: crate::tide_core::input::HoldRuntime,
+    /// The held pointer-button bind, if any (see `input/pointer_bind.rs`).
+    pub(crate) pointer_bind: crate::tide_core::input::PointerBindRuntime,
     /// Device and keycode pairs whose press was consumed before XKB.
     pub(super) dpms_wake_keys: HashSet<(String, smithay::input::keyboard::Keycode)>,
     /// Last XKB layout group + layout names announced over IPC, so
@@ -234,38 +235,6 @@ pub(crate) struct InputState {
 }
 
 impl Tide {
-    /// Finds the topmost surface under `pos`, checking the same manually
-    /// interleaved order used by `desktop_render_elements`: fullscreen,
-    /// Overlay/Top, regular windows, then Bottom/Background.
-    /// Walk up through `surface`'s parent chain and return the first
-    /// ancestor (including `surface` itself) that has a pointer constraint
-    /// registered for `pointer`. Constraints are typically created on the
-    /// xdg-toplevel's main surface, but `surface_under` may return a
-    /// subsurface of that toplevel (a popup, a sub-surface the client uses
-    /// for its own cursor, etc.) -- this resolves the disconnect.
-    ///
-    /// Returns `None` if no constraint is found anywhere in the chain.
-    pub(crate) fn root_with_constraint(
-        &self,
-        surface: &WlSurface,
-        pointer: &PointerHandle<Tide>,
-    ) -> Option<WlSurface> {
-        let mut current = Some(surface.clone());
-        while let Some(s) = current.clone() {
-            let mut found: Option<WlSurface> = None;
-            with_pointer_constraint(&s, pointer, |c| {
-                if c.is_some() {
-                    found = Some(s.clone());
-                }
-            });
-            if let Some(root) = found {
-                return Some(root);
-            }
-            current = get_parent(&s);
-        }
-        None
-    }
-
     /// Walk up through `surface`'s parent chain and return its root
     /// (the topmost ancestor with no parent). Used to compare two surfaces
     /// for "same window" without caring whether either is a subsurface.
@@ -279,6 +248,9 @@ impl Tide {
         }
     }
 
+    /// Finds the topmost surface under `pos`, checking the same manually
+    /// interleaved order used by `desktop_render_elements`: fullscreen,
+    /// Overlay/Top, regular windows, then Bottom/Background.
     pub fn surface_under(
         &self,
         pos: Point<f64, Logical>,

@@ -218,6 +218,34 @@ fn binds_reports_hold_and_effective_hold_ms() {
 }
 
 #[test]
+fn binds_lists_pointer_binds_after_keybinds_with_button_and_trigger() {
+    let mut config = config::Config::test_default();
+    config.keybinds.clear();
+    config.modes.clear();
+    config
+        .keybinds
+        .push(config::Config::test_keybind("Super+Q", "close-window"));
+    config.pointer_binds = vec![
+        config::Config::test_pointer_bind("Super+BTN_MIDDLE:drag", "begin-move"),
+        config::Config::test_pointer_bind("Super+BTN_MIDDLE", "toggle-floating"),
+    ];
+
+    let binds = binds_json(&config);
+    let binds = binds.as_array().unwrap();
+    assert_eq!(binds.len(), 3);
+    assert_eq!(binds[0]["combo"], "Super+Q");
+    assert!(binds[0].get("trigger").is_none());
+    assert_eq!(binds[1]["combo"], "Super+BTN_MIDDLE");
+    assert_eq!(binds[1]["button"], "BTN_MIDDLE");
+    assert_eq!(binds[1]["trigger"], "drag");
+    assert_eq!(binds[1]["action"], "begin-move");
+    assert_eq!(binds[1]["hold"], false);
+    assert_eq!(binds[1]["hold_ms"], serde_json::Value::Null);
+    assert_eq!(binds[2]["trigger"], "click");
+    assert_eq!(binds[2]["action"], "toggle-floating");
+}
+
+#[test]
 fn content_type_names_are_lowercase() {
     use smithay::reexports::wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type;
     assert_eq!(content_type_name(Type::None), "none");

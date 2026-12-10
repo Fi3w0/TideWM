@@ -283,6 +283,7 @@ impl Tide {
                 rescue_keybinds_active: false,
                 helper_keys_down: HashSet::new(),
                 hold: Default::default(),
+                pointer_bind: Default::default(),
                 dpms_wake_keys: Default::default(),
                 keyboard_layout_state: None,
                 virtual_keyboard_keymap: None,

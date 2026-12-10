@@ -1267,6 +1267,7 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         bsp_split_bias: SplitBias::Auto,
         pseudo_tile_scale: 0.7,
         keybinds: Vec::new(),
+        pointer_binds: Vec::new(),
         rescue_keybinds: Vec::new(),
         input: InputConfig::default(),
         xwayland: XwaylandConfig::default(),

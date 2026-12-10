@@ -220,5 +220,6 @@ impl Tide {
     pub(crate) fn input_session_paused(&mut self) {
         self.clear_dpms_wake_keys();
         self.clear_key_tracking();
+        self.cancel_pointer_bind();
     }
 }

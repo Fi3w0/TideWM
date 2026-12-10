@@ -27,6 +27,8 @@ mod overview_scene_test;
 mod overview_spread_fade_test;
 #[path = "overview_spread_test.rs"]
 mod overview_spread_test;
+#[path = "pointer_bind_test.rs"]
+mod pointer_bind_test;
 #[path = "retile_engine_test.rs"]
 mod retile_engine_test;
 
