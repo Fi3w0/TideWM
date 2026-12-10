@@ -4,6 +4,13 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- A window share of a window blocked by `block_capture` is now opaque black instead of transparent, like blocked layers in a monitor share, so apps that ignore alpha or keep the last picture show nothing of the window.
+- Config Lua no longer has `loadfile` or `dofile`, matching the documented sandbox: config Lua has no file access.
+- `tidectl shader list --json` and `tidectl shader new ... --json` accept `--json` after the subcommand.
+- `tidectl action screencast-forget` reports "screencast support not built" in builds without screencast instead of success.
+- `tidectl engine <current>` cancels a config-reload engine switch that is still waiting for a better moment.
+- Ocean windows no longer shift by one pixel when the zoomed camera sits on a half pixel.
+- A half-done pointer bind drag is dropped on config reload and when the nested window loses focus, and `begin-move`/`begin-resize` grab the window under the press, not the one under the pointer when the drag threshold is crossed.
 - `tidectl screencast forget` (or a bind with `screencast-forget`) makes TideWM forget every remembered screen share. Discord and other apps that once got "Remember" restore the same screen or window silently and may have no way to pick again; after a forget their next share shows TideWM's picker, and ticking Remember there works again. It survives a relog.
 - A config reload that fails is no longer reported as `ok`. `tidectl reload` (and `load-config-file`) now print the parse error with its file and line and exit with status 1, so scripts can tell that the previous config is still active. `tidectl diagnostics` has a `config_error` field with the last failure until a reload succeeds, `tidectl doctor` reports it as a failed config check, and the `config-reloaded` event says whether it worked. The on-screen error panel is unchanged.
 - A second TideWM on the same D-Bus session (a nested test session, for example) no longer steals screen sharing from the running one. The screencast and portal bus names stay with the first TideWM, the second logs a warning for each occupied name and keeps running, and it takes the names over only if the first exits. Before, a nested session took them and, once it closed, nobody owned them, so Discord and OBS sharing stopped working until you logged in again. The same applies to the screen reader keyboard monitor name with `accessibility`.
