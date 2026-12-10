@@ -168,7 +168,7 @@ For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orient
 | Animated border pacing | `border { animation_fps }` (default 60, `0` follows refresh): an output whose only animation is a border draws one frame per border step, woken by the udev maintenance timer or the winit tick, with the border clock quantized to `1/fps`; any other animation keeps the output's full-rate chain. Unit tested and checked nested; native retest pending. |
 | Custom GLSL shaders (up to four chained passes) | Done |
 | Full-screen output shaders (`shader { scope = output }`, `toggle-output-shader`) | One offscreen frame per active output drawn with damage tracking, then one shader pass per stage; the output leaves direct scanout and async flips while an effect is on. Static effects add no frames, a `u_time`/`u_delta` effect draws every refresh. Unit tested (software EGL pass tests) and checked nested; native DRM (NVIDIA and AMD) not run. |
-| Floating-window ocean physics, Ocean compass and minimap | Done; tested nested only |
+| Floating-window ocean physics, Ocean compass and minimap | Done; compass and minimap confirmed live by Fi3w0 (2026-12-10, 0.92.55); `full` physics works live but stutters |
 | Live workspace overview (`overview { live = true }`, Classic and Scroll) | Done; fixture-tested and tested nested, native not run |
 | Overview spread (`toggle-overview:spread`, flat grid of every window, Classic and Scroll) | Done; fixture-tested and tested nested, native not run; Ocean keeps the schematic overview |
 | Hardware cursors, explicit sync, direct scanout, tearing, VRR | Direct scanout verified natively on fractional-scale fullscreen (2,094/2,094 clear frames); atomic async page flips (tearing) implemented behind opt-in `allow_tearing` via a raw `drm-rs` `FB_ID`-only commit beside `DrmCompositor` (native retest pending). `tidectl perf` reports DRM async flip capabilities, submitted async flips, and fallback counts by reason. Position-only hardware cursor changes keep tearing through the legacy cursor move ioctl (`async_cursor_move`, default on, `Transform::Normal` outputs with one cursor plane); ioctl time is counted (native retest pending). |
@@ -303,7 +303,7 @@ The same build and files also route the GlobalShortcuts portal to TideWM, so Dis
 
 - **Wider hardware coverage:** Intel GPUs and an end-to-end hybrid-laptop run.
 - **Scroll:** feel-tuning of the new column features on real hardware.
-- **Physics and Ocean extras on real hardware:** floating-window physics, the compass and the minimap are tested nested only.
+- **Ocean physics on real hardware:** compass and minimap confirmed live (2026-12-10); `full` floating physics works live but Fi3w0 saw stutter during a fling.
 - **Feel tuning:** viscosity, sway, depth timing and transition presets get refined against real use.
 - **Lower VRAM:** measure large glass windows before considering a shared blur buffer per monitor.
 - **Design-pending ideas:** tide contexts and workspace depth-moods, which need a design conversation first.
