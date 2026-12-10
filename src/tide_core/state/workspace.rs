@@ -180,9 +180,8 @@ impl Tide {
             return;
         };
         let previous = self.spatial.workspaces.layout.active_workspace(&to_name);
-        let strip_view = (self.spatial.engine.projection()
-            == Some(crate::config::WorkspaceProjection::Scroll)
-            && self.config.scroll.float_anchor == crate::scroll::FloatAnchor::Strip)
+        let strip_view = self
+            .strip_anchor_survives_transfer(workspace, target)
             .then(|| {
                 let layout = &self.spatial.workspaces.layout;
                 let area = self.output_tiling_area(&from).unwrap_or(from_geo);
@@ -333,12 +332,12 @@ impl Tide {
                     .unwrap_or(0.0)
                 - start
         });
-        let strip_bounds = Self::strip_floating_bounds(bounds, self.config.scroll.orientation);
+        let strip_bounds = Self::strip_floating_bounds(bounds, self.scroll_orientation(target));
         let relocate = |mut rect: Rectangle<i32, Logical>, anchored: bool| {
             let (dx, dy) = if !anchored {
                 (0.0, 0.0)
             } else {
-                match self.config.scroll.orientation {
+                match self.config.scroll_orientation(target) {
                     crate::scroll::Orientation::Horizontal => (strip_delta, 0.0),
                     crate::scroll::Orientation::Vertical => (0.0, strip_delta),
                 }

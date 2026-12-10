@@ -1,6 +1,9 @@
 use super::*;
 use crate::scroll::{self, Orientation, WorkspaceMode};
 
+#[path = "layout_scroll_orientation.rs"]
+mod orientation;
+
 /// One window (or an empty workspace section) placed on the strip. Every
 /// row of a column shares the column's `start`/`extent`.
 #[derive(Clone)]
@@ -385,7 +388,7 @@ impl Layouts {
         forward: bool,
     ) {
         let slots = self.scroll_slots(output, workspace, area, gap);
-        let viewport = self.scroll_viewport(area, gap);
+        let viewport = self.scroll_viewport(workspace, area, gap);
         let key = self.scroll_key(workspace);
         let offset = self.scroll.offset(output, key);
         self.scroll.set_margins(output, key, false);
@@ -607,10 +610,7 @@ impl Layouts {
         gap: i32,
     ) -> Option<(WlSurface, usize, Vec<f64>, f64, f64, i32)> {
         let cfg = self.scroll.config?;
-        if cfg.pages
-            || cfg.orientation != crate::scroll::Orientation::Horizontal
-            || cfg.stack == crate::scroll::StackMode::Fit
-        {
+        if cfg.pages || cfg.stack == crate::scroll::StackMode::Fit {
             return None;
         }
         let (output, workspace) = self.key_of(surface)?;
@@ -620,6 +620,9 @@ impl Layouts {
         } else {
             workspace
         };
+        if self.scroll_orientation(workspace) != Orientation::Horizontal {
+            return None;
+        }
         let columns = self.scroll_columns(&output, workspace);
         let (column, row) = self.scroll_position(surface)?;
         let column = columns.get(column)?;
@@ -727,7 +730,7 @@ impl Layouts {
         let Some(cfg) = self.scroll.config else {
             return Vec::new();
         };
-        let viewport = self.scroll_viewport(area, gap);
+        let viewport = self.scroll_viewport(workspace, area, gap);
         let mut owners: Vec<_> = if self.scroll_key(workspace) == 0 {
             self.trees
                 .keys()
@@ -819,20 +822,6 @@ impl Layouts {
         }
     }
 
-    pub(crate) fn scroll_viewport(&self, area: Rectangle<i32, Logical>, gap: i32) -> f64 {
-        let gap = gap
-            .max(0)
-            .min(area.size.w.min(area.size.h).saturating_sub(1) / 2);
-        f64::from(
-            match self.scroll.config.unwrap_or_default().orientation {
-                Orientation::Horizontal => area.size.w,
-                Orientation::Vertical => area.size.h,
-            }
-            .saturating_sub(2 * gap)
-            .max(1),
-        )
-    }
-
     /// Centering permits empty margins at either end of the strip, so the
     /// first, last and sole tile can align like every interior tile.
     fn scroll_bounds(&self, slots: &[ScrollSlot], viewport: f64, key: (&str, u32)) -> (f64, f64) {
@@ -875,7 +864,7 @@ impl Layouts {
         gap: i32,
     ) -> (f64, f64, f64) {
         let slots = self.scroll_slots(output, workspace, area, gap);
-        let viewport = self.scroll_viewport(area, gap);
+        let viewport = self.scroll_viewport(workspace, area, gap);
         let key = self.scroll_key(workspace);
         let (minimum, maximum) = self.scroll_bounds(&slots, viewport, (output, key));
         (self.scroll.offset(output, key), minimum, maximum + viewport)
@@ -897,7 +886,7 @@ impl Layouts {
             return;
         }
         let slots = self.scroll_slots(output, workspace, area, gap);
-        let viewport = self.scroll_viewport(area, gap);
+        let viewport = self.scroll_viewport(workspace, area, gap);
         let key = self.scroll_key(workspace);
         let (minimum, maximum) = self.scroll_bounds(&slots, viewport, (output, key));
         let mut offset = self.scroll.offset(output, key).clamp(minimum, maximum);
@@ -928,8 +917,9 @@ impl Layouts {
         gap: i32,
     ) -> Vec<(Window, Rectangle<i32, Logical>)> {
         let cfg = self.scroll.config.unwrap_or_default();
+        let orientation = self.scroll_orientation(workspace);
         let offset = self.scroll.offset(output, self.scroll_key(workspace));
-        let horizontal = cfg.orientation == crate::scroll::Orientation::Horizontal;
+        let horizontal = orientation == Orientation::Horizontal;
         self.scroll_slots(output, workspace, area, gap)
             .into_iter()
             .filter_map(|slot| {
@@ -938,7 +928,7 @@ impl Layouts {
                 let fullscreen = surface_of(&window)
                     .is_some_and(|s| self.scroll.fullscreen_extents.contains_key(&s));
                 let rect = if fullscreen {
-                    scroll::tile_rect(area, slot.start, slot.extent, offset, gap, cfg.orientation)
+                    scroll::tile_rect(area, slot.start, slot.extent, offset, gap, orientation)
                 } else if cfg.pages {
                     scroll::page_tile_rect(
                         area,
@@ -946,7 +936,7 @@ impl Layouts {
                         slot.extent,
                         offset,
                         gap,
-                        cfg.orientation,
+                        orientation,
                         (slot.row, &slot.weights),
                     )
                 } else if horizontal && cfg.stack != crate::scroll::StackMode::Fit {
@@ -994,7 +984,7 @@ impl Layouts {
                         slot.extent,
                         offset,
                         gap,
-                        cfg.orientation,
+                        orientation,
                         (slot.row, &slot.weights),
                     )
                 };
@@ -1055,7 +1045,7 @@ impl Layouts {
         };
         let key = self.scroll_key(workspace);
         let previous = self.scroll.offset(&output, key);
-        let viewport = self.scroll_viewport(area, gap);
+        let viewport = self.scroll_viewport(workspace, area, gap);
         // An explicit center may leave empty space past the strip's ends
         // until the next ordinary reveal or pan.
         self.scroll.set_margins(&output, key, center == Some(true));
@@ -1095,7 +1085,7 @@ impl Layouts {
         let slots = self.scroll_slots(&output, shown, area, gap);
         let key = self.scroll_key(workspace);
         let previous = self.scroll.offset(&output, key);
-        let viewport = self.scroll_viewport(area, gap);
+        let viewport = self.scroll_viewport(shown, area, gap);
         let visible = slots
             .iter()
             .filter(|slot| slot.row == 0 && slot.window.is_some())
@@ -1132,7 +1122,7 @@ impl Layouts {
             workspace
         };
         let slots = self.scroll_slots(&output, shown, area, gap);
-        let viewport = self.scroll_viewport(area, gap);
+        let viewport = self.scroll_viewport(shown, area, gap);
         let offset = self.scroll.offset(&output, self.scroll_key(workspace));
         let own = slots.iter().find(|slot| {
             slot.window
@@ -1162,7 +1152,7 @@ impl Layouts {
         delta: f64,
     ) {
         let slots = self.scroll_slots(output, workspace, area, gap);
-        let viewport = self.scroll_viewport(area, gap);
+        let viewport = self.scroll_viewport(workspace, area, gap);
         let key = self.scroll_key(workspace);
         self.scroll.set_margins(output, key, false);
         let (minimum, maximum) = self.scroll_bounds(&slots, viewport, (output, key));

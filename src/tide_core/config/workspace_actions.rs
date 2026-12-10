@@ -174,6 +174,9 @@ pub(super) fn merge_workspace_rule(effective: &mut WorkspaceRule, rule: &Workspa
     if rule.layout.is_some() {
         effective.layout = rule.layout;
     }
+    if rule.orientation.is_some() {
+        effective.orientation = rule.orientation;
+    }
     if rule.border.is_some() {
         effective.border = rule.border.clone();
     }

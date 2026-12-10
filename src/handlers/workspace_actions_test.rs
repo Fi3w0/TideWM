@@ -848,3 +848,152 @@ fn workspace_rule_output_binds_by_name_and_description_with_fallback() {
         2
     );
 }
+
+const MIXED_ORIENTATION_CONFIG: &str = "\
+engine = scroll
+welcome_hint = false
+water_effects = false
+gaps = 0
+workspace_count = 3
+scroll {
+ workspace_scroll = false
+}
+workspace_rule {
+ workspace = 2
+ orientation = vertical
+}
+animations {
+ enabled = false
+}
+";
+
+/// Origins of `workspace`'s windows on the test output, in strip order.
+fn strip_origins(fixture: &Fixture, output: &str, workspace: u32) -> Vec<(i32, i32)> {
+    let state = &fixture.state;
+    let area = state
+        .output_tiling_area(&state.output_by_name(output).unwrap())
+        .unwrap();
+    state
+        .spatial
+        .workspaces
+        .layout
+        .layout(output, workspace, area, 0)
+        .into_iter()
+        .map(|(_, rect)| (rect.loc.x, rect.loc.y))
+        .collect()
+}
+
+fn runs_along(origins: &[(i32, i32)], horizontal: bool) -> bool {
+    // (along, cross) coordinates of each window origin.
+    let axes: Vec<(i32, i32)> = origins
+        .iter()
+        .map(|&(x, y)| if horizontal { (x, y) } else { (y, x) })
+        .collect();
+    axes.len() > 1
+        && axes.windows(2).all(|pair| pair[0].0 < pair[1].0)
+        && axes.iter().all(|axis| axis.1 == axes[0].1)
+}
+
+fn reported_orientations(fixture: &mut Fixture, output: &str) -> (String, Vec<(u32, String)>) {
+    let outputs = test_response(&mut fixture.state, r#"{"request":"outputs"}"#);
+    let active = outputs["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"].as_str() == Some(output))
+        .unwrap()["scroll"]["orientation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let workspaces = ipc_workspaces(fixture);
+    let per_workspace = workspaces["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["output"].as_str() == Some(output))
+        .map(|entry| {
+            (
+                entry["workspace"].as_u64().unwrap() as u32,
+                entry["scroll_orientation"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    (active, per_workspace)
+}
+
+#[test]
+fn scroll_workspace_rule_orientation_lays_out_moves_reports_and_reloads() {
+    if run_isolated(
+        "TIDEWM_WS_ACTIONS_MIXED_ORIENTATION_CHILD",
+        concat!(
+            module_path!(),
+            "::scroll_workspace_rule_orientation_lays_out_moves_reports_and_reloads"
+        ),
+        MIXED_ORIENTATION_CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let output = fixture
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .unwrap()
+        .name();
+    let _w1b = add_window_with_app_id(&mut fixture, 0, None);
+    let _w1c = add_window_with_app_id(&mut fixture, 1, None);
+    assert_eq!(ipc_action(&mut fixture, "workspace:2")["ok"], true);
+    let w2 = add_window_with_app_id(&mut fixture, 2, None);
+    let _w2b = add_window_with_app_id(&mut fixture, 3, None);
+    fixture.state.retile();
+
+    // Workspace 1 follows the global axis, workspace 2 its rule.
+    assert!(runs_along(&strip_origins(&fixture, &output, 1), true));
+    assert!(runs_along(&strip_origins(&fixture, &output, 2), false));
+    let (active, per_workspace) = reported_orientations(&mut fixture, &output);
+    assert_eq!(active, "vertical", "active workspace is 2");
+    assert!(
+        per_workspace.contains(&(1, "horizontal".into())),
+        "{per_workspace:?}"
+    );
+    assert!(
+        per_workspace.contains(&(2, "vertical".into())),
+        "{per_workspace:?}"
+    );
+
+    // A window moved to workspace 1 joins its strip along the other axis.
+    assert_eq!(ipc_action(&mut fixture, "move-to-workspace:1")["ok"], true);
+    fixture.state.retile();
+    let layout = &fixture.state.spatial.workspaces.layout;
+    assert_eq!(layout.scroll_columns(&output, 1).len(), 4);
+    assert_eq!(layout.scroll_columns(&output, 2).len(), 1);
+    assert!(runs_along(&strip_origins(&fixture, &output, 1), true));
+    assert_eq!(layout.workspace_of(&w2), Some(2));
+
+    // A reload without the rule turns workspace 2 horizontal again.
+    let config = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap())
+        .join("tidewm/config.wave");
+    std::fs::write(
+        &config,
+        MIXED_ORIENTATION_CONFIG.replace("orientation = vertical", "orientation = horizontal"),
+    )
+    .unwrap();
+    fixture.state.reload_config();
+    fixture.state.retile();
+    let (active, per_workspace) = reported_orientations(&mut fixture, &output);
+    assert_eq!(active, "horizontal");
+    assert!(
+        per_workspace.iter().all(|(_, o)| o == "horizontal"),
+        "{per_workspace:?}"
+    );
+    // Put the rule back: the next reload relayouts workspace 1's neighbour.
+    std::fs::write(&config, MIXED_ORIENTATION_CONFIG).unwrap();
+    fixture.state.reload_config();
+    fixture.state.retile();
+    let (active, _) = reported_orientations(&mut fixture, &output);
+    assert_eq!(active, "vertical");
+    println!("mixed orientation checked");
+}

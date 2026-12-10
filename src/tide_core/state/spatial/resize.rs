@@ -165,7 +165,7 @@ impl Tide {
             let Some(area) = self.output_tiling_area(&output) else {
                 return;
             };
-            let (along, _) = self.scroll_axis_step(direction);
+            let (along, _) = self.scroll_axis_step(&surface, direction);
             let pages = self.config.scroll.pages;
             if pages && !along {
                 return;
@@ -194,7 +194,7 @@ impl Tide {
                 }) {
                     return;
                 }
-                let cross = match (self.config.scroll.orientation
+                let cross = match (self.scroll_orientation(workspace)
                     == crate::scroll::Orientation::Horizontal)
                     != pages
                 {
@@ -224,7 +224,7 @@ impl Tide {
                 self.request_redraw();
                 return;
             }
-            let extent = match self.config.scroll.orientation {
+            let extent = match self.surface_scroll_orientation(&surface) {
                 crate::scroll::Orientation::Horizontal => area.size.w,
                 crate::scroll::Orientation::Vertical => area.size.h,
             }

@@ -11,6 +11,8 @@ impl Tide {
         let scroll =
             self.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll);
         self.spatial.workspaces.layout.scroll.config = scroll.then_some(self.config.scroll);
+        self.spatial.workspaces.layout.scroll.orientation_overrides =
+            self.config.workspace_orientation_overrides();
         self.spatial.workspaces.layout.scroll.fullscreen_extents = if scroll {
             self.fullscreen
                 .iter()
@@ -20,7 +22,14 @@ impl Tide {
                     }
                     let output = self.output_by_name(&entry.output)?;
                     let geometry = self.space.output_geometry(&output)?;
-                    let extent = match self.config.scroll.orientation {
+                    let orientation = self
+                        .spatial
+                        .workspaces
+                        .layout
+                        .workspace_of(surface)
+                        .map(|workspace| self.scroll_orientation(workspace))
+                        .unwrap_or(self.config.scroll.orientation);
+                    let extent = match orientation {
                         crate::scroll::Orientation::Horizontal => geometry.size.w,
                         crate::scroll::Orientation::Vertical => geometry.size.h,
                     };

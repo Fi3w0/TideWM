@@ -75,7 +75,7 @@ scroll {
   `true` and `false` mean `always` and `never`.
 - **`always_center_single`:** a workspace with just one column keeps it centered.
 - **`preset_widths`:** the widths `switch-preset-width` steps through.
-- **`orientation`:** horizontal or vertical strips. For a free 2D layout, use Ocean.
+- **`orientation`:** horizontal or vertical strips. A `workspace_rule { workspace = N  orientation = vertical }` overrides it for one workspace number (ignored under `workspaces = sections`, which shares one strip). For a free 2D layout, use Ocean.
 - **`stack`:** horizontal Scroll can keep a column's windows readable and let the column overflow: `hybrid` divides the height until `stack_min_height`, then scrolls; `scroll` uses `stack_height` per window; `fit` always divides. The stack camera is per column and remembers its position; `focus-up`/`down` reveals a window, `scroll-up`/`down` pans half a viewport, and `Super+wheel` up/down pans continuously. Workspace scrolling is a separate vertical axis and is not involved.
 - **`workspace_scroll`:** `workspace-down`/`workspace-up` slide vertically between workspaces (the previous one stays live underneath) while the columns keep scrolling horizontally. `workspace_scroll = false` makes those actions switch instantly; `workspace_scroll_duration` sets the slide length. Only `workspaces = separate`; scratchpads and Ocean do not participate. No keybinds are added automatically.
 - **`workspaces`:** `separate` gives each workspace its own strip and scroll position. `sections` lays a monitor's workspaces end to end in one strip, and switching workspace jumps to its section. In both modes, scratchpads stay separate, and floating windows float above the strip or stay on it (see `float_anchor`).
@@ -145,7 +145,7 @@ Focusing with the mouse never moves the strip: hovering with `focus_follows_mous
 
 Switching between Classic and Scroll keeps your layout trees intact. Switching to or from Ocean converts the layout, and Ocean's camera history and bookmarks don't carry over.
 
-For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orientation`, `workspaces`), each `windows` entry says which column and row it's in, and `tidectl subscribe scroll` streams the strip's columns whenever they move or change. The full key reference is in [DOCUMENTATION.md](DOCUMENTATION.md#scroll-spatial-engine).
+For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orientation` of the active workspace, `workspaces`), each `workspaces` entry has a `scroll_orientation`, each `windows` entry says which column and row it's in, and `tidectl subscribe scroll` streams the strip's columns whenever they move or change. The full key reference is in [DOCUMENTATION.md](DOCUMENTATION.md#scroll-spatial-engine).
 
 ## Feature status
 
