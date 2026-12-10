@@ -262,17 +262,17 @@ shaders {
 
 shader soft {
     stage {
-        file = "preset:blur-h.frag"
+        file = "preset:gauss-h.frag"
         params {
-            radius = 3
+            sigma = 2
         }
     }
 }
 ```
 
 A stage `file` is a path next to `config.wave`, or `preset:<name>.frag` for a
-file embedded in TideWM (`acrylic`, `gradient-tint`, `prism`, `tint`, the blur
-pair and more). `tidectl shader new <name> [--from <preset>]` writes a
+file embedded in TideWM (`acrylic`, `gradient-tint`, `prism`, `tint`, the
+`gauss-h`/`gauss-v` blur pair and more). `tidectl shader new <name> [--from <preset>]` writes a
 starter file and prints the blocks to paste; it never edits the config. The
 feature is experimental and off by default. The ready-made blocks and their
 parameters are in the [shader presets](DOCUMENTATION.md#shader-presets-experimental)

@@ -203,7 +203,7 @@ mod tests {
             shader_presets::file_source("acrylic")
         );
         assert!(created.definition.contains("shader mine {"));
-        assert!(created.definition.contains("preset:blur-h.frag"));
+        assert!(created.definition.contains("preset:gauss-h.frag"));
         assert!(created.definition.contains("file = \"shaders/mine.frag\""));
         assert!(created.rule.contains("shader = mine"));
         assert!(!config.exists(), "the config is never created or edited");
