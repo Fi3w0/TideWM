@@ -144,7 +144,11 @@ impl CompositorHandler for Tide {
                         register_buffer_readiness(state, surface, blocker, source)
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "Failed to create explicit acquire fence blocker");
+                        if crate::fd_limit::is_fd_exhaustion(&error) {
+                            crate::fd_limit::note_if_exhausted("explicit sync fence", &error);
+                        } else {
+                            tracing::warn!(%error, "Failed to create explicit acquire fence blocker");
+                        }
                         reject_buffer_commit(
                             state,
                             surface,

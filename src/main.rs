@@ -10,6 +10,7 @@ mod capture;
 mod color_pick;
 mod crash_log;
 mod cursor;
+mod fd_limit;
 mod frame_clock;
 mod grabs;
 #[cfg(feature = "screencast")]
@@ -59,10 +60,9 @@ use smithay::reexports::{
 };
 pub use tide_core::state::Tide;
 
-/// Children started by TideWM and not synchronously waited by their call
-/// site. Keeping the `Child` handles lets the SIGCHLD event source below reap
-/// them with `try_wait`; dropping a `Child` without waiting would leave a
-/// zombie until the compositor exits.
+/// Children not synchronously waited by their call site. Keeping the `Child`
+/// handles lets the SIGCHLD event source reap them with `try_wait`; dropping
+/// one unwaited would leave a zombie until the compositor exits.
 static SPAWNED_CHILDREN: Mutex<Vec<Child>> = Mutex::new(Vec::new());
 
 pub(crate) fn track_child(child: Child) {
@@ -84,6 +84,7 @@ pub(crate) fn child_command(program: impl AsRef<OsStr>) -> Command {
     unsafe {
         command.pre_exec(clear_child_signal_mask);
     }
+    fd_limit::restore_on_exec(&mut command);
     command
 }
 
@@ -1010,14 +1011,13 @@ fn print_help() {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Internal X11 override-redirect observer. Spawned by `x11_overlay::start`
-    // as the same binary so packaging stays one executable, and handled
-    // before tracing/backend/config initialization: this mode is a plain X11
-    // client, not a compositor.
+    // Internal X11 override-redirect observer: `x11_overlay::start` spawns
+    // the same binary, handled before tracing/backend/config initialization
+    // because this mode is a plain X11 client, not a compositor.
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(x11_overlay::OBSERVER_FLAG)) {
         return x11_overlay::run_observer().map_err(Into::into);
     }
-    // Same shape for the X11 apps scale helper (`xwayland_settings`).
+    // Same for the X11 apps scale helper.
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(xwayland_settings::HELPER_FLAG)) {
         std::process::exit(xwayland_settings::run_helper());
     }
@@ -1043,13 +1043,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         log_builder.init();
     }
 
+    fd_limit::raise_and_log();
     let mut event_loop: EventLoop<'static, Tide> = EventLoop::try_new()?;
 
     // Create this before backend/optional-service initialization spawns any
-    // threads. Threads inherit the signal mask, ensuring process-lifecycle
-    // signals are delivered through this one event-loop source instead of to
-    // an arbitrary worker. `child_command` clears the inherited mask before
-    // every external exec.
+    // threads. Threads inherit the signal mask, so process-lifecycle signals
+    // reach this one event-loop source, not an arbitrary worker.
+    // `child_command` clears the inherited mask before every external exec.
     event_loop.handle().insert_source(
         Signals::new(&[
             Signal::SIGCHLD,
