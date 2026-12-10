@@ -33,14 +33,36 @@ pub(crate) fn output_capture_rect(
     full_rect.intersection(rect).filter(|rect| !rect.is_empty())
 }
 
+/// A screencast frame's pixels out of a full-output readback of `size`:
+/// the rectangle `rect` (all of it for a monitor stream, a part for a
+/// region stream) with every `excluded` rect (`block_capture` layers, in
+/// full-output coordinates) blacked out. A region is copied straight out of
+/// the readback, never the whole output first.
+#[cfg(feature = "screencast")]
+pub(super) fn screencast_pixels(
+    pixels: &[u8],
+    size: smithay::utils::Size<i32, BufferCoords>,
+    rect: Rectangle<i32, BufferCoords>,
+    excluded: &[Rectangle<i32, BufferCoords>],
+) -> Option<Vec<u8>> {
+    let mut owned = crop_frame(pixels, usize::try_from(size.w).ok()?, rect)?;
+    let shifted: Vec<Rectangle<i32, BufferCoords>> = excluded
+        .iter()
+        .map(|excluded| Rectangle::new(excluded.loc - rect.loc, excluded.size))
+        .collect();
+    super::black_out_rects(
+        &mut owned,
+        rect.size,
+        Rectangle::from_size(rect.size),
+        &shifted,
+    );
+    Some(owned)
+}
+
 /// The rows of `rect` out of a tightly packed 4-byte-per-pixel image
 /// `width` pixels wide. `None` when `rect` does not lie inside the image.
 #[cfg(feature = "screencast")]
-pub(crate) fn crop_frame(
-    pixels: &[u8],
-    width: usize,
-    rect: Rectangle<i32, BufferCoords>,
-) -> Option<Vec<u8>> {
+fn crop_frame(pixels: &[u8], width: usize, rect: Rectangle<i32, BufferCoords>) -> Option<Vec<u8>> {
     let stride = width.checked_mul(4)?;
     let x = usize::try_from(rect.loc.x).ok()?;
     let y = usize::try_from(rect.loc.y).ok()?;

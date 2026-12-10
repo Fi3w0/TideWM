@@ -72,11 +72,9 @@ impl Tide {
             let _ = response.send(Some(restored));
             return;
         }
-        // One source answers at once, unless a configured chooser could
-        // narrow a monitor to a region (the built-in picker cannot).
-        let chooser = self.config.screencast.chooser_ipc
-            || !self.config.screencast.chooser_cmd.trim().is_empty();
-        if choices.len() == 1 && !(chooser && source_types & MONITOR != 0) {
+        // One source answers at once, unless a chooser that picks regions
+        // could narrow the monitor (the built-in picker cannot).
+        if choices.len() == 1 && !super::chooser::offers_regions(self, source_types) {
             let _ = response.send(Some(choices));
             return;
         }

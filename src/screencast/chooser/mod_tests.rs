@@ -133,6 +133,10 @@ name=$(sed 's/.*"outputs":\[{"name":"\([^"]*\)".*/\1/' "$REQUEST")
 id=$(sed 's/.*"windows":\[{"id":\([0-9]*\).*/\1/' "$REQUEST")
 printf '{"version":1,"selections":[{"kind":"monitor","output":"%s"},{"kind":"window","id":%s}]}\n' "$name" "$id"
 "#;
+const PICK_SAME_REGION_TWICE: &str = r#"cat > "$REQUEST"
+name=$(sed 's/.*"outputs":\[{"name":"\([^"]*\)".*/\1/' "$REQUEST")
+printf '{"version":1,"selections":[{"kind":"region","output":"%s","x":-10,"y":0,"width":110,"height":50},{"kind":"region","output":"%s","x":0,"y":0,"width":100,"height":50}]}\n' "$name" "$name"
+"#;
 const CANCEL: &str = r#"cat >/dev/null
 echo '{"version":1,"cancelled":true}'
 "#;
@@ -492,6 +496,7 @@ fn a_chooser_picks_a_region_or_several_sources() {
         return;
     }
     let mut harness = Harness::new();
+    harness.fixture.state.config.screencast.chooser_regions = true;
 
     // The fixture output is 1000x600 at scale 1; the region hangs over its
     // right edge, so the stream gets the 100 pixels on it.
@@ -537,5 +542,62 @@ fn a_chooser_picks_a_region_or_several_sources() {
     assert!(sent.multiple);
     let kinds: Vec<u32> = both.iter().map(|choice| choice.source_type).collect();
     assert_eq!(kinds, vec![MONITOR, WINDOW]);
+
+    // Two regions that clamp to the same rectangle are one stream.
+    let same = harness
+        .run(PICK_SAME_REGION_TWICE)
+        .try_recv()
+        .unwrap()
+        .unwrap();
+    assert_eq!(same.len(), 1, "{same:?}");
+
+    // Without `chooser_regions` a region answer is not offered.
+    harness.fixture.state.config.screencast.chooser_regions = false;
+    let rx = harness.run(PICK_REGION);
+    assert!(rx.try_recv().is_err(), "the built-in picker took over");
+    harness.fixture.state.screencast_picker = None;
     println!("region and multiple selections checked");
+}
+
+#[test]
+fn a_lone_monitor_asks_the_chooser_only_when_it_picks_regions() {
+    if run_isolated(
+        "TIDEWM_CHOOSER_LONE_MONITOR_CHILD",
+        concat!(
+            module_path!(),
+            "::a_lone_monitor_asks_the_chooser_only_when_it_picks_regions"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let mut harness = Harness::new();
+    harness.fixture.state.config.screencast.chooser_cmd = "sh -c 'sleep 30'".to_string();
+
+    // A chooser that never declared regions: the only monitor is shared
+    // without a prompt, as before choosers could pick regions.
+    let (tx, rx) = mpsc::sync_channel(1);
+    harness
+        .fixture
+        .state
+        .open_screencast_picker(MONITOR, Default::default(), Vec::new(), tx);
+    let answered = rx.try_recv().expect("answered at once").expect("a source");
+    assert_eq!(answered.len(), 1);
+    assert_eq!(answered[0].source_type, MONITOR);
+    let screencast = harness.fixture.state.screencast.as_ref().unwrap();
+    assert!(!screencast.chooser.is_pending());
+
+    // With `chooser_regions` the chooser is asked, so it can narrow it.
+    harness.fixture.state.config.screencast.chooser_regions = true;
+    let (tx, rx) = mpsc::sync_channel(1);
+    harness
+        .fixture
+        .state
+        .open_screencast_picker(MONITOR, Default::default(), Vec::new(), tx);
+    assert!(rx.try_recv().is_err(), "the chooser owns the request");
+    let screencast = harness.fixture.state.screencast.as_ref().unwrap();
+    assert!(screencast.chooser.is_pending());
+    harness.fixture.state.cancel_screencast_chooser();
+    assert!(matches!(rx.try_recv(), Ok(None)));
+    println!("lone monitor checked");
 }

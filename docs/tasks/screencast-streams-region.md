@@ -47,8 +47,13 @@ for Fi3w0 (options below).
   `output_capture_rect` moved out of `handlers/screencopy.rs`, plus `crop_frame`). Region streams
   are MemFd only (`dmabuf_caps::for_source`). Metadata cursor positions are region-relative.
   `tidectl screencasts` shows `kind: region` with the rectangle.
-- With a chooser configured and monitors allowed, a one-source request still asks the chooser, so a
-  one-monitor setup can share a region.
+- `screencast { chooser_regions = false }` (new, default off): a chooser that sets it gets
+  `regions = true` in its requests and is asked even for a lone monitor, so a one-monitor setup can
+  share a region. Off keeps the old auto-select (review fix: existing choosers never answer regions).
+- Review fixes: `choices_for` dedups on the resolved source (two regions that clamp to the same
+  rectangle are one stream); region frames are cropped straight from the readback and
+  `block_capture` rects are shifted onto the crop (no full-output copy); a D-Bus wire round trip
+  test for the format 2 token.
 - Restore: format 1 tokens unchanged for one source (OBS "remember" keeps working; tokens from
   before still decode). New `kind = "region"` entry. Several sources get a format 2 token
   `("tidewm", 2, <aa{sv}>)` (`restore_session.rs`); it restores only when every entry resolves to a
@@ -103,4 +108,5 @@ action exists):
   `region_frames.rs`), MemFd only, region-relative metadata cursor. Chooser protocol v1 gains
   `regions` and a `region` selection; `multiple` follows the request. Restore tokens add a
   `region` kind and a format 2 list token for several sources; single-source tokens stay format 1.
-  A configured chooser is asked even for a one-source monitor request so it can offer a region.
+  New `screencast { chooser_regions }` (default off) offers regions to a chooser and asks it even
+  for a lone monitor; off keeps the old auto-select.

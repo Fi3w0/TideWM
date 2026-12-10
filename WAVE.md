@@ -245,12 +245,16 @@ key press is consumed. See the [display power documentation](DOCUMENTATION.md#di
 ```wave
 screencast {
     dmabuf = true
+    chooser_regions = false
 }
 ```
 
 `dmabuf` is a boolean and defaults to `true`. Setting `dmabuf = false` makes
 new screencast streams offer shared memory (MemFd) only instead of DMA-BUF.
-Changes hot-reload and apply to the next cast. See the `screencast { }`
+`chooser_regions` is a boolean and defaults to `false`. Set it to `true` when
+your `chooser_cmd` program or `chooser_ipc` shell can answer with a region of
+a monitor: its requests then offer regions, and it is asked even when one
+monitor is the only source. Changes hot-reload and apply to the next cast. See the `screencast { }`
 section of [DOCUMENTATION.md](DOCUMENTATION.md).
 
 ### Custom shader settings (experimental)

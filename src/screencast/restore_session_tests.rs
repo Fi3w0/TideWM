@@ -288,3 +288,20 @@ fn list_tokens_follow_the_restore_epoch() {
     assert_eq!(decode_targets_at(&token, 3), targets.to_vec());
     assert_eq!(decode_targets_at(&token, 4), vec![]);
 }
+
+#[test]
+fn a_list_token_survives_a_d_bus_wire_round_trip() {
+    let targets = [
+        RestoreTarget::window("obs").unwrap(),
+        RestoreTarget::Region {
+            monitor: monitor_identity("DP-1"),
+            region: CastRegion::new(-5, 10, 640, 480).unwrap(),
+        },
+    ];
+    let encoded = encode_targets_at(&targets, 0).unwrap();
+    let ctx = zbus::zvariant::serialized::Context::new_dbus(zbus::zvariant::LE, 0);
+    let bytes = zbus::zvariant::to_bytes(ctx, &*encoded).unwrap();
+    let (decoded, _): (OwnedValue, usize) = bytes.deserialize().unwrap();
+    assert_eq!(decoded.value_signature().to_string(), "(suv)");
+    assert_eq!(decode_targets_at(&decoded, 0), targets.to_vec());
+}

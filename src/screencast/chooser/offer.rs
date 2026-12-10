@@ -181,8 +181,7 @@ pub(crate) fn build_request(
         .map(|(_, kind)| kind)
         .collect(),
         multiple: prompt.multiple,
-        // A region narrows a monitor, so it needs the monitor type.
-        regions: source_types & MONITOR != 0,
+        regions: super::offers_regions(state, source_types),
         cursor_modes: vec![
             CursorMode::Hidden,
             CursorMode::Embedded,
@@ -246,13 +245,14 @@ fn window_info(state: &Tide, id: u64, choice: &SourceChoice) -> Option<WindowInf
 }
 
 /// The choices `selections` name, in order. `None` when any is no longer
-/// available.
+/// available. Selections that end up as the same source (two regions that
+/// clamp to one rectangle) are streamed once.
 pub(crate) fn choices_for(
     state: &Tide,
     choices: &[SourceChoice],
     selections: &[Selection],
 ) -> Option<Vec<SourceChoice>> {
-    selections
+    let resolved: Vec<SourceChoice> = selections
         .iter()
         .map(|selection| match selection {
             Selection::Region {
@@ -278,7 +278,14 @@ pub(crate) fn choices_for(
             }
             selection => choice_for(choices, selection).cloned(),
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    let mut unique: Vec<SourceChoice> = Vec::with_capacity(resolved.len());
+    for choice in resolved {
+        if !unique.iter().any(|kept| kept.source == choice.source) {
+            unique.push(choice);
+        }
+    }
+    Some(unique)
 }
 
 /// `region` of the monitor `monitor` offers, clamped to it, as a source

@@ -47,9 +47,9 @@ mod direct;
 mod region;
 
 pub use completion::CaptureCompletion;
-#[cfg(feature = "screencast")]
-pub(crate) use region::crop_frame;
 pub(crate) use region::output_capture_rect;
+#[cfg(feature = "screencast")]
+use region::screencast_pixels;
 
 use crate::{backend::udev::OutputRenderElements, state::SessionLock, Tide};
 use direct::{is_direct_dmabuf_completion, run_guarded};
@@ -946,15 +946,7 @@ impl Tide {
 
         #[cfg(feature = "screencast")]
         if let CaptureCompletion::Screencast(targets) = &completion {
-            let stride = size.w as usize * 4;
-            let mut owned = pixels[..stride * size.h as usize].to_vec();
-            black_out_rects(&mut owned, size, full_rect, &excluded_rects);
-            // A region stream gets only its rectangle of the output.
-            let owned = if rect == full_rect {
-                Some(owned)
-            } else {
-                crop_frame(&owned, size.w as usize, rect)
-            };
+            let owned = screencast_pixels(pixels, size, rect, &excluded_rects);
             let frame = owned.map(|pixels| {
                 std::sync::Arc::new(crate::screencast::ScreencastFrame {
                     pixels,

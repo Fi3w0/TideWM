@@ -75,3 +75,44 @@ fn a_logical_region_scales_into_buffer_pixels() {
         Some(Rectangle::new((1900, 0).into(), (100, 100).into()))
     );
 }
+
+#[cfg(feature = "screencast")]
+#[test]
+fn a_region_frame_blacks_out_an_overlapping_excluded_rect() {
+    use super::screencast_pixels;
+    // 6x4 white output; a blocked layer covers x 0..3, y 1..3.
+    let pixels = vec![255u8; 6 * 4 * 4];
+    let excluded = [Rectangle::new((0, 1).into(), (3, 2).into())];
+    // The region is x 2..5, y 0..3: its column 0 (output x 2) rows 1..3
+    // fall under the layer.
+    let region = Rectangle::new((2, 0).into(), (3, 3).into());
+    let frame = screencast_pixels(&pixels, (6, 4).into(), region, &excluded).unwrap();
+    assert_eq!(frame.len(), 3 * 3 * 4);
+    let black: Vec<bool> = frame
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel == &[0, 0, 0, 255])
+        .collect();
+    #[rustfmt::skip]
+    let expected = vec![
+        false, false, false,
+        true, false, false,
+        true, false, false,
+    ];
+    assert_eq!(black, expected);
+
+    // A whole-output frame blacks out the full layer.
+    let full = Rectangle::from_size((6, 4).into());
+    let frame = screencast_pixels(&pixels, (6, 4).into(), full, &excluded).unwrap();
+    let blacked = frame
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| *pixel == &[0, 0, 0, 255])
+        .count();
+    assert_eq!(blacked, 6);
+    // A region off the readback is no frame.
+    let outside = Rectangle::new((5, 0).into(), (3, 3).into());
+    assert!(screencast_pixels(&pixels, (6, 4).into(), outside, &excluded).is_none());
+}

@@ -138,6 +138,15 @@ pub(crate) struct PickerPrompt {
     pub(crate) multiple: bool,
 }
 
+/// Whether a chooser request offers `region` selections: a chooser is
+/// configured and declared region support (`chooser_regions`), and the
+/// request allows monitors, since a region narrows one.
+pub(crate) fn offers_regions(state: &Tide, source_types: u32) -> bool {
+    let screencast = &state.config.screencast;
+    let configured = screencast.chooser_ipc || !screencast.chooser_cmd.trim().is_empty();
+    configured && screencast.chooser_regions && source_types & MONITOR != 0
+}
+
 /// The request and its response channel, handed back when no chooser took
 /// the request so the built-in picker can show it.
 pub(crate) struct Handoff {

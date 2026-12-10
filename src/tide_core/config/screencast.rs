@@ -25,6 +25,10 @@ pub struct ScreencastConfig {
     /// event, `screencast-answer` action) instead of spawning
     /// `chooser_cmd`. Wins over `chooser_cmd` when both are set.
     pub chooser_ipc: bool,
+    /// The chooser can answer with a region of a monitor. Offers `region`
+    /// selections, and asks the chooser even when one monitor is the only
+    /// source. Off keeps answering a lone monitor without a prompt.
+    pub chooser_regions: bool,
     /// Longest the chooser may take before it is killed (or its IPC request
     /// expires) and the built-in picker takes over.
     pub chooser_timeout_ms: u32,
@@ -46,6 +50,7 @@ impl Default for ScreencastConfig {
         Self {
             chooser_cmd: String::new(),
             chooser_ipc: false,
+            chooser_regions: false,
             chooser_timeout_ms: 120_000,
             restore: true,
             remember_default: true,
@@ -64,6 +69,7 @@ pub(super) fn apply_screencast_block(config: &mut ScreencastConfig, body: &[Entr
         warnings::match_names!(key.as_str(), "key", "screencast", {
             "chooser_cmd" => config.chooser_cmd = value.trim().to_string(),
             "chooser_ipc" => set_bool(&mut config.chooser_ipc, key, value),
+            "chooser_regions" => set_bool(&mut config.chooser_regions, key, value),
             "chooser_timeout" => match parse_duration_ms(value) {
                 Some(ms) => {
                     config.chooser_timeout_ms = ms.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);

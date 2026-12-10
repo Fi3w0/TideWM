@@ -9,6 +9,7 @@ fn defaults_use_the_built_in_picker() {
     let config = ScreencastConfig::default();
     assert!(config.chooser_cmd.is_empty());
     assert!(!config.chooser_ipc);
+    assert!(!config.chooser_regions);
     assert_eq!(config.chooser_timeout_ms, 120_000);
     assert!(config.restore);
     assert!(config.remember_default);
@@ -24,6 +25,7 @@ fn block_sets_command_timeout_and_restore_flags() {
         &[
             assign("chooser_cmd", "  /usr/bin/my-chooser --flag  "),
             assign("chooser_ipc", "true"),
+            assign("chooser_regions", "true"),
             assign("chooser_timeout", "30s"),
             assign("restore", "false"),
             assign("remember_default", "false"),
@@ -31,6 +33,7 @@ fn block_sets_command_timeout_and_restore_flags() {
     );
     assert_eq!(config.chooser_cmd, "/usr/bin/my-chooser --flag");
     assert!(config.chooser_ipc);
+    assert!(config.chooser_regions);
     assert_eq!(config.chooser_timeout_ms, 30_000);
     assert!(!config.restore);
     assert!(!config.remember_default);
