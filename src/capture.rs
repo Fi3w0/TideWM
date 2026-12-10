@@ -743,6 +743,17 @@ impl Tide {
             elements.extend(ripple_layers.below_all);
             [0.05, 0.05, 0.05, 1.0]
         };
+        // Captures show what the monitor shows, so an active output shader
+        // processes the frame first (offscreen, before the capture bind).
+        let pixels = (size.w, size.h).into();
+        crate::backend::output_shader::apply_to_capture(
+            self,
+            renderer,
+            &output,
+            &mut elements,
+            pixels,
+            locked,
+        );
         let Some(mut target) = bind_capture_target(renderer, &mut direct_dmabuf, &mut texture)
         else {
             fail!(completion, CaptureFailureReason::Unknown);

@@ -62,7 +62,8 @@ impl OutputPacing {
             .flatten();
         let animating = placements
             .as_deref()
-            .is_some_and(|placements| state.output_has_active_animation(output, placements));
+            .is_some_and(|placements| state.output_has_active_animation(output, placements))
+            || state.output_shader_animated(output);
         let border = placements
             .as_deref()
             .and_then(|placements| state.border_step_delay(output, placements));

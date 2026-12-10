@@ -82,6 +82,9 @@ struct WinitOutput {
     /// same class of bug `backend/udev.rs`'s per-surface `dirty` flag
     /// exists to avoid for its multiple CRTCs.
     dirty: bool,
+    /// Offscreen frame of this output's `scope = output` shader; empty
+    /// while no effect is active here.
+    shader: crate::visual::output_shader::OutputShaderPass,
 }
 
 /// Sends this output's frame callbacks after a nested frame was drawn from
@@ -108,7 +111,7 @@ pub(crate) fn finish_nested_frame(
     state.send_window_frames(output, state.start_time.elapsed(), scene);
     state.send_layer_frames(output, state.start_time.elapsed(), render_states);
     state.note_border_frame(output, drawn);
-    state.output_has_active_animation(output, scene)
+    state.output_has_active_animation(output, scene) || state.output_shader_animated(output)
 }
 
 pub fn init_winit(
@@ -190,6 +193,7 @@ pub fn init_winit(
             winit_evt,
             damage_tracker,
             dirty: true,
+            shader: crate::visual::output_shader::OutputShaderPass::new(state.start_time),
         });
     }
 
@@ -343,7 +347,7 @@ pub fn init_winit(
                 let render_result = {
                     // Build the whole scene before the visible bind. Tab frost,
                     // like window and layer frost, uses an offscreen target.
-                    let elements = if locked {
+                    let mut elements = if locked {
                         state
                             .lock_render_elements(&entry.output, entry.backend.renderer())
                             .into_iter()
@@ -512,6 +516,20 @@ pub fn init_winit(
 
                         elements
                     };
+                    // An active output shader replaces the frame with one
+                    // shader element, drawn offscreen before the visible bind.
+                    let shader_scene =
+                        super::output_shader::output_pixels(&entry.output).and_then(|pixels| {
+                            super::output_shader::apply(
+                                &mut entry.shader,
+                                state,
+                                entry.backend.renderer(),
+                                &entry.output,
+                                &mut elements,
+                                pixels,
+                                false,
+                            )
+                        });
                     let (renderer, mut framebuffer) = match entry.backend.bind() {
                         Ok(bound) => bound,
                         Err(err) => {
@@ -539,6 +557,10 @@ pub fn init_winit(
                                     &mut result.states,
                                 );
                             }
+                            super::output_shader::merge_scene_states(
+                                &mut result.states,
+                                shader_scene,
+                            );
                             result
                         })
                 };

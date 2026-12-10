@@ -256,6 +256,9 @@ struct SurfaceData {
     /// Generation of the check that gives the arming client buffer back,
     /// while one is waiting (`udev_async_release.rs`).
     async_release_check_pending: Option<u64>,
+    /// Offscreen frame of this output's `scope = output` shader; empty
+    /// while no effect is active here.
+    output_shader: crate::visual::output_shader::OutputShaderPass,
 }
 
 struct DeviceData {
@@ -1912,6 +1915,7 @@ fn create_surface_in_mode(
         vrr_commit: super::vrr_commit::VrrCommit::default(),
         async_state,
         async_release_check_pending: None,
+        output_shader: crate::visual::output_shader::OutputShaderPass::new(state.start_time),
     })
 }
 
@@ -2561,6 +2565,22 @@ fn render_surface(
     elements.extend(lock_elements.into_iter().map(OutputRenderElements::Lock));
     elements.extend(ripple_layers.below_all);
 
+    // An active output shader replaces the frame with one shader element
+    // (the hardware cursor stays apart), which keeps client buffers off
+    // direct scanout and async flips for as long as it is on.
+    let shader_scene = super::output_shader::output_pixels(output).and_then(|size| {
+        super::output_shader::apply(
+            &mut surface.output_shader,
+            state,
+            renderer,
+            output,
+            &mut elements,
+            size,
+            true,
+        )
+    });
+    let output_shaded = shader_scene.is_some();
+
     let render_start = Instant::now();
     sample.scene = render_start
         .duration_since(frame_start)
@@ -2585,6 +2605,7 @@ fn render_surface(
         .as_ref()
         .is_some_and(|gpu| gpu.drm_capabilities.supports_atomic_async_flip());
     let tearing_requested = atomic_async_supported
+        && super::output_shader::allows_direct_scanout(output_shaded)
         && fullscreen_surface
             .as_ref()
             .is_some_and(|surface| state.tearing_enabled_for_surface(&output.name(), surface));
@@ -2731,6 +2752,7 @@ fn render_surface(
         .map(Element::id);
     sample.fullscreen = fullscreen_surface
         .as_ref()
+        .filter(|_| super::output_shader::allows_direct_scanout(output_shaded))
         .zip(output_phys)
         .map(|(fs_surface, phys)| {
             super::perf::scanout_blocker(
@@ -2801,6 +2823,7 @@ fn render_surface(
                 sample.fence_exportable = element.sync.is_exportable();
             }
             super::presentation::report_surface_identities(&elements, &mut render_result.states);
+            super::output_shader::merge_scene_states(&mut render_result.states, shader_scene);
             // KMS can consume the renderer's fence directly on the normal
             // path. If Smithay says it cannot, wait for the swapchain image
             // here before handing it to KMS. Niri, DriftWM and Smithay's own
