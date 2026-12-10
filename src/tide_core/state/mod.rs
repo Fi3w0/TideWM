@@ -319,10 +319,8 @@ pub struct Tide {
     /// per-frame whether the render call sites actually draw it, this
     /// field just holds the texture so it isn't rebuilt every time.
     pub welcome_hint: Option<crate::welcome::WelcomeHint>,
-    last_config_event: Instant,
-    /// When the latest config reload began; see `config_debounce.rs`.
-    last_config_reload: Instant,
-    config_reload_timer_armed: bool,
+    /// Watcher event and reload bookkeeping; see `config_debounce.rs`.
+    config_debounce: config_debounce::ConfigDebounce,
     /// A reload asked for an engine switch the session refused; retried until
     /// it lands, is replaced, or times out (`engine_retry.rs`).
     engine_retry: Option<engine_retry::EngineRetry>,

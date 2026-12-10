@@ -145,8 +145,8 @@ impl Tide {
         // event it was waiting for (`config_debounce.rs`). A failed reload
         // applied nothing, so it puts the old stamp back and the pending
         // watcher reload still runs.
-        let previous_reload_stamp = self.last_config_reload;
-        self.last_config_reload = Instant::now();
+        let previous_reload_stamp = self.config_debounce.reload;
+        self.config_debounce.reload = Instant::now();
         self.sync_tide();
         let outcome = match Config::reload_staged(&self.tide) {
             Ok((staged_lua, mut new_config, mut warnings)) => {
@@ -548,7 +548,7 @@ impl Tide {
             }
             Err(err) => {
                 tracing::warn!(%err, "Failed to reload config, keeping the previous one");
-                self.last_config_reload = previous_reload_stamp;
+                self.config_debounce.reload = previous_reload_stamp;
                 // "Config error {err}" (no colon) rather than "Config
                 // error: {err}" -- err already starts with "in file ... at
                 // line N: ...", matching Hyprland's own on-screen config

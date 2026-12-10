@@ -15,6 +15,27 @@ use super::Tide;
 /// The event stream must be quiet this long before the reload runs.
 pub(super) const QUIET: Duration = Duration::from_millis(150);
 
+/// The debounce's state, one field on `Tide`.
+pub(super) struct ConfigDebounce {
+    /// The latest relevant filesystem event.
+    pub(super) event: Instant,
+    /// When the latest reload began, by any route.
+    pub(super) reload: Instant,
+    /// A trailing-reload timer is registered with the event loop.
+    pub(super) timer_armed: bool,
+}
+
+impl Default for ConfigDebounce {
+    fn default() -> Self {
+        let long_ago = Instant::now() - Duration::from_secs(1);
+        Self {
+            event: long_ago,
+            reload: long_ago,
+            timer_armed: false,
+        }
+    }
+}
+
 /// Whether a reload that began at `last_reload` already read the files after
 /// the latest filesystem event at `last_event`. Such a reload saw the final
 /// content, so a debounced reload for that event would find nothing new.
@@ -31,20 +52,20 @@ impl Tide {
     /// bound action) already ran after the last event, the trailing reload
     /// is skipped: it would only parse the same files again.
     pub fn note_config_event(&mut self) {
-        self.last_config_event = Instant::now();
-        if self.config_reload_timer_armed {
+        self.config_debounce.event = Instant::now();
+        if self.config_debounce.timer_armed {
             return;
         }
-        self.config_reload_timer_armed = true;
+        self.config_debounce.timer_armed = true;
         let result = self.loop_handle.insert_source(
             Timer::from_duration(QUIET),
             move |_, _, state: &mut Tide| {
-                let elapsed = state.last_config_event.elapsed();
+                let elapsed = state.config_debounce.event.elapsed();
                 if elapsed < QUIET {
                     return TimeoutAction::ToDuration(QUIET - elapsed);
                 }
-                state.config_reload_timer_armed = false;
-                if reload_covers_event(state.last_config_reload, state.last_config_event) {
+                state.config_debounce.timer_armed = false;
+                if reload_covers_event(state.config_debounce.reload, state.config_debounce.event) {
                     tracing::debug!("Config reload already ran after the last file event");
                 } else {
                     state.reload_config();
@@ -53,7 +74,7 @@ impl Tide {
             },
         );
         if let Err(err) = result {
-            self.config_reload_timer_armed = false;
+            self.config_debounce.timer_armed = false;
             tracing::warn!(%err, "Failed to register config debounce timer; reloading immediately");
             self.reload_config();
         }
@@ -105,21 +126,21 @@ mod tests {
         let settle = QUIET * 3;
 
         // 1. A burst of events 100ms apart is one reload, after the last.
-        let before = state.last_config_reload;
+        let before = state.config_debounce.reload;
         state.note_config_event();
         run_for(&mut event_loop, &mut state, Duration::from_millis(40));
-        assert_eq!(state.last_config_reload, before, "reloaded mid-burst");
+        assert_eq!(state.config_debounce.reload, before, "reloaded mid-burst");
         state.note_config_event();
-        let second_event = state.last_config_event;
+        let second_event = state.config_debounce.event;
         run_for(&mut event_loop, &mut state, settle);
-        let burst_reload = state.last_config_reload;
+        let burst_reload = state.config_debounce.reload;
         assert!(
             burst_reload >= second_event + QUIET,
             "the reload must wait for the stream to go quiet"
         );
         run_for(&mut event_loop, &mut state, settle);
         assert_eq!(
-            state.last_config_reload, burst_reload,
+            state.config_debounce.reload, burst_reload,
             "a second reload ran"
         );
 
@@ -127,16 +148,19 @@ mod tests {
         // trailing reload instead of being followed by a redundant one.
         state.note_config_event();
         state.reload_config();
-        let explicit = state.last_config_reload;
+        let explicit = state.config_debounce.reload;
         run_for(&mut event_loop, &mut state, settle);
-        assert_eq!(state.last_config_reload, explicit, "a redundant reload ran");
-        assert!(!state.config_reload_timer_armed);
+        assert_eq!(
+            state.config_debounce.reload, explicit,
+            "a redundant reload ran"
+        );
+        assert!(!state.config_debounce.timer_armed);
 
         // 3. A later event is not swallowed by the earlier explicit reload.
         state.note_config_event();
         run_for(&mut event_loop, &mut state, settle);
         assert!(
-            state.last_config_reload > explicit,
+            state.config_debounce.reload > explicit,
             "the new event was lost"
         );
 
@@ -147,15 +171,15 @@ mod tests {
             std::process::id()
         ));
         std::fs::write(&broken, "gaps = {\n").unwrap();
-        let settled = state.last_config_reload;
+        let settled = state.config_debounce.reload;
         state.note_config_event();
         let result = state.load_config_file(broken.to_str().unwrap());
         std::fs::remove_file(&broken).unwrap();
         assert!(result.is_err(), "the broken file must fail to load");
-        assert_eq!(state.last_config_reload, settled, "a failure stamped");
+        assert_eq!(state.config_debounce.reload, settled, "a failure stamped");
         run_for(&mut event_loop, &mut state, settle);
         assert!(
-            state.last_config_reload > settled,
+            state.config_debounce.reload > settled,
             "the failed reload swallowed the watcher reload"
         );
     }
