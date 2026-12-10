@@ -798,8 +798,9 @@ zooming or panning cannot reveal another monitor's windows. Set
 `shared_canvas = true` to let cameras view windows from the same shared world,
 including deliberate travel into another monitor's region. Screen-pinned
 windows always remain exclusive to their pinned monitor. Moving a camera
-never moves or resizes a window. Reefs are named local BSP
-tiling zones, not pages, and bookmarks are named camera return points. The
+never moves or resizes a window. A new window opens beside the focused
+one (`placement = beside`) instead of dividing an existing area. Reefs are
+named local BSP tiling zones you put windows into on purpose, not pages, and bookmarks are named camera return points. The
 optional camera-anchored guide field moves and scales with the world, so empty
 travel remains legible instead of looking like windows sliding over a fixed
 wallpaper. Pointer hit-testing and client pointer coordinates follow the same
@@ -881,6 +882,7 @@ ocean {
 | --- | --- | --- | --- |
 | `shared_canvas` | boolean | `false` | Independent monitor membership by default. `true` lets cameras reveal windows from other monitors. Reloads live; screen pins always remain exclusive. |
 | `freeform_windows` | boolean | `true` | In Ocean, beginning the configured move/resize gesture on a reef tile detaches it at the same world rectangle and continues as a free zoom-aware drag. `toggle-floating` can tile it into a reef again. `false` retains tile swap/split resize behavior. With the default `smart_tiling = true`, a modifier-left drag of a tile is still a smart-tiling swap and only the modifier-right drag detaches it into a free resize; with `smart_tiling = false`, the modifier-left drag detaches and moves it. |
+| `placement` | `beside` \| `reef` | `beside` | Where a newly mapped window goes. `beside` opens it as a free window next to the focused window, or the cluster of windows it touches, at the size the client asked for (half the output wide and 60 % high when it has none). Nothing else moves or shrinks, so the canvas grows instead of filling up. The spot is the first free one in this order: the focused window's right side, below, left, above, each top- or left-aligned and then bottom- or right-aligned, a `gaps` distance away, then the same sides of the other windows in its cluster. A spot that is fully on screen wins over one that is not; if the camera cannot see the focused window, or nothing is focused, the window opens in the centre of the view (or beside the window nearest the centre when that is taken). The camera moves only if the new window ends up off screen. Dialogs still open centred on their parent, and `rule { float }`, `position` and `size` apply as usual. `reef` keeps the older behaviour: every new window is tiled into the nearest reef, which divides its area. A `rule { tile = true }` tiles one window either way, and `toggle-floating` moves a window into or out of a reef at any time. Hot-reloadable, read when a window maps. |
 | `smart_tiling` | boolean | `true` | Keeps modifier-left drags of tiled Ocean windows in the reef for tile-to-tile swaps, and reattaches a floating window released close to an existing tile. The dragged window lifts out and follows the pointer, and the tile it would swap into on release gets an active-border magnet highlight. When `freeform_windows` is also on, `smart_tiling` decides the modifier-left drag of a reef tile (a swap, not a detach); `freeform_windows` then applies to the modifier-right drag. |
 | `smart_tiling_preserve_size` | boolean | `true` | Keeps the floating window's current size after smart reattachment. The window remains a member of the reef tiling tree while its custom size is rendered around its tile slot. |
 | `canvas_pan_button` | `left` \| `middle` \| `right` \| `none` | `left` | Button that directly drags genuinely empty Ocean canvas. `none` disables mouse camera grabbing and reserves no button. Layer surfaces and windows keep their clicks. |
