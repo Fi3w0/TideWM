@@ -1509,6 +1509,16 @@ impl Tide {
         }
     }
 
+    /// `refocus_after_hide` for `surface`, which just left the view of
+    /// `output_name`, but only when it held keyboard focus. Moving a window
+    /// the user is not on (a scoped action, `on app=x: move-to-workspace:3`)
+    /// must not take focus from wherever the user is.
+    pub(super) fn refocus_after_moving_away(&mut self, surface: &WlSurface, output_name: &str) {
+        if self.focused_window_surface().as_ref() == Some(surface) {
+            self.refocus_after_hide(output_name);
+        }
+    }
+
     /// Reassigns keyboard focus to the first mapped window on `output_name`,
     /// or clears focus if there is none -- `unmap_elem` never touches
     /// keyboard focus itself, so without this a window that was just hidden
@@ -1783,7 +1793,7 @@ impl Tide {
     /// Pinned windows follow the view and are never hidden. Scroll keeps
     /// windows of other workspaces mapped in `Space`, so being mapped does
     /// not mean being visible.
-    fn on_hidden_workspace(&self, surface: &WlSurface) -> bool {
+    pub(crate) fn on_hidden_workspace(&self, surface: &WlSurface) -> bool {
         self.workspace_owner(surface)
             .is_some_and(|(output_name, workspace)| {
                 self.spatial

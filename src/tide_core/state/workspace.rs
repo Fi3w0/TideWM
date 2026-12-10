@@ -1026,7 +1026,7 @@ impl Tide {
                     }
                     self.space.unmap_elem(&window);
                 }
-                self.refocus_after_hide(&output);
+                self.refocus_after_moving_away(surface, &output);
             } else if current != active && workspace == active {
                 // Entering the visible workspace: show it at its saved rect.
                 // (`current != active` is what tells this case apart from
@@ -1084,7 +1084,7 @@ impl Tide {
             // Hide the departing tile before filling its active-tree slot.
             self.space.unmap_elem(&window);
             self.retile();
-            self.refocus_after_hide(&output);
+            self.refocus_after_moving_away(surface, &output);
         } else {
             // Retile maps the target only when its new workspace is active.
             self.retile();

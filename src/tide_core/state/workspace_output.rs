@@ -184,7 +184,7 @@ impl Tide {
             if current == from_active {
                 self.space.unmap_elem(&window);
                 self.retile();
-                self.refocus_after_hide(&from_name);
+                self.refocus_after_moving_away(surface, &from_name);
             } else {
                 self.retile();
             }
@@ -247,7 +247,7 @@ impl Tide {
             self.space.unmap_elem(&window);
         }
         if current == from_active {
-            self.refocus_after_hide(&from_name);
+            self.refocus_after_moving_away(surface, &from_name);
         }
         self.refresh_ext_workspaces();
         self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged {
