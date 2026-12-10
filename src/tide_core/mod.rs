@@ -21,6 +21,7 @@ pub(crate) mod ipc_binds;
 pub(crate) mod ipc_devices;
 #[cfg(test)]
 mod ipc_doc_tests;
+mod ipc_pick;
 mod ipc_snapshots;
 pub(crate) mod layout;
 pub(crate) mod media_activity;
@@ -33,6 +34,7 @@ pub(crate) mod perf_output;
 pub(crate) mod placement;
 pub(crate) mod redraw;
 pub(crate) mod redraw_sources;
+pub(crate) mod region_pick;
 pub(crate) mod scroll;
 pub(crate) mod shader_presets;
 #[cfg(test)]

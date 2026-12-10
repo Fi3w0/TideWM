@@ -466,6 +466,19 @@ fn pick_color_parses_with_an_optional_timeout_and_rejects_bad_ones() {
 }
 
 #[test]
+fn pick_region_parses_like_the_other_picks() {
+    match serde_json::from_str(r#"{"request":"pick-region","timeout_ms":5000}"#).unwrap() {
+        Request::PickRegion {
+            timeout_ms: Some(5000),
+        } => {}
+        other => panic!("expected PickRegion with a timeout, got {other:?}"),
+    }
+    assert!(
+        serde_json::from_str::<Request>(r#"{"request":"pick-region","timeout_ms":-1}"#).is_err()
+    );
+}
+
+#[test]
 fn subscribe_with_explicit_filter_round_trips() {
     let parsed: Request =
         serde_json::from_str(r#"{"request":"subscribe","events":["workspace","focus"]}"#).unwrap();

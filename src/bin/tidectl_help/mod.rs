@@ -63,6 +63,8 @@ DIAGNOSTICS:
     pick-window [--timeout <s>]  click a window to print it; Escape cancels
     pick-color [--timeout <s>]   click to print the on-screen pixel color;
                         Escape cancels
+    pick-region [--timeout <s>]  drag a rectangle on one output and print
+                        `OUTPUT X Y W H` (logical, output-local); Escape cancels
     ebb stats [--json]     show Ebb resource history and warnings
     ebb run [--deep]       queue a safe cache pass
     ebb init [--config <path>] create ebb.wave and add its include

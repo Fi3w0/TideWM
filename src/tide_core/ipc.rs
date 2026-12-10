@@ -65,44 +65,9 @@ impl ConnectionLease {
     }
 }
 
-/// What a waiting pick answers with when the click comes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PickKind {
-    /// `pick-window`: the window under the click.
-    Window,
-    /// `pick-color`: the composited pixel under the click.
-    Color,
-}
-
-/// A `pick-window` or `pick-color` request waiting for its click. One at a
-/// time; a newer request of either kind replaces the waiting one.
-pub(crate) struct WindowPick {
-    pub(crate) kind: PickKind,
-    pub(crate) stream: UnixStream,
-    pub(crate) _connection_lease: ConnectionLease,
-    pub(crate) timer: Option<RegistrationToken>,
-}
-
-impl WindowPick {
-    /// Writes the one reply line, which ends the request. A client that
-    /// cannot take one short line into an empty socket buffer has gone, and
-    /// there is nobody to retry for.
-    pub(crate) fn reply(mut self, result: Result<serde_json::Value, &str>) {
-        let reply = match result {
-            Ok(data) => json!({ "ok": true, "data": data }),
-            Err(error) => json!({ "ok": false, "error": error }),
-        };
-        let mut line = serde_json::to_vec(&reply).unwrap_or_default();
-        line.push(b'\n');
-        let _ = self.stream.set_nonblocking(true);
-        if let Err(error) = self.stream.write_all(&line) {
-            tracing::debug!(%error, "pick reply not delivered");
-        }
-    }
-}
-
-pub(crate) const PICK_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
-pub(crate) const PICK_MAX_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) use super::ipc_pick::{
+    client_gone, reply_once, PickKind, WindowPick, PICK_DEFAULT_TIMEOUT, PICK_MAX_TIMEOUT,
+};
 
 /// The `windows` entry for one surface, for replies built outside this file.
 pub(crate) fn window_entry(
@@ -203,6 +168,11 @@ enum Request {
     /// the output's real scale. Same wait and cancel rules as `PickWindow`,
     /// except that cancelling or timing out answers null.
     PickColor {
+        timeout_ms: Option<u64>,
+    },
+    /// Answers with the rectangle the user drags on one output. Same wait
+    /// and cancel rules as `PickWindow`; Enter or the release accepts.
+    PickRegion {
         timeout_ms: Option<u64>,
     },
     EbbRun {
@@ -971,6 +941,22 @@ fn register_connection(
                             }
                             finish!();
                         }
+                        Ok(Request::PickRegion { timeout_ms }) => {
+                            let pick_lease = lease
+                                .take()
+                                .expect("IPC request lease must exist until conversion");
+                            match stream.try_clone() {
+                                Ok(stream) => state.begin_ipc_region_pick(
+                                    stream,
+                                    pick_lease,
+                                    timeout_ms.map(Duration::from_millis),
+                                ),
+                                Err(err) => {
+                                    tracing::warn!(%err, "Failed to clone IPC pick stream")
+                                }
+                            }
+                            finish!();
+                        }
                         _ => {
                             let payload = response_payload(&line, state);
                             match stream.try_clone() {
@@ -1341,6 +1327,10 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
         Request::PickColor { .. } => json!({
             "ok": false,
             "error": "pick-color must be its own request",
+        }),
+        Request::PickRegion { .. } => json!({
+            "ok": false,
+            "error": "pick-region must be its own request",
         }),
         Request::Subscribe { .. } => json!({
             "ok": false,

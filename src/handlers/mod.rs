@@ -508,6 +508,10 @@ mod kde_decoration_test;
 mod pick_color_test;
 
 #[cfg(test)]
+#[path = "pick_region_test.rs"]
+mod pick_region_test;
+
+#[cfg(test)]
 #[path = "output_management_test.rs"]
 mod output_management_test;
 

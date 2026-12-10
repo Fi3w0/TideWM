@@ -132,6 +132,11 @@ impl Tide {
             // A token is only worth offering when restore is on.
             persist: prompt.persist && self.config.screencast.restore,
             remember: self.config.screencast.remember_default,
+            // Any request that allows monitors can share part of one.
+            region: choices.iter().any(|choice| {
+                choice.source_type == MONITOR
+                    && matches!(choice.source, ScreencastSource::Output(_))
+            }),
         };
         let texts = self.picker_card_texts(&choices, &mut apps);
         let picker = SourcePicker::new(setup, choices, texts, response);
@@ -202,6 +207,11 @@ impl Tide {
         match action {
             PickerAction::None => {}
             PickerAction::Redraw => self.request_redraw(),
+            PickerAction::PickRegion => {
+                if !self.begin_picker_region_pick() {
+                    self.request_redraw();
+                }
+            }
             PickerAction::Share | PickerAction::Cancel => {
                 if let Some(mut picker) = self.screencast_picker.take() {
                     picker.finish(action == PickerAction::Share);

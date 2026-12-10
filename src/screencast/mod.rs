@@ -35,6 +35,7 @@ mod global_shortcuts_session;
 mod icon_theme;
 pub(crate) mod ipc;
 mod picker;
+mod picker_region;
 mod picker_thumbs;
 mod pipewire_thread;
 mod portal;

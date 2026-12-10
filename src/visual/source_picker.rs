@@ -25,7 +25,9 @@ mod grid;
 pub(crate) mod icon;
 mod model;
 mod paint;
+mod region;
 mod shadow;
+mod tabs;
 mod thumb;
 
 use std::{
@@ -53,10 +55,7 @@ use smithay::{
 
 use crate::{
     backend::udev::OutputRenderElements,
-    screencast::{
-        chooser::{MONITOR, VIRTUAL},
-        PickResponse, ScreencastFrame, ScreencastSource, SourceChoice,
-    },
+    screencast::{chooser::MONITOR, PickResponse, ScreencastFrame, ScreencastSource, SourceChoice},
 };
 use geometry::{ItemKind, Layout, Rect, TabSpec};
 use icon::AppIcon;
@@ -91,6 +90,8 @@ pub(crate) struct PickerSetup {
     /// Show the remember switch, and whether it starts on.
     pub(crate) persist: bool,
     pub(crate) remember: bool,
+    /// Offer the "part of a screen" button.
+    pub(crate) region: bool,
 }
 
 /// Whether a source's live preview could be made.
@@ -123,6 +124,8 @@ pub(crate) enum PickerAction {
     Redraw,
     Share,
     Cancel,
+    /// Hide the picker and run the region drag (`state::region_pick`).
+    PickRegion,
 }
 
 /// A memory buffer with its size in pixels.
@@ -153,6 +156,9 @@ pub(crate) struct SourcePicker {
     /// Window cards' icon badges at `scale`, by choice.
     badges: HashMap<usize, Pixels>,
     dims: HashMap<String, SolidColorBuffer>,
+    /// The picked region's outline on its monitor, and the selection
+    /// before the region button took it.
+    region: region::RegionState,
     response: Option<PickResponse>,
 }
 
@@ -163,7 +169,7 @@ impl SourcePicker {
         texts: Vec<CardText>,
         response: PickResponse,
     ) -> Self {
-        let tabs = build_tabs(&choices, texts);
+        let tabs = tabs::build_tabs(&choices, texts, setup.region);
         let app_name = crate::text::bounded_text(setup.app_name.trim(), MAX_NAME);
         let toggle = setup.persist.then(|| format!("Remember for {app_name}"));
         let specs: Vec<TabSpec<'_>> = tabs
@@ -206,6 +212,7 @@ impl SourcePicker {
             shadow,
             badges: HashMap::new(),
             dims: HashMap::new(),
+            region: region::RegionState::default(),
             response: Some(response),
         };
         picker.rebuild();
@@ -259,6 +266,7 @@ impl SourcePicker {
             .and_then(|(tab, index)| tab.entries.get(index));
         match entry {
             Some(entry) if entry.kind == ItemKind::Virtual => "Share virtual screen".to_string(),
+            Some(entry) if entry.kind == ItemKind::Region => self.region_share_label(),
             Some(entry) => crate::text::bounded_prefixed("Share ", &entry.title, MAX_NAME),
             None => "Share".to_string(),
         }
@@ -271,6 +279,7 @@ impl SourcePicker {
                 self.rebuild();
                 PickerAction::Redraw
             }
+            Outcome::Share if self.region_unpicked() => self.start_region(self.model.selection()),
             Outcome::Share => PickerAction::Share,
             Outcome::Cancel => PickerAction::Cancel,
         }
@@ -309,7 +318,12 @@ impl SourcePicker {
     }
 
     pub(crate) fn press(&mut self, global: (f64, f64), now: Instant) -> PickerAction {
-        let outcome = self.model.press(&self.layout, self.to_local(global), now);
+        let local = self.to_local(global);
+        let (on_region, before) = (self.region_hit(local), self.model.selection());
+        let outcome = self.model.press(&self.layout, local, now);
+        if on_region {
+            return self.start_region(before);
+        }
         self.apply(outcome)
     }
 
@@ -358,7 +372,7 @@ impl SourcePicker {
         tab.entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| entry.kind != ItemKind::Virtual)
+            .filter(|(_, entry)| !matches!(entry.kind, ItemKind::Virtual | ItemKind::Region))
             .filter_map(|(index, entry)| {
                 let rect = self
                     .layout
@@ -504,7 +518,8 @@ impl SourcePicker {
         if changed {
             self.rebuild();
         }
-        let mut elements = badges;
+        let mut elements = self.region_outline(scale, alpha);
+        elements.extend(badges);
         elements.extend(thumbs);
         let panel = self.layout.panel;
         let ((shadow, shadow_pixels), shadow_rect) = &self.shadow;
@@ -571,70 +586,6 @@ fn whole(
         Kind::Unspecified,
     )
     .ok()
-}
-
-/// Screens (the monitors left to right as they sit on the desk, then the
-/// virtual screen) and Windows; a request that offers only one of them
-/// gets a single tab. A region option would join the Screens tab here
-/// once region sharing exists; until then there is no button for it.
-fn build_tabs(choices: &[SourceChoice], mut texts: Vec<CardText>) -> Vec<Tab> {
-    texts.resize_with(choices.len(), || CardText {
-        title: String::new(),
-        detail: String::new(),
-        icon: None,
-        desk: None,
-    });
-    let mut screens = Vec::new();
-    let mut virtuals = Vec::new();
-    let mut windows = Vec::new();
-    for (index, (choice, text)) in choices.iter().zip(texts).enumerate() {
-        let (kind, list) = match choice.source_type {
-            MONITOR => {
-                // A monitor with no known place goes after the others.
-                let desk = text.desk.map_or(
-                    Rect::new(
-                        i32::MAX / 4 + index as i32,
-                        0,
-                        choice.width.max(1) as i32,
-                        choice.height.max(1) as i32,
-                    ),
-                    |rect| Rect::new(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h),
-                );
-                (ItemKind::Monitor(desk), &mut screens)
-            }
-            VIRTUAL => (ItemKind::Virtual, &mut virtuals),
-            _ => (ItemKind::Card, &mut windows),
-        };
-        list.push(Entry {
-            choice: index,
-            kind,
-            title: text.title,
-            detail: text.detail,
-            icon: text.icon,
-        });
-    }
-    screens.sort_by_key(|entry| match entry.kind {
-        ItemKind::Monitor(rect) => (rect.x, rect.y),
-        _ => (i32::MAX, i32::MAX),
-    });
-    // Windows come out of a hash map; keep their order stable.
-    windows.sort_by_key(|entry| match choices[entry.choice].source {
-        ScreencastSource::Window(id) => id,
-        _ => u64::MAX,
-    });
-    screens.extend(virtuals);
-    [("Screens", screens), ("Windows", windows)]
-        .into_iter()
-        .filter(|(_, entries)| !entries.is_empty())
-        .map(|(label, entries)| Tab {
-            label,
-            count: entries
-                .iter()
-                .filter(|entry| entry.kind != ItemKind::Virtual)
-                .count(),
-            entries,
-        })
-        .collect()
 }
 
 #[cfg(test)]

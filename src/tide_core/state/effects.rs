@@ -18,13 +18,37 @@ use smithay::{
 use super::{selected_glass_mode, surface_shader, KeyboardFocusTarget, SessionLock, Tide};
 
 impl Tide {
-    /// The screen-share picker on `output`: its live thumbnails, then the
-    /// panel. Empty without the picker or under a lock.
+    /// The modal overlays on `output`: the region drag while one runs (it
+    /// hides a screen-share picker waiting under it), otherwise the picker
+    /// with its live thumbnails, then the panel. Empty under a lock.
     pub(crate) fn screencast_picker_elements(
         &mut self,
         output: &Output,
         renderer: &mut GlesRenderer,
     ) -> Vec<crate::backend::udev::OutputRenderElements> {
+        if let Some(pick) = self.region_pick.as_ref() {
+            let geometry = self.space.output_geometry(output);
+            let (true, Some(geometry)) =
+                (matches!(self.session_lock, SessionLock::Unlocked), geometry)
+            else {
+                return Vec::new();
+            };
+            let selection = pick
+                .drag
+                .as_ref()
+                .filter(|drag| drag.output == output.name())
+                .map(|drag| drag.rect())
+                .filter(|rect| rect.size.w > 0 && rect.size.h > 0);
+            let view = crate::region_overlay::RegionView {
+                output: output.name(),
+                size: (geometry.size.w, geometry.size.h),
+                scale: output.current_scale().fractional_scale(),
+                selection,
+            };
+            return self
+                .region_overlay
+                .elements(renderer, &view, &self.config.region_picker);
+        }
         #[cfg(feature = "screencast")]
         {
             self.screencast_picker_frame(output, renderer)
@@ -39,7 +63,7 @@ impl Tide {
     /// `refresh_scroll_pointer_focus` before a button, except under the
     /// modal picker, where no client may get the pointer back.
     pub(crate) fn refresh_scroll_pointer_focus_unless_modal(&mut self) {
-        if !self.screencast_picker_open() {
+        if !self.screencast_picker_open() && self.region_pick.is_none() {
             self.refresh_scroll_pointer_focus();
         }
     }

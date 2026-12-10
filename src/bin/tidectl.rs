@@ -36,6 +36,7 @@ mod tidectl_overview;
 #[cfg(test)]
 mod tidectl_parse_tests;
 mod tidectl_perf;
+mod tidectl_picks;
 mod tidectl_screencast;
 mod tidectl_shader;
 mod tidectl_shortcuts;
@@ -237,7 +238,7 @@ fn main() {
         cmd_subscribe(&socket, socket_override.is_none(), &args[1..]);
     }
 
-    if args[0] == "ebb" || args[0] == "pick-color" {
+    if matches!(args[0].as_str(), "ebb" | "pick-color" | "pick-region") {
         json_output |= args[1..].iter().any(|arg| arg == "--json" || arg == "-j");
         args.retain(|arg| arg != "--json" && arg != "-j");
     }
@@ -875,7 +876,7 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "workspaces" => Ok(json!({ "request": "workspaces" })),
         "windows" => Ok(json!({ "request": "windows" })),
         "focused-window" | "focused" => Ok(json!({ "request": "focused-window" })),
-        "pick-window" | "pick-color" => {
+        "pick-window" | "pick-color" | "pick-region" => {
             let command = args[0].as_str();
             match rest {
                 [] => Ok(json!({ "request": command })),
@@ -1044,10 +1045,9 @@ fn connect_with_timeout(socket_path: &Path) -> std::io::Result<UnixStream> {
 
 fn send_request(socket_path: &Path, request: &Value) -> std::io::Result<Value> {
     let mut stream = connect_with_timeout(socket_path)?;
-    // `pick-window` and `pick-color` answer when the user clicks, so wait as
-    // long as the compositor will (its default is 30 s) plus a margin.
-    let read_timeout = if request["request"] == "pick-window" || request["request"] == "pick-color"
-    {
+    // A pick answers when the user acts: wait as long as the compositor, plus a margin.
+    let pick = ["pick-window", "pick-color", "pick-region"];
+    let read_timeout = if pick.iter().any(|name| request["request"] == *name) {
         Duration::from_millis(request["timeout_ms"].as_u64().unwrap_or(30_000)) + IPC_IO_TIMEOUT
     } else {
         IPC_IO_TIMEOUT
@@ -1195,7 +1195,8 @@ fn print_response(command: &str, data: &Value) {
         }
         "pick-window" if data.is_null() => println!("(no window there)"),
         "pick-window" => print_window(data),
-        "pick-color" => println!("{}", picked_color_line(data)),
+        "pick-color" => println!("{}", tidectl_picks::picked_color_line(data)),
+        "pick-region" => println!("{}", tidectl_picks::picked_region_line(data)),
         "active-mode" => match data.as_str() {
             Some(name) => println!("{name}"),
             None => println!("(none, base keybinds active)"),
@@ -1346,26 +1347,6 @@ fn print_windows(data: &Value) {
     for w in windows {
         print_window(w);
     }
-}
-
-/// `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`: hex, the channels,
-/// and the output with the physical pixel that was read.
-fn picked_color_line(data: &Value) -> String {
-    if data.is_null() {
-        return "(no color picked)".into();
-    }
-    let channel = |name: &str| data[name].as_u64().unwrap_or(0);
-    format!(
-        "{}  rgba({}, {}, {}, {})  {} @ {},{}",
-        data["hex"].as_str().unwrap_or("?"),
-        channel("r"),
-        channel("g"),
-        channel("b"),
-        channel("a"),
-        data["output"].as_str().unwrap_or("?"),
-        data["physical_x"],
-        data["physical_y"],
-    )
 }
 
 fn print_window(w: &Value) {
@@ -1592,10 +1573,13 @@ mod tests {
             "r": 30, "g": 32, "b": 48, "a": 255, "hex": "#1e2030",
         });
         assert_eq!(
-            picked_color_line(&picked),
+            tidectl_picks::picked_color_line(&picked),
             "#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567"
         );
-        assert_eq!(picked_color_line(&Value::Null), "(no color picked)");
+        assert_eq!(
+            tidectl_picks::picked_color_line(&Value::Null),
+            "(no color picked)"
+        );
     }
 
     #[test]

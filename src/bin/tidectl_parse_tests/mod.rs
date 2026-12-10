@@ -299,6 +299,25 @@ fn pick_window_rejects_a_missing_value_or_extra_words() {
 }
 
 #[test]
+fn pick_region_takes_the_same_bounded_timeout() {
+    assert_eq!(
+        build_request(&args(&["pick-region"])).unwrap(),
+        serde_json::json!({"request":"pick-region"})
+    );
+    assert_eq!(
+        build_request(&args(&["pick-region", "--timeout", "60"])).unwrap(),
+        serde_json::json!({"request":"pick-region","timeout_ms":60000})
+    );
+    for words in [
+        &["pick-region", "--timeout", "0"][..],
+        &["pick-region", "--timeout", "121"],
+        &["pick-region", "now"],
+    ] {
+        assert!(build_request(&args(words)).is_err(), "{words:?}");
+    }
+}
+
+#[test]
 fn pick_color_rejects_a_non_numeric_timeout() {
     let error = build_request(&args(&["pick-color", "--timeout", "abc"]))
         .expect_err("a non-numeric timeout must be rejected");

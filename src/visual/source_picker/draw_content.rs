@@ -1,5 +1,5 @@
 //! Paints the picker's content: the Screens desk with its monitors and the
-//! virtual screen button, or the Windows card grid. Also the small badges
+//! region and virtual screen buttons, or the Windows card grid. Also the small badges
 //! that put each window card's app icon over its live thumbnail.
 
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
@@ -46,7 +46,8 @@ pub(super) fn content(canvas: &mut Canvas, scene: &Scene<'_>) {
                 let label = layout.label_rect(model.active, index, scroll);
                 monitor(canvas, entry, rect, label, state);
             }
-            ItemKind::Virtual => virtual_button(canvas, entry, rect, state),
+            ItemKind::Virtual => dashed_button(canvas, entry, rect, state, glyphs::plus),
+            ItemKind::Region => dashed_button(canvas, entry, rect, state, glyphs::region),
             ItemKind::Card => card(canvas, entry, rect, state),
         }
     }
@@ -92,7 +93,15 @@ fn monitor(canvas: &mut Canvas, entry: &Entry, rect: Rect, label: Option<Rect>, 
     }
 }
 
-fn virtual_button(canvas: &mut Canvas, entry: &Entry, rect: Rect, state: State) {
+/// A dashed button under the desk with its glyph: the virtual screen or a
+/// part of a screen.
+fn dashed_button(
+    canvas: &mut Canvas,
+    entry: &Entry,
+    rect: Rect,
+    state: State,
+    glyph: fn(&mut Canvas, Rect, [f32; 4]),
+) {
     if state.selected || state.hovered {
         canvas.fill(rect, 10.0, HOVER);
     }
@@ -102,7 +111,7 @@ fn virtual_button(canvas: &mut Canvas, entry: &Entry, rect: Rect, state: State) 
         canvas.dashed_ring(rect, 10.0, 4.0, 3.0, DASH);
     }
     let ink = if state.selected { TEXT } else { SECONDARY };
-    glyphs::plus(canvas, Rect::new(rect.x + 12, rect.y + 12, 16, 16), ink);
+    glyph(canvas, Rect::new(rect.x + 12, rect.y + 12, 16, 16), ink);
     let x = rect.x + 38;
     let label = Rect::new(x, rect.y, (rect.right() - 16 - x).max(0), rect.h);
     canvas.text(

@@ -285,6 +285,9 @@ impl Tide {
                     data.cancel_pick("cancelled");
                     return FilterResult::Intercept(());
                 }
+                if data.region_pick_key(keysym) {
+                    return FilterResult::Intercept(());
+                }
 
                 // wp-keyboard-shortcuts-inhibit: the focused client
                 // holds an active inhibitor (a VM or remote-desktop
