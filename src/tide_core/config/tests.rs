@@ -1313,6 +1313,7 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         input: InputConfig::default(),
         xwayland: XwaylandConfig::default(),
         screencast: ScreencastConfig::default(),
+        region_picker: RegionPickerConfig::default(),
         spawn: Vec::new(),
         outputs: Vec::new(),
         virtual_outputs: Vec::new(),

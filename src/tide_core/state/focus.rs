@@ -292,11 +292,10 @@ impl Tide {
                             .find_map(|placement| self.surface_under_placement(&placement, pos))
                     })
                 } else {
-                    // `Space::element_under` already returns the surface
+                    // `tiled_element_under` already returns the surface
                     // render location (`map location - geometry().loc`), so
                     // this branch needs no geometry correction.
-                    self.space
-                        .element_under(pos)
+                    self.tiled_element_under(pos)
                         .and_then(|(window, location)| {
                             window
                                 .surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)
@@ -323,8 +322,7 @@ impl Tide {
     ) -> Option<(Window, Point<i32, Logical>)> {
         if self.spatial.hit_tests_through_space() {
             return self
-                .space
-                .element_under(pos)
+                .tiled_element_under(pos)
                 .map(|(window, location)| (window.clone(), location));
         }
         let output = self.output_for_point(pos)?;

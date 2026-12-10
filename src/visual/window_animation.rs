@@ -8,6 +8,11 @@
 //! already-imported GPU texture handles until its fade completes, avoiding
 //! a new framebuffer or texture copy per window.
 
+#[path = "window_animation_budget.rs"]
+mod budget;
+
+pub(crate) use budget::close_snapshot_evictions;
+
 use std::time::{Duration, Instant};
 
 use glam::Mat3;
@@ -283,6 +288,9 @@ pub struct WindowFrameSnapshot {
     anchor: Point<i32, Physical>,
     geometry_size: Size<i32, Physical>,
     parts: Vec<SnapshotPart>,
+    /// Where the window was cut to its Classic tile, relative to `anchor`.
+    /// The parts keep their whole geometry; drawing is cut to this.
+    clip: Option<Rectangle<i32, Physical>>,
 }
 
 impl WindowFrameSnapshot {
@@ -293,6 +301,7 @@ impl WindowFrameSnapshot {
         scale: Scale<f64>,
         resize_scale: Scale<f64>,
         elements: &[WaylandSurfaceRenderElement<GlesRenderer>],
+        clip: Option<Rectangle<i32, Physical>>,
     ) -> Option<Self> {
         let parts: Vec<_> = elements
             .iter()
@@ -325,6 +334,7 @@ impl WindowFrameSnapshot {
             anchor,
             geometry_size: geometry.size,
             parts,
+            clip,
         })
     }
 
@@ -377,6 +387,9 @@ impl WindowFrameSnapshot {
                     geometry_size: self.geometry_size,
                     input_to_geometry: part.input_to_geometry,
                     cascade: cascade_program.clone().zip(cascade_sample),
+                    clip: self
+                        .clip
+                        .map(|clip| Rectangle::new(self.anchor + offset + clip.loc, clip.size)),
                 }
             })
             .collect()
@@ -395,6 +408,8 @@ pub struct WindowSnapshotElement {
     geometry_size: Size<i32, Physical>,
     input_to_geometry: Mat3,
     cascade: Option<(GlesTexProgram, CascadeSample)>,
+    /// Output-space rectangle the window was cut to; nothing draws outside.
+    clip: Option<Rectangle<i32, Physical>>,
 }
 
 impl Element for WindowSnapshotElement {
@@ -437,6 +452,19 @@ impl RenderElement<GlesRenderer> for WindowSnapshotElement {
         opaque_regions: &[Rectangle<i32, Physical>],
         _cache: Option<&smithay::utils::user_data::UserDataMap>,
     ) -> Result<(), GlesError> {
+        // Damage is relative to `dst`; keep only what lies inside the cut.
+        let cut_damage: Vec<Rectangle<i32, Physical>>;
+        let damage = match self.clip {
+            Some(clip) => {
+                let clip = Rectangle::new(clip.loc - dst.loc, clip.size);
+                cut_damage = damage
+                    .iter()
+                    .filter_map(|rect| rect.intersection(clip))
+                    .collect();
+                &cut_damage[..]
+            }
+            None => damage,
+        };
         match &self.content {
             SnapshotContent::Texture(texture) => {
                 let uniforms = self.cascade.as_ref().map(|(_, sample)| {
@@ -475,30 +503,6 @@ pub struct ClosingWindowAnimation {
     pub animation: Option<WindowVisualAnimation>,
     pub cascade: Option<CascadeTransition>,
     commit: CommitCounter,
-}
-
-/// Number of oldest retained snapshots to evict before admitting `incoming`.
-/// `None` means the incoming snapshot cannot fit even by itself.
-pub(crate) fn close_snapshot_evictions(
-    retained_pixels: &[u64],
-    incoming: u64,
-    max_count: usize,
-    pixel_budget: u64,
-) -> Option<usize> {
-    if max_count == 0 || pixel_budget == 0 || incoming > pixel_budget {
-        return None;
-    }
-    let mut pixels = retained_pixels
-        .iter()
-        .fold(0_u64, |total, pixels| total.saturating_add(*pixels));
-    let mut evictions = 0;
-    while retained_pixels.len() - evictions >= max_count
-        || pixels.saturating_add(incoming) > pixel_budget
-    {
-        pixels = pixels.saturating_sub(retained_pixels[evictions]);
-        evictions += 1;
-    }
-    Some(evictions)
 }
 
 impl ClosingWindowAnimation {
@@ -608,14 +612,6 @@ mod tests {
         assert_eq!(last.offset, (0.0, 0.0).into());
         assert_eq!(last.size, Some((600.0, 400.0).into()));
         assert_eq!(last.opacity, 1.0);
-    }
-
-    #[test]
-    fn close_snapshot_budget_evicts_oldest_by_count_and_live_output_area() {
-        assert_eq!(close_snapshot_evictions(&[30, 30, 30], 20, 3, 100), Some(1));
-        assert_eq!(close_snapshot_evictions(&[60, 30], 40, 8, 100), Some(1));
-        assert_eq!(close_snapshot_evictions(&[10], 101, 8, 100), None);
-        assert_eq!(close_snapshot_evictions(&[], 1, 0, 100), None);
     }
 
     #[test]

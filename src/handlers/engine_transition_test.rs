@@ -2283,8 +2283,7 @@ ocean {
     println!("shared reef fullscreen checked");
 }
 
+#[path = "classic_ignore_min_test.rs"]
+mod classic_ignore_min_test;
 #[path = "engine_switch_scale_test.rs"]
 mod engine_switch_scale_test;
-
-#[path = "classic_min_settle_test.rs"]
-mod classic_min_settle_test;

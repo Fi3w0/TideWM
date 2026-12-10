@@ -1,7 +1,10 @@
 use std::time::Instant;
 
 use super::*;
-use crate::screencast::{chooser::WINDOW, ScreencastSource};
+use crate::screencast::{
+    chooser::{VIRTUAL, WINDOW},
+    ScreencastSource,
+};
 
 fn choice(source: ScreencastSource, source_type: u32) -> SourceChoice {
     SourceChoice {
@@ -37,14 +40,18 @@ fn texts(choices: &[SourceChoice]) -> Vec<CardText> {
         .collect()
 }
 
-fn make(
+type Answer = std::sync::mpsc::Receiver<Option<Vec<SourceChoice>>>;
+
+fn make(choices: Vec<SourceChoice>, persist: bool, origin: (i32, i32)) -> (SourcePicker, Answer) {
+    make_with(choices, persist, origin, false)
+}
+
+fn make_with(
     choices: Vec<SourceChoice>,
     persist: bool,
     origin: (i32, i32),
-) -> (
-    SourcePicker,
-    std::sync::mpsc::Receiver<Option<Vec<SourceChoice>>>,
-) {
+    region: bool,
+) -> (SourcePicker, Answer) {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let setup = PickerSetup {
         output_name: "test-output".into(),
@@ -54,6 +61,7 @@ fn make(
         app_icon: None,
         persist,
         remember: true,
+        region,
     };
     let texts = texts(&choices);
     (SourcePicker::new(setup, choices, texts, tx), rx)
@@ -252,4 +260,96 @@ fn fit_keeps_the_aspect_and_never_enlarges() {
     let small = thumb::fit(area, (40.0, 30.0));
     assert_eq!((small.w, small.h), (40, 30));
     assert_eq!(thumb::fit(area, (0.0, 10.0)).w, 0);
+}
+
+fn region_choice() -> SourceChoice {
+    let region = crate::screencast::CastRegion::new(40, 30, 320, 200).unwrap();
+    let mut made = choice(
+        ScreencastSource::Region {
+            output: "DP-1".into(),
+            region,
+        },
+        MONITOR,
+    );
+    (made.width, made.height) = (320, 200);
+    made
+}
+
+#[test]
+fn the_region_button_sits_between_the_monitors_and_the_virtual_screen() {
+    let (picker, _rx) = make_with(everything(), false, (0, 0), true);
+    let kinds: Vec<(usize, ItemKind)> = picker.tabs[0]
+        .entries
+        .iter()
+        .map(|entry| (entry.choice, entry.kind))
+        .collect();
+    let desk = Rect::new(0, 0, 1920, 1080);
+    assert_eq!(
+        kinds,
+        [
+            (1, ItemKind::Monitor(desk)),
+            (4, ItemKind::Region),
+            (3, ItemKind::Virtual)
+        ]
+    );
+    // Neither button counts as a screen.
+    assert_eq!(picker.tabs[0].count, 1);
+    // Both buttons fit on one row under the desk, region first.
+    let grid = &picker.layout.grids[0];
+    assert_eq!(grid.items[1].y, grid.items[2].y);
+    assert!(grid.items[1].right() < grid.items[2].x);
+}
+
+#[test]
+fn pressing_the_region_button_asks_for_the_drag_and_its_answer_is_shared() {
+    let (mut picker, rx) = make_with(everything(), true, (0, 0), true);
+    let button = picker.layout.item_rect(0, 1, 0).unwrap();
+    let at = global(&picker, button);
+    assert_eq!(picker.press(at, Instant::now()), PickerAction::PickRegion);
+    assert_eq!(picker.share, "Select a region");
+
+    // The drag answers with a region of DP-1.
+    assert!(picker.monitor_choice("DP-1").is_some());
+    assert!(picker.monitor_choice("nowhere").is_none());
+    picker.region_picked(Some(region_choice()));
+    assert_eq!(picker.share, "Share 320 \u{d7} 200 region");
+    assert_eq!(picker.region_outline(1.0, 1.0).len(), 4);
+
+    assert_eq!(picker.key(Keysym::Return), PickerAction::Share);
+    picker.finish(true);
+    let shared = rx.try_recv().unwrap().unwrap();
+    assert_eq!(shared.len(), 1);
+    assert!(matches!(
+        shared[0].source,
+        ScreencastSource::Region { ref output, .. } if output == "DP-1"
+    ));
+}
+
+#[test]
+fn a_cancelled_drag_gives_the_selection_back() {
+    let (mut picker, _rx) = make_with(everything(), false, (0, 0), true);
+    picker.key(Keysym::Down);
+    assert_eq!(picker.model.selection(), Some(0));
+    let button = picker.layout.item_rect(0, 1, 0).unwrap();
+    assert_eq!(
+        picker.press(global(&picker, button), Instant::now()),
+        PickerAction::PickRegion
+    );
+    picker.region_picked(None);
+    assert_eq!(picker.model.selection(), Some(0));
+    assert_eq!(picker.share, "Share source 1");
+}
+
+#[test]
+fn enter_on_the_region_button_starts_the_drag_until_a_region_is_picked() {
+    let (mut picker, _rx) = make_with(everything(), false, (0, 0), true);
+    picker.key(Keysym::Down);
+    picker.key(Keysym::Right);
+    assert_eq!(picker.share, "Select a region");
+    assert_eq!(picker.key(Keysym::Return), PickerAction::PickRegion);
+    picker.region_picked(None);
+    // Still on the button, still nothing to share but the drag.
+    assert_eq!(picker.key(Keysym::Return), PickerAction::PickRegion);
+    picker.region_picked(Some(region_choice()));
+    assert_eq!(picker.key(Keysym::Return), PickerAction::Share);
 }

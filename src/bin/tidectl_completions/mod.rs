@@ -35,6 +35,7 @@ pub const COMMANDS: &[&str] = &[
     "eval",
     "pick-window",
     "pick-color",
+    "pick-region",
     "resolve-window",
     "focus-window",
     "focus-app",

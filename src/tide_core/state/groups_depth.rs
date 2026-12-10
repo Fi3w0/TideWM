@@ -228,7 +228,7 @@ impl Tide {
                     visual.offset.x.round() as i32,
                     visual.offset.y.round() as i32,
                 ));
-                rect.size = visual.rounded_size_or(placement.window.geometry().size);
+                rect.size = placement.frame_size(visual.size);
                 rect.overlaps(output_geo).then(|| {
                     (
                         surface,

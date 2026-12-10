@@ -1,15 +1,16 @@
 //! Compositor-owned modal UI as one input intercept.
 //!
-//! The screencast picker, the live overview and the minimap peek are drawn
-//! and driven by the compositor, so while one is open no client may see the
-//! pointer, wheel, touch or (for the picker and overview) plain keys. Each
-//! input handler asks this module once instead of checking every modal
-//! itself. When several are open the precedence is fixed: picker, overview,
-//! minimap peek. A session lock and a client's shortcuts inhibitor are
-//! decided by the handlers before they ask.
+//! The region drag, the screencast picker, the live overview and the
+//! minimap peek are drawn and driven by the compositor, so while one is open
+//! no client may see the pointer, wheel, touch or (for the drag, the picker
+//! and the overview) plain keys. Each input handler asks this module once
+//! instead of checking every modal itself. When several are open the
+//! precedence is fixed: region drag (the picker's Region card hides the
+//! picker under it), picker, overview, minimap peek. A session lock and a
+//! client's shortcuts inhibitor are decided by the handlers before they ask.
 
 use smithay::{
-    backend::input::{ButtonState, InputBackend, InputTime},
+    backend::input::{ButtonState, InputBackend, InputTime, TouchEvent},
     input::{
         keyboard::{Keysym, ModifiersState},
         pointer::MotionEvent,
@@ -23,6 +24,7 @@ use crate::state::Tide;
 /// The modal that owns pointer, touch and wheel input right now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum ModalOwner {
+    RegionPick,
     #[cfg(feature = "screencast")]
     ScreencastPicker,
     Overview,
@@ -30,10 +32,18 @@ pub(super) enum ModalOwner {
 }
 
 impl ModalOwner {
-    /// Picks the owner when several modals are open: picker, then overview,
-    /// then minimap peek.
+    /// Picks the owner when several modals are open: region drag, picker,
+    /// overview, then minimap peek.
     #[cfg_attr(not(feature = "screencast"), allow(unused_variables))]
-    pub(super) fn resolve(picker: bool, overview: bool, minimap: bool) -> Option<Self> {
+    pub(super) fn resolve(
+        region: bool,
+        picker: bool,
+        overview: bool,
+        minimap: bool,
+    ) -> Option<Self> {
+        if region {
+            return Some(Self::RegionPick);
+        }
         #[cfg(feature = "screencast")]
         if picker {
             return Some(Self::ScreencastPicker);
@@ -55,6 +65,7 @@ impl Tide {
         #[cfg(not(feature = "screencast"))]
         let picker = false;
         ModalOwner::resolve(
+            self.region_pick.is_some(),
             picker,
             self.live_overview.is_some(),
             self.minimap_peek.is_some(),
@@ -75,11 +86,16 @@ impl Tide {
         location: impl FnOnce(&Tide) -> Point<f64, Logical>,
         time: InputTime,
     ) -> bool {
+        // A drag whose client hung up must not dim the screen any longer.
+        if self.region_pick.is_some() {
+            self.region_pick_alive();
+        }
         let Some(owner) = self.modal_owner() else {
             return false;
         };
         let location = location(self);
         match owner {
+            ModalOwner::RegionPick => self.region_pick_pointer_to(location, time),
             #[cfg(feature = "screencast")]
             ModalOwner::ScreencastPicker => self.screencast_picker_pointer_to(location, time),
             ModalOwner::Overview => self.overview_pointer_motion(location, time),
@@ -118,7 +134,17 @@ impl Tide {
     /// button answers with the window or pixel under the pointer, any other
     /// button cancels; the position was tracked by motion, not read from a grab.
     pub(super) fn modal_button(&mut self, button: u32, button_state: ButtonState) -> bool {
+        if self.region_pick.is_some() && !self.region_pick_alive() {
+            // Its client hung up; the button goes on to whatever is next.
+            return self.modal_button(button, button_state);
+        }
         match self.modal_owner() {
+            Some(ModalOwner::RegionPick) => {
+                let location = self.seat.get_pointer().unwrap().current_location();
+                let pressed = button_state == ButtonState::Pressed;
+                self.region_pick_button(button, pressed, location);
+                true
+            }
             #[cfg(feature = "screencast")]
             Some(ModalOwner::ScreencastPicker) => {
                 let loc = self.seat.get_pointer().unwrap().current_location();
@@ -159,6 +185,7 @@ impl Tide {
     /// minimap peek does not take the wheel. Returns `true` when consumed.
     pub(super) fn modal_wheel<I: InputBackend>(&mut self, event: &I::PointerAxisEvent) -> bool {
         match self.modal_owner() {
+            Some(ModalOwner::RegionPick) => true,
             #[cfg(feature = "screencast")]
             Some(ModalOwner::ScreencastPicker) => {
                 self.handle_screencast_picker_wheel(event);
@@ -174,12 +201,19 @@ impl Tide {
     }
 
     /// A touch-down while a modal is open: the picker and the minimap peek
-    /// swallow it, the overview takes it as a click. Returns `true` when consumed.
+    /// swallow it, the overview takes it as a click and the region drag
+    /// starts on it. Returns `true` when consumed.
     pub(super) fn modal_touch_down<I: InputBackend>(&mut self, event: &I::TouchDownEvent) -> bool
     where
         I::Device: MappedInputDevice,
     {
         match self.modal_owner() {
+            Some(ModalOwner::RegionPick) => {
+                if let Some(location) = self.touch_location(event) {
+                    self.region_pick_touch_down(event.slot(), location);
+                }
+                true
+            }
             #[cfg(feature = "screencast")]
             Some(ModalOwner::ScreencastPicker) => true,
             Some(ModalOwner::Overview) => {
@@ -189,6 +223,40 @@ impl Tide {
                 true
             }
             Some(ModalOwner::MinimapPeek) => true,
+            None => false,
+        }
+    }
+
+    /// A finger moved while a modal is open: the region drag follows it,
+    /// every other modal swallows it. Returns `true` when consumed.
+    pub(super) fn modal_touch_motion<I: InputBackend>(
+        &mut self,
+        event: &I::TouchMotionEvent,
+    ) -> bool
+    where
+        I::Device: MappedInputDevice,
+    {
+        match self.modal_owner() {
+            Some(ModalOwner::RegionPick) => {
+                if let Some(location) = self.touch_location(event) {
+                    self.region_pick_touch_motion(event.slot(), location);
+                }
+                true
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// A finger lifted while a modal is open: it ends the region drag's
+    /// rectangle, every other modal swallows it. Returns `true` when consumed.
+    pub(super) fn modal_touch_up(&mut self, slot: smithay::backend::input::TouchSlot) -> bool {
+        match self.modal_owner() {
+            Some(ModalOwner::RegionPick) => {
+                self.region_pick_touch_up(slot);
+                true
+            }
+            Some(_) => true,
             None => false,
         }
     }
@@ -214,22 +282,34 @@ mod tests {
 
     #[test]
     fn nothing_open_means_no_owner() {
-        assert_eq!(ModalOwner::resolve(false, false, false), None);
+        assert_eq!(ModalOwner::resolve(false, false, false, false), None);
     }
 
     #[test]
     fn overview_beats_minimap_peek() {
         assert_eq!(
-            ModalOwner::resolve(false, true, true),
+            ModalOwner::resolve(false, false, true, true),
             Some(ModalOwner::Overview)
         );
         assert_eq!(
-            ModalOwner::resolve(false, true, false),
+            ModalOwner::resolve(false, false, true, false),
             Some(ModalOwner::Overview)
         );
         assert_eq!(
-            ModalOwner::resolve(false, false, true),
+            ModalOwner::resolve(false, false, false, true),
             Some(ModalOwner::MinimapPeek)
+        );
+    }
+
+    #[test]
+    fn the_region_drag_beats_everything_else() {
+        assert_eq!(
+            ModalOwner::resolve(true, true, true, true),
+            Some(ModalOwner::RegionPick)
+        );
+        assert_eq!(
+            ModalOwner::resolve(true, false, false, false),
+            Some(ModalOwner::RegionPick)
         );
     }
 
@@ -237,15 +317,15 @@ mod tests {
     #[test]
     fn picker_beats_everything_else() {
         assert_eq!(
-            ModalOwner::resolve(true, true, true),
+            ModalOwner::resolve(false, true, true, true),
             Some(ModalOwner::ScreencastPicker)
         );
         assert_eq!(
-            ModalOwner::resolve(true, false, true),
+            ModalOwner::resolve(false, true, false, true),
             Some(ModalOwner::ScreencastPicker)
         );
         assert_eq!(
-            ModalOwner::resolve(true, true, false),
+            ModalOwner::resolve(false, true, true, false),
             Some(ModalOwner::ScreencastPicker)
         );
     }

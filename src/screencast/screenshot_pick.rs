@@ -30,26 +30,14 @@ pub(super) async fn pick_color(
     compositor: Sender<ScreencastEvent>,
     cancel: Arc<Cancel>,
 ) -> Results {
-    let Ok((ours, theirs)) = UnixStream::pair() else {
-        return (RESPONSE_OTHER_ERROR, HashMap::new());
-    };
-    let Ok(reader) = ours.try_clone() else {
-        return (RESPONSE_OTHER_ERROR, HashMap::new());
-    };
-    *cancel.pick.lock().unwrap() = Some(ours);
-    if cancel.is_closed() {
-        return (RESPONSE_CANCELLED, HashMap::new());
-    }
-    let request = ScreenshotRequest::PickColor { stream: theirs };
-    if compositor
-        .send(ScreencastEvent::Screenshot(request))
-        .is_err()
+    let line = match pick_reply(compositor, &cancel, |stream| ScreenshotRequest::PickColor {
+        stream,
+    })
+    .await
     {
-        return (RESPONSE_OTHER_ERROR, HashMap::new());
-    }
-    let line = blocking::unblock(move || read_reply(reader)).await;
-    // The pick is over: nothing is left for `Close` to shut.
-    cancel.pick.lock().unwrap().take();
+        Ok(line) => line,
+        Err(early) => return early,
+    };
     let outcome = line
         .map_err(|err| err.to_string())
         .and_then(|line| parse_color(&line));
@@ -73,6 +61,37 @@ pub(super) async fn pick_color(
             (RESPONSE_OTHER_ERROR, HashMap::new())
         }
     }
+}
+
+/// Starts the pick `request` builds from one end of a socket pair and waits
+/// for its one reply line. `Err` is the portal answer when the request
+/// ended before there was a line to read: it was closed already, or the
+/// compositor is gone. Shutting the pair (`Cancel::close`) ends the wait.
+pub(super) async fn pick_reply(
+    compositor: Sender<ScreencastEvent>,
+    cancel: &Cancel,
+    request: impl FnOnce(UnixStream) -> ScreenshotRequest,
+) -> Result<std::io::Result<String>, Results> {
+    let Ok((ours, theirs)) = UnixStream::pair() else {
+        return Err((RESPONSE_OTHER_ERROR, HashMap::new()));
+    };
+    let Ok(reader) = ours.try_clone() else {
+        return Err((RESPONSE_OTHER_ERROR, HashMap::new()));
+    };
+    *cancel.pick.lock().unwrap() = Some(ours);
+    if cancel.is_closed() {
+        return Err((RESPONSE_CANCELLED, HashMap::new()));
+    }
+    if compositor
+        .send(ScreencastEvent::Screenshot(request(theirs)))
+        .is_err()
+    {
+        return Err((RESPONSE_OTHER_ERROR, HashMap::new()));
+    }
+    let line = blocking::unblock(move || read_reply(reader)).await;
+    // The pick is over: nothing is left for `Close` to shut.
+    cancel.pick.lock().unwrap().take();
+    Ok(line)
 }
 
 /// The one reply line the pick flow writes, bounded in size and time.

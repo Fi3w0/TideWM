@@ -31,6 +31,18 @@ pub(crate) struct IpcState {
     pub(crate) next_subscriber_id: usize,
 }
 
+impl Default for IpcState {
+    fn default() -> Self {
+        Self {
+            subscribers: HashMap::new(),
+            seen: None,
+            flush_token: None,
+            pick: None,
+            next_subscriber_id: 1,
+        }
+    }
+}
+
 impl Tide {
     /// Broadcasts one state-change event to every matching IPC subscriber.
     /// The fast path (no subscribers connected) is a single `is_empty`
@@ -284,6 +296,7 @@ impl Tide {
     ) {
         // A newer request wins; the older one is told why.
         self.finish_pick(Err("replaced by a newer pick request"));
+        self.cancel_region_pick("replaced by a newer pick request");
         self.ipc.pick = Some(crate::ipc::WindowPick {
             kind,
             stream,
@@ -318,18 +331,10 @@ impl Tide {
     /// Whether a pick is waiting and its client is still connected. A client
     /// that went away must not swallow the user's next click.
     pub(crate) fn pick_waiting(&mut self) -> bool {
-        use std::os::fd::AsRawFd;
         let Some(pick) = self.ipc.pick.as_ref() else {
             return false;
         };
-        let mut poll = libc::pollfd {
-            fd: pick.stream.as_raw_fd(),
-            events: 0,
-            revents: 0,
-        };
-        // Safety: one valid pollfd for an owned live fd, nonblocking timeout.
-        let gone = unsafe { libc::poll(&mut poll, 1, 0) } < 0
-            || poll.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0;
+        let gone = crate::ipc::client_gone(&pick.stream);
         if gone {
             self.finish_pick(Err("client disconnected"));
         }

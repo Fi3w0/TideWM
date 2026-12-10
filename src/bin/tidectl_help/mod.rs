@@ -63,6 +63,8 @@ DIAGNOSTICS:
     pick-window [--timeout <s>]  click a window to print it; Escape cancels
     pick-color [--timeout <s>]   click to print the on-screen pixel color;
                         Escape cancels
+    pick-region [--timeout <s>]  drag a rectangle on one output and print
+                        `OUTPUT X Y W H` (logical, output-local); Escape cancels
     ebb stats [--json]     show Ebb resource history and warnings
     ebb run [--deep]       queue a safe cache pass
     ebb init [--config <path>] create ebb.wave and add its include
@@ -104,6 +106,7 @@ ACTIONS:
         workspace-down/up (focus-workspace-down/up), focus-workspace-previous,
         snap:top-left/top-right/bottom-left/bottom-right, snap:fullscreen,
         toggle-overview, toggle-overview:rows|spread, overview-open[:rows|spread], overview-close,
+        pick-region (drag a rectangle; the result is a region-picked event),
         set-workspace-name <name> (or --workspace <N|name> <name>), unset-workspace-name,
         move-workspace-up/down, move-workspace-to-index <n>,
         hide-layer <namespace> [output], show-layer <namespace> [output],

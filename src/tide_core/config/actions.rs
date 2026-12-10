@@ -400,6 +400,8 @@ pub enum Action {
     LayerVisibility(super::LayerVisibilityRequest),
     /// Closes the overview back to the current workspace.
     OverviewClose,
+    /// Runs the region drag; the result is a `region-picked` event.
+    PickRegion,
     /// Parks the focused ordinary tiled window in its Classic workspace's
     /// Depth Deck. No-op unless `classic_depth.enabled` is true.
     SinkWindow,
@@ -786,6 +788,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "toggle-overview" => Some(Action::ToggleOverview),
         "overview-open" => Some(Action::OverviewOpen),
         "overview-close" => Some(Action::OverviewClose),
+        "pick-region" => Some(Action::PickRegion),
         "sink-window" => Some(Action::SinkWindow),
         "dive" => Some(Action::Dive),
         "depth-next" => Some(Action::DepthNext),

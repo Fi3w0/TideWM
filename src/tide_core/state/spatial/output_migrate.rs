@@ -44,6 +44,7 @@ impl Tide {
             // Dropping it sends a portal cancellation response.
             self.screencast_picker.take();
         }
+        self.region_pick_output_removed(from_output);
         let from_output_handle = self.output_by_name(from_output);
         let from_geometry = from_output_handle
             .as_ref()

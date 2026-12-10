@@ -225,7 +225,7 @@ impl Tide {
         // still-open peek would keep consuming pointer input meant for the
         // lock surface until the trigger chord eventually releases.
         self.minimap_peek = None;
-        self.cancel_pick("the session was locked");
+        self.cancel_all_picks("the session was locked");
 
         if self.space.outputs().next().is_none() {
             // No displays attached -- nothing to render a locked frame on,

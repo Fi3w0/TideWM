@@ -8,9 +8,11 @@
 //! `PickColor` waits for a click through the `pick-color` flow and returns
 //! the pixel under it. Both go through the shared capture path, so
 //! `block_capture` content reads as black and a locked session is refused.
-//! There is no dialog: `interactive` is accepted and the capture is taken
-//! straight away, and a click on a mouse button other than the left one
-//! cancels `PickColor`.
+//! There is no dialog. An `interactive` screenshot is the `pick-region` drag
+//! (`screenshot_region`): the rectangle is the consent and the picture, and
+//! Escape cancels it. Any other screenshot is taken straight away, for host
+//! apps and for apps the frontend asked the user about. A click on a mouse
+//! button other than the left one cancels `PickColor`.
 
 use std::collections::HashMap;
 use std::net::Shutdown;
@@ -28,7 +30,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use super::portal::sender_of;
 use super::screenshot_compose::{compose, Placement};
 use super::screenshot_file::{file_uri, save_png, screenshot_dir};
-use super::screenshot_request::{ScreenshotRequest, Shot};
+use super::screenshot_request::{Crop, ScreenshotRequest, Shot};
 use super::{ScreencastEvent, ScreencastFrame};
 use crate::tide_core::global_shortcuts::valid_app_id;
 
@@ -155,10 +157,11 @@ impl ScreenshotPortal {
     }
 }
 
-/// Whether a screenshot may be taken without asking the user. A host
-/// application has an empty `app_id`; a sandboxed one has been allowed only
-/// when the frontend says it checked the permission store. TideWM has no
-/// confirmation dialog of its own, so every other request is refused.
+/// Whether a screenshot that is not interactive may be taken without asking
+/// the user. A host application has an empty `app_id`; a sandboxed one has
+/// been allowed only when the frontend says it checked the permission
+/// store. TideWM has no confirmation dialog of its own, so every other
+/// request is refused. An interactive one asks through the region drag.
 fn may_capture(app_id: &str, permission_store_checked: bool) -> bool {
     app_id.is_empty() || permission_store_checked
 }
@@ -205,13 +208,13 @@ impl ScreenshotPortal {
             return failed();
         };
         let flag = |key: &str| matches!(options.get(key).map(|v| &**v), Some(Value::Bool(true)));
-        if !may_capture(&app_id, flag("permission_store_checked")) {
+        let interactive = flag("interactive");
+        if !interactive && !may_capture(&app_id, flag("permission_store_checked")) {
             // `xdg-desktop-portal` only asks the user to allow a sandboxed
-            // app when the request is not interactive; an interactive one is
-            // left to the backend's own dialog, which TideWM does not have.
+            // app when the request is not interactive, so this one was not
+            // asked and there is no dialog to ask it with.
             tracing::debug!(
                 app_id,
-                interactive = flag("interactive"),
                 "Refusing a screenshot: the frontend did not check this app's permission"
             );
             return failed();
@@ -219,7 +222,11 @@ impl ScreenshotPortal {
         let compositor = self.compositor.clone();
         self.request(&handle, &app_id, &header, &emitter, |cancel| async move {
             let _slot = slot;
-            take_screenshot(compositor, cancel).await
+            if interactive {
+                super::screenshot_region::interactive_screenshot(compositor, cancel).await
+            } else {
+                take_screenshot(compositor, cancel).await
+            }
         })
         .await
     }
@@ -260,11 +267,21 @@ async fn take_screenshot(compositor: Sender<ScreencastEvent>, cancel: Arc<Cancel
         if cancel.is_closed() {
             return Ok(None);
         }
+        let frames = frames
+            .into_iter()
+            .map(|(frame, placement, _)| (frame, placement))
+            .collect();
         let canvas = compose(frames)?;
         let path = save_png(&dir, &canvas).map_err(|err| format!("could not save it: {err}"))?;
         Ok::<_, String>(Some(path))
     })
     .await;
+    screenshot_results(outcome)
+}
+
+/// The portal answer for a finished screenshot: its file, cancelled, or an
+/// error.
+pub(super) fn screenshot_results(outcome: Result<Option<std::path::PathBuf>, String>) -> Results {
     match outcome {
         Ok(Some(path)) => {
             let mut results = HashMap::new();
@@ -285,10 +302,10 @@ async fn take_screenshot(compositor: Sender<ScreencastEvent>, cancel: Arc<Cancel
 
 /// Waits until every output has delivered its frame, the caller cancels or
 /// `CAPTURE_TIMEOUT` passes (the outputs that did not answer are closed).
-fn wait_for_frames(
+pub(super) fn wait_for_frames(
     shots: Vec<Shot>,
     cancel: &Cancel,
-) -> Result<Vec<(ScreencastFrame, Placement)>, String> {
+) -> Result<Vec<(ScreencastFrame, Placement, Option<Crop>)>, String> {
     let deadline = Instant::now() + CAPTURE_TIMEOUT;
     while shots
         .iter()
@@ -318,7 +335,7 @@ fn wait_for_frames(
                 height: shared.height,
                 stride: shared.stride,
             });
-            Some((frame, shot.placement))
+            Some((frame, shot.placement, shot.crop))
         })
         .collect();
     if frames.is_empty() {

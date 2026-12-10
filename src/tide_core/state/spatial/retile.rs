@@ -71,6 +71,10 @@ impl Tide {
             self.retile_ocean(skip_configure_for);
             return;
         }
+        // A window that left tiling has no tile left to keep to.
+        let layouts = &self.spatial.workspaces.layout;
+        self.expected_tiled_size
+            .retain(|surface, _| layouts.contains(surface));
         let outputs: Vec<Output> = self
             .space
             .outputs()
@@ -165,7 +169,16 @@ impl Tide {
                         rect = self.group_tab_reserve(&surface, rect);
                     }
                 }
+                // A configure of 0 means "client decides"; a crowded tile is
+                // told one pixel at least (the layout already floors it).
+                rect.size.w = rect.size.w.max(1);
+                rect.size.h = rect.size.h.max(1);
                 tracing::trace!(?rect, output = output.name(), "Tiling window");
+                // The tile this window was shown cut to, before this retile
+                // promises it a new one.
+                let shown_tile = window
+                    .toplevel()
+                    .and_then(|toplevel| self.classic_tile_size(toplevel.wl_surface()));
                 if let Some(toplevel) = window.toplevel() {
                     toplevel.with_pending_state(|state| {
                         state.size = Some(rect.size);
@@ -190,7 +203,11 @@ impl Tide {
                 }
                 if let Some(surface) = window.toplevel().map(|t| t.wl_surface().clone()) {
                     if let Some(old_location) = self.space.element_location(&window) {
-                        let old_rect = Rectangle::new(old_location, window.geometry().size);
+                        let drawn = window.geometry().size;
+                        let old_size = shown_tile.map_or(drawn, |tile| {
+                            (drawn.w.min(tile.w), drawn.h.min(tile.h)).into()
+                        });
+                        let old_rect = Rectangle::new(old_location, old_size);
                         if old_rect != rect {
                             let viscous = (interactive
                                 || self.physics.window_viscosity.contains_key(&surface))

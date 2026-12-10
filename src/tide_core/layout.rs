@@ -29,8 +29,6 @@ use crate::split_ratio;
 
 #[path = "layout_fit.rs"]
 mod fit;
-#[path = "layout_min_grow.rs"]
-mod min_grow;
 #[path = "layout_minimum.rs"]
 mod minimum;
 #[path = "layout_scroll.rs"]
@@ -39,10 +37,9 @@ mod scroll_policy;
 mod swap;
 
 use self::fit::fits_node;
-pub(crate) use self::min_grow::MinimumRefusal;
 #[cfg(test)]
 use self::minimum::leaf_minimum;
-use self::minimum::Minimums;
+use self::minimum::{ClientMinimums, Minimums};
 
 #[derive(Clone)]
 enum Node {
@@ -207,15 +204,39 @@ impl BspLayout {
     }
 
     /// The on-screen rectangle for every tiled window, gaps already applied.
+    /// Client minimum sizes play no part: this is Classic's layout, where a
+    /// client that draws larger than its tile is clipped to it.
     pub fn layout(
         &self,
         area: Rectangle<i32, Logical>,
         gap: i32,
         bias: SplitBias,
     ) -> Vec<(Window, Rectangle<i32, Logical>)> {
+        self.layout_with(area, gap, bias, ClientMinimums::Ignore)
+    }
+
+    /// `layout` for an Ocean reef, whose splits make room for client
+    /// minimum sizes where they fit.
+    pub(crate) fn layout_honouring_client_minimums(
+        &self,
+        area: Rectangle<i32, Logical>,
+        gap: i32,
+        bias: SplitBias,
+    ) -> Vec<(Window, Rectangle<i32, Logical>)> {
+        self.layout_with(area, gap, bias, ClientMinimums::Honour)
+    }
+
+    fn layout_with(
+        &self,
+        area: Rectangle<i32, Logical>,
+        gap: i32,
+        bias: SplitBias,
+        clients: ClientMinimums,
+    ) -> Vec<(Window, Rectangle<i32, Logical>)> {
         let mut out = Vec::new();
         if let Some(root) = &self.root {
-            collect(root, area, bias, &Minimums::of_tree(root, gap), &mut out);
+            let minimums = Minimums::of_tree(root, gap, clients);
+            collect(root, area, bias, &minimums, &mut out);
         }
         for (_, rect) in &mut out {
             *rect = inset(*rect, gap);
@@ -263,10 +284,20 @@ impl BspLayout {
         area: Rectangle<i32, Logical>,
         bias: SplitBias,
     ) -> Vec<SplitHit> {
+        self.resize_splits_with(target, area, bias, ClientMinimums::Ignore)
+    }
+
+    fn resize_splits_with(
+        &self,
+        target: &WlSurface,
+        area: Rectangle<i32, Logical>,
+        bias: SplitBias,
+        clients: ClientMinimums,
+    ) -> Vec<SplitHit> {
         let mut found = [None, None];
         if let Some(root) = &self.root {
             if node_contains(root, target) {
-                collect_resize_splits(root, target, area, area, bias, &mut found);
+                collect_resize_splits(root, target, area, area, (bias, clients), &mut found);
             }
         }
         found.into_iter().flatten().collect()
@@ -288,7 +319,8 @@ impl BspLayout {
     /// Resizes the nearest split on `axis` around `target`, interpreting a
     /// positive pixel delta as growing the target leaf regardless of which
     /// side of that split owns it. Used by Ocean keyboard resize, whose reef
-    /// trees are `BspLayout`s without Classic's output/workspace registry.
+    /// trees are `BspLayout`s without Classic's output/workspace registry,
+    /// so the splits are found the way a reef lays them out.
     pub(crate) fn resize_target_by(
         &mut self,
         target: &WlSurface,
@@ -298,7 +330,7 @@ impl BspLayout {
         delta_pixels: f64,
     ) -> bool {
         let Some(hit) = self
-            .resize_splits(target, area, bias)
+            .resize_splits_with(target, area, bias, ClientMinimums::Honour)
             .into_iter()
             .find(|hit| hit.axis == axis)
         else {
@@ -420,10 +452,6 @@ pub struct Layouts {
     /// removal, leaf swap, or workspace-content swap cannot make an old
     /// split path silently address an unrelated node.
     topology_revision: u64,
-    /// Last minimum-size refusal per surface that changed nothing (see
-    /// `make_room_for_minimum`), so identical commits skip the layout work.
-    #[allow(clippy::mutable_key_type)]
-    minimum_refusals: HashMap<WlSurface, u64>,
 }
 
 impl Layouts {
@@ -598,7 +626,6 @@ impl Layouts {
             .is_some_and(|layout| layout.remove(surface));
         debug_assert!(removed, "layout owner index must point at the owning tree");
         self.owners.remove(surface);
-        self.minimum_refusals.remove(surface);
         self.scroll.forget(surface);
         if !removed {
             return;
@@ -1519,7 +1546,7 @@ fn collect_split_path(
     mut path: Vec<Side>,
     out: &mut Vec<PathSplit>,
 ) {
-    let minimums = Minimums::of_tree(node, 0);
+    let minimums = Minimums::of_tree(node, 0, ClientMinimums::Ignore);
     for next_side in target_path.iter().copied().map(Some).chain([None]) {
         let Node::Split {
             ratio,
@@ -1573,13 +1600,13 @@ fn collect_resize_splits(
     target: &WlSurface,
     mut area: Rectangle<i32, Logical>,
     root_area: Rectangle<i32, Logical>,
-    bias: SplitBias,
+    (bias, clients): (SplitBias, ClientMinimums),
     found: &mut [Option<SplitHit>; 2],
 ) {
     let Some(target_path) = find_path(node, target) else {
         return;
     };
-    let minimums = Minimums::of_tree(node, 0);
+    let minimums = Minimums::of_tree(node, 0, clients);
     let mut node = node;
     let mut path = Vec::with_capacity(target_path.len());
     for target_side in target_path {
@@ -1629,7 +1656,7 @@ fn hit_test(
     bias: SplitBias,
     mut path: Vec<Side>,
 ) -> Option<SplitHit> {
-    let minimums = Minimums::of_tree(node, gap);
+    let minimums = Minimums::of_tree(node, gap, ClientMinimums::Ignore);
     loop {
         let Node::Split {
             ratio,
@@ -2253,7 +2280,7 @@ mod tests {
     use crate::ocean::test_protocol::ProtocolFixture;
 
     #[test]
-    fn bsp_auto_stacks_min_widths_inside_the_output() {
+    fn reef_layout_stacks_min_widths_inside_the_output() {
         let mut protocol = ProtocolFixture::new();
         let first = protocol.window_with_min((800, 200));
         let second = protocol.window_with_min((940, 200));
@@ -2267,7 +2294,7 @@ mod tests {
         layout.insert(second, None);
         layout.insert(third, None);
         let area = area(1920, 1080);
-        let rects = layout.layout(area, 8, SplitBias::Auto);
+        let rects = layout.layout_honouring_client_minimums(area, 8, SplitBias::Auto);
         assert_eq!(rects.len(), 3);
         for (_, rect) in &rects {
             assert!(rect.loc.x >= 0 && rect.loc.y >= 0, "{rect:?}");
@@ -2279,6 +2306,16 @@ mod tests {
                 assert!(!left.overlaps(*right), "{left:?} overlaps {right:?}");
             }
         }
+        // Classic lays the same windows out as if they declared nothing.
+        let mut plain = BspLayout::default();
+        for _ in 0..3 {
+            plain.insert(protocol.window_with_min((0, 0)), None);
+        }
+        let rects = |tree: &BspLayout| -> Vec<_> {
+            let laid_out = tree.layout(area, 8, SplitBias::Auto);
+            laid_out.into_iter().map(|(_, rect)| rect).collect()
+        };
+        assert_eq!(rects(&layout), rects(&plain));
     }
 
     #[test]

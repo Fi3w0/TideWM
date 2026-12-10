@@ -51,6 +51,12 @@ impl Tide {
         let Some(location) = self.touch_location(&event) else {
             return;
         };
+        // A region drag is the pen's only audience: the cursor and the
+        // drag follow it, no client sees it.
+        if self.region_pick.is_some() {
+            self.region_pick_pointer_to(location, event.time());
+            return;
+        }
         let pointer = self.seat.get_pointer().unwrap();
         let under = self.surface_under(location);
         let tool = tablet_seat.get_tool(&event.tool());
@@ -99,6 +105,23 @@ impl Tide {
             return;
         };
         let tool_desc = event.tool();
+        if self.region_pick.is_some() {
+            self.region_pick_pointer_to(location, event.time());
+            // A client that had the pen in range still hears it leave.
+            if let (ProximityState::Out, Some(tool)) =
+                (event.state(), tablet_seat.get_tool(&tool_desc))
+            {
+                tool.proximity_out(
+                    self,
+                    &tablet::tool::ProximityOutEvent {
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time: event.time(),
+                    },
+                );
+                tool.frame(self, event.time());
+            }
+            return;
+        }
         let dh = self.display_handle.clone();
         let tool = tablet_seat
             .get_tool(&tool_desc)
@@ -155,6 +178,10 @@ impl Tide {
         // A modal swallows new contacts but never a lift: Smithay
         // sends it only to a surface that saw the matching tip down.
         let lift = matches!(event.tip_state(), TabletToolTipState::Up);
+        // A region drag starts and ends on the tip.
+        if self.region_pick.is_some() {
+            self.region_pick_pen_tip(!lift);
+        }
         if self.modal_swallows_contact() && !lift {
             return;
         }
