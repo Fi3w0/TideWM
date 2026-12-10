@@ -122,6 +122,9 @@ pub(super) fn parse_workspace_action(action: &str) -> Option<Action> {
 /// `set-workspace-name` with arguments names the bad workspace name instead
 /// of reporting an unknown action.
 pub(crate) fn unparsed_action_error(action: &str) -> String {
+    if let Some(Err(reason)) = super::window_scope::parse_scoped(action) {
+        return reason;
+    }
     let bad_name = ["set-workspace-name:", "set-workspace-name "]
         .iter()
         .any(|prefix| action.starts_with(prefix));

@@ -528,6 +528,9 @@ mod actions_small_test;
 mod window_dispatch_test;
 
 #[cfg(test)]
+mod window_scope_test;
+
+#[cfg(test)]
 mod config_reload_error_test;
 
 #[cfg(test)]

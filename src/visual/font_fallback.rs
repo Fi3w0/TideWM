@@ -23,7 +23,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::Read,
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -214,7 +214,7 @@ impl Fonts for SystemFonts {
 /// Runs `fc-match` for `pattern`, answering `<file>\n<index>\n`, within
 /// `LOOKUP_TIMEOUT`.
 fn run_fc_match(pattern: &str) -> std::io::Result<String> {
-    let mut child = Command::new("fc-match")
+    let mut child = crate::child_command("fc-match")
         .args(["-f", "%{file}\n%{index}\n", pattern])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

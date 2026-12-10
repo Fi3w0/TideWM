@@ -45,23 +45,22 @@ impl Tide {
         owner.or_else(|| self.output_for_window(window))
     }
 
-    /// The focused window when an exact floating action may act on it, with
-    /// its owning output and current rect, or the reason it may not.
+    /// `surface` when an exact floating action may act on it, with its owning
+    /// output and current rect, or the reason it may not.
     fn exact_floating_subject(
         &self,
         action: &str,
+        surface: &WlSurface,
     ) -> Result<(WlSurface, Window, Output, Rectangle<i32, Logical>), String> {
         if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
             return Err(format!(
                 "{action} does not apply in Ocean: its windows sit in canvas coordinates, not output pixels"
             ));
         }
-        let surface = self
-            .focused_window_surface()
-            .ok_or_else(|| "no focused window".to_string())?;
+        let surface = surface.clone();
         if !self.is_floating(&surface) {
             return Err(format!(
-                "{action} needs a floating window, the focused one is tiled"
+                "{action} needs a floating window, this one is tiled"
             ));
         }
         if self.fullscreen.contains_key(&surface) || self.maximized.contains_key(&surface) {
@@ -71,23 +70,29 @@ impl Tide {
         }
         let window = self
             .mapped_toplevel_window(&surface)
-            .ok_or_else(|| "the focused window is not mapped".to_string())?;
+            .ok_or_else(|| "the window is not mapped".to_string())?;
         let output = self
             .floating_owner_output(&surface, &window)
-            .ok_or_else(|| "the focused window is on no output".to_string())?;
+            .ok_or_else(|| "the window is on no output".to_string())?;
         let rect = self
             .space
             .element_geometry(&window)
-            .ok_or_else(|| "the focused window is not on screen".to_string())?;
+            .ok_or_else(|| "the window is not on screen".to_string())?;
         Ok((surface, window, output, rect))
     }
 
-    /// `move-window-to:<x>,<y>`: puts the focused floating window's top-left
+    /// `move-window-to:<x>,<y>`: puts a floating window's top-left
     /// corner `x`,`y` logical pixels from its output's top-left corner.
     /// Refused when no part of the window would stay on the output, so a typo
     /// cannot lose a window; a partly off-screen target is allowed.
-    pub(crate) fn move_floating_to(&mut self, x: i32, y: i32) -> Result<(), String> {
-        let (surface, window, output, current) = self.exact_floating_subject("move-window-to")?;
+    pub(crate) fn move_floating_to(
+        &mut self,
+        surface: &WlSurface,
+        x: i32,
+        y: i32,
+    ) -> Result<(), String> {
+        let (surface, window, output, current) =
+            self.exact_floating_subject("move-window-to", surface)?;
         let size = intended_size(&window, current.size);
         let area = self
             .space
@@ -112,12 +117,17 @@ impl Tide {
         Ok(())
     }
 
-    /// `resize-window-to:<w>x<h>`: sets the focused floating window's size in
+    /// `resize-window-to:<w>x<h>`: sets a floating window's size in
     /// logical pixels and keeps its top-left corner. The window's own size
     /// hints and the `min_size`/`max_size` rules still clamp the result, the
     /// same as any other floating resize.
-    pub(crate) fn resize_floating_to(&mut self, width: i32, height: i32) -> Result<(), String> {
-        let (surface, ..) = self.exact_floating_subject("resize-window-to")?;
+    pub(crate) fn resize_floating_to(
+        &mut self,
+        surface: &WlSurface,
+        width: i32,
+        height: i32,
+    ) -> Result<(), String> {
+        let (surface, ..) = self.exact_floating_subject("resize-window-to", surface)?;
         // No `retile` here: it re-reads the window's committed geometry, which
         // still has the old size until the client answers the configure, and
         // would write that back over the new rect. The same goes for a move

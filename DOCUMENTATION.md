@@ -2962,6 +2962,60 @@ rewriting a line removes or changes it completely.
 - `screencast-answer <id> <response-json>` (shorthand `tidectl screencast answer <id> <response-json>`): answers the `screencast-choose` request `<id>` of `screencast { chooser_ipc }` with a chooser response object (see "IPC mode" under `screencast { }`). Refused with an IPC error for an unknown, expired or already answered id, or an invalid response (which also opens the built-in picker for that request).
 - `quit`
 
+### Window scopes
+
+`on <criteria>: <action>` runs a window action on the windows the criteria pick instead of the focused one. It is an ordinary action string, so it works in binds, `tidectl`, the IPC `action` and `batch` requests and Wave's `action()`:
+
+```wave
+bind $mod+Shift+F { "on app=firefox: close-window" }
+bind $mod+M { "on app=mpv: focus-window" }
+bind $mod+Shift+K { "on app=kitty focused=no: close-window" }
+```
+
+```sh
+tidectl on app=firefox: close-window
+tidectl 'on title="Inbox: Mail": focus-window'
+tidectl action 'on workspace=2 floating: center-window'
+```
+
+Criteria are separated by spaces and must all hold. Each key appears once:
+
+| Criterion | Matches |
+| --- | --- |
+| `id=<n>` | the window with that `window_id` (the `windows` query) |
+| `app=<id>` (also `app_id=`) | the app ID or X11 class, the whole string in any case, like the rule key `app_id` |
+| `app_regex=<re>` | the app ID against a regular expression, like `app_id_regex` |
+| `title=<text>` | the title contains the text, in any case, like the rule key `title` |
+| `title_regex=<re>` | the title against a regular expression, like `title_regex` |
+| `tag=<name>` | the window carries the tag (`tag-window`, `rule { add_tag }`) |
+| `pid=<n>` | the window's client process |
+| `output=<name>` | the window's monitor, by connector name (`DP-1`) or `make model serial` description, matched like `output { }` headers and `workspace_rule { output }`. Combine with `workspace=` to name one monitor's workspace |
+| `workspace=<n\|name>` | the window's own workspace, by number or by a `workspace_name` of its monitor. Never matches in Ocean. Workspace numbers repeat per monitor, so add `output=` to pick one |
+| `focused` | the focused window |
+| `urgent` | the window carries the urgent mark |
+| `floating` / `tiled` | the window floats, or is tiled |
+| `xwayland` | the window is an X11 window |
+
+The flags `focused`, `urgent`, `floating`, `tiled` and `xwayland` also take `=yes` or `=no` (or `true`/`false`, `on`/`off`): `focused=no` is every matching window except the focused one.
+
+`pick=recent` narrows an action that runs on every match to the most recently focused match only (`on app=kitty pick=recent: close-window` closes one kitty, the last one you used). `pick=all`, the default, runs on every match.
+
+The criteria end at the first `:` outside quotes, and the rest is the action with its usual syntax (`on app=kitty: move-window-to 100 50`). A value with spaces, a quote or a `:` goes in `"..."` or `'...'`; inside quotes, `\"` or `\'` is the quote and `\\` a backslash, and any other backslash stays, so `title_regex="^\d+ unread"` needs no doubling. In a Wave bind, quote the whole action and use single quotes inside: `bind $mod+X { "on title='Inbox: Mail': close-window" }`. Criterion names and values are at most 256 bytes and a scope has at most 16 criteria.
+
+Hidden windows count: a scope finds windows on other workspaces and parked tabs, and does not move focus or the view unless the action itself does.
+
+Which actions take a scope:
+
+- On every matching window, in window id order: `close-window`, `toggle-floating`, `toggle-fullscreen`, `toggle-windowed-fullscreen`, `toggle-maximize`, `toggle-pin`, `toggle-output-pin`, `toggle-pseudo-tile`, `toggle-float-ambient`, `raise-window`, `lower-window`, `tag-window:<tag>`, `untag-window:<tag>`, `move-to-scratchpad[:<name>]`, `ungroup`, `center-window`, `move-to-workspace:<n|name>`, `move-window-to`, `resize-window-to`, `kill-window`, `signal-window`, `set-urgent`, `unset-urgent`, `toggle-urgent` (without an id).
+- On one window, the most recently focused match (a window never focused: the lowest id): `focus-window` with no id, which is only valid after a scope, and `move-to-workspace-follow:<n|name>`. Any scoped action with `pick=recent`.
+- Moving a window that does not hold focus (`move-to-workspace`, `move-to-scratchpad`) leaves focus where it is, on any monitor.
+- `toggle-fullscreen`, `toggle-windowed-fullscreen` and `toggle-maximize` need the window on screen: a window on a hidden workspace, a parked tab or a deck entry is refused (`the window is not on screen ...`), as is any of them while an exclusive layer such as a lock screen holds the seat.
+- Every other action (workspace, monitor, engine, overview, directional and Scroll column actions, spawn) does not act on a chosen window and is refused when scoped, as are a scope inside a scope and an urgency action that already names its window with `:<id>`.
+
+`kill-window` and `signal-window` signal each matching client process once, however many of its windows match.
+
+No matching window is an IPC error (`no window matches <criteria>`) and a bind does nothing (logged at debug level). When some windows refuse (say `move-window-to` on a tiled one), the others still run and IPC answers `<n> of <m> windows refused: <reason>`. A malformed scope answers what is wrong (unknown criterion, repeated key, unclosed quote, bad number or regular expression, missing `:`) over IPC, and a key, pointer or wheel bind with one is skipped with a config warning that carries the same reason (`Invalid window scope in keybind "Super+X": ...`).
+
 ## IPC and `tidectl`
 
 `$XDG_RUNTIME_DIR/tidewm-<pid>.sock`: one JSON request line in, one JSON response line out, per connection. Read queries return structured data; `{"request": "action", "action": "<any string above>"}` runs any action string. `{"request":"batch","actions":["workspace:2","spawn:kitty"]}` validates the complete list first, then executes up to 128 actions in order, so an invalid later item cannot leave a half-run batch. This is genuinely the same path a keybind press uses (`config::parse_action` → `Tide::run_action`).
@@ -3336,6 +3390,8 @@ a client can see:
 | Message | When |
 | --- | --- |
 | `unknown action: <action>` | `action` or `batch` names an action the parser does not know. A batch validates the complete list first, so no action has run. |
+| `no window matches <criteria>` | A scoped action (`on <criteria>: <action>`, see [Window scopes](#window-scopes)) found no window. |
+| `<n> of <m> windows refused: <reason>` | A scoped action ran on several windows and some refused; the others ran. |
 | `invalid request: <serde message>` | The request line is not valid JSON for the request enum: an unknown `request` name, a wrong value type, a missing required field or, for `subscribe`, an unknown channel name. A truncated line ended by EOF is reported the same way. |
 | `internal error` | The reply could not be serialized. |
 | `batch must contain 1..=128 actions` | `batch` has zero actions or more than 128. |
@@ -3444,7 +3500,7 @@ tidectl subscribe focus workspace window   # long-lived event stream, one JSON l
 
 `tidectl subscribe [event...]` is the one long-lived CLI command: it opens the subscribe mode above and prints each `{"event": "<kind>", "data": ...}` line verbatim until TideWM exits (socket EOF ends the process cleanly, so a supervisor can restart it). With no event names every default channel is subscribed (all channels except `screencast-choose`, which is opt-in). A name that is not a channel is refused with the list of known ones before any connection is made, so a typo fails the same way whether or not TideWM is running. A bar or panel runs it as a persistent process and parses stdout — instant, event-driven updates with no polling; the QuickShell Tide rice uses exactly this instead of its old fixed-rate `tidectl` polls.
 
-`tidectl perf [--window <secs>] [--json]` takes two IPC `perf` snapshots spaced by the window (default 3s) and prints a compact PSS/RSS/thread-count/render-state summary. CPU% comes from the delta of the compositor's own `getrusage` microsecond counters between the two snapshots, so it's always about the right process and needs no `CLK_TCK` constant. It also reports the ARGB pixel payload of TideWM-owned backdrop, custom shader stage, built-in-wallpaper, caustics, and active workspace-transition textures, derived from their live allocations, plus a `custom_shaders` summary while that feature is on. That estimate excludes client buffers and driver metadata, while GPU-busy% still requires a vendor-specific tool.
+`tidectl perf [--window <secs>] [--json]` takes two IPC `perf` snapshots spaced by the window (default 3s) and prints a compact PSS/RSS/thread-count/render-state summary. CPU% comes from the delta of the compositor's own `getrusage` microsecond counters between the two snapshots, so it's always about the right process and needs no `CLK_TCK` constant. It also reports open file descriptors against the soft limit (`fds` in `--json`, an `open fds` line in the summary). TideWM raises its soft `RLIMIT_NOFILE` to the hard limit at startup (capped at 1048576) so a hundred or more clients fit, and every program it spawns gets the original soft limit back, because many programs misbehave with a huge one. It also reports the ARGB pixel payload of TideWM-owned backdrop, custom shader stage, built-in-wallpaper, caustics, and active workspace-transition textures, derived from their live allocations, plus a `custom_shaders` summary while that feature is on. That estimate excludes client buffers and driver metadata, while GPU-busy% still requires a vendor-specific tool.
 
 On the native DRM backend, each entry in the `perf` reply's `outputs` array also includes `native_render`: cumulative submitted/empty/failed frames, primary scanout and cursor-plane counts, synchronization/fence counts, backdrop renders/skips and shader-chain updates. Its `scene`, `backdrops`, `render`, `queue`, `fence_wait` and `total` objects contain `samples`, `total_ns` and `max_ns`. Subtract counters from two snapshots for a window; `max_ns` is the maximum since that output connected. These durations measure CPU-side preparation/submission and actual blocking waits, not GPU execution. A required-sync frame with no actual fence is not counted as a GPU wait. After an empty frame the output waits one estimated refresh before it may render again; `estimated_vblank_idle` counts those waits that ended with nothing to draw, so the output went idle instead of rendering another empty frame. Counters reset when an output disconnects; nested outputs report `null`.
 
@@ -3499,7 +3555,7 @@ jq -n --slurpfile a a.json --slurpfile b b.json '$b[0].outputs[] | . as $o
 
 **Diagnostics.** Two host-side commands run entirely outside the socket, so they work even when TideWM won't start:
 
-- `tidectl doctor` runs a quick health check battery (compositor reachability, build profile, config errors and warnings, PipeWire, xdg-desktop-portal, GPU, XWayland, journal errors, core dumps, compositor memory) and prints one `PASS`/`WARN`/`FAIL`/`SKIP` line per check (a failed config reload fails the `config` check). Exit code 0 = nothing wrong, 1 = warnings, 2 = failures. `tidectl doctor --json` emits the same checks as machine-readable JSON.
+- `tidectl doctor` runs a quick health check battery (compositor reachability, build profile, config errors and warnings, PipeWire, xdg-desktop-portal, GPU, XWayland, journal errors, core dumps, compositor memory, file descriptors) and prints one `PASS`/`WARN`/`FAIL`/`SKIP` line per check (a failed config reload fails the `config` check; the `file descriptors` check warns when the compositor uses 80% or more of its soft open-file limit, or when that limit is below 4096). Exit code 0 = nothing wrong, 1 = warnings, 2 = failures. `tidectl doctor --json` emits the same checks as machine-readable JSON.
 - `tidectl report [--output <path>]` writes a plain-text diagnostic file (default `tidewm-report.txt`) for attaching to a GitHub issue: build provenance, system, GPU, the embedded doctor quick check, live compositor state (outputs/workspaces/windows, plus any `config_error` from a failed reload), services, and recent errors. The report stays compact (about 2-3 pages) when everything is healthy and only expands the log-heavy sections when problems were detected. A privacy note at the top reminds you the file includes window titles — review before attaching.
 
 When TideWM panics, it appends a crash report (Unix timestamp, version, thread name, source location, message and backtrace) to `$XDG_STATE_HOME/tidewm/crash.log` (default `~/.local/state/tidewm/crash.log`) so it survives a relog. Once the file exceeds 256 KiB, the next panic rotates it to `crash.log.1`, keeping one older copy. Release builds are stripped, so backtrace frames show addresses rather than symbol names, while the panic source location and message are exact.

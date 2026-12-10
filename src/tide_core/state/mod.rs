@@ -79,6 +79,7 @@ mod tile_clip;
 mod urgent;
 mod visible_stack;
 mod wayland_socket;
+mod window_scope;
 mod window_signal;
 mod window_surface;
 pub(crate) use visible_stack::VisibleSurface;

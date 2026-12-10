@@ -2318,21 +2318,19 @@ impl Tide {
         }
     }
 
-    /// `Super+F`: toggles fullscreen on the focused window, for apps that
+    /// `Super+F`: toggles fullscreen on `surface` (the focused window, or a
+    /// scope's match), for apps that
     /// never request it themselves and for manually fullscreening anything.
     /// Drives the exact same path a client's own `xdg_toplevel` request
     /// would (`fullscreen_request`/`do_unfullscreen`), just triggered from a
     /// keybind instead of a protocol request.
-    pub(crate) fn toggle_fullscreen(&mut self) {
+    pub(crate) fn toggle_fullscreen(&mut self, surface: WlSurface) {
         // Don't let a keybind escape an exclusive-interactivity layer (e.g.
         // a lock screen) while it's still mapped, same guard `cycle_focus`
         // already uses.
         if self.exclusive_layer().is_some() {
             return;
         }
-        let Some(surface) = self.focused_window_surface() else {
-            return;
-        };
         let window = self
             .space
             .elements()
@@ -2351,7 +2349,7 @@ impl Tide {
         self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
     }
 
-    /// `toggle-windowed-fullscreen`: makes the focused client believe it is
+    /// `toggle-windowed-fullscreen`: makes `surface`'s client believe it is
     /// fullscreen (its toplevel state carries `Fullscreen`, so toolkits hide
     /// toolbars and enter presentation mode) while TideWM keeps it in its
     /// tile or floating rect and keeps every other window visible, niri's
@@ -2366,16 +2364,13 @@ impl Tide {
     /// mode on the way in. A maximize request while windowed keeps the
     /// maximize geometry but leaves the protocol state at Fullscreen (the
     /// Maximized state returns when windowed fullscreen ends).
-    pub(crate) fn toggle_windowed_fullscreen(&mut self) {
+    pub(crate) fn toggle_windowed_fullscreen(&mut self, surface: WlSurface) {
         // Don't let a keybind escape an exclusive-interactivity layer (e.g.
         // a lock screen) while it's still mapped, same guard `toggle_fullscreen`
         // already uses.
         if self.exclusive_layer().is_some() {
             return;
         }
-        let Some(surface) = self.focused_window_surface() else {
-            return;
-        };
         let window = self
             .space
             .elements()
@@ -2429,13 +2424,10 @@ impl Tide {
     /// `do_maximize_request`'s own doc comment for why it's a no-op for an
     /// already-tiled window. Meant for Ocean, where a floating window has
     /// no output bounds to snap back against otherwise.
-    pub(crate) fn toggle_maximize(&mut self) {
+    pub(crate) fn toggle_maximize(&mut self, surface: WlSurface) {
         if self.exclusive_layer().is_some() {
             return;
         }
-        let Some(surface) = self.focused_window_surface() else {
-            return;
-        };
         let window = self
             .space
             .elements()
