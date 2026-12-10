@@ -44,3 +44,19 @@ fn format_bind_line_formats_tap_hold_and_mode_entries() {
         "[nav] Q (hold 800ms) -> exit-mode"
     );
 }
+
+#[test]
+fn format_bind_line_appends_the_pointer_trigger_to_the_combo() {
+    assert_eq!(
+        format_bind_line(&json!({
+            "mode": null,
+            "combo": "Super+BTN_MIDDLE",
+            "action": "begin-move",
+            "hold": false,
+            "hold_ms": null,
+            "button": "BTN_MIDDLE",
+            "trigger": "drag",
+        })),
+        "Super+BTN_MIDDLE:drag -> begin-move"
+    );
+}

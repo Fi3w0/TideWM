@@ -52,6 +52,12 @@ impl Tide {
             return;
         }
 
+        // The release of a held pointer bind: its actions run and the
+        // release stays away from clients that never saw the press.
+        if button_state == ButtonState::Released && self.pointer_bind_release(&pointer, button) {
+            return;
+        }
+
         // Locked: forward the click to whatever `surface_under`
         // already resolved (the lock surface, via the motion path
         // that ran before this button event) and skip every WM
@@ -178,6 +184,12 @@ impl Tide {
                 .is_held_by(self.held_modifiers())
                 && (button == BTN_LEFT || button == BTN_RIGHT);
             if modifier_drag && self.try_modifier_drag_grab(&pointer, button, serial, &under) {
+                return;
+            }
+
+            // A pointer-button bind (`bind $mod+BTN_MIDDLE { ... }`) takes the
+            // press; the `drag_modifier` grab above wins where they overlap.
+            if self.pointer_bind_press(&pointer, button, serial, &under) {
                 return;
             }
 

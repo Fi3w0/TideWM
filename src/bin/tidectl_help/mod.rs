@@ -27,7 +27,7 @@ QUERIES:
     devices              list input devices (`--json` includes capabilities and touchpad settings)
     eval <expression>   evaluate a Wave expression on the running session (tidectl eval "tide.workspace")
     version             TideWM version, commit and IPC revision
-    binds               every active keybind (mode, combo and action)
+    binds               every active keybind and pointer bind (mode, combo and action)
     diagnostics         build, backend, engine and config state of the running compositor
     depth                Depth settings, sleeping windows and artwork state
     screencasts         list live screencast sessions (requires the screencast feature)

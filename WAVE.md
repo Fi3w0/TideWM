@@ -205,6 +205,27 @@ bind $mod+P:hold=800 { spawn:wlogout }
 
 An unknown suffix or out-of-range delay pushes a config warning and skips that bind.
 
+### Pointer binds
+
+A combo can end in a pointer button instead of a key: `BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`, `BTN_SIDE`, `BTN_EXTRA`, `BTN_FORWARD`, `BTN_BACK` or `BTN_TASK` (case-insensitive). At least one modifier is required, so a bind never takes ordinary clicks. A flag suffix, in the style of `:hold`, says when it fires:
+
+```wave
+input {
+    bind_drag_threshold = 8
+}
+
+bind $mod+BTN_MIDDLE { toggle-floating }           -- :click, the default
+bind $mod+BTN_SIDE:drag { begin-move }
+bind $mod+BTN_EXTRA:drag { begin-resize }
+bind $mod+Shift+BTN_MIDDLE:release { spawn:notify-send done }
+```
+
+- `:click` (or no suffix): press and release without the pointer moving more than `input { bind_drag_threshold }` logical pixels (default `8`, range `1` to `200`).
+- `:drag`: fires once when the pointer passes that distance while the button is held. `begin-move` and `begin-resize` (only valid with `:drag`) start the same interactive grab `drag_modifier` does; any other action runs once.
+- `:release`: fires on release, whether or not the pointer moved.
+
+A matching press is consumed: the window under the pointer is focused and raised like a click, and the press and its release never reach the client. Modifiers must match exactly; buttons or modifier sets nothing binds behave as before. Pointer binds are top level only (not inside `mode` blocks), take the same actions as keybinds and `tidectl action`, and do not fire while a client holds a pointer lock or confine (games), a lock screen, the overview, the screencast picker or another grab. `drag_modifier` left and right drags win where they overlap. Wheel binds are not part of this.
+
 ### Display power settings
 
 ```wave

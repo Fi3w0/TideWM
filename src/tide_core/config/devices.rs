@@ -22,6 +22,9 @@ pub struct InputConfig {
     pub repeat_delay: i32,
     pub repeat_rate: i32,
     pub hold_delay: u32,
+    /// Pointer travel in logical pixels before a held pointer-button bind
+    /// counts as a drag instead of a click.
+    pub bind_drag_threshold: u32,
     pub focus_follows_mouse: bool,
     /// Clear keyboard focus when hover focus reaches empty desktop/canvas.
     /// False preserves the last focused window while crossing gaps.
@@ -58,6 +61,7 @@ impl Default for InputConfig {
             repeat_delay: 200,
             repeat_rate: 25,
             hold_delay: DEFAULT_HOLD_DELAY_MS,
+            bind_drag_threshold: DEFAULT_BIND_DRAG_THRESHOLD,
             focus_follows_mouse: true,
             unfocus_on_empty: false,
             track_layout: TrackLayout::Global,
@@ -489,6 +493,7 @@ pub(super) fn apply_input_block(input: &mut InputConfig, body: &[waves::Entry]) 
                     "repeat_delay" => set_i32(&mut input.repeat_delay, key, value),
                     "repeat_rate" => set_i32(&mut input.repeat_rate, key, value),
                     "hold_delay" => set_hold_delay(&mut input.hold_delay, key, value),
+                    "bind_drag_threshold" => set_bind_drag_threshold(&mut input.bind_drag_threshold, key, value),
                     "focus_follows_mouse" => set_bool(&mut input.focus_follows_mouse, key, value),
                     "unfocus_on_empty" => set_bool(&mut input.unfocus_on_empty, key, value),
                     "track_layout" => match value.trim() {

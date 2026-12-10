@@ -9,7 +9,7 @@ use smithay::{
 use super::{BTN_LEFT, BTN_RIGHT};
 use crate::{
     grabs::{
-        resize_grab::ResizeEdge, CascadeResizeGrab, GrabCompletion, MoveSurfaceGrab, OceanPanGrab,
+        resize_grab::ResizeEdge, CascadeResizeGrab, GrabCompletion, MoveSurfaceGrab,
         OceanTileMoveGrab, ResizeSurfaceGrab, TileMoveGrab, TileResizeGrab, TileWindowResizeGrab,
     },
     state::Tide,
@@ -57,6 +57,22 @@ impl Tide {
         serial: Serial,
         under: &Option<(Window, Point<i32, Logical>)>,
     ) -> bool {
+        self.try_drag_grab_as(pointer, button, button, serial, under)
+    }
+
+    /// The modifier-drag grab with its role split from the button that holds
+    /// it: `role` (`BTN_LEFT` moves, anything else resizes) picks the grab
+    /// the way the button does for `drag_modifier`, and `grab_button` is the
+    /// physical button whose release ends the grab (a `:drag` pointer bind
+    /// can move or resize with any button).
+    pub(super) fn try_drag_grab_as(
+        &mut self,
+        pointer: &PointerHandle<Tide>,
+        button: u32,
+        grab_button: u32,
+        serial: Serial,
+        under: &Option<(Window, Point<i32, Logical>)>,
+    ) -> bool {
         if let Some((window, loc)) = under.clone() {
             let wl_surface = window.toplevel().unwrap().wl_surface().clone();
             if self.fullscreen.contains_key(&wl_surface) || self.maximized.contains_key(&wl_surface)
@@ -86,7 +102,7 @@ impl Tide {
                 self.focus_window_from_pointer(Some(wl_surface.clone()), serial);
                 let start_data = PointerGrabStartData {
                     focus: Some((wl_surface.clone(), loc.to_f64())),
-                    button,
+                    button: grab_button,
                     location: pointer.current_location(),
                 };
                 let grab = OceanTileMoveGrab::start(
@@ -117,7 +133,7 @@ impl Tide {
                 self.focus_window_from_pointer(Some(wl_surface.clone()), serial);
                 let start_data = PointerGrabStartData {
                     focus: Some((wl_surface.clone(), loc.to_f64())),
-                    button,
+                    button: grab_button,
                     location: pointer.current_location(),
                 };
                 let view_scale = self
@@ -164,7 +180,7 @@ impl Tide {
 
                 let start_data = PointerGrabStartData {
                     focus: Some((wl_surface.clone(), loc.to_f64())),
-                    button,
+                    button: grab_button,
                     location: pointer.current_location(),
                 };
                 let model_loc = self
@@ -217,7 +233,7 @@ impl Tide {
 
                     let start_data = PointerGrabStartData {
                         focus: Some((wl_surface.clone(), loc.to_f64())),
-                        button,
+                        button: grab_button,
                         location: pointer.current_location(),
                     };
                     let grab =
@@ -237,7 +253,7 @@ impl Tide {
                     self.focus_window_from_pointer(Some(wl_surface.clone()), serial);
                     let start_data = PointerGrabStartData {
                         focus: Some((wl_surface.clone(), loc.to_f64())),
-                        button,
+                        button: grab_button,
                         location: pointer.current_location(),
                     };
                     let grab = crate::grabs::ScrollResizeGrab::start(start_data, wl_surface, start);
@@ -265,7 +281,7 @@ impl Tide {
 
                         let start_data = PointerGrabStartData {
                             focus: Some((wl_surface, loc.to_f64())),
-                            button,
+                            button: grab_button,
                             location: pointer.current_location(),
                         };
                         let grab = TileWindowResizeGrab::start(start_data, handles);
@@ -287,7 +303,7 @@ impl Tide {
 
                         let start_data = PointerGrabStartData {
                             focus: Some((wl_surface, loc.to_f64())),
-                            button,
+                            button: grab_button,
                             location: pointer.current_location(),
                         };
                         let grab = CascadeResizeGrab::start(start_data, cascade_hits);
@@ -295,41 +311,6 @@ impl Tide {
                         return true;
                     }
                 }
-            }
-        }
-        false
-    }
-
-    /// Starts an Ocean canvas pan grab when pressing on empty space with the pan button.
-    pub(super) fn try_canvas_pan_grab(
-        &mut self,
-        pointer: &PointerHandle<Tide>,
-        button: u32,
-        serial: Serial,
-        under: &Option<(Window, Point<i32, Logical>)>,
-    ) -> bool {
-        let canvas_pan = self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
-            && under.is_none()
-            && self.config.ocean.canvas_pan_button.matches(button)
-            && (!self.config.ocean.canvas_pan_requires_modifier
-                || self
-                    .config
-                    .pointer_modifier
-                    .is_held_by(self.held_modifiers()));
-        if canvas_pan {
-            if let Some(output) = self.output_for_point(pointer.current_location()) {
-                let start_data = PointerGrabStartData {
-                    focus: None,
-                    button,
-                    location: pointer.current_location(),
-                };
-                pointer.set_grab(
-                    self,
-                    OceanPanGrab::start(start_data, output.name()),
-                    serial,
-                    Focus::Clear,
-                );
-                return true;
             }
         }
         false
