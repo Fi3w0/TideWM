@@ -8,14 +8,17 @@ use super::pointer_fixture::{
     WL_POINTER, WL_POINTER_BUTTON, WL_POINTER_MOTION,
 };
 use smithay::backend::input::{ButtonState, InputEvent, KeyState};
+#[path = "pick_region_contact_test.rs"]
+mod pick_region_contact_test;
+
 use std::{io::Read, os::unix::net::UnixStream, time::Duration};
 
-const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\n";
+pub(super) const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\n";
 /// Evdev codes.
-const KEY_ESC: u32 = 1;
+pub(super) const KEY_ESC: u32 = 1;
 const KEY_ENTER: u32 = 28;
 
-fn begin(fixture: &mut Fixture) -> UnixStream {
+pub(super) fn begin(fixture: &mut Fixture) -> UnixStream {
     let (server, client) = UnixStream::pair().unwrap();
     fixture
         .state
@@ -23,7 +26,7 @@ fn begin(fixture: &mut Fixture) -> UnixStream {
     client
 }
 
-fn reply(mut client: UnixStream) -> serde_json::Value {
+pub(super) fn reply(mut client: UnixStream) -> serde_json::Value {
     client
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
@@ -32,7 +35,7 @@ fn reply(mut client: UnixStream) -> serde_json::Value {
     serde_json::from_str(text.lines().next().unwrap()).unwrap()
 }
 
-fn move_to(fixture: &mut Fixture, x: f64, y: f64) -> Vec<(u32, u16, Vec<u8>)> {
+pub(super) fn move_to(fixture: &mut Fixture, x: f64, y: f64) -> Vec<(u32, u16, Vec<u8>)> {
     let start = fixture.state.seat.get_pointer().unwrap().current_location();
     fixture
         .state
@@ -42,7 +45,11 @@ fn move_to(fixture: &mut Fixture, x: f64, y: f64) -> Vec<(u32, u16, Vec<u8>)> {
     fixture.dispatch()
 }
 
-fn button(fixture: &mut Fixture, button: u32, state: ButtonState) -> Vec<(u32, u16, Vec<u8>)> {
+pub(super) fn button(
+    fixture: &mut Fixture,
+    button: u32,
+    state: ButtonState,
+) -> Vec<(u32, u16, Vec<u8>)> {
     fixture
         .state
         .process_input_event(InputEvent::<TestMouse>::PointerButton {
@@ -51,7 +58,7 @@ fn button(fixture: &mut Fixture, button: u32, state: ButtonState) -> Vec<(u32, u
     fixture.dispatch()
 }
 
-fn key(fixture: &mut Fixture, code: u32) {
+pub(super) fn key(fixture: &mut Fixture, code: u32) {
     for state in [KeyState::Pressed, KeyState::Released] {
         fixture
             .state

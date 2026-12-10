@@ -70,6 +70,8 @@ mod physics;
 mod physics_prune;
 mod placement_decoration;
 mod region_pick;
+mod region_pick_begin;
+mod region_pick_contact;
 mod render;
 #[cfg(test)]
 pub(crate) use render::RENDER_PLACEMENTS_CALLS;

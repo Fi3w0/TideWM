@@ -106,6 +106,7 @@ ACTIONS:
         workspace-down/up (focus-workspace-down/up), focus-workspace-previous,
         snap:top-left/top-right/bottom-left/bottom-right, snap:fullscreen,
         toggle-overview, toggle-overview:rows|spread, overview-open[:rows|spread], overview-close,
+        pick-region (drag a rectangle; the result is a region-picked event),
         set-workspace-name <name> (or --workspace <N|name> <name>), unset-workspace-name,
         move-workspace-up/down, move-workspace-to-index <n>,
         hide-layer <namespace> [output], show-layer <namespace> [output],

@@ -3,7 +3,9 @@
 //!
 //! A left press starts the drag on the output under the pointer, motion
 //! stretches it, and the release (or Enter) accepts it, the way slurp and
-//! KDE Spectacle work. The rectangle never leaves the output where the drag
+//! KDE Spectacle work. A finger or a pen's tip drags the same way: down
+//! starts, motion stretches, up accepts, and a tap without motion is not a
+//! region. The rectangle never leaves the output where the drag
 //! started: the far corner is clamped to that output. Escape and any other
 //! button cancel. Nothing here touches the compositor or draws, so the
 //! geometry is testable on its own; `state::region_pick` drives it and
@@ -12,6 +14,7 @@
 use std::os::unix::net::UnixStream;
 
 use smithay::{
+    backend::input::TouchSlot,
     reexports::calloop::RegistrationToken,
     utils::{Logical, Point, Rectangle},
 };
@@ -24,19 +27,46 @@ pub(crate) enum RegionRequester {
     Ipc {
         stream: UnixStream,
         _lease: ConnectionLease,
-        timer: Option<RegistrationToken>,
     },
+    /// The `pick-region` action, from a keybind or `tidectl action`: nobody
+    /// waits, so the answer goes out as a `region-picked` or
+    /// `region-pick-cancelled` event.
+    Event,
     /// The built-in screencast picker's Region card. The picker stays open
     /// underneath, hidden, and gets the region back.
     #[cfg(feature = "screencast")]
     Picker,
 }
 
+/// What holds the drag: the pointer (mouse or touchpad), one finger of a
+/// touchscreen, or a pen's tip. Only that contact moves and ends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DragSource {
+    Pointer,
+    Touch(TouchSlot),
+    Pen,
+}
+
 /// A region pick in progress.
 pub(crate) struct RegionPick {
     pub(crate) requester: RegionRequester,
-    /// `None` until the left button goes down on an output.
+    /// `None` until a press, touch or pen tip goes down on an output.
     pub(crate) drag: Option<RegionDrag>,
+    /// The contact that started `drag`.
+    pub(crate) source: DragSource,
+    /// The timeout that cancels the pick, when it has one.
+    pub(crate) timer: Option<RegistrationToken>,
+}
+
+impl RegionPick {
+    pub(crate) fn new(requester: RegionRequester, timer: Option<RegistrationToken>) -> Self {
+        Self {
+            requester,
+            drag: None,
+            source: DragSource::Pointer,
+            timer,
+        }
+    }
 }
 
 /// The rectangle being dragged, in global logical coordinates.

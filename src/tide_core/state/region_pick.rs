@@ -7,97 +7,19 @@
 //! round. While it runs no client sees the pointer or the keyboard. It is
 //! refused while the session is locked and cancelled when the lock starts.
 
-use std::time::Duration;
-
 use smithay::{
     input::{keyboard::Keysym, pointer::MotionEvent},
-    reexports::calloop::timer::{TimeoutAction, Timer},
     utils::{Logical, Point, SERIAL_COUNTER},
 };
 
-use super::{SessionLock, Tide};
-use crate::tide_core::region_pick::{PickedRegion, RegionDrag, RegionPick, RegionRequester};
+use super::Tide;
+use crate::tide_core::region_pick::{
+    DragSource, PickedRegion, RegionDrag, RegionPick, RegionRequester,
+};
 
 const BTN_LEFT: u32 = 0x110;
 
 impl Tide {
-    /// Starts a `pick-region` IPC request. The reply waits for the drag,
-    /// Escape, another button or the timeout.
-    pub(crate) fn begin_ipc_region_pick(
-        &mut self,
-        mut stream: std::os::unix::net::UnixStream,
-        lease: crate::ipc::ConnectionLease,
-        timeout: Option<Duration>,
-    ) {
-        if !matches!(self.session_lock, SessionLock::Unlocked) {
-            crate::ipc::reply_once(&mut stream, Err("the session is locked"));
-            return;
-        }
-        if self.screencast_picker_open() {
-            crate::ipc::reply_once(&mut stream, Err("the screencast picker is open"));
-            return;
-        }
-        // One pick at a time; the older one is told why.
-        self.finish_pick(Err("replaced by a newer pick request"));
-        self.cancel_region_pick("replaced by a newer pick request");
-        let timeout = timeout
-            .unwrap_or(crate::ipc::PICK_DEFAULT_TIMEOUT)
-            .clamp(Duration::from_secs(1), crate::ipc::PICK_MAX_TIMEOUT);
-        let timer = self.loop_handle.insert_source(
-            Timer::from_duration(timeout),
-            |_, _, state: &mut Tide| {
-                if let Some(RegionPick {
-                    requester: RegionRequester::Ipc { timer, .. },
-                    ..
-                }) = state.region_pick.as_mut()
-                {
-                    *timer = None;
-                }
-                state.cancel_region_pick("timed out waiting for a region");
-                TimeoutAction::Drop
-            },
-        );
-        let timer = match timer {
-            Ok(token) => Some(token),
-            Err(err) => {
-                tracing::warn!(%err, "Failed to arm the pick-region timer");
-                crate::ipc::reply_once(&mut stream, Err("could not start the pick timer"));
-                return;
-            }
-        };
-        self.start_region_pick(RegionRequester::Ipc {
-            stream,
-            _lease: lease,
-            timer,
-        });
-    }
-
-    /// Starts the drag for the screencast picker's Region card. The picker
-    /// stays open, hidden, and hears back through
-    /// `screencast_region_picked`. Returns false when it cannot start.
-    #[cfg(feature = "screencast")]
-    pub(crate) fn begin_picker_region_pick(&mut self) -> bool {
-        if !matches!(self.session_lock, SessionLock::Unlocked) {
-            return false;
-        }
-        self.finish_pick(Err("replaced by a newer pick request"));
-        self.cancel_region_pick("replaced by a newer pick request");
-        self.start_region_pick(RegionRequester::Picker);
-        true
-    }
-
-    fn start_region_pick(&mut self, requester: RegionRequester) {
-        self.region_pick = Some(RegionPick {
-            requester,
-            drag: None,
-        });
-        // Touches and pen tips go nowhere from here on, and no client keeps
-        // the pointer under the overlay.
-        self.end_input_sequences();
-        self.overview_release_pointer_focus();
-        self.request_redraw();
-    }
-
     /// Whether a region pick runs and still has someone to answer. One
     /// whose IPC client hung up ends here, so it cannot swallow input.
     pub(crate) fn region_pick_alive(&mut self) -> bool {
@@ -107,7 +29,6 @@ impl Tide {
                 requester: RegionRequester::Ipc { stream, .. },
                 ..
             }) => crate::ipc::client_gone(stream),
-            #[cfg(feature = "screencast")]
             Some(_) => false,
         };
         if gone {
@@ -123,13 +44,7 @@ impl Tide {
         location: Point<f64, Logical>,
         time: smithay::backend::input::InputTime,
     ) {
-        if let Some(drag) = self
-            .region_pick
-            .as_mut()
-            .and_then(|pick| pick.drag.as_mut())
-        {
-            drag.update(location);
-        }
+        self.stretch_region_drag(location, None);
         if let Some(pointer) = self.seat.get_pointer() {
             pointer.motion(
                 self,
@@ -163,23 +78,9 @@ impl Tide {
             return;
         }
         if pressed {
-            let output = self
-                .space
-                .outputs()
-                .filter_map(|output| Some((output.name(), self.space.output_geometry(output)?)))
-                .find(|(_, geometry)| geometry.to_f64().contains(location));
-            if let (Some((name, bounds)), Some(pick)) = (output, self.region_pick.as_mut()) {
-                pick.drag = Some(RegionDrag::start(name, bounds, location));
-            }
+            self.begin_region_drag(location, DragSource::Pointer);
         } else {
-            let picked = self
-                .region_pick
-                .as_mut()
-                .and_then(|pick| pick.drag.take())
-                .and_then(|drag| drag.picked());
-            if let Some(picked) = picked {
-                self.accept_region_pick(picked);
-            }
+            self.release_region_drag(DragSource::Pointer);
         }
         self.request_redraw();
     }
@@ -210,7 +111,7 @@ impl Tide {
 
     /// Answers with `picked` when its output is still where the drag saw
     /// it; an output that moved or went away cancels instead.
-    fn accept_region_pick(&mut self, picked: PickedRegion) {
+    pub(super) fn accept_region_pick(&mut self, picked: PickedRegion) {
         let still_there = self
             .output_by_name(&picked.output)
             .and_then(|output| self.space.output_geometry(&output))
@@ -256,19 +157,28 @@ impl Tide {
         let Some(pick) = self.region_pick.take() else {
             return;
         };
-        if pick.drag.is_some() {
+        if let Some(token) = pick.timer {
+            self.loop_handle.remove(token);
+        }
+        if pick.drag.is_some() && pick.source == DragSource::Pointer {
             // Ended with the left button still held (Enter, a lock): its
             // release belongs to nobody.
             self.input.suppressed_pointer_buttons.insert(BTN_LEFT);
         }
         match pick.requester {
-            RegionRequester::Ipc {
-                mut stream, timer, ..
-            } => {
-                if let Some(token) = timer {
-                    self.loop_handle.remove(token);
-                }
+            RegionRequester::Ipc { mut stream, .. } => {
                 crate::ipc::reply_once(&mut stream, result.map(|picked| picked.to_json()));
+                self.queue_pointer_focus_refresh();
+            }
+            RegionRequester::Event => {
+                self.emit_ipc_event(match result {
+                    Ok(picked) => crate::ipc::IpcEvent::RegionPicked {
+                        data: picked.to_json(),
+                    },
+                    Err(reason) => crate::ipc::IpcEvent::RegionPickCancelled {
+                        reason: reason.to_string(),
+                    },
+                });
                 self.queue_pointer_focus_refresh();
             }
             #[cfg(feature = "screencast")]

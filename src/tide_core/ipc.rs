@@ -308,10 +308,13 @@ pub(crate) enum EventKind {
     /// `overview-changed`: the overview opened, closed, started to close, or
     /// moved its selection.
     Overview,
+    /// `region-picked`, `region-pick-cancelled`: the end of a drag the
+    /// `pick-region` action started.
+    RegionPick,
 }
 
 impl EventKind {
-    const ALL: [EventKind; 17] = [
+    const ALL: [EventKind; 18] = [
         EventKind::Window,
         EventKind::Workspace,
         EventKind::Focus,
@@ -329,6 +332,7 @@ impl EventKind {
         EventKind::Screencast,
         EventKind::ScreencastChoose,
         EventKind::Overview,
+        EventKind::RegionPick,
     ];
 
     /// Lowercase kebab string used in the ack and in the `events` array of
@@ -354,6 +358,7 @@ impl EventKind {
             EventKind::Screencast => "screencast",
             EventKind::ScreencastChoose => "screencast-choose",
             EventKind::Overview => "overview",
+            EventKind::RegionPick => "region-pick",
         }
     }
 }
@@ -492,6 +497,16 @@ pub(crate) enum IpcEvent {
     /// The live overview opened, started to close, closed, or moved its
     /// selection. The payload is the `overview` query's answer.
     OverviewChanged,
+    /// A drag started by the `pick-region` action ended with a rectangle.
+    /// The payload is the `pick-region` reply.
+    RegionPicked {
+        data: serde_json::Value,
+    },
+    /// A drag started by the `pick-region` action ended without one
+    /// (Escape, another button, the timeout, a lock, an output that went).
+    RegionPickCancelled {
+        reason: String,
+    },
 }
 
 impl IpcEvent {
@@ -525,6 +540,9 @@ impl IpcEvent {
                 EventKind::ScreencastChoose
             }
             IpcEvent::OverviewChanged => EventKind::Overview,
+            IpcEvent::RegionPicked { .. } | IpcEvent::RegionPickCancelled { .. } => {
+                EventKind::RegionPick
+            }
         }
     }
 
@@ -560,6 +578,8 @@ impl IpcEvent {
             IpcEvent::ScreencastChoose { .. } => "screencast-choose",
             IpcEvent::ScreencastChooseClosed { .. } => "screencast-choose-closed",
             IpcEvent::OverviewChanged => "overview-changed",
+            IpcEvent::RegionPicked { .. } => "region-picked",
+            IpcEvent::RegionPickCancelled { .. } => "region-pick-cancelled",
         }
     }
 
@@ -651,6 +671,8 @@ impl IpcEvent {
                 data.clone()
             }
             IpcEvent::OverviewChanged => state.overview_report(),
+            IpcEvent::RegionPicked { data } => data.clone(),
+            IpcEvent::RegionPickCancelled { reason } => json!({ "reason": reason }),
         };
         let mut line = serde_json::to_vec(&json!({ "event": self.event_name(), "data": data }))
             .unwrap_or_else(|_| b"{\"event\":\"error\",\"data\":null}\n".to_vec());
@@ -1424,6 +1446,9 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
         config::Action::OverviewClose => {
             state.close_overview();
             return Ok(());
+        }
+        config::Action::PickRegion => {
+            return state.begin_action_region_pick().map_err(str::to_string)
         }
         config::Action::ReloadConfig => {
             return state.try_reload_config().map_err(|e| e.to_string())

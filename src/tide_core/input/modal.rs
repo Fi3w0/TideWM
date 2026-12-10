@@ -10,7 +10,7 @@
 //! client's shortcuts inhibitor are decided by the handlers before they ask.
 
 use smithay::{
-    backend::input::{ButtonState, InputBackend, InputTime},
+    backend::input::{ButtonState, InputBackend, InputTime, TouchEvent},
     input::{
         keyboard::{Keysym, ModifiersState},
         pointer::MotionEvent,
@@ -201,13 +201,19 @@ impl Tide {
     }
 
     /// A touch-down while a modal is open: the picker and the minimap peek
-    /// swallow it, the overview takes it as a click. Returns `true` when consumed.
+    /// swallow it, the overview takes it as a click and the region drag
+    /// starts on it. Returns `true` when consumed.
     pub(super) fn modal_touch_down<I: InputBackend>(&mut self, event: &I::TouchDownEvent) -> bool
     where
         I::Device: MappedInputDevice,
     {
         match self.modal_owner() {
-            Some(ModalOwner::RegionPick) => true,
+            Some(ModalOwner::RegionPick) => {
+                if let Some(location) = self.touch_location(event) {
+                    self.region_pick_touch_down(event.slot(), location);
+                }
+                true
+            }
             #[cfg(feature = "screencast")]
             Some(ModalOwner::ScreencastPicker) => true,
             Some(ModalOwner::Overview) => {
@@ -217,6 +223,40 @@ impl Tide {
                 true
             }
             Some(ModalOwner::MinimapPeek) => true,
+            None => false,
+        }
+    }
+
+    /// A finger moved while a modal is open: the region drag follows it,
+    /// every other modal swallows it. Returns `true` when consumed.
+    pub(super) fn modal_touch_motion<I: InputBackend>(
+        &mut self,
+        event: &I::TouchMotionEvent,
+    ) -> bool
+    where
+        I::Device: MappedInputDevice,
+    {
+        match self.modal_owner() {
+            Some(ModalOwner::RegionPick) => {
+                if let Some(location) = self.touch_location(event) {
+                    self.region_pick_touch_motion(event.slot(), location);
+                }
+                true
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// A finger lifted while a modal is open: it ends the region drag's
+    /// rectangle, every other modal swallows it. Returns `true` when consumed.
+    pub(super) fn modal_touch_up(&mut self, slot: smithay::backend::input::TouchSlot) -> bool {
+        match self.modal_owner() {
+            Some(ModalOwner::RegionPick) => {
+                self.region_pick_touch_up(slot);
+                true
+            }
+            Some(_) => true,
             None => false,
         }
     }

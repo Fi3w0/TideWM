@@ -553,6 +553,9 @@ mod workspace_home_test;
 #[cfg(test)]
 #[path = "pointer_fixture.rs"]
 pub(crate) mod pointer_fixture;
+#[cfg(test)]
+#[path = "touch_motion_fixture.rs"]
+mod touch_motion_fixture;
 
 #[cfg(test)]
 #[path = "wire_fixture.rs"]
