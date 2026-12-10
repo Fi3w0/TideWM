@@ -7,15 +7,16 @@ use crate::config::SpatialEngine;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-const SCALE_CONFIG: &str = "engine = scroll\nwelcome_hint = false\nwater_effects = false\ngaps = 8\nanimations {\n enabled = false\n}\n";
+pub(super) const SCALE_CONFIG: &str = "engine = scroll\nwelcome_hint = false\nwater_effects = false\ngaps = 8\nanimations {\n enabled = false\n}\n";
 
 /// One mapped test window: its wl_surface id and XDG minimum size.
-struct Client {
-    id: u32,
-    min: (i32, i32),
+#[derive(Clone, Copy)]
+pub(super) struct Client {
+    pub(super) id: u32,
+    pub(super) min: (i32, i32),
 }
 
-fn map_min(f: &mut Fixture, min: (i32, i32)) -> Client {
+pub(super) fn map_min(f: &mut Fixture, min: (i32, i32)) -> Client {
     let id = f.window_with("w", None, (400, 300), |f, id| {
         if min != (0, 0) {
             f.request(id + 2, 8, &[min.0 as u32, min.1 as u32], &[]);
@@ -26,9 +27,14 @@ fn map_min(f: &mut Fixture, min: (i32, i32)) -> Client {
 
 /// Answers every configure the way a terminal does: ack, then commit the
 /// configured size grown to the window's own minimum. Repeats until the
-/// compositor stops reconfiguring (each refusal of a too-small slot makes
-/// Classic grow a split and retile).
-fn settle(f: &mut Fixture, clients: &[Client], mut events: Vec<(u32, u16, Vec<u8>)>) -> usize {
+/// compositor stops reconfiguring (each refusal of a too-small slot may make
+/// Classic grow a split and retile) and returns how many rounds had
+/// configures to answer; 16 means it never settled.
+pub(super) fn settle(
+    f: &mut Fixture,
+    clients: &[Client],
+    mut events: Vec<(u32, u16, Vec<u8>)>,
+) -> usize {
     let by_toplevel: HashMap<u32, &Client> = clients.iter().map(|c| (c.id + 2, c)).collect();
     let by_xdg_surface: HashMap<u32, &Client> = clients.iter().map(|c| (c.id + 1, c)).collect();
     for round in 0..16 {

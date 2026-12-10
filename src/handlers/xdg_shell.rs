@@ -1129,8 +1129,8 @@ impl Tide {
         // real layout constraint, and Hyprland/niri keep such windows tiled.
         // Grow the nearest BSP split instead, and never trip the floating
         // fallback for this case. If the layout cannot grow (master/cascade,
-        // a lone window, or an output smaller than the minimum), leave the
-        // window tiled at its requested minimum rather than ejecting it.
+        // a lone window, or minimums that cannot all fit), leave the window
+        // tiled at its requested minimum rather than ejecting it.
         let min_size = smithay::wayland::compositor::with_states(surface, |states| {
             let mut guard = states
                 .cached_state
@@ -1144,44 +1144,13 @@ impl Tide {
         if width_at_min || height_at_min {
             self.tiled_size_refusals.remove(surface);
             self.flutter_floated.remove(surface);
-            let mut grew = false;
-            let location = self
-                .spatial
-                .workspaces
-                .layout
-                .output_of(surface)
-                .map(str::to_string)
-                .zip(self.spatial.workspaces.layout.workspace_of(surface))
-                .and_then(|(output, workspace)| {
-                    let output = self.output_by_name(&output)?;
-                    let area = self.output_tiling_area(&output)?;
-                    Some((output.name(), workspace, area))
-                });
-            if let Some((output, workspace, area)) = location {
-                if width_at_min {
-                    grew |= self.spatial.workspaces.layout.resize_target_by(
-                        &output,
-                        workspace,
-                        area,
-                        surface,
-                        crate::layout::Axis::Horizontal,
-                        f64::from(actual.w - expected.w),
-                    );
-                }
-                if height_at_min {
-                    grew |= self.spatial.workspaces.layout.resize_target_by(
-                        &output,
-                        workspace,
-                        area,
-                        surface,
-                        crate::layout::Axis::Vertical,
-                        f64::from(actual.h - expected.h),
-                    );
-                }
-            }
-            if grew {
-                self.retile();
-            }
+            let grew = self.make_room_for_client_minimum(
+                surface,
+                actual,
+                expected,
+                width_at_min,
+                height_at_min,
+            );
             tracing::debug!(
                 expected = ?expected,
                 actual = ?actual,
