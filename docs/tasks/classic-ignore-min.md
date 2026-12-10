@@ -50,7 +50,13 @@ reads no client minimum.
 
 Gates (this worktree, after merging the test line): archcheck, fmt, clippy
 `-D warnings`, 2290 + 130 + 19 + 9 tests passing, release build, default
-features check. Nested run: see the report; native check is outstanding.
+features check. Nested (winit, scratch config, debug build, trace log): 34 kitty plus one
+Dolphin (a Qt client with a real minimum) in Classic took one retile pass per
+map (735 `Tiling window` traces for 35 maps plus two switches), Scroll
+and back to Classic each re-tiled once (35 traces on the way back, none in the
+6 s after), no WARN beyond the usual D-Bus name notices and one Ebb sample
+note. Dolphin sat clipped in its small tile without covering neighbours. Native
+check is outstanding.
 
 ## Behaviour notes for Fi3w0
 
