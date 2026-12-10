@@ -198,7 +198,7 @@ fn decode_hex_rgba(hex: &str) -> Option<[f32; 4]> {
 }
 
 pub(super) fn parse_f32_clamped(value: &str, min: f32, max: f32, key: &str) -> Option<f32> {
-    match value.trim().parse::<f32>() {
+    match value.parse::<f32>() {
         Ok(parsed) if parsed.is_finite() => Some(clamp_f32_warn(parsed, min, max, key)),
         _ => {
             tracing::warn!(
@@ -327,7 +327,7 @@ pub(super) fn set_f64(field: &mut f64, key: &str, value: &str) {
 
 /// [`set_f32_clamped`] for `f64` fields.
 pub(super) fn set_f64_clamped(field: &mut f64, key: &str, value: &str, min: f64, max: f64) {
-    match value.trim().parse::<f64>() {
+    match value.parse::<f64>() {
         Ok(n) if n.is_finite() => *field = clamp_warn(n, min, max, key),
         _ => tracing::warn!(
             key,
