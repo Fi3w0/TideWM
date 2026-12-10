@@ -679,7 +679,7 @@ impl Config {
                         Ok(wrapped)
                     });
                 match loaded {
-                    Ok(wrapped) => stage.source = Some(Arc::from(wrapped)),
+                    Ok(wrapped) => stage.set_source(wrapped),
                     Err(reason) => {
                         stage.source = None;
                         warnings.push(format!(
@@ -1205,6 +1205,7 @@ impl Config {
         )?;
         self.shader_definitions
             .get_key_value(name)
+            .filter(|(_, definition)| !definition.scope.is_output())
             .map(|(name, definition)| (name.as_str(), definition))
     }
 

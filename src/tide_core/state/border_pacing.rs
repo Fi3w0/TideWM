@@ -224,7 +224,7 @@ impl Tide {
         placements: &[crate::placement::PlacedWindow],
     ) -> bool {
         self.note_border_frame(output, placements);
-        self.output_has_active_animation(output, placements)
+        self.output_has_active_animation(output, placements) || self.output_shader_animated(output)
     }
 }
 

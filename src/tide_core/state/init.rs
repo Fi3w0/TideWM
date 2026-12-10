@@ -520,6 +520,7 @@ impl Tide {
             unmapped_toplevels: HashMap::new(),
             unmapped_layer_surfaces: HashSet::new(),
             layer_visibility: Default::default(),
+            output_shaders: Default::default(),
             viewporter_state,
             tablet_manager_state,
             image_capture_source_state,

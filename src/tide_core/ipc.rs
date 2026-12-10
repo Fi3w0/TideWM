@@ -1502,6 +1502,7 @@ fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<Str
             Some(format!("unknown mode: {name}"))
         }
         Action::GlobalShortcut(target) => state.unknown_global_shortcut(target),
+        Action::ToggleOutputShader(name) => state.output_shader_action_error(name.as_deref()),
         _ => None,
     }
 }
@@ -2023,7 +2024,10 @@ fn perf_snapshot_json(state: &mut Tide) -> serde_json::Value {
             "bypassed": state.render.gpu.custom_shader_bypassed.len(),
             "bypasses": state.render.gpu.custom_shader_bypasses,
             "updates": shader_updates,
-            "scope": "capture_bytes is the share of backdrop_bytes feeding custom effects; stage_bytes are chained effects' offscreen stage outputs, included in the total; updates count redraws with new content by live instances",
+            "output_shaders": state.output_shader_rows().into_iter().map(|(output, shader, animated)| {
+                json!({ "output": output, "shader": shader, "animated": animated })
+            }).collect::<Vec<_>>(),
+            "scope": "output_shaders lists the outputs a scope = output effect post-processes; their offscreen frame and stage textures (4 bytes per pixel each) are outside capture_bytes and stage_bytes and exist only while the effect is on. capture_bytes is the share of backdrop_bytes feeding custom effects; stage_bytes are chained effects' offscreen stage outputs, included in the total; updates count redraws with new content by live instances",
         },
         "outputs": outputs,
     })

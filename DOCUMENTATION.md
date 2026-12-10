@@ -1700,6 +1700,8 @@ caustics {
 
 `shaders { }` and `shader "<name>" { }`: your own GLSL effects, drawn over a window's captured backdrop in the slot its frost or water glass would use. The feature is off by default and follows its own master switch, so it works with `water_effects = false` and leaves that toggle's meaning alone.
 
+A definition with `scope = output` is not tied to a window: it post-processes a whole output's frame (grayscale, colour grading, a CRT look). See [Output shaders](#output-shaders).
+
 Custom shaders are trusted native GPU programs. TideWM checks that a file keeps to the contract below and caps how much memory effects may use, but it cannot sandbox GPU execution: a slow or looping shader can stall or hang the GPU driver. Only load shaders you have read.
 
 | Key | Type | Default | Notes |
@@ -1739,10 +1741,12 @@ rule {
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `scope` | `window` | `window` | The only scope so far. |
+| `scope` | `window` or `output` | `window` | A window effect draws over one window's backdrop. An output effect post-processes a whole output's frame; see [Output shaders](#output-shaders). |
+| `output` | string | every output | `scope = output` only. A connector name or a `make model serial` monitor description, the same selectors an `output "<name>" { }` block takes. |
+| `enabled` | bool | `true` | `scope = output` only. `false` defines the effect but starts it off until `toggle-output-shader` turns it on. |
 | `source` | `backdrop` or `"shader:<name>"` | `backdrop` | `backdrop` is the scene behind the window, captured the same way frost glass captures it. `"shader:<name>"` starts from another definition's output instead; see below. |
 | `invalidate` | `damage-box` | `damage-box` | Redraws only when the captured backdrop, geometry, rounding, opacity, parameters or the program change. `always` and `manual` are not supported yet. |
-| `render_scale` | int, `1`–`4` | `2` | Downscale for this effect's capture and stage textures. Each costs `ceil(w / scale) * ceil(h / scale) * 4` bytes. |
+| `render_scale` | int, `1`–`4` | `2` | Downscale for this effect's capture and stage textures. Each costs `ceil(w / scale) * ceil(h / scale) * 4` bytes. Not allowed with `scope = output`, which runs at the output's own size. |
 | `stage { }` | block, 1 to 4 | | Ordered; see below. |
 
 A definition that asks for anything unsupported, or breaks a rule below, is left out with a warning on the config panel instead of drawing something other than what it asked for.
@@ -1821,6 +1825,59 @@ Porting a Hyprland `screen_shader` usually means deleting its `precision` line a
 **Errors and reloads.** A file that can't be read or breaks the contract shows on the config warning panel with its definition, stage and path. A compile failure shows the driver's first error line, with Mesa's line number rewritten to the line in your file. A failed stage never recompiles until its source changes, and until then the effect keeps drawing with the last program that compiled; if none has, the window renders without the effect. At most one new program compiles per frame. Removing a definition or turning `shaders.enabled` off always takes effect immediately.
 
 **Budgets and privacy.** At most 128 windows draw a custom effect at once, and all effect captures and stage textures together are capped at 64 MiB. A window over either cap renders normally with a warning until there is room. Locking the session clears every effect's state and stage textures. Screenshots and screencasts of a whole output include effects exactly as shown on screen. A window captured on its own includes its effect too, unless a `block_capture` window or layer overlaps it, in which case the capture leaves the effect (and any glass) out so blocked content can't show through it. `tidectl perf` reports definitions, compiled programs, compiles and failures, live windows, capture and stage bytes, windows over budget and update counts under `custom_shaders`.
+
+#### Output shaders
+
+`scope = output` runs a definition over a whole output instead of a window. The output's composited frame (windows, layers, wallpaper, overlays, the software cursor) is drawn into an offscreen texture, and your stages turn that texture into the picture the monitor shows. The effect is off until a definition sets `scope = output` (and `shaders { enabled = true }`), and nothing is drawn or allocated for an output while no effect is active on it.
+
+```wave
+shaders {
+    enabled = true
+}
+
+shader gray {
+    scope = output
+    enabled = false             # starts off; a bind turns it on
+    stage {
+        file = "shaders/grayscale.frag"
+        params {
+            amount = 1.0
+        }
+    }
+}
+
+shader crt {
+    scope = output
+    output = "DP-4"             # this monitor only (connector or "make model serial")
+    stage {
+        file = "shaders/crt.frag"
+        params {
+            curvature = 0.05
+            scanlines = 0.35
+            vignette = 0.5
+        }
+    }
+}
+
+bind $mod+G { toggle-output-shader:gray }
+bind $mod+Shift+G { toggle-output-shader }
+```
+
+The repository ships `share/shaders/grayscale.frag` and `share/shaders/crt.frag` (parameters in each file's header comment); copy them next to your `config.wave`.
+
+**Which effect an output shows.** An effect applies to the outputs its `output` selector matches, or to every output when it has none. One effect draws per output: among the definitions that are on and match, the one with an `output` selector wins over one without, then the first by name. To combine effects, use `source = "shader:<name>"` (both definitions must be `scope = output`; a window effect and an output effect cannot source each other). A window `rule { shader }`, `workspace_rule { shader }` or `layer_rule { shader }` naming an output definition draws nothing.
+
+**Toggling.** `toggle-output-shader:<name>` flips one definition and `toggle-output-shader` flips them all (every definition goes off while any effect is showing, and on otherwise). Binds and `tidectl toggle-output-shader:<name>` take the same path. The state lasts for the session, survives a config reload and is never written to the config. Over IPC the action answers an error when `shaders { enabled }` is off, when no definition sets `scope = output`, or for a name that is not an output definition. `tidectl perf` lists the outputs showing an effect under `custom_shaders.output_shaders`.
+
+**Uniforms.** The contract is the one above: `tex` is the output's frame, `uv` runs over the whole output with `(0, 0)` at the top-left, and `u_size`, `u_texture_size` (both the output's size in physical pixels, after the transform), `u_texel`, `u_content_rect`, `u_time`, `u_delta` and your `params` work as for windows. `u_corner_radii` is zero. Two differences: `u_time` counts seconds since TideWM started (modulo 4096) rather than since the effect appeared, so a screenshot and the live frame agree, and `u_delta` is the time since the output's previous frame. Stages, `save`, `source` and `textures { }` work as above; `backdrop` means the output's frame.
+
+**Redraws and cost.** The frame is drawn offscreen with damage tracking, then one full-screen pass applies the last stage, plus one more full-screen pass for every extra stage. A shader that never reads `u_time` or `u_delta` is static: while nothing on the screen changes it costs nothing and the output stays idle, and a damaged region redraws the result without redrawing the whole scene. A shader that reads `u_time` or `u_delta` changes by itself, so its output draws a new frame every refresh, on top of the extra pass. Keep clock reads out of effects you leave on all day. The offscreen frame and each extra stage cost `width * height * 4` bytes per active output (about 14 MiB for 2560x1440 and 32 MiB for 4K), allocated when the effect turns on and freed when it turns off. They are outside the 64 MiB window-effect budget.
+
+**Scanout and the cursor.** While an effect is active on an output, that output cannot use direct scanout, overlay planes or async page flips (tearing), because those hand a client buffer to the display without the effect. The next frame after the effect goes off uses them again, and other outputs are not affected. A hardware cursor stays on its plane and is not processed; a software cursor is part of the frame and is.
+
+**Screenshots and screencasts.** An output screenshot or monitor screencast shows what the monitor shows, effect included (a window captured on its own is not processed). The one exception: while a layer with `block_capture` is drawn on the output, captures of that output leave the effect out, because an effect that moves pixels could carry blocked content out of the area the capture blacks out. A capture draws one extra full-screen pass of its own.
+
+**Errors.** A file that fails the contract or does not compile shows on the config warning panel like a window effect; the output keeps its normal picture, and a file that compiled earlier keeps drawing until the fix. Nothing about a broken effect can stop the compositor from drawing the output.
 
 ### `env { }`
 
@@ -2605,6 +2662,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `toggle-floating`: switch the focused window between tiled and floating. Floating a tile keeps its current rectangle; tiling a floater inserts it into the layout of the output it is on (in Ocean, a reef tile detaches at its world rectangle when floated and can be tiled into a reef again). A pseudo-tiled window loses that state when it floats
 - `toggle-fullscreen`: switch the focused window to real fullscreen and back. It takes the whole output, not just the usable area, and the client sees the xdg-shell fullscreen state exactly as if it had asked itself. Toggling again restores its tile or floating rectangle. Borders, shadows and rounding stay off while fullscreen unless their `fullscreen` keys are on. `toggle-border-fullscreen` and `toggle-windowed-fullscreen` below are different things
 - `toggle-border-fullscreen` (alias `toggle-maximize`, the shipped `Super+M` bind) — toggle a floating window between its saved geometry and the output's usable area, after reserved layer-shell space and gaps, keeping borders and decoration, unlike `toggle-fullscreen`. A tiled window keeps its tile. In Ocean a maximized window ignores the camera. Same geometry as a client-requested maximize.
+- `toggle-output-shader` / `toggle-output-shader:<name>` — turn the `scope = output` custom shaders on and off for the session; see [Output shaders](#output-shaders)
 - `toggle-float-ambient` — toggle continuous ambient motion on the focused floating window (see `physics { }`)
 - `toggle-windowed-fullscreen` — windowed (fake) fullscreen: the focused client believes it is fullscreen (its toplevel state carries `Fullscreen`, so toolkits hide toolbars and enter presentation mode) while TideWM keeps it in its tile or floating rect and keeps every other window visible. Works in all three engines, since it never touches placement; the `windows` query reports it as `windowed_fullscreen` while `fullscreen` stays `false`. A window that goes real fullscreen (by `toggle-fullscreen` or its own request) leaves windowed mode; a client's own `unset_fullscreen` request also exits it. Toggling again restores the exact previous state. Use it when an app should drop its own chrome but stay in its tile: a game or a video can sit next to a chat window, and a slide deck can be shared without taking the monitor.
 - `toggle-pin`: pin or unpin the focused floating window. A pinned window stays on screen across workspace switches on its monitor (workspace-sticky), and a rule `pin` also implies floating. In Ocean a pin is a screen pin: the window keeps its place on the monitor's screen while the camera moves. `toggle-output-pin` below is the separate per-monitor pin

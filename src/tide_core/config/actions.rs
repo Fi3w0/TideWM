@@ -1,7 +1,14 @@
 use super::*;
 
+#[path = "action_class.rs"]
+mod action_class;
+#[cfg(test)]
+pub(super) use action_class::is_depth_action;
+pub(crate) use action_class::{depth_action_enabled, is_ocean_action};
 #[path = "mirror_action.rs"]
 mod mirror_action;
+#[path = "output_shader_action.rs"]
+mod output_shader_action;
 #[path = "screencast_action.rs"]
 pub(super) mod screencast_action;
 #[path = "virtual_output_action.rs"]
@@ -432,62 +439,9 @@ pub enum Action {
     GlobalShortcut(crate::tide_core::global_shortcuts::ShortcutTarget),
     /// Answers an IPC chooser request; see `screencast_action::Answer`.
     ScreencastAnswer(screencast_action::Answer),
+    /// `toggle-output-shader[:<name>]`: flips `scope = output` effects.
+    ToggleOutputShader(Option<String>),
     Quit,
-}
-
-pub(super) fn is_depth_action(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::SinkWindow
-            | Action::Dive
-            | Action::DepthNext
-            | Action::DepthPrevious
-            | Action::DepthSelect
-            | Action::DepthCancel
-            | Action::DepthDown
-            | Action::DepthUp
-            | Action::OceanDredgeWindow
-            | Action::OceanSurfaceWindow
-    )
-}
-
-pub(super) fn depth_action_enabled(
-    action: &Action,
-    ocean_selected: bool,
-    classic_enabled: bool,
-    ocean_enabled: bool,
-) -> bool {
-    if !is_depth_action(action) {
-        return true;
-    }
-    if ocean_selected {
-        ocean_enabled
-            && matches!(
-                action,
-                Action::SinkWindow
-                    | Action::DepthDown
-                    | Action::DepthUp
-                    | Action::OceanDredgeWindow
-                    | Action::OceanSurfaceWindow
-            )
-    } else {
-        classic_enabled
-    }
-}
-
-pub(crate) fn is_ocean_action(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::OceanPan(_)
-            | Action::OceanZoomIn
-            | Action::OceanZoomOut
-            | Action::OceanZoomReset
-            | Action::OceanCenterFocused
-            | Action::OceanDredgeWindow
-            | Action::OceanSurfaceWindow
-            | Action::OceanBookmark(_)
-            | Action::OceanSaveBookmark(_)
-    )
 }
 
 /// Parses a keybind key like `"Super+Shift+Q"` into modifiers plus a base
@@ -763,7 +717,9 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     if let Some(name) = action.strip_prefix("toggle-tag:") {
         return (!name.trim().is_empty()).then(|| Action::ToggleTag(name.trim().to_string()));
     }
-    if let Some(parsed) = screencast_action::parse(action) {
+    if let Some(parsed) =
+        screencast_action::parse(action).or_else(|| output_shader_action::parse(action))
+    {
         return Some(parsed);
     }
     match action {

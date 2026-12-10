@@ -99,7 +99,8 @@ ACTIONS:
         set-workspace-name <name> (or --workspace <N|name> <name>), unset-workspace-name,
         move-workspace-up/down, move-workspace-to-index <n>,
         hide-layer <namespace> [output], show-layer <namespace> [output],
-        toggle-layer <namespace> [output]
+        toggle-layer <namespace> [output],
+        toggle-output-shader[:<name>]
 
     A few space-separated shorthands, equivalent to the colon syntax above:
         tidectl engine classic|ocean|scroll  switch the live spatial engine

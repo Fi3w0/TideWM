@@ -167,6 +167,7 @@ For tools: each `tidectl outputs` entry has a `scroll` object (`offset`, `orient
 | Water stack: ripples, wave transitions, water/frost glass, shadows, gradient borders, viscosity, sway, buoyancy, caustics, currents | Done |
 | Animated border pacing | `border { animation_fps }` (default 60, `0` follows refresh): an output whose only animation is a border draws one frame per border step, woken by the udev maintenance timer or the winit tick, with the border clock quantized to `1/fps`; any other animation keeps the output's full-rate chain. Unit tested and checked nested; native retest pending. |
 | Custom GLSL shaders (up to four chained passes) | Done |
+| Full-screen output shaders (`shader { scope = output }`, `toggle-output-shader`) | One offscreen frame per active output drawn with damage tracking, then one shader pass per stage; the output leaves direct scanout and async flips while an effect is on. Static effects add no frames, a `u_time`/`u_delta` effect draws every refresh. Unit tested (software EGL pass tests) and checked nested; native DRM (NVIDIA and AMD) not run. |
 | Floating-window ocean physics, Ocean compass and minimap | Done; tested nested only |
 | Live workspace overview (`overview { live = true }`, Classic and Scroll) | Done; fixture-tested and tested nested, native not run |
 | Overview spread (`toggle-overview:spread`, flat grid of every window, Classic and Scroll) | Done; fixture-tested and tested nested, native not run; Ocean keeps the schematic overview |

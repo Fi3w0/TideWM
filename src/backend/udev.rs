@@ -256,6 +256,9 @@ struct SurfaceData {
     /// Generation of the check that gives the arming client buffer back,
     /// while one is waiting (`udev_async_release.rs`).
     async_release_check_pending: Option<u64>,
+    /// Offscreen frame of this output's `scope = output` shader; empty
+    /// while no effect is active here.
+    output_shader: crate::visual::output_shader::OutputShaderPass,
 }
 
 struct DeviceData {
@@ -1912,6 +1915,7 @@ fn create_surface_in_mode(
         vrr_commit: super::vrr_commit::VrrCommit::default(),
         async_state,
         async_release_check_pending: None,
+        output_shader: crate::visual::output_shader::OutputShaderPass::new(state.start_time),
     })
 }
 
@@ -2561,6 +2565,22 @@ fn render_surface(
     elements.extend(lock_elements.into_iter().map(OutputRenderElements::Lock));
     elements.extend(ripple_layers.below_all);
 
+    // An active output shader replaces the frame with one shader element
+    // (the hardware cursor stays apart), which keeps client buffers off
+    // direct scanout and async flips for as long as it is on.
+    let shader_scene = super::output_shader::output_pixels(output).and_then(|size| {
+        super::output_shader::apply(
+            &mut surface.output_shader,
+            state,
+            renderer,
+            output,
+            &mut elements,
+            size,
+            true,
+        )
+    });
+    let output_shaded = shader_scene.is_some();
+
     let render_start = Instant::now();
     sample.scene = render_start
         .duration_since(frame_start)
@@ -2585,6 +2605,7 @@ fn render_surface(
         .as_ref()
         .is_some_and(|gpu| gpu.drm_capabilities.supports_atomic_async_flip());
     let tearing_requested = atomic_async_supported
+        && super::output_shader::allows_direct_scanout(output_shaded)
         && fullscreen_surface
             .as_ref()
             .is_some_and(|surface| state.tearing_enabled_for_surface(&output.name(), surface));
@@ -2731,6 +2752,7 @@ fn render_surface(
         .map(Element::id);
     sample.fullscreen = fullscreen_surface
         .as_ref()
+        .filter(|_| super::output_shader::allows_direct_scanout(output_shaded))
         .zip(output_phys)
         .map(|(fs_surface, phys)| {
             super::perf::scanout_blocker(
@@ -2801,6 +2823,7 @@ fn render_surface(
                 sample.fence_exportable = element.sync.is_exportable();
             }
             super::presentation::report_surface_identities(&elements, &mut render_result.states);
+            super::output_shader::merge_scene_states(&mut render_result.states, shader_scene);
             // KMS can consume the renderer's fence directly on the normal
             // path. If Smithay says it cannot, wait for the swapchain image
             // here before handing it to KMS. Niri, DriftWM and Smithay's own
@@ -2989,70 +3012,4 @@ fn render_surface(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refresh_retry_period_comes_from_the_live_mode() {
-        let output = Output::new(
-            "test".to_string(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "test".to_string(),
-                model: "test".to_string(),
-                serial_number: "test".to_string(),
-            },
-        );
-        for refresh in [59_940, 60_000, 119_880, 165_000] {
-            output.change_current_state(
-                Some(Mode {
-                    // Deliberately arbitrary: scheduling must not depend on a
-                    // familiar monitor resolution.
-                    size: (37, 23).into(),
-                    refresh,
-                }),
-                None,
-                None,
-                None,
-            );
-
-            assert_eq!(
-                output_refresh_period(&output),
-                Duration::from_nanos(1_000_000_000_000 / refresh as u64)
-            );
-        }
-        for invalid in [0, -1] {
-            output.change_current_state(
-                Some(Mode {
-                    size: (37, 23).into(),
-                    refresh: invalid,
-                }),
-                None,
-                None,
-                None,
-            );
-            assert_eq!(live_output_refresh_period(&output), None);
-        }
-    }
-
-    #[test]
-    fn idle_estimated_vblank_does_not_render_another_empty_frame() {
-        // Damage requested while the timer waited, or an animation left
-        // running by the previous frame, renders once at the estimate.
-        assert!(estimated_vblank_renders(true, false));
-        // Nothing queued: the empty frame that armed the timer was the last
-        // one until something requests a redraw.
-        assert!(!estimated_vblank_renders(false, false));
-        assert!(!estimated_vblank_renders(true, true));
-        assert!(!estimated_vblank_renders(false, true));
-    }
-
-    #[test]
-    fn estimated_vblank_wait_blocks_immediate_redraw() {
-        assert!(surface_redraw_ready(true, false, false));
-        assert!(!surface_redraw_ready(true, true, false));
-        assert!(!surface_redraw_ready(true, false, true));
-        assert!(!surface_redraw_ready(false, false, false));
-    }
-}
+mod tests;

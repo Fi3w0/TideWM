@@ -82,6 +82,9 @@ struct WinitOutput {
     /// same class of bug `backend/udev.rs`'s per-surface `dirty` flag
     /// exists to avoid for its multiple CRTCs.
     dirty: bool,
+    /// Offscreen frame of this output's `scope = output` shader; empty
+    /// while no effect is active here.
+    shader: crate::visual::output_shader::OutputShaderPass,
 }
 
 /// Sends this output's frame callbacks after a nested frame was drawn from
@@ -108,7 +111,7 @@ pub(crate) fn finish_nested_frame(
     state.send_window_frames(output, state.start_time.elapsed(), scene);
     state.send_layer_frames(output, state.start_time.elapsed(), render_states);
     state.note_border_frame(output, drawn);
-    state.output_has_active_animation(output, scene)
+    state.output_has_active_animation(output, scene) || state.output_shader_animated(output)
 }
 
 pub fn init_winit(
@@ -190,6 +193,7 @@ pub fn init_winit(
             winit_evt,
             damage_tracker,
             dirty: true,
+            shader: crate::visual::output_shader::OutputShaderPass::new(state.start_time),
         });
     }
 
@@ -343,7 +347,7 @@ pub fn init_winit(
                 let render_result = {
                     // Build the whole scene before the visible bind. Tab frost,
                     // like window and layer frost, uses an offscreen target.
-                    let elements = if locked {
+                    let mut elements = if locked {
                         state
                             .lock_render_elements(&entry.output, entry.backend.renderer())
                             .into_iter()
@@ -512,6 +516,20 @@ pub fn init_winit(
 
                         elements
                     };
+                    // An active output shader replaces the frame with one
+                    // shader element, drawn offscreen before the visible bind.
+                    let shader_scene =
+                        super::output_shader::output_pixels(&entry.output).and_then(|pixels| {
+                            super::output_shader::apply(
+                                &mut entry.shader,
+                                state,
+                                entry.backend.renderer(),
+                                &entry.output,
+                                &mut elements,
+                                pixels,
+                                false,
+                            )
+                        });
                     let (renderer, mut framebuffer) = match entry.backend.bind() {
                         Ok(bound) => bound,
                         Err(err) => {
@@ -539,6 +557,10 @@ pub fn init_winit(
                                     &mut result.states,
                                 );
                             }
+                            super::output_shader::merge_scene_states(
+                                &mut result.states,
+                                shader_scene,
+                            );
                             result
                         })
                 };
@@ -660,59 +682,4 @@ pub fn init_winit(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn output() -> Output {
-        let output = Output::new(
-            "test".into(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "test".into(),
-                model: "test".into(),
-                serial_number: "test".into(),
-            },
-        );
-        replace_nested_mode(
-            &output,
-            Mode {
-                size: (1280, 800).into(),
-                refresh: 60_000,
-            },
-            Some(smithay::output::Scale::Fractional(1.25)),
-        );
-        output
-    }
-
-    #[test]
-    fn same_size_same_scale_monitor_move_updates_current_and_preferred_rate() {
-        let output = output();
-        let size = output.current_mode().unwrap().size;
-        for refresh in [144_000, 59_940, 500_000, 60_000] {
-            assert!(update_host_refresh(&output, valid_refresh(Some(refresh))));
-            let mode = output.current_mode().unwrap();
-            assert_eq!(mode.refresh, refresh as i32);
-            assert_eq!(mode.size, size);
-            assert_eq!(output.current_scale().fractional_scale(), 1.25);
-            assert_eq!(output.preferred_mode(), Some(mode));
-            assert_eq!(output.modes(), [mode]);
-            assert!(!update_host_refresh(&output, valid_refresh(Some(refresh))));
-        }
-    }
-
-    #[test]
-    fn missing_or_invalid_monitor_data_retains_last_known_refresh() {
-        let output = output();
-        assert!(update_host_refresh(&output, valid_refresh(Some(75_437))));
-        let mode = output.current_mode().unwrap();
-        for reported in [None, Some(0), Some(u32::MAX)] {
-            assert!(!update_host_refresh(&output, valid_refresh(reported)));
-            assert_eq!(output.current_mode(), Some(mode));
-            assert_eq!(output.preferred_mode(), Some(mode));
-            assert_eq!(output.modes(), [mode]);
-        }
-        assert_eq!(valid_refresh(Some(24_000)), Some(24_000));
-        assert_eq!(valid_refresh(Some(500_000)), Some(500_000));
-    }
-}
+mod tests;
