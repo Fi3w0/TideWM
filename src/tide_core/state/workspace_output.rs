@@ -112,6 +112,32 @@ impl Tide {
         self.move_to_workspace(&surface, workspace);
     }
 
+    /// `Action::MoveToWorkspaceFollow`: `move_to_workspace_action`, then
+    /// reveal the moved window's workspace and keep it focused. When the move
+    /// crossed to another monitor (`workspace_rule { output }`) the pointer
+    /// comes along, as in `focus_monitor`, so focus-follows-mouse does not
+    /// hand focus back to the monitor the window left.
+    pub(crate) fn move_to_workspace_follow_action(&mut self, target: WorkspaceRef) {
+        if self.resolve_workspace_ref(&target).is_none() {
+            return;
+        }
+        let Some(surface) = self.focused_window_surface() else {
+            return;
+        };
+        let before = self.primary_output();
+        self.move_to_workspace_action(target);
+        self.activate_toplevel(&surface);
+        if let Some(after) = self
+            .focused_output()
+            .filter(|after| Some(after) != before.as_ref())
+        {
+            if !self.monitor_action_blocked() {
+                self.warp_pointer_to_monitor(&after);
+            }
+            self.note_monitor_visit();
+        }
+    }
+
     /// Moves a single window across outputs into `(to, workspace)` when a
     /// `workspace_rule { output }` binds the target workspace to another monitor.
     fn move_window_to_output_workspace(

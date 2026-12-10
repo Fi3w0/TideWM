@@ -7,10 +7,20 @@ use smithay::{
     desktop::Window,
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Rectangle},
+    utils::{Logical, Rectangle, Size},
 };
 
 use super::super::Tide;
+
+/// The size a floating window is meant to have: the pending configure when
+/// one is outstanding (an earlier resize the client has not committed yet),
+/// else the committed `fallback`.
+pub(super) fn intended_size(window: &Window, fallback: Size<i32, Logical>) -> Size<i32, Logical> {
+    window
+        .toplevel()
+        .and_then(|toplevel| toplevel.with_pending_state(|state| state.size))
+        .unwrap_or(fallback)
+}
 
 impl Tide {
     /// The output a floating window belongs to. A Scroll floater can overlap
@@ -40,7 +50,7 @@ impl Tide {
     fn exact_floating_subject(
         &self,
         action: &str,
-    ) -> Result<(WlSurface, Output, Rectangle<i32, Logical>), String> {
+    ) -> Result<(WlSurface, Window, Output, Rectangle<i32, Logical>), String> {
         if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
             return Err(format!(
                 "{action} does not apply in Ocean: its windows sit in canvas coordinates, not output pixels"
@@ -69,7 +79,7 @@ impl Tide {
             .space
             .element_geometry(&window)
             .ok_or_else(|| "the focused window is not on screen".to_string())?;
-        Ok((surface, output, rect))
+        Ok((surface, window, output, rect))
     }
 
     /// `move-window-to:<x>,<y>`: puts the focused floating window's top-left
@@ -77,27 +87,28 @@ impl Tide {
     /// Refused when no part of the window would stay on the output, so a typo
     /// cannot lose a window; a partly off-screen target is allowed.
     pub(crate) fn move_floating_to(&mut self, x: i32, y: i32) -> Result<(), String> {
-        let (surface, output, current) = self.exact_floating_subject("move-window-to")?;
+        let (surface, window, output, current) = self.exact_floating_subject("move-window-to")?;
+        let size = intended_size(&window, current.size);
         let area = self
             .space
             .output_geometry(&output)
             .ok_or_else(|| format!("output {} has no geometry", output.name()))?;
         let target = Rectangle::new(
             (area.loc.x.saturating_add(x), area.loc.y.saturating_add(y)).into(),
-            current.size,
+            size,
         );
         if !target.overlaps(area) {
             return Err(format!(
                 "{x},{y} puts the {}x{} window entirely outside output {} ({}x{}); keep part of it on the output",
-                current.size.w,
-                current.size.h,
+                size.w,
+                size.h,
                 output.name(),
                 area.size.w,
                 area.size.h
             ));
         }
+        // No `retile`, for the reason `resize_floating_to` gives.
         self.apply_floating_placement(&surface, Some((target.loc.x, target.loc.y)), None);
-        self.retile();
         Ok(())
     }
 
@@ -109,7 +120,8 @@ impl Tide {
         let (surface, ..) = self.exact_floating_subject("resize-window-to")?;
         // No `retile` here: it re-reads the window's committed geometry, which
         // still has the old size until the client answers the configure, and
-        // would write that back over the new rect.
+        // would write that back over the new rect. The same goes for a move
+        // that follows a resize.
         self.apply_floating_placement(&surface, None, Some((width, height)));
         Ok(())
     }

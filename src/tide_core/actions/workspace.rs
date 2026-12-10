@@ -86,14 +86,7 @@ impl Tide {
             );
             return;
         }
-        let Some(surface) = self.focused_window_surface() else {
-            return;
-        };
-        if self.resolve_workspace_ref(&workspace).is_none() {
-            return;
-        }
-        self.move_to_workspace_action(workspace);
-        self.activate_toplevel(&surface);
+        self.move_to_workspace_follow_action(workspace);
     }
 
     /// Swaps the active workspace on the primary output with another named output.

@@ -11,6 +11,7 @@ use crate::config::Direction;
 use super::super::{
     direction_delta, fit_floating_rect_visible, initial_floating_rect, saturating_translate, Tide,
 };
+use super::floating_exact::intended_size;
 
 impl Tide {
     /// Safe during a pointer grab: rules and committed hints require no
@@ -233,8 +234,10 @@ impl Tide {
             };
             let rect = Rectangle::new(
                 position.map(Point::from).unwrap_or(current.loc),
-                self.floating_size_constraints_for(surface)
-                    .clamp(size.map(Size::from).unwrap_or(current.size)),
+                self.floating_size_constraints_for(surface).clamp(
+                    size.map(Size::from)
+                        .unwrap_or_else(|| intended_size(&window, current.size)),
+                ),
             );
             let pending = window
                 .toplevel()
@@ -273,9 +276,12 @@ impl Tide {
             return;
         };
         let loc = position.map(Point::from).unwrap_or(current.loc);
-        let size = self
-            .floating_size_constraints_for(surface)
-            .clamp(size.map(Size::from).unwrap_or(current.size));
+        // A move alone keeps the size last asked for, not the committed one a
+        // client may still owe a resize to.
+        let size = self.floating_size_constraints_for(surface).clamp(
+            size.map(Size::from)
+                .unwrap_or_else(|| intended_size(&window, current.size)),
+        );
         let rect = Rectangle::new(loc, size);
         let pending = window
             .toplevel()

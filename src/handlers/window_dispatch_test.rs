@@ -148,14 +148,16 @@ fn move_and_resize_window_to_use_output_relative_pixels() {
     assert_eq!(rect_of(&fixture, &surface).loc, (1030, 40).into());
 
     // A target that leaves no part of the window on the output is refused
-    // and nothing moves.
+    // and nothing moves. (The fixture client never answers configures, so
+    // pin the size the compositor asked for first.)
+    assert_eq!(ipc(&mut fixture, "resize-window-to:400x300")["ok"], true);
     let before = rect_of(&fixture, &surface);
     let error = ipc_error(&mut fixture, "move-window-to:5000,0");
     assert!(
         error.contains("entirely outside output second-output"),
         "{error}"
     );
-    let error = ipc_error(&mut fixture, "move-window-to:-400,0");
+    let error = ipc_error(&mut fixture, "move-window-to:-500,0");
     assert!(error.contains("entirely outside"), "{error}");
     assert_eq!(rect_of(&fixture, &surface), before);
     // Partly off-screen is fine.
@@ -189,6 +191,58 @@ fn move_and_resize_window_to_use_output_relative_pixels() {
     fixture.state.run_action(Action::ToggleFullscreen);
     let error = ipc_error(&mut fixture, "move-window-to:10,10");
     assert!(error.contains("fullscreen"), "{error}");
+}
+
+#[test]
+fn a_move_right_after_a_resize_keeps_the_new_size() {
+    if run_isolated(
+        "TIDEWM_WINDOW_DISPATCH_BATCH_CHILD",
+        concat!(
+            module_path!(),
+            "::a_move_right_after_a_resize_keeps_the_new_size"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    let surface = floating_window(&mut fixture);
+    let pending = |fixture: &Fixture| {
+        fixture
+            .state
+            .mapped_toplevel_window(&surface)
+            .and_then(|window| {
+                window
+                    .toplevel()
+                    .and_then(|t| t.with_pending_state(|s| s.size))
+            })
+    };
+
+    // The client has not committed the 500x350 yet when the move runs.
+    let reply = test_response(
+        &mut fixture.state,
+        r#"{"request":"batch","actions":["resize-window-to:500x350","move-window-to:200,100"]}"#,
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    let rect = rect_of(&fixture, &surface);
+    assert_eq!(
+        (rect.loc, rect.size),
+        ((200, 100).into(), (500, 350).into())
+    );
+    assert_eq!(pending(&fixture), Some((500, 350).into()));
+
+    // The off-output check sees the new size too: a 900 wide window moved
+    // to x = -850 still shows its right edge, which the old 400 would not.
+    let reply = test_response(
+        &mut fixture.state,
+        r#"{"request":"batch","actions":["resize-window-to:900x300","move-window-to:-850,10"]}"#,
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    let rect = rect_of(&fixture, &surface);
+    assert_eq!(
+        (rect.loc, rect.size),
+        ((-850, 10).into(), (900, 300).into())
+    );
 }
 
 #[test]
@@ -406,4 +460,42 @@ fn focus_monitor_next_previous_and_last_walk_the_monitors() {
     assert_eq!(here(&fixture), right.name());
     assert_eq!(ipc(&mut fixture, "focus-monitor-previous")["ok"], true);
     assert_eq!(here(&fixture), middle.name());
+}
+
+const FOLLOW_MONITOR_CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\ninput {\n focus_follows_mouse = true\n}\nworkspace_rule {\n workspace = 2\n output = \"second-output\"\n}\n";
+
+#[test]
+fn move_to_workspace_follow_brings_the_pointer_to_the_windows_new_monitor() {
+    if run_isolated(
+        "TIDEWM_WINDOW_DISPATCH_FOLLOW_MONITOR_CHILD",
+        concat!(
+            module_path!(),
+            "::move_to_workspace_follow_brings_the_pointer_to_the_windows_new_monitor"
+        ),
+        FOLLOW_MONITOR_CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    let first = fixture.state.space.outputs().next().cloned().unwrap();
+    let window = fixture.state.focused_window_surface().unwrap();
+    let second = add_output(&mut fixture, "second-output", 1000);
+    fixture.state.focus_monitor(&first);
+    assert_eq!(fixture.state.primary_output(), Some(first.clone()));
+
+    let reply = ipc(&mut fixture, "move-to-workspace-follow:2");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(
+        fixture.state.spatial.workspaces.layout.output_of(&window),
+        Some(second.name().as_str()),
+        "workspace_rule put the window on the second monitor"
+    );
+    assert_eq!(fixture.state.focused_window_surface(), Some(window));
+    let pointer = fixture.state.seat.get_pointer().unwrap().current_location();
+    let area = fixture.state.space.output_geometry(&second).unwrap();
+    assert!(
+        area.to_f64().contains(pointer),
+        "pointer {pointer:?} should be on {area:?}"
+    );
+    assert_eq!(fixture.state.primary_output(), Some(second));
 }

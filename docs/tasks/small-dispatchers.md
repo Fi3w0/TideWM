@@ -35,7 +35,7 @@ Code layout:
 
 - `config/window_action.rs`: `WindowAction`, `WindowSignal`, `UrgentChange`, parsing, usage errors. One `Action::Window(..)` variant, plus `FocusMonitorStep(MonitorStep)` and `MoveToWorkspaceFollow(WorkspaceRef)`.
 - `state/spatial/floating_exact.rs`: move and resize. `floating_owner_output` moved here out of `center_floating_window`, which now uses it.
-- `state/window_signal.rs`: pid checks and the one `libc::kill` call (`unsafe` with a SAFETY comment).
+- `state/window_signal.rs` and `state/peer_process.rs`: client lookup, pid checks and the raw syscalls (`unsafe` with SAFETY comments).
 - `state/urgent.rs`: `change_urgency` and `clear_urgent`; the focus code now calls `clear_urgent` instead of its own copy.
 - `state/monitor_history.rs`: last two monitors and the screen-order step. Sampled in `reconcile_keyboard_focus`, around `focus_monitor`, and at action time.
 - `actions/window.rs`: the dispatcher. `Tide::try_window_action` returns the refusal reason; the keybind path logs it at debug level, IPC returns it as `{ok:false,error}`.
@@ -43,13 +43,14 @@ Code layout:
 
 Safety rules for `kill-window` and `signal-window`:
 
-- The pid comes from the Wayland connection's `SO_PEERCRED`, never from an argument.
-- Refused for pid 0 or 1 and for the compositor's own pid.
+- The target is the process recorded at accept time (`state/peer_process.rs`): a pidfd from `SO_PEERPIDFD` (Linux 6.5), else `pidfd_open` right after accept, stored in `ClientState.peer`. Signals go through `pidfd_send_signal`, so a recycled pid is never hit and a dead process answers "already exited". Plain `kill` is only the fallback for a connection with no recorded peer (in-process test clients, kernels without pidfd). No new crates: raw `libc` calls with SAFETY comments (rustix and nix are only transitive deps).
+- `send_signal` itself refuses pid <= 1 and the compositor's own pid, whatever the caller did.
 - Refused for X11 windows: they all share the xwayland-satellite client, so signaling it would close every X11 app. Use `close-window` there.
 - The whole client process gets the signal, so every window of a multi-window process goes with it.
 
 Refusals (IPC error, keybind logs and does nothing):
 
+- A move or resize uses the size last asked for (the pending configure) rather than the committed one, and neither calls `retile`, which would write the stale committed size back over the new rect. A move straight after a resize in one batch keeps the new size.
 - Move and resize: no focused window, tiled, fullscreen or maximized, Ocean, window entirely outside the output after the move. Partly off-screen is allowed.
 - Out of range arguments: move values beyond +-100000 and sizes outside 1..=16384 fail to parse and answer with a usage line, not "unknown action".
 - Set or toggle urgent on the focused window: focus clears urgency, so it could not last. Name another window with its id.
@@ -59,7 +60,7 @@ Refusals (IPC error, keybind logs and does nothing):
 
 - Unit: `config/window_action_tests.rs` (8 tests: every syntax, bounds, no clash with `move-window-to-monitor*`, usage errors, valid as binds).
 - State-level on the real-protocol fixture: `handlers/window_dispatch_test.rs` (6 tests: output-relative move with two outputs, refusals, resize, Ocean refusals, own-pid and X11 signal refusals, urgent set/toggle/unset/focus-clears, follow vs plain move, next/previous/last across three monitors) and `state/window_signal.rs` (SIGKILL really reaches a child).
-- Nested (debug build, copied minimal config, kitty on the nested socket, `tidectl --socket` via `TIDEWM_SOCKET`): every action driven over IPC, including the refusals, `signal-window:STOP`/`CONT`/`USR1` on a live kitty (process state checked in `/proc`), `kill-window` closing the kitty and its window, `kill-window` refused on an X11 kitty through xwayland-satellite, `move-to-workspace-follow` plus `focus-workspace-previous`. No unexpected WARN in the log.
+- Nested (debug build, copied minimal config, kitty on the nested socket, `tidectl --socket` via `TIDEWM_SOCKET`): every action driven over IPC, including the refusals, `signal-window:STOP`/`CONT`/`USR1` on a live kitty (process state checked in `/proc`), `kill-window` closing the kitty and its window, `kill-window` refused on an X11 kitty through xwayland-satellite, `move-to-workspace-follow` plus `focus-workspace-previous`. The pidfd change and the review fixes came after this run and are covered by unit and fixture tests only. No unexpected WARN in the log.
 - Not verified: keybind-triggered runs (same `Action`, parse covered by tests, no key injection used), a real second monitor (nested has one; covered by the fixture), native.
 
 ## Selectors (#16): current state, no code written
@@ -91,4 +92,4 @@ Recommendation: B for the grammar, built on a `subject_window()` accessor that t
 
 CHANGELOG.md: New actions: `move-window-to` and `resize-window-to` place a floating window at exact pixels, `kill-window` and `signal-window` signal a window's own process, `set-urgent`, `unset-urgent` and `toggle-urgent` mark a window urgent by id, `focus-monitor-next`, `focus-monitor-previous` and `focus-monitor-last` step through monitors, and `move-to-workspace-follow` moves a window and follows it. All work from binds and `tidectl`, and over IPC they report why they refused.
 
-DEV_CHANGELOG.md: Added `Action::Window(WindowAction)` (`config/window_action.rs`: move, resize, signal, urgency; `args_of` accepts `name`, `name:args` and `name args`; bounds at parse, usage lines through `unparsed_action_error`), `Action::FocusMonitorStep(MonitorStep)` with a two-name `MonitorHistory` on `Tide` sampled from `reconcile_keyboard_focus` and `focus_monitor`, and `Action::MoveToWorkspaceFollow`. `Tide::try_window_action` is the single implementation: keybinds log a refusal at debug level, `run_ipc_action` returns it as an IPC error. Exact move and resize reuse `apply_floating_placement` (resize does not `retile`, which would overwrite the new rect with the stale committed size) and refuse in Ocean. Signals go through `libc::kill` with the `SO_PEERCRED` pid, refuse pid <= 1, the compositor and the xwayland-satellite client. `clear_urgent` is shared with the focus path, `floating_owner_output` with `center-window`, and `unresolved_action_target` moved from `ipc.rs` to `ipc_action_targets.rs`.
+DEV_CHANGELOG.md: Signals use a per-connection `PeerProcess` (pidfd from `SO_PEERPIDFD` or `pidfd_open` at accept, `pidfd_send_signal`); `move_to_workspace_follow_action` warps the pointer when the window changes monitor. Added `Action::Window(WindowAction)` (`config/window_action.rs`: move, resize, signal, urgency; `args_of` accepts `name`, `name:args` and `name args`; bounds at parse, usage lines through `unparsed_action_error`), `Action::FocusMonitorStep(MonitorStep)` with a two-name `MonitorHistory` on `Tide` sampled from `reconcile_keyboard_focus` and `focus_monitor`, and `Action::MoveToWorkspaceFollow`. `Tide::try_window_action` is the single implementation: keybinds log a refusal at debug level, `run_ipc_action` returns it as an IPC error. Exact move and resize reuse `apply_floating_placement` (resize does not `retile`, which would overwrite the new rect with the stale committed size) and refuse in Ocean. Signals go through `libc::kill` with the `SO_PEERCRED` pid, refuse pid <= 1, the compositor and the xwayland-satellite client. `clear_urgent` is shared with the focus path, `floating_owner_output` with `center-window`, and `unresolved_action_target` moved from `ipc.rs` to `ipc_action_targets.rs`.
