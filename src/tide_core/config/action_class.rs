@@ -48,6 +48,8 @@ pub(crate) fn is_ocean_action(action: &Action) -> bool {
             | Action::OceanZoomOut
             | Action::OceanZoomReset
             | Action::OceanCenterFocused
+            | Action::OceanFitAll
+            | Action::OceanFrameWindow
             | Action::OceanDredgeWindow
             | Action::OceanSurfaceWindow
             | Action::OceanBookmark(_)

@@ -2927,6 +2927,10 @@ mod ocean_placement_test;
 mod ripple_position_test;
 
 #[cfg(test)]
+#[path = "ocean_movement_test.rs"]
+mod ocean_movement_test;
+
+#[cfg(test)]
 #[path = "scratchpad_focus_test.rs"]
 mod scratchpad_focus_test;
 

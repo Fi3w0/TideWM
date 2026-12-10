@@ -978,7 +978,16 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
             assign("bogus", "1"),
         ],
     );
-    assert_eq!(ocean, OceanConfig::default());
+    // Zoom limits are clamped into the hard 0.05..8 range; everything else
+    // out of range is rejected and keeps its default.
+    assert_eq!(
+        ocean,
+        OceanConfig {
+            min_zoom: 0.05,
+            max_zoom: 8.0,
+            ..OceanConfig::default()
+        }
+    );
 }
 
 #[test]

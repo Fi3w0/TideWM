@@ -34,6 +34,9 @@ impl Tide {
             self.input.compositor_gesture = Some(CompositorGesture::Pinch { scale: 1.0 });
             return;
         }
+        if self.ocean_pinch_begin() {
+            return;
+        }
         let pointer = self.seat.get_pointer().unwrap();
         pointer.gesture_pinch_begin(
             self,
@@ -55,6 +58,13 @@ impl Tide {
             *scale = BackendGesturePinchUpdateEvent::scale(&event);
             return;
         }
+        if matches!(
+            self.input.compositor_gesture,
+            Some(CompositorGesture::CanvasPinch { .. })
+        ) {
+            self.ocean_pinch_update(BackendGesturePinchUpdateEvent::scale(&event));
+            return;
+        }
         let pointer = self.seat.get_pointer().unwrap();
         pointer.gesture_pinch_update(
             self,
@@ -73,6 +83,13 @@ impl Tide {
     ) where
         I::Device: MappedInputDevice,
     {
+        if matches!(
+            self.input.compositor_gesture,
+            Some(CompositorGesture::CanvasPinch { .. })
+        ) {
+            self.input.compositor_gesture = None;
+            return;
+        }
         if let Some(CompositorGesture::Pinch { scale }) = self.input.compositor_gesture.take() {
             if !GestureEndEvent::cancelled(&event)
                 && matches!(self.session_lock, SessionLock::Unlocked)

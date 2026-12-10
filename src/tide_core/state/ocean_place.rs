@@ -14,7 +14,7 @@ const DEFAULT_WIDTH_FRACTION: f64 = 0.5;
 const DEFAULT_HEIGHT_FRACTION: f64 = 0.6;
 
 /// Largest side a placed window may have, whatever a client asks for.
-const MAX_PLACED_SIDE: i32 = 16_384;
+use crate::tide_core::window_limits::MAX_MIN_SIDE as MAX_PLACED_SIDE;
 
 /// The size a new window opens at: what the client already drew, or a share
 /// of the output when it has none yet. The client's hints (`clamp`) apply,

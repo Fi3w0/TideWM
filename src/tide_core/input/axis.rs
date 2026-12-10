@@ -53,6 +53,11 @@ impl Tide {
         let horizontal_amount_discrete = event.amount_v120(Axis::Horizontal);
         let vertical_amount_discrete = event.amount_v120(Axis::Vertical);
 
+        // Ocean: two-finger scroll pans the canvas (over empty space, or
+        // anywhere with the pointer modifier), and Mod+wheel zooms it.
+        if self.ocean_scroll_navigation::<I>(&event, horizontal_amount, vertical_amount) {
+            return;
+        }
         if matches!(self.session_lock, SessionLock::Unlocked)
             && self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
             && self.config.ocean.zoom_enabled
@@ -70,14 +75,14 @@ impl Tide {
                     let steps = vertical_amount_discrete
                         .map(|value| value / 120.0)
                         .unwrap_or(vertical_amount / 15.0);
-                    let current = self.spatial.ocean.camera(&output.name()).zoom;
-                    let target = (current / self.config.ocean.zoom_step.powf(steps))
-                        .clamp(self.config.ocean.min_zoom, self.config.ocean.max_zoom);
-                    self.spatial.ocean.zoom_at(
+                    // Built on where the camera is heading, so a burst of
+                    // notches adds up instead of replacing each other.
+                    self.spatial.ocean.zoom_by_at(
                         &output.name(),
                         location - output_geo.loc.to_f64(),
-                        target,
-                        Duration::from_millis(self.config.ocean.camera_animation_ms.min(120)),
+                        self.config.ocean.zoom_step.powf(-steps),
+                        self.ocean_zoom_limits(),
+                        Duration::from_millis(self.config.ocean.camera_animation_ms),
                     );
                     self.refresh_pointer_focus();
                     self.request_redraw();

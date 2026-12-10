@@ -75,6 +75,11 @@ impl Tide {
         let layouts = &self.spatial.workspaces.layout;
         self.expected_tiled_size
             .retain(|surface, _| layouts.contains(surface));
+        let space = &self.space;
+        self.spatial
+            .workspaces
+            .layout
+            .retain_tiling(|name| space.outputs().any(|output| output.name() == name));
         let outputs: Vec<Output> = self
             .space
             .outputs()
@@ -93,6 +98,10 @@ impl Tide {
                 .active_workspace(&output.name());
 
             let gaps = self.gaps_for(&output.name(), workspace);
+            let fit = crate::layout::TilingContext { area, gap: gaps };
+            let layouts = &mut self.spatial.workspaces.layout;
+            layouts.note_tiling(&output.name(), fit);
+            layouts.repack_crowded(&output.name(), workspace, fit);
             // A touchpad strip swipe pans freely; it settles on release.
             let swiping = matches!(
                 &self.input.compositor_gesture,

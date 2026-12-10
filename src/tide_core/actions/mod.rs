@@ -1,6 +1,7 @@
 //! Compositor actions shared by keybinds and `tidectl`.
 
 mod ocean;
+mod ocean_frame;
 mod subject;
 mod window;
 mod workspace;
@@ -330,6 +331,8 @@ impl Tide {
             Action::OceanZoomOut => self.run_ocean_zoom(OceanZoomStep::Out),
             Action::OceanZoomReset => self.run_ocean_zoom(OceanZoomStep::Reset),
             Action::OceanCenterFocused => self.run_ocean_center_focused(),
+            Action::OceanFitAll => self.run_ocean_fit_all(),
+            Action::OceanFrameWindow => self.run_ocean_frame_window(),
             Action::OceanDredgeWindow => self.run_ocean_dredge_window(),
             Action::OceanSurfaceWindow => self.run_ocean_surface_window(),
             Action::OceanBookmark(name) => self.run_ocean_bookmark(&name),

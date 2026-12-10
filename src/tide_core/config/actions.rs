@@ -422,6 +422,8 @@ pub enum Action {
     OceanZoomOut,
     OceanZoomReset,
     OceanCenterFocused,
+    OceanFitAll,
+    OceanFrameWindow,
     OceanDredgeWindow,
     OceanSurfaceWindow,
     /// Jumps the current output camera to a named world point.
@@ -805,6 +807,8 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "ocean-zoom-out" => Some(Action::OceanZoomOut),
         "ocean-zoom-reset" => Some(Action::OceanZoomReset),
         "ocean-center-focused" => Some(Action::OceanCenterFocused),
+        "ocean-fit-all" => Some(Action::OceanFitAll),
+        "ocean-frame-window" => Some(Action::OceanFrameWindow),
         "ocean-dredge-window" | "dredge-window" => Some(Action::OceanDredgeWindow),
         "ocean-surface-window" | "surface-window" => Some(Action::OceanSurfaceWindow),
         "spawn-terminal" => Some(Action::SpawnTerminal),
