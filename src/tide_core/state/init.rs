@@ -443,7 +443,6 @@ impl Tide {
                 window_float_physics: HashMap::new(),
                 window_float_ambient: HashMap::new(),
                 window_float_bodies: HashMap::new(),
-                float_physics_accum: 0.0,
                 float_physics_last_tick: Instant::now(),
                 float_physics_wave_clock: Instant::now(),
                 window_currents: HashMap::new(),

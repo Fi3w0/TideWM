@@ -31,10 +31,10 @@ pub(crate) use tide_core::{
 pub(crate) use visual::source_picker;
 pub(crate) use visual::{
     animation, backdrop, buoyancy, cascade_transition, caustics, compass, currents, decoration,
-    depth, depth_background, depth_deck, depth_transition, error_overlay, float_physics,
-    frost_glass, minimap, ocean_canvas, overview, overview_title, raster, ripple, shader_effect,
-    shadow, sway, swim, tab_strip, text, toast, ui_theme, viscosity, wallpaper, water_glass,
-    welcome, window_animation, workspace_transition,
+    depth, depth_background, depth_deck, depth_transition, error_overlay, float_clock,
+    float_physics, frost_glass, minimap, ocean_canvas, overview, overview_title, raster, ripple,
+    shader_effect, shadow, sway, swim, tab_strip, text, toast, ui_theme, viscosity, wallpaper,
+    water_glass, welcome, window_animation, workspace_transition,
 };
 
 use std::{

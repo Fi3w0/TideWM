@@ -19,6 +19,9 @@ pub(crate) mod depth_deck;
 mod depth_decoder;
 pub(crate) mod depth_transition;
 pub(crate) mod error_overlay;
+pub(crate) mod float_clock;
+#[cfg(test)]
+mod float_fling_tests;
 pub(crate) mod float_physics;
 mod font_fallback;
 pub(crate) mod frost_glass;

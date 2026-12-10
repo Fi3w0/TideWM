@@ -519,6 +519,9 @@ mod output_description_test;
 mod output_pacing_test;
 
 #[cfg(test)]
+mod float_physics_frames_test;
+
+#[cfg(test)]
 mod actions_small_test;
 
 #[cfg(test)]

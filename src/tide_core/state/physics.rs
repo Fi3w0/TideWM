@@ -41,16 +41,8 @@ pub(crate) struct FloatPhysicsState {
     /// Continuous wave forcing and collisions require persistent velocity;
     /// `sync_float_physics_bodies` keeps membership aligned with live rules.
     pub(crate) window_float_bodies: HashMap<WlSurface, crate::float_physics::FloatBody>,
-    /// Fixed-timestep accumulator for `update_float_physics_full`'s
-    /// integrator, carried across ticks so a variable frame interval still
-    /// advances the simulation in fixed, numerically stable steps. Clamped
-    /// to a small multiple of the fixed step so a long stall (a hung
-    /// nested host, a VT switch) can't dump a huge catch-up burst of
-    /// substeps into a single tick.
-    pub(crate) float_physics_accum: f64,
     /// Wall-clock timestamp of the previous `update_float_physics_full`
-    /// call, used to derive the elapsed real time fed into the accumulator
-    /// above.
+    /// call, used to derive the elapsed real time `float_clock` steps over.
     pub(crate) float_physics_last_tick: Instant,
     /// Fixed time origin the traveling wave field's phase is measured from
     /// (`float_physics::wave_target`'s `elapsed`). A single shared clock
@@ -380,31 +372,32 @@ impl Tide {
     }
 
     /// Advances the full floating-physics simulation from either backend's
-    /// live frame clock. A fixed-timestep accumulator with capped catch-up
-    /// keeps integration stable across variable output cadence.
+    /// live frame clock, exactly to the call time (`float_clock`), so each
+    /// frame draws the offset of its own instant whatever the output's
+    /// refresh rate or the number of outputs calling in.
     #[allow(clippy::mutable_key_type)] // WlSurface identity is stable across body updates.
     pub(crate) fn update_float_physics_full(&mut self) {
-        const FIXED_DT: f64 = 1.0 / 120.0;
-        const MAX_SUBSTEPS: u32 = 8;
+        self.update_float_physics_full_at(Instant::now());
+    }
 
-        let now = Instant::now();
-        let elapsed = now
-            .saturating_duration_since(self.physics.float_physics_last_tick)
-            .as_secs_f64();
+    /// `update_float_physics_full` at an explicit instant, for tests that
+    /// replay a frame schedule.
+    #[allow(clippy::mutable_key_type)]
+    pub(crate) fn update_float_physics_full_at(&mut self, now: Instant) {
+        let Some(elapsed) =
+            crate::float_clock::advance_for(self.physics.float_physics_last_tick, now)
+        else {
+            return;
+        };
         self.physics.float_physics_last_tick = now;
 
         if !self.has_floating_windows() && self.physics.window_float_bodies.is_empty() {
-            self.physics.float_physics_accum = 0.0;
             return;
         }
         let created = self.sync_float_physics_bodies();
         if self.physics.window_float_bodies.is_empty() {
-            self.physics.float_physics_accum = 0.0;
             return;
         }
-
-        self.physics.float_physics_accum =
-            (self.physics.float_physics_accum + elapsed).min(FIXED_DT * MAX_SUBSTEPS as f64);
 
         let contexts: Vec<FloatBodyContext> = self
             .physics
@@ -413,11 +406,9 @@ impl Tide {
             .filter_map(|surface| self.float_body_context(surface))
             .collect();
 
-        let mut steps = 0;
-        while self.physics.float_physics_accum >= FIXED_DT && steps < MAX_SUBSTEPS {
-            self.physics.float_physics_accum -= FIXED_DT;
-            steps += 1;
-            self.step_float_physics_full(&contexts, FIXED_DT);
+        let (count, dt) = crate::float_clock::plan_substeps(elapsed);
+        for _ in 0..count {
+            self.step_float_physics_full(&contexts, dt);
         }
         // Outputs showing a body re-arm their own frames, and every render
         // path runs this right before rendering, so only a new body needs a
