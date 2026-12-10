@@ -31,6 +31,9 @@ impl Tide {
         target: crate::config::SpatialEngine,
     ) -> Result<(), super::EngineSwitchBlock> {
         if target == self.spatial.engine {
+            // Asking for the running engine by hand answers a reload request
+            // still waiting for another one.
+            self.engine_retry = None;
             return Ok(());
         }
         if let Some(block) = self.engine_switch_blocker() {
