@@ -6,7 +6,7 @@ use smithay::{
 
 use crate::config::WorkspaceRef;
 
-use super::{clamp_rect_visible, output_heads::output_serial, Tide};
+use super::{clamp_rect_visible, Tide};
 
 impl Tide {
     /// Finds the first connected output matching `selector` by exact connector
@@ -14,21 +14,7 @@ impl Tide {
     pub(crate) fn output_matching_selector(&self, selector: &str) -> Option<Output> {
         self.space
             .outputs()
-            .find(|output| {
-                let name = output.name();
-                if self.is_virtual_output(output) {
-                    return name == selector;
-                }
-                let physical = output.physical_properties();
-                let serial = output_serial(output);
-                crate::config::output_selector_matches(
-                    selector,
-                    &name,
-                    &physical.make,
-                    &physical.model,
-                    serial.as_deref(),
-                )
-            })
+            .find(|output| self.output_matches_selector(output, selector))
             .cloned()
     }
 
@@ -246,7 +232,7 @@ impl Tide {
         self.request_redraw();
     }
 
-    fn retag_cross_output_overrides(
+    pub(super) fn retag_cross_output_overrides(
         &mut self,
         surface: &WlSurface,
         from_name: &str,

@@ -1,22 +1,32 @@
-//! Windows leaving a removed output and orphans adopted by a new one.
+//! Windows leaving a removed output.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
-use smithay::{
-    output::Output,
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
-        wayland_server::protocol::wl_surface::WlSurface,
-    },
+use smithay::reexports::{
+    wayland_protocols::xdg::shell::server::xdg_toplevel,
+    wayland_server::protocol::wl_surface::WlSurface,
 };
 
-use super::super::{clamp_rect_visible, Tide};
+use crate::{config::SpatialOwnership, workspace_home::OutputIdentity};
+
+use super::super::{
+    clamp_rect_visible, is_scratchpad_workspace, workspace_home::slots::workspace_transfer_slot,
+    Tide,
+};
 
 impl Tide {
-    /// Moves every window owned by `from_output` onto `to_output`, preserving
-    /// workspace numbers. This runs while both outputs are still mapped, so
-    /// floating restore rectangles can be translated between their global
-    /// logical origins before the disconnected output disappears.
+    /// Moves every window owned by `from_output` onto `to_output`. This runs
+    /// while both outputs are still mapped, so floating restore rectangles
+    /// can be translated between their global logical origins before the
+    /// disconnected output disappears.
+    ///
+    /// Under Workspaces ownership (Classic and Scroll) each non-scratchpad
+    /// workspace moves whole into a free slot on `to_output` (its own number
+    /// when vacant, else the lowest free one), never merging into a populated
+    /// workspace, so tree shape, Scroll metadata, floaters, Depth Deck entries
+    /// and groups survive and can return when `from_output` reconnects (see
+    /// `WorkspaceHomes`). Scratchpad workspaces and Ocean keep today's
+    /// merge-by-number behaviour; Ocean homes are design-pending.
     ///
     /// A migrated workspace is not necessarily `to_output`'s active one. In
     /// that case its windows are explicitly unmapped here and remain
@@ -34,9 +44,10 @@ impl Tide {
             // Dropping it sends a portal cancellation response.
             self.screencast_picker.take();
         }
-        let from_geometry = self
-            .output_by_name(from_output)
-            .and_then(|output| self.space.output_geometry(&output));
+        let from_output_handle = self.output_by_name(from_output);
+        let from_geometry = from_output_handle
+            .as_ref()
+            .and_then(|output| self.space.output_geometry(output));
         let to_output_handle = self.output_by_name(to_output);
         let to_geometry = to_output_handle
             .as_ref()
@@ -50,6 +61,14 @@ impl Tide {
             _ => None,
         };
         let active_workspace = self.spatial.workspaces.layout.active_workspace(to_output);
+        let workspaces_ownership = self.spatial.engine.ownership() == SpatialOwnership::Workspaces;
+
+        let mut moved_surfaces: Vec<WlSurface> = Vec::new();
+        let push_moved = |list: &mut Vec<WlSurface>, surface: &WlSurface| {
+            if !list.contains(surface) {
+                list.push(surface.clone());
+            }
+        };
 
         // Fullscreen is exclusive per output. If content from the removed
         // output is arriving, demote the destination's current owner before
@@ -61,6 +80,7 @@ impl Tide {
             .find(|(_, entry)| entry.output == from_output)
             .map(|(surface, _)| surface.clone());
         if let Some(moving_surface) = moving_fullscreen.as_ref() {
+            push_moved(&mut moved_surfaces, moving_surface);
             let destination_owner = self
                 .fullscreen
                 .iter()
@@ -93,10 +113,100 @@ impl Tide {
             .map(|(surface, _)| surface.clone())
             .collect();
         for surface in &moving_maximized {
+            push_moved(&mut moved_surfaces, surface);
             if let Some(entry) = self.maximized.get_mut(surface) {
                 entry.move_to_output(to_output.to_string(), delta);
                 if let Some(bounds) = to_bounds {
                     entry.restore_rect = clamp_rect_visible(entry.restore_rect, bounds);
+                }
+            }
+        }
+
+        // Only Workspaces ownership moves whole workspaces and records homes.
+        let mut slot_map: HashMap<u32, u32> = HashMap::new();
+        if workspaces_ownership {
+            let from_identity = from_output_handle
+                .as_ref()
+                .map(|output| self.output_identity(output))
+                .or_else(|| {
+                    self.spatial
+                        .workspaces
+                        .homes
+                        .departed_identity(from_output)
+                        .cloned()
+                })
+                .unwrap_or_else(|| OutputIdentity::connector_only(from_output));
+            let native = to_output_handle
+                .as_ref()
+                .is_some_and(|to_out| from_identity.matches(&self.output_identity(to_out)));
+
+            let mut source_workspaces: Vec<u32> = self
+                .occupied_workspaces(from_output)
+                .into_iter()
+                .filter(|ws| !is_scratchpad_workspace(*ws))
+                .collect();
+            source_workspaces.sort_unstable();
+            source_workspaces.dedup();
+
+            let mut occupied = self.occupied_workspaces(to_output);
+            let mut deferred = Vec::new();
+            for number in source_workspaces {
+                if !occupied.contains(&number) {
+                    slot_map.insert(number, number);
+                    occupied.push(number);
+                } else {
+                    deferred.push(number);
+                }
+            }
+            for number in deferred {
+                if let Some(slot) = workspace_transfer_slot(number, occupied.clone()) {
+                    slot_map.insert(number, slot);
+                    occupied.push(slot);
+                }
+            }
+
+            let mut planned: Vec<(u32, u32)> = slot_map.iter().map(|(&n, &s)| (n, s)).collect();
+            planned.sort_unstable_by_key(|(number, _)| *number);
+            for (number, slot) in planned {
+                let members: Vec<WlSurface> = self
+                    .workspace_residents(from_output, number)
+                    .into_iter()
+                    .map(|(surface, _)| surface)
+                    .collect();
+                for surface in &members {
+                    push_moved(&mut moved_surfaces, surface);
+                }
+                if !native {
+                    self.displace_workspace(from_identity.clone(), number, members, to_output);
+                }
+                if self.spatial.workspaces.layout.move_workspace_to(
+                    from_output,
+                    number,
+                    to_output,
+                    slot,
+                ) {
+                    for window in self.spatial.workspaces.layout.windows_in(to_output, slot) {
+                        if slot != active_workspace {
+                            self.space.unmap_elem(&window);
+                        } else if let Some(output) = &to_output_handle {
+                            self.set_window_fractional_scale(&window, output);
+                        }
+                    }
+                }
+                self.spatial.workspaces.classic_depth.move_workspace(
+                    from_output,
+                    number,
+                    to_output,
+                    slot,
+                );
+                for group in &mut self.groups {
+                    if group.output == from_output && group.workspace == number {
+                        group.output = to_output.to_string();
+                        if slot != number {
+                            group.workspace = slot;
+                            group.strip = None;
+                        }
+                    }
                 }
             }
         }
@@ -107,6 +217,7 @@ impl Tide {
             .classic_depth
             .migrate_output(from_output, to_output);
 
+        // Leftover tiled workspaces (scratchpad or Ocean).
         let workspaces: Vec<u32> = self
             .spatial
             .workspaces
@@ -126,6 +237,7 @@ impl Tide {
                 let Some(surface) = window.toplevel().map(|t| t.wl_surface().clone()) else {
                     continue;
                 };
+                push_moved(&mut moved_surfaces, &surface);
                 self.spatial.workspaces.layout.remove(&surface);
                 self.spatial
                     .workspaces
@@ -158,6 +270,8 @@ impl Tide {
             .map(|(surface, _)| surface.clone())
             .collect();
         for surface in floating_surfaces {
+            push_moved(&mut moved_surfaces, &surface);
+            let pinned = self.spatial.workspaces.pinned.contains(&surface);
             let was_visible = self.window_is_visible(&surface);
             let live_rect = was_visible
                 .then(|| {
@@ -186,6 +300,9 @@ impl Tide {
                     }
                 }
                 tag.output = to_output.to_string();
+                if let Some(&slot) = (!pinned).then(|| slot_map.get(&tag.workspace)).flatten() {
+                    tag.workspace = slot;
+                }
                 if let Some(delta) = delta {
                     tag.rect.loc += delta;
                 }
@@ -195,7 +312,7 @@ impl Tide {
                 (tag.window.clone(), tag.workspace, tag.rect.loc)
             };
 
-            if self.spatial.workspaces.pinned.contains(&surface) || workspace == active_workspace {
+            if pinned || workspace == active_workspace {
                 self.space.map_element(window.clone(), loc, false);
                 if let Some(output) = &to_output_handle {
                     self.set_window_fractional_scale(&window, output);
@@ -265,52 +382,8 @@ impl Tide {
         }
         #[cfg(feature = "screencast")]
         self.refresh_screencast_windows();
-    }
-
-    /// Adopt durable ownership left behind by a zero-output interval. A
-    /// connector may return under a different kernel name (for example after
-    /// moving the cable), so waiting for the old name would strand the whole
-    /// Classic session indefinitely.
-    pub(crate) fn adopt_orphaned_output_windows(&mut self, to_output: &str) {
-        let live_outputs: HashSet<String> = self.space.outputs().map(Output::name).collect();
-        let mut owned_outputs: HashSet<String> = self
-            .spatial
-            .workspaces
-            .layout
-            .populated_workspaces()
-            .into_iter()
-            .map(|(output, _)| output)
-            .collect();
-        owned_outputs.extend(
-            self.spatial
-                .workspaces
-                .floating_workspace
-                .values()
-                .map(|tag| tag.output.clone()),
-        );
-        owned_outputs.extend(
-            self.spatial
-                .workspaces
-                .classic_depth
-                .output_names()
-                .map(str::to_string),
-        );
-        owned_outputs.extend(self.fullscreen.values().map(|entry| entry.output.clone()));
-        owned_outputs.extend(self.maximized.values().map(|entry| entry.output.clone()));
-        owned_outputs.extend(self.groups.iter().map(|group| group.output.clone()));
-
-        let mut orphaned: Vec<String> = owned_outputs
-            .into_iter()
-            .filter(|output| output != to_output && !live_outputs.contains(output))
-            .collect();
-        orphaned.sort();
-        for output in orphaned {
-            tracing::info!(
-                from = output,
-                to = to_output,
-                "Adopting orphaned output ownership"
-            );
-            self.migrate_output_windows(&output, to_output);
+        for surface in moved_surfaces {
+            self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
         }
     }
 }

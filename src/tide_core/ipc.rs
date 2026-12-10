@@ -1669,27 +1669,18 @@ fn workspaces_json(state: &Tide) -> serde_json::Value {
                 .map(move |workspace| (name.clone(), workspace))
         })
         .map(|(output, workspace)| {
-            let tiled = state
-                .spatial
-                .workspaces
-                .layout
-                .window_count(&output, workspace);
-            let floating = state
-                .spatial
-                .workspaces
-                .floating_workspace
-                .values()
-                .filter(|t| t.output == output && t.workspace == workspace)
-                .count();
             let mut entry = json!({
                 "output": output,
                 "workspace": workspace,
                 "active": state.spatial.workspaces.layout.active_workspace(&output) == workspace,
-                "window_count": tiled + floating,
+                "window_count": state.workspace_window_count(&output, workspace),
                 "scroll_orientation": state.scroll_orientation_name(workspace),
             });
             if let Some(name) = state.workspace_name(&output, workspace) {
                 entry["name"] = json!(name);
+            }
+            if let Some(home) = state.workspace_home_connector(&output, workspace) {
+                entry["home_output"] = json!(home);
             }
             // Scratchpad workspaces carry their name ("" for the unnamed
             // one) so bars can label or hide them instead of showing the

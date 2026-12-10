@@ -1311,21 +1311,19 @@ fn output_line(o: &Value) -> String {
 }
 
 fn print_workspaces(data: &Value) {
-    let Some(workspaces) = data.as_array() else {
-        return;
-    };
-    for w in workspaces {
-        let output = w.get("output").and_then(Value::as_str).unwrap_or("?");
-        let workspace = w.get("workspace").and_then(Value::as_u64).unwrap_or(0);
-        let active = w.get("active").and_then(Value::as_bool).unwrap_or(false);
-        let count = w.get("window_count").and_then(Value::as_u64).unwrap_or(0);
-        let marker = if active { "*" } else { " " };
-        let place =
-            scratchpad_label(w).unwrap_or_else(|| match w.get("name").and_then(Value::as_str) {
-                Some(name) => format!("workspace={workspace} ({name})"),
-                None => format!("workspace={workspace}"),
-            });
-        println!("{marker} {output}  {place}  windows={count}");
+    for w in data.as_array().into_iter().flatten() {
+        let output = w["output"].as_str().unwrap_or("?");
+        let workspace = w["workspace"].as_u64().unwrap_or(0);
+        let marker = if w["active"] == true { "*" } else { " " };
+        let count = w["window_count"].as_u64().unwrap_or(0);
+        let place = scratchpad_label(w).unwrap_or_else(|| match w["name"].as_str() {
+            Some(name) => format!("workspace={workspace} ({name})"),
+            None => format!("workspace={workspace}"),
+        });
+        match w["home_output"].as_str() {
+            Some(home) => println!("{marker} {output}  {place}  windows={count}  home={home}"),
+            None => println!("{marker} {output}  {place}  windows={count}"),
+        }
     }
 }
 

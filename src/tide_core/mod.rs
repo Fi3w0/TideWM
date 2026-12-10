@@ -48,3 +48,6 @@ mod wave_timers_tests;
 pub(crate) mod waves;
 pub(crate) mod window_size;
 pub(crate) mod window_space;
+pub(crate) mod workspace_home;
+#[cfg(test)]
+mod workspace_home_tests;

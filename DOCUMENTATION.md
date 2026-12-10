@@ -2475,6 +2475,17 @@ layer_rule {
 }
 ```
 
+### Workspaces and monitor hotplug
+
+Classic and Scroll workspaces remember the monitor they live on. Nothing is configured: this is always on.
+
+- **Unplug.** Each workspace of the vanished monitor moves, whole, to a monitor you can see (any output only when no such monitor is left). It keeps its number when that slot is free on the destination, otherwise it takes the lowest free number. Workspaces are never merged, so the destination keeps the workspace it was showing and every moved workspace keeps its tile tree, window order, Scroll columns and sizes, floating windows, tabs and parked Depth Deck windows. Windows already open on the destination are left alone. Workspace-sticky floaters and scratchpads behave as before.
+- **Replug.** When the original monitor comes back, its workspaces return to it under their original numbers, with the same layout, focus order and Scroll view. The monitor shows the workspace it showed before it was unplugged, and the monitor that took over keeps showing what it was showing (it goes back to what it showed before the unplug only if the workspace it was looking at has just left). Keyboard focus stays where it is unless it was on a workspace that moved and is no longer visible.
+- **Which monitor is "the same".** The connector name plus `make model serial` when the monitor reports a serial, matched the same way as `output { }` headers and `workspace_rule { output }`. The same monitor on another port still counts as home, and a different monitor on the old port does not. Without a serial only the connector name counts. Virtual outputs match by name.
+- **What stays put.** A workspace you create on the fallback monitor while the home monitor is gone belongs to the fallback. A workspace you move yourself (`move-workspace-to-monitor`, `swap-workspaces`) belongs to the monitor you put it on. A `workspace_rule { output }` binding wins over the remembered home: a workspace whose number is bound to another monitor is not pulled back. Windows moved one at a time with `move-window-to-monitor` are not workspaces and are not tracked; windows pinned with `pin_output` still return through their pin.
+- **Ocean** has no workspaces and is unchanged: its windows keep today's fallback behaviour and no home is remembered. Switching to Ocean forgets every remembered home.
+- **IPC.** `tidectl workspaces` and the `workspaces` reply add `home_output` (the home connector) to a workspace that currently sits on a fallback monitor, and the line ends with `home=<connector>`. Replug emits the usual `workspace-changed` and `window-changed` events and updates `ext-workspace-v1`, so shells follow without new code. Runtime workspace names set with `set-workspace-name` belong to the output and are dropped when it is unplugged; names from `workspace_name` come back with the numbers.
+
 ### `workspace_rule { }`
 
 Per-workspace-number overrides — Hyprland's `workspace_rule` block. Matches by raw workspace number on any output, the same convention `workspace_gaps` already uses (no `workspace_name` alias support yet). One block per rule; a later block naming the same number overrides an earlier one field by field, last-match-wins. `default_name` isn't a field here — `workspace_name = "<N> <name>"` (top-level key) already names a workspace unconditionally, so it isn't duplicated.
@@ -2776,6 +2787,7 @@ set.
 | `scroll_orientation` | string or null | Strip direction of the workspace under the Scroll engine (`horizontal` or `vertical`, after `workspace_rule { orientation }`); `null` under other engines. |
 | `name` | string | Present when the workspace has a configured `workspace_name` or a session runtime name from `set-workspace-name`. |
 | `scratchpad` | string | Only for scratchpad workspaces. The configured name, or `""` for the unnamed scratchpad. |
+| `home_output` | string | Only while the workspace sits on a fallback monitor because its own monitor is unplugged: the connector name it returns to when that monitor reconnects. See Workspaces and monitor hotplug. |
 
 **`layers`**
 

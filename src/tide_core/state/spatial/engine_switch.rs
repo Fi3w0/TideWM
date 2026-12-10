@@ -87,7 +87,9 @@ impl Tide {
         match (self.spatial.engine.ownership(), target.ownership()) {
             (crate::config::SpatialOwnership::Ocean, _) => self.migrate_ocean_to_classic(),
             (_, crate::config::SpatialOwnership::Ocean) => {
-                self.migrate_classic_to_ocean(&float_stack)
+                // Ocean homes are design-pending; drop displaced workspace memory.
+                self.spatial.workspaces.homes.clear();
+                self.migrate_classic_to_ocean(&float_stack);
             }
             _ => {} // Classic and Scroll share durable workspace membership.
         }

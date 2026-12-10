@@ -22,6 +22,8 @@ How you use it:
 
 Nothing parks itself automatically.
 
+**Home monitor (Classic and Scroll).** A workspace belongs to the monitor it was created on or last moved to by an explicit action. When that monitor disappears its workspaces move whole onto a fallback monitor (own number if free, else the lowest free one, never merged into an occupied slot) and TideWM remembers their home by monitor identity (connector, or make, model and serial). When the home monitor reappears, even under another connector name, they return under their original numbers with tree, order, Scroll columns and sizes intact. The fallback keeps the workspace it was showing, and the returning monitor shows the one it showed before. The memory is per workspace content, so renumbering on the fallback does not break it; a workspace created on the fallback, or moved by the user, belongs to where it is; `workspace_rule { output }` wins; Ocean keeps no homes (design pending).
+
 ## Ocean
 
 Ocean has no numbered workspaces. It's one continuous 2D world, and each monitor has its own camera that pans and zooms.

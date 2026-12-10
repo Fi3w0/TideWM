@@ -4,6 +4,7 @@ mod engine_switch;
 mod float_body;
 mod floating;
 mod floating_place;
+mod output_adopt;
 mod output_migrate;
 mod output_move;
 mod output_owner;
