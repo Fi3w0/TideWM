@@ -1864,8 +1864,10 @@ fn staged_reload_refuses_a_backtracking_pattern_and_keeps_the_previous_config() 
         Ok(_) => panic!("a config that backtracks must not stage"),
         Err(err) => err,
     };
+    // The step budget stops this in well under a second even on a loaded
+    // debug CI runner; unbounded backtracking would take minutes.
     assert!(
-        started.elapsed() < std::time::Duration::from_millis(250),
+        started.elapsed() < std::time::Duration::from_secs(3),
         "the reload took {:?}",
         started.elapsed()
     );

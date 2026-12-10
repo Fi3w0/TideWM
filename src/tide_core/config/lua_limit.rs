@@ -28,10 +28,13 @@ mod tests {
     use crate::wave;
 
     fn staged_lua(config: &str) -> mlua::Lua {
+        // A per-call counter keeps parallel tests out of each other's
+        // directory (configs of the same length used to share one).
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
             "tidewm-lua-limit-{}-{}",
             std::process::id(),
-            config.len()
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
