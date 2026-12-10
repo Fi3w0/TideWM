@@ -6,7 +6,9 @@ use super::*;
 
 fn load(config: &str) -> (Config, Vec<String>) {
     let entries = wave::evaluate(config, std::path::Path::new("test.wave")).expect("evaluates");
-    let ((config, _), warnings) = warnings::capture(|| Config::from_raw(lower_entries(&entries)));
+    let ((config, lowered), mut warnings) =
+        warnings::capture(|| Config::from_raw(lower_entries(&entries)));
+    warnings.extend(lowered);
     (config, warnings)
 }
 
@@ -86,4 +88,115 @@ fn in_range_values_stay_quiet() {
     );
     assert_eq!(config.gaps, 12);
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// The message names the key, the value that was given and the value used.
+fn says(warnings: &[String], key: &str, given: &str, used: &str) -> bool {
+    warnings.iter().any(|warning| {
+        warning.contains("outside the supported range")
+            && warning.contains(key)
+            && warning.contains(given)
+            && warning.contains(&format!("using {used}"))
+    })
+}
+
+#[test]
+fn clamp_warn_returns_in_range_values_without_a_warning() {
+    let (value, warnings) = warnings::capture(|| values::clamp_warn(3, 1, 4, "k"));
+    assert_eq!(value, 3);
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let (value, warnings) = warnings::capture(|| values::clamp_warn(0.5f32, 0.0, 1.0, "k"));
+    assert_eq!(value, 0.5);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn clamp_warn_names_the_key_the_value_given_and_the_value_used() {
+    let (value, warnings) = warnings::capture(|| values::clamp_warn(9u32, 1, 4, "swim.neighbors"));
+    assert_eq!(value, 4);
+    assert!(says(&warnings, "swim.neighbors", "9", "4"), "{warnings:?}");
+
+    let (value, warnings) = warnings::capture(|| values::clamp_warn(-3i32, -2, 4, "k"));
+    assert_eq!(value, -2);
+    assert!(says(&warnings, "k", "-3", "-2"), "{warnings:?}");
+}
+
+#[test]
+fn gap_warning_names_value_given_and_value_used() {
+    let (config, warnings) = load("gaps = -99999\n");
+    assert_eq!(config.gaps, -64);
+    assert!(says(&warnings, "gaps", "-99999", "-64"), "{warnings:?}");
+}
+
+#[test]
+fn animation_duration_is_clamped_with_a_warning() {
+    let (config, warnings) = load("ripple {\n urgent_repeat_interval_ms = 20\n}\n");
+    assert_eq!(config.ripple.urgent_repeat_interval_ms, Some(100));
+    assert!(
+        says(&warnings, "ripple.urgent_repeat_interval_ms", "20", "100"),
+        "{warnings:?}"
+    );
+
+    let (config, warnings) = load("ripple {\n urgent_repeat_interval_ms = 500\n}\n");
+    assert_eq!(config.ripple.urgent_repeat_interval_ms, Some(500));
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn decoration_values_are_clamped_with_a_warning() {
+    let (config, warnings) = load("glass {\n speed = 99\n}\n");
+    assert_eq!(config.water_glass.speed, 8.0);
+    assert!(
+        says(&warnings, "water_glass.speed", "99", "8"),
+        "{warnings:?}"
+    );
+
+    let (config, warnings) = load("glass {\n speed = 2.5\n}\n");
+    assert_eq!(config.water_glass.speed, 2.5);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn negative_values_below_the_range_are_clamped_with_a_warning() {
+    let (config, warnings) = load("sway {\n frequency = -3\n}\n");
+    assert_eq!(config.sway.frequency, 0.1);
+    assert!(
+        says(&warnings, "sway.frequency", "-3", "0.1"),
+        "{warnings:?}"
+    );
+
+    let (config, warnings) = load("pseudo_tile_scale = -2\n");
+    assert_eq!(config.pseudo_tile_scale, 0.05);
+    assert!(
+        says(&warnings, "pseudo_tile_scale", "-2", "0.05"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn rule_numbers_are_clamped_with_a_warning_in_the_panel_list() {
+    let (config, warnings) = load("rule {\n app_id = \"x\"\n opacity = 2\n viscosity = 9\n}\n");
+    assert_eq!(config.window_rules[0].opacity, Some(1.0));
+    assert_eq!(config.window_rules[0].viscosity, Some(4.0));
+    assert!(says(&warnings, "opacity", "2", "1"), "{warnings:?}");
+    assert!(says(&warnings, "viscosity", "9", "4"), "{warnings:?}");
+
+    let (_, warnings) = load("rule {\n app_id = \"x\"\n opacity = 0.5\n}\n");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn counts_and_frame_rates_warn_when_clamped() {
+    let (config, warnings) = load("overview {\n live_fps = 1000\n max_live_cards = 0\n}\n");
+    assert_eq!(config.overview.live_fps, 240);
+    assert_eq!(config.overview.max_live_cards, 1);
+    assert!(
+        says(&warnings, "overview.live_fps", "1000", "240"),
+        "{warnings:?}"
+    );
+    assert!(
+        says(&warnings, "overview.max_live_cards", "0", "1"),
+        "{warnings:?}"
+    );
 }
