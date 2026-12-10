@@ -113,8 +113,9 @@ ACTIONS:
     A scope runs a window action on other windows than the focused one:
         tidectl on app=firefox: close-window
         tidectl 'on title="Inbox: Mail": focus-window'   (quote values with spaces)
-    Criteria: id app app_regex title title_regex tag pid workspace
-    focused urgent floating tiled xwayland; see DOCUMENTATION.md.
+    Criteria: id app app_regex title title_regex tag pid output workspace
+    focused urgent floating tiled xwayland, and pick=recent for one window;
+    see DOCUMENTATION.md.
 
     A few space-separated shorthands, equivalent to the colon syntax above:
         tidectl engine classic|ocean|scroll  switch the live spatial engine

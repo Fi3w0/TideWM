@@ -241,7 +241,7 @@ bind $mod+Shift+K { "on app=kitty focused=no: close-window" }
 bind $mod+X { "on title='Inbox: Mail': move-to-workspace:9" }
 ```
 
-`action("on app=mpv: focus-window")` in an `on "event"` handler or a timer callback works the same way. Quote the whole action (it has spaces) and use single quotes for a value with spaces or a `:` inside it. Criteria are `id`, `app`, `app_regex`, `title`, `title_regex`, `tag`, `pid`, `workspace` and the flags `focused`, `urgent`, `floating`, `tiled`, `xwayland`, all of which must hold. Most window actions run on every match; `focus-window` (no id) and `move-to-workspace-follow` pick the most recently focused match. Workspace, monitor and global actions take no scope. DOCUMENTATION.md, Window scopes, has the full grammar.
+`action("on app=mpv: focus-window")` in an `on "event"` handler or a timer callback works the same way. Quote the whole action (it has spaces) and use single quotes for a value with spaces or a `:` inside it. Criteria are `id`, `app`, `app_regex`, `title`, `title_regex`, `tag`, `pid`, `output`, `workspace` and the flags `focused`, `urgent`, `floating`, `tiled`, `xwayland`, all of which must hold. Most window actions run on every match; `focus-window` (no id), `move-to-workspace-follow` and any scope with `pick=recent` take the most recently focused match only. A bind with an invalid scope is skipped with a config warning that says what is wrong. Workspace, monitor and global actions take no scope. DOCUMENTATION.md, Window scopes, has the full grammar.
 
 ### Pointer binds
 

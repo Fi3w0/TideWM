@@ -52,18 +52,20 @@ criterion := key "=" value | flag | flag "=" bool
 | `title_regex=<re>` | title against a regex | `title_regex` |
 | `tag=<name>` | the window carries the tag (`tag-window`, `add_tag`) | `tag` |
 | `pid=<n>` | the client's process id | `pid` |
+| `output=<name>` | the window's monitor, connector or `make model serial`, matched like `output { }` (`output_matches_selector`) | `output` |
 | `workspace=<n\|name>` | the window's own workspace number, or a `workspace_name` resolved on the window's monitor; never in Ocean | `on_workspace` |
 | `focused` | the focused window | |
 | `urgent` | carries the urgent mark | `urgent` |
 | `floating` / `tiled` | floating, or tiled (`tiled` is `floating=no`) | |
 | `xwayland` | an X11 window | `xwayland` |
+| `pick=recent\|all` | modifier, not a filter: `recent` acts only on the most recently focused match; `all` (default) on every match | |
 
 - A flag takes an optional `=yes|no|true|false|on|off`: `on app=kitty focused=no: close-window`
   closes every kitty but the focused one.
 - Identity criteria build a `WindowRule` and go through the rule matcher
   (`WindowRule::matches`, `matches_tags`), so `app` and `title` behave exactly
   like the rule keys of the same name.
-- Bounds: at most 16 criteria, a value at most 256 bytes, no control
+- Bounds: at most 16 criteria, a criterion name or value at most 256 bytes, no control
   characters, regexes compiled with a size limit.
 
 ## Which actions take a scope
@@ -183,26 +185,41 @@ moved.
 - Not verified: keyboard-triggered scoped binds in a live session (the bind
   path is the same `run_action` the fixture test drives), native session.
 
+## Review fixes and Fi3w0's answers (round 2)
+
+Opus review found no regression for plain actions and one real issue; Fi3w0
+answered the four open questions.
+
+- Focus: `move_to_workspace` (tiled and floating branches) and
+  `move_window_to_output_workspace` (both branches) called
+  `refocus_after_hide` assuming the moved window had focus, so a scoped move
+  of a window on monitor A took focus from monitor B, or cleared it. They now
+  call `refocus_after_moving_away(surface, output)`, which refocuses only when
+  `surface` holds keyboard focus. `move-to-scratchpad` goes through the same
+  code. Fixture test with focus on the second monitor; it fails without the
+  fix.
+- A criterion name is capped at 256 bytes, so a 64 KiB unknown key is not
+  echoed back.
+- `toggle-fullscreen`, `toggle-windowed-fullscreen` and `toggle-maximize` on a
+  window that is not shown (hidden workspace, also Scroll's still-mapped
+  hidden workspaces, parked tab, deck) or under an exclusive layer are refused
+  with a reason instead of answering ok and doing nothing.
+- (a) `output=<selector>` added: connector or description via
+  `output_matches_selector`; the window's monitor comes from
+  `workspace_owner`, else (Ocean) `output_for_window`.
+- (b) `pick=recent` added (`pick=all` is the default): an every-match action
+  acts only on the most recently focused match.
+- (c) No further scope-capable actions.
+- (d) Key, pointer and wheel binds with an invalid scope now warn
+  `Invalid window scope in keybind "Super+X": <reason>, skipped` on the config
+  panel (`window_scope::unparsed_bind_warning`).
+
 ## Open questions for Fi3w0
 
-1. Multi-match modifier. Every-match actions have no `first`/`recent`
-   modifier today (sway has none either; `urgent=latest` is its closest).
-   `on app=kitty focused: ...` or `id=` narrow it. Add `pick=recent` if you
-   want "only the most recent kitty" for close-like actions.
-2. `output=<name>` criterion is not built (workspace numbers repeat per
-   monitor, so `workspace=2` matches workspace 2 on every monitor). Cheap to
-   add if you want it.
-3. Not scope-capable yet: directional actions (`swap-*`, `resize-*`,
-   `move-left`...), Scroll column actions, `move-window-to-monitor*`,
-   `resize-to-monitor`, Depth/Ocean dredge actions. They read the focused
-   window deep inside engine code; each would need its own subject threading.
-   Say which ones matter.
-4. A keybind with an invalid scope gets the generic "Unknown action ... for
-   keybind" config warning on the panel (the log line carries the precise
-   reason). Making the panel show the reason touches `parse_keybind`.
+None left from this task.
 
 ## Changelog draft
 
-CHANGELOG.md: Window scopes: `on <criteria>: <action>` runs a window action on other windows than the focused one, from binds, `tidectl` and Wave alike, e.g. `on app=firefox: close-window` or `on app=mpv: focus-window`. Criteria: `id`, `app`, `app_regex`, `title`, `title_regex`, `tag`, `pid`, `workspace`, `focused`, `urgent`, `floating`, `tiled`, `xwayland`.
+CHANGELOG.md: Window scopes: `on <criteria>: <action>` runs a window action on other windows than the focused one, from binds, `tidectl` and Wave alike, e.g. `on app=firefox: close-window` or `on app=mpv: focus-window`. Criteria: `id`, `app`, `app_regex`, `title`, `title_regex`, `tag`, `pid`, `output`, `workspace`, `focused`, `urgent`, `floating`, `tiled`, `xwayland`; `pick=recent` acts on the most recently used match only.
 
-DEV_CHANGELOG.md: Added `Action::Scoped(Box<ScopedAction>)` and `Action::FocusSubject`, parsed by `config/window_scope.rs` (`parse_scoped`, `scope_kind`, `WindowScope` reusing `WindowRule::matches`/`matches_tags` for identity criteria; values bare or `"`/`'` quoted with `\` escaping only the quote or a backslash; at most 16 criteria, 256-byte values, regexes with a 1 MiB size limit; `unparsed_action_error` returns the scope's reason). Window actions now run once on a subject surface in `actions/subject.rs` (`try_subject_action`, `run_focused_subject_action`, `try_scoped_action`), replacing the per-action `focused_window_surface()` arms in `run_action`; `ScopeKind::Every` runs in window id order, `ScopeKind::One` takes the first match in `focus_history`, signals are sent once per client, and refusals are counted as `<n> of <m> windows refused`. `state/window_scope.rs` matches mapped toplevels (`foreign_toplevel_numeric_ids`, `mapped_toplevel_window`) by id, focus, floating, workspace (`workspace_owner`, names resolved on the window's monitor) and rule facts (`with_rule_facts`). Fullscreen/maximize toggles, `center_floating_window`, `move_floating_to`, `resize_floating_to`, `signal_window_client`, `change_urgency` and the move-to-workspace actions take the surface; `run_ipc_action` runs scoped actions after the inner action's target checks.
+DEV_CHANGELOG.md: Added `Action::Scoped(Box<ScopedAction>)` and `Action::FocusSubject`, parsed by `config/window_scope.rs` (`parse_scoped`, `scope_kind`, `WindowScope` reusing `WindowRule::matches`/`matches_tags` for identity criteria; values bare or `"`/`'` quoted with `\` escaping only the quote or a backslash; at most 16 criteria, 256-byte values, regexes with a 1 MiB size limit; `unparsed_action_error` returns the scope's reason). Window actions now run once on a subject surface in `actions/subject.rs` (`try_subject_action`, `run_focused_subject_action`, `try_scoped_action`), replacing the per-action `focused_window_surface()` arms in `run_action`; `ScopeKind::Every` runs in window id order, `ScopeKind::One` takes the first match in `focus_history`, signals are sent once per client, and refusals are counted as `<n> of <m> windows refused`. `state/window_scope.rs` matches mapped toplevels (`foreign_toplevel_numeric_ids`, `mapped_toplevel_window`) by id, focus, floating, output (`output_matches_selector`), workspace (`workspace_owner`, names resolved on the window's monitor) and rule facts (`with_rule_facts`); `pick=recent` narrows every-match actions to the first match in `focus_history`. Moving a window away refocuses only when it held focus (`refocus_after_moving_away`), so a scoped move never steals focus from another monitor; fullscreen and maximize toggles refuse windows that are not shown. Bind warnings for an invalid scope carry its reason (`unparsed_bind_warning`). Fullscreen/maximize toggles, `center_floating_window`, `move_floating_to`, `resize_floating_to`, `signal_window_client`, `change_urgency` and the move-to-workspace actions take the surface; `run_ipc_action` runs scoped actions after the inner action's target checks.

@@ -2989,7 +2989,8 @@ Criteria are separated by spaces and must all hold. Each key appears once:
 | `title_regex=<re>` | the title against a regular expression, like `title_regex` |
 | `tag=<name>` | the window carries the tag (`tag-window`, `rule { add_tag }`) |
 | `pid=<n>` | the window's client process |
-| `workspace=<n\|name>` | the window's own workspace, by number or by a `workspace_name` of its monitor. Never matches in Ocean |
+| `output=<name>` | the window's monitor, by connector name (`DP-1`) or `make model serial` description, matched like `output { }` headers and `workspace_rule { output }`. Combine with `workspace=` to name one monitor's workspace |
+| `workspace=<n\|name>` | the window's own workspace, by number or by a `workspace_name` of its monitor. Never matches in Ocean. Workspace numbers repeat per monitor, so add `output=` to pick one |
 | `focused` | the focused window |
 | `urgent` | the window carries the urgent mark |
 | `floating` / `tiled` | the window floats, or is tiled |
@@ -2997,19 +2998,23 @@ Criteria are separated by spaces and must all hold. Each key appears once:
 
 The flags `focused`, `urgent`, `floating`, `tiled` and `xwayland` also take `=yes` or `=no` (or `true`/`false`, `on`/`off`): `focused=no` is every matching window except the focused one.
 
-The criteria end at the first `:` outside quotes, and the rest is the action with its usual syntax (`on app=kitty: move-window-to 100 50`). A value with spaces, a quote or a `:` goes in `"..."` or `'...'`; inside quotes, `\"` or `\'` is the quote and `\\` a backslash, and any other backslash stays, so `title_regex="^\d+ unread"` needs no doubling. In a Wave bind, quote the whole action and use single quotes inside: `bind $mod+X { "on title='Inbox: Mail': close-window" }`. Values are at most 256 bytes and a scope has at most 16 criteria.
+`pick=recent` narrows an action that runs on every match to the most recently focused match only (`on app=kitty pick=recent: close-window` closes one kitty, the last one you used). `pick=all`, the default, runs on every match.
+
+The criteria end at the first `:` outside quotes, and the rest is the action with its usual syntax (`on app=kitty: move-window-to 100 50`). A value with spaces, a quote or a `:` goes in `"..."` or `'...'`; inside quotes, `\"` or `\'` is the quote and `\\` a backslash, and any other backslash stays, so `title_regex="^\d+ unread"` needs no doubling. In a Wave bind, quote the whole action and use single quotes inside: `bind $mod+X { "on title='Inbox: Mail': close-window" }`. Criterion names and values are at most 256 bytes and a scope has at most 16 criteria.
 
 Hidden windows count: a scope finds windows on other workspaces and parked tabs, and does not move focus or the view unless the action itself does.
 
 Which actions take a scope:
 
 - On every matching window, in window id order: `close-window`, `toggle-floating`, `toggle-fullscreen`, `toggle-windowed-fullscreen`, `toggle-maximize`, `toggle-pin`, `toggle-output-pin`, `toggle-pseudo-tile`, `toggle-float-ambient`, `raise-window`, `lower-window`, `tag-window:<tag>`, `untag-window:<tag>`, `move-to-scratchpad[:<name>]`, `ungroup`, `center-window`, `move-to-workspace:<n|name>`, `move-window-to`, `resize-window-to`, `kill-window`, `signal-window`, `set-urgent`, `unset-urgent`, `toggle-urgent` (without an id).
-- On one window, the most recently focused match (a window never focused: the lowest id): `focus-window` with no id, which is only valid after a scope, and `move-to-workspace-follow:<n|name>`.
+- On one window, the most recently focused match (a window never focused: the lowest id): `focus-window` with no id, which is only valid after a scope, and `move-to-workspace-follow:<n|name>`. Any scoped action with `pick=recent`.
+- Moving a window that does not hold focus (`move-to-workspace`, `move-to-scratchpad`) leaves focus where it is, on any monitor.
+- `toggle-fullscreen`, `toggle-windowed-fullscreen` and `toggle-maximize` need the window on screen: a window on a hidden workspace, a parked tab or a deck entry is refused (`the window is not on screen ...`), as is any of them while an exclusive layer such as a lock screen holds the seat.
 - Every other action (workspace, monitor, engine, overview, directional and Scroll column actions, spawn) does not act on a chosen window and is refused when scoped, as are a scope inside a scope and an urgency action that already names its window with `:<id>`.
 
 `kill-window` and `signal-window` signal each matching client process once, however many of its windows match.
 
-No matching window is an IPC error (`no window matches <criteria>`) and a bind does nothing (logged at debug level). When some windows refuse (say `move-window-to` on a tiled one), the others still run and IPC answers `<n> of <m> windows refused: <reason>`. A malformed scope answers what is wrong (unknown criterion, repeated key, unclosed quote, bad number or regular expression, missing `:`) over IPC, and a bind with one is skipped with a config warning.
+No matching window is an IPC error (`no window matches <criteria>`) and a bind does nothing (logged at debug level). When some windows refuse (say `move-window-to` on a tiled one), the others still run and IPC answers `<n> of <m> windows refused: <reason>`. A malformed scope answers what is wrong (unknown criterion, repeated key, unclosed quote, bad number or regular expression, missing `:`) over IPC, and a key, pointer or wheel bind with one is skipped with a config warning that carries the same reason (`Invalid window scope in keybind "Super+X": ...`).
 
 ## IPC and `tidectl`
 
