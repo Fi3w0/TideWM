@@ -1378,9 +1378,24 @@ impl Tide {
                 .output_geometry(&output)
                 .map(|geometry| geometry.size)
                 .unwrap_or_else(|| Size::from((1, 1)));
-            self.spatial
-                .ocean
-                .insert(&output.name(), viewport, window, focused.as_ref());
+            // `placement = beside` opens a free window next to the focused
+            // one; an explicit `tile` rule or `placement = reef` tiles it.
+            if self.config.ocean.places_beside() && !rule.tile && !rule.pseudo_tile {
+                let floated_by_rule =
+                    rule.float || rule.pin || rule.maximize || implicit_float || flutter_float;
+                self.place_ocean_beside(
+                    surface,
+                    window,
+                    &output,
+                    viewport,
+                    focused.as_ref(),
+                    floated_by_rule,
+                );
+            } else {
+                self.spatial
+                    .ocean
+                    .insert(&output.name(), viewport, window, focused.as_ref());
+            }
             // Record only initial map; reattachment also calls `insert`.
             self.spatial.ocean.record_app_opened(surface.clone());
         } else {
@@ -1454,7 +1469,9 @@ impl Tide {
         if rule.float || rule.pin || rule.maximize || implicit_float || flutter_float {
             if hidden_classic_target {
                 self.float_hidden_tiled_window(surface, &output.name(), workspace);
-            } else {
+            } else if !(ocean_engine && self.spatial.ocean.floating_rect(surface).is_some()) {
+                // A window Ocean already opened free stays free; toggling it
+                // would tile it into a reef.
                 self.toggle_floating(surface);
             }
             if rule.pin {
@@ -2900,6 +2917,10 @@ mod engine_transition_test;
 #[cfg(test)]
 #[path = "dialog_float_test.rs"]
 mod dialog_float_test;
+
+#[cfg(test)]
+#[path = "ocean_placement_test.rs"]
+mod ocean_placement_test;
 
 #[cfg(test)]
 #[path = "ripple_position_test.rs"]

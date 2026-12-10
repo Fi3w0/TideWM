@@ -45,6 +45,7 @@ mod lua_session;
 mod lua_timers;
 mod ocean;
 pub(crate) mod ocean_nav;
+mod ocean_place;
 mod output_config;
 pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
 pub(crate) mod output_heads;

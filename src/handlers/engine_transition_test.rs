@@ -1508,6 +1508,7 @@ animations {
 }
 ocean {
  camera_animation_ms = 0
+ placement = reef
 }
 rule {
  app_id = a
@@ -1920,6 +1921,7 @@ animations {
 ocean {
  shared_canvas = true
  camera_animation_ms = 0
+ placement = reef
 }
 rule {
  app_id = a

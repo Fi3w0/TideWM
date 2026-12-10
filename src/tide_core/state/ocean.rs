@@ -900,6 +900,8 @@ impl Tide {
     /// keep their connected output and select its nearest reef; screen pins
     /// keep their viewport rectangle and re-enter the Classic `pinned` set.
     pub(super) fn migrate_ocean_to_classic(&mut self) {
+        #[allow(clippy::mutable_key_type)]
+        let placed = self.spatial.ocean.take_placed();
         let (reefs, floating, cameras, entry_outputs, pinned_surfaces) =
             self.spatial.ocean.drain_for_classic();
 
@@ -1026,6 +1028,51 @@ impl Tide {
                 .workspaces
                 .layout
                 .set_active_workspace(output_name, active);
+        }
+
+        // Windows `placement = beside` opened are free only because Ocean has
+        // room; a Classic screen would pile them up as overlapping floats. Tile
+        // them, in reading order, on the workspace each output now shows. A
+        // window the user floated (rule, dialog, toggle) stays a float.
+        let (mut tiles, floating): (Vec<_>, Vec<_>) =
+            floating.into_iter().partition(|(surface, ..)| {
+                placed.contains(surface) && !pinned_surfaces.contains_key(surface)
+            });
+        tiles.sort_by_key(|(_, _, rect)| (rect.loc.y, rect.loc.x));
+        let mut floating = floating;
+        let mut last_tiled: std::collections::HashMap<(String, u32), WlSurface> =
+            std::collections::HashMap::new();
+        for (surface, window, world_rect) in tiles {
+            let output = self
+                .fullscreen
+                .get(&surface)
+                .map(|entry| &entry.output)
+                .filter(|output| output_viewports.contains_key(*output))
+                .or_else(|| {
+                    self.maximized
+                        .get(&surface)
+                        .map(|entry| &entry.output)
+                        .filter(|output| output_viewports.contains_key(*output))
+                })
+                .or_else(|| {
+                    entry_outputs
+                        .get(&surface)
+                        .filter(|output| output_viewports.contains_key(*output))
+                })
+                .cloned()
+                .unwrap_or_else(|| nearest_output(&world_rect));
+            if !output_viewports.contains_key(&output) {
+                // No live output to tile on: keep the old floating path.
+                floating.push((surface, window, world_rect));
+                continue;
+            }
+            let ws = nearest_ws.get(&output).map(|(_, ws)| *ws).unwrap_or(1);
+            let key = (output.clone(), ws);
+            self.spatial
+                .workspaces
+                .layout
+                .insert(&output, ws, window, last_tiled.get(&key));
+            last_tiled.insert(key, surface);
         }
 
         // Restrict nearest-reef selection to the floater's connected output.
