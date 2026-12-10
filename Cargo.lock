@@ -2441,7 +2441,7 @@ dependencies = [
 
 [[package]]
 name = "tidewm"
-version = "0.92.62"
+version = "0.92.63"
 dependencies = [
  "accesskit",
  "accesskit_unix",
