@@ -27,10 +27,14 @@ use smithay::{
 use crate::config::{LayoutAlgorithm, MasterOrientation, SplitBias};
 use crate::split_ratio;
 
+#[path = "layout_fit.rs"]
+mod fit;
 #[path = "layout_scroll.rs"]
 mod scroll_policy;
 #[path = "layout_swap.rs"]
 mod swap;
+
+use self::fit::fits_node;
 
 #[derive(Clone)]
 enum Node {
@@ -1826,32 +1830,6 @@ fn split_areas(
                 (area.size.w, area.size.h - first_h).into(),
             );
             (first, second)
-        }
-    }
-}
-
-/// Recursively test whether a subtree can fit without overflowing a leaf's
-/// client minimum. Children may choose their own orientation, which is what
-/// distinguishes a real two-row result from the optimistic component-wise
-/// bounds in `subtree_minimum`.
-fn fits_node(node: &Node, area: Rectangle<i32, Logical>, gap: i32) -> bool {
-    match node {
-        Node::Leaf(window) => {
-            let (min_w, min_h) = leaf_minimum(window);
-            area.size.w >= min_w && area.size.h >= min_h
-        }
-        Node::Split {
-            ratio,
-            first,
-            second,
-        } => {
-            for axis in [Axis::Horizontal, Axis::Vertical] {
-                let (first_area, second_area) = split_areas(node, area, *ratio, axis, gap);
-                if fits_node(first, first_area, gap) && fits_node(second, second_area, gap) {
-                    return true;
-                }
-            }
-            false
         }
     }
 }
