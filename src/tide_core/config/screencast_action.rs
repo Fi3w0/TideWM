@@ -30,10 +30,13 @@ pub struct Target {
     pub spec: TargetSpec,
 }
 
-/// Parses `screencast-stop:<id>`, `screencast-stop <id>`,
+/// Parses `screencast-forget`, `screencast-stop:<id>`, `screencast-stop <id>`,
 /// `screencast-target <id> window|output <value>` (also with a colon after
 /// the name) and `screencast-answer <id> <response-json>`. Ids are positive.
 pub(super) fn parse(action: &str) -> Option<Action> {
+    if action == "screencast-forget" {
+        return Some(Action::ScreencastForget);
+    }
     if let Some(rest) = action.strip_prefix("screencast-target") {
         return parse_target(rest).map(Action::ScreencastTarget);
     }

@@ -11,6 +11,7 @@ use std::ops::Deref;
 
 use zbus::zvariant::{OwnedValue, StructureBuilder, Value};
 
+use super::restore_epoch;
 use super::SourceChoice;
 
 pub(crate) use super::restore_resolve::resolve_choice;
@@ -89,8 +90,15 @@ impl RestoreTarget {
         })
     }
 
-    /// Encodes this target as the portal `(suv)` tuple `("tidewm", 1, <a{sv}>)`.
+    /// Encodes this target as the portal `(suv)` tuple `("tidewm", 1, <a{sv}>)`
+    /// in the current restore epoch.
     pub(crate) fn encode(&self) -> Option<OwnedValue> {
+        self.encode_at(restore_epoch::current())
+    }
+
+    /// Like [`Self::encode`] for an explicit epoch. Epoch 0 (no forget yet)
+    /// writes no `epoch` key, so those tokens match the original format.
+    pub(crate) fn encode_at(&self, epoch: u64) -> Option<OwnedValue> {
         let mut dict: HashMap<String, OwnedValue> = HashMap::new();
         match self {
             Self::Monitor(monitor) => {
@@ -124,6 +132,9 @@ impl RestoreTarget {
                 insert_str(&mut dict, "kind", "virtual")?;
             }
         }
+        if epoch != 0 {
+            insert_str(&mut dict, "epoch", &epoch.to_string())?;
+        }
         // The struct builder wraps this dict in the tuple's `v` field itself.
         let dict_variant = Value::from(dict);
         let structure = StructureBuilder::new()
@@ -146,6 +157,13 @@ fn insert_str(dict: &mut HashMap<String, OwnedValue>, key: &str, value: &str) ->
 /// Any foreign vendor, unsupported version, unexpected shape, oversize string,
 /// or oversized dict is ignored (`None`).
 pub(crate) fn decode_restore_data(value: &OwnedValue) -> Option<RestoreTarget> {
+    decode_restore_data_at(value, restore_epoch::current())
+}
+
+/// Like [`decode_restore_data`] against an explicit epoch. A token without an
+/// `epoch` key is from epoch 0; a token from any other epoch than `epoch`
+/// predates a `screencast-forget` and is ignored.
+pub(crate) fn decode_restore_data_at(value: &OwnedValue, epoch: u64) -> Option<RestoreTarget> {
     let Value::Structure(structure) = value.deref() else {
         tracing::debug!("Ignoring portal restore_data: expected (suv) structure");
         return None;
@@ -204,6 +222,25 @@ pub(crate) fn decode_restore_data(value: &OwnedValue) -> Option<RestoreTarget> {
             return None;
         };
         entries.insert(key, text);
+    }
+
+    let token_epoch = match entries.get("epoch") {
+        None => 0,
+        Some(text) => match text.parse::<u64>() {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                tracing::debug!("Ignoring portal restore_data: invalid epoch");
+                return None;
+            }
+        },
+    };
+    if token_epoch != epoch {
+        tracing::debug!(
+            token_epoch,
+            epoch,
+            "Ignoring restore token from before a forget"
+        );
+        return None;
     }
 
     match entries.get("kind").copied() {

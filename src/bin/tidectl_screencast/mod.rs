@@ -1,5 +1,5 @@
 //! `tidectl screencasts` formatting, `tidectl screencast stop <id>`,
-//! `tidectl screencast target <id> window|output <value>` and
+//! `tidectl screencast forget`, `tidectl screencast target <id> window|output <value>` and
 //! `tidectl screencast answer <id> <response-json>` parsing.
 
 use serde_json::{json, Value};
@@ -17,6 +17,10 @@ pub fn build_screencast_request(rest: &[String]) -> Result<Value, String> {
                 "action": format!("screencast-stop:{parsed}"),
             }))
         }
+        [sub] if sub == "forget" => Ok(json!({
+            "request": "action",
+            "action": "screencast-forget",
+        })),
         [sub, id, kind, value @ ..] if sub == "target" && !value.is_empty() => {
             build_target(id, kind, &value.join(" "))
         }
@@ -24,7 +28,7 @@ pub fn build_screencast_request(rest: &[String]) -> Result<Value, String> {
             build_answer(id, &response.join(" "))
         }
         _ => Err(
-            "usage: tidectl screencast stop <ID> | tidectl screencast target <ID> \
+            "usage: tidectl screencast stop <ID> | tidectl screencast forget | tidectl screencast target <ID> \
 window|output <WINDOW-ID|OUTPUT|focused> | tidectl screencast answer <ID> <RESPONSE-JSON>"
                 .into(),
         ),
@@ -172,6 +176,16 @@ mod tests {
         ] {
             assert!(action(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn screencast_forget_takes_no_arguments() {
+        let args = |words: &[&str]| words.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            build_screencast_request(&args(&["forget"])).unwrap(),
+            json!({ "request": "action", "action": "screencast-forget" })
+        );
+        assert!(build_screencast_request(&args(&["forget", "3"])).is_err());
     }
 
     #[test]

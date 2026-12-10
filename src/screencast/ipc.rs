@@ -339,6 +339,11 @@ pub(crate) fn handle_session_stopped(state: &mut Tide, info: ScreencastSessionIn
 }
 
 impl Tide {
+    /// `screencast-forget`: invalidates every restore token issued so far.
+    pub(crate) fn forget_screencast_restore(&mut self) -> Result<u64, String> {
+        super::restore_epoch::forget()
+    }
+
     pub(crate) fn stop_screencast(&mut self, id: u64) -> Result<(), String> {
         let Some(screencast) = &self.screencast else {
             return Err(format!("unknown screencast id: {id}"));
