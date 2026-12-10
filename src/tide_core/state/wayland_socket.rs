@@ -10,7 +10,9 @@ use smithay::{
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
 
-use super::{accept_guard::AcceptGuard, ClientState, Tide};
+use crate::tide_core::accept_backoff::{AcceptBackoff, AcceptGuard};
+
+use super::{ClientState, Tide};
 
 impl Tide {
     pub(super) fn init_wayland_listener(
@@ -37,9 +39,10 @@ impl Tide {
             .expect("Failed to init the client-disconnect event source.");
 
         let sender_for_clients = disconnect_sender.clone();
-        loop_handle
+        let backoff = AcceptBackoff::new(loop_handle.clone());
+        let socket_token = loop_handle
             .insert_source(
-                AcceptGuard(listening_socket),
+                AcceptGuard::new(listening_socket, "Wayland socket accept", backoff.clone()),
                 move |client_stream, _, state| {
                     // Inside the callback, you should insert the client into the display.
                     //
@@ -63,6 +66,7 @@ impl Tide {
                 },
             )
             .expect("Failed to init the wayland event source.");
+        backoff.attach(socket_token);
 
         // You also need to add the display itself to the event loop, so that client events will be processed by wayland-server.
         loop_handle

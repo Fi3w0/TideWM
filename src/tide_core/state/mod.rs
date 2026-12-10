@@ -1,6 +1,5 @@
 //! Central compositor state and cross-subsystem coordination.
 
-mod accept_guard;
 mod background_effect;
 mod border_pacing;
 pub(crate) use border_pacing::BorderWake;

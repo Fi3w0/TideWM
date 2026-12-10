@@ -1012,8 +1012,8 @@ fn print_help() {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Internal X11 override-redirect observer: `x11_overlay::start` spawns
-    // the same binary, handled before tracing/backend/config initialization
-    // because this mode is a plain X11 client, not a compositor.
+    // this same binary so packaging stays one executable. Handled before
+    // tracing/backend/config initialization: a plain X11 client, not a compositor.
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(x11_overlay::OBSERVER_FLAG)) {
         return x11_overlay::run_observer().map_err(Into::into);
     }

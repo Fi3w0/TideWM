@@ -37,6 +37,7 @@ use smithay::{
     wayland::content_type::ContentTypeSurfaceCachedState,
 };
 
+use super::accept_backoff::AcceptBackoff;
 use super::ipc_action_targets::unresolved_action_target;
 use super::{
     ipc_binds::binds_json,
@@ -811,7 +812,9 @@ pub fn init(event_loop: &mut EventLoop<Tide>) -> std::io::Result<SocketGuard> {
     let active_connections = Arc::new(AtomicUsize::new(0));
     let accept_connections = active_connections.clone();
     let mut limit_warning = DroppedClientWarning::default();
-    loop_handle
+    let backoff = AcceptBackoff::new(loop_handle.clone());
+    let accept_backoff = backoff.clone();
+    let listener_token = loop_handle
         .insert_source(
             Generic::new(listener, Interest::READ, Mode::Level),
             move |_readiness, listener, _state: &mut Tide| {
@@ -837,10 +840,10 @@ pub fn init(event_loop: &mut EventLoop<Tide>) -> std::io::Result<SocketGuard> {
                         }
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Err(err) if crate::fd_limit::is_fd_exhaustion(&err) => {
-                        crate::fd_limit::note_if_exhausted("IPC accept", &err);
-                    }
-                    Err(err) => tracing::warn!(%err, "Failed to accept IPC connection"),
+                    // The listener is level triggered: after a failed accept
+                    // pause it briefly instead of spinning on the queued
+                    // connection (descriptors or memory may be short).
+                    Err(err) => return Ok(accept_backoff.failed("IPC accept", &err)),
                 }
                 // Never propagate an Err here: that would tear down the
                 // whole calloop dispatch (and with it, the compositor)
@@ -849,6 +852,7 @@ pub fn init(event_loop: &mut EventLoop<Tide>) -> std::io::Result<SocketGuard> {
             },
         )
         .map_err(|err| std::io::Error::other(err.to_string()))?;
+    backoff.attach(listener_token);
 
     // Periodic subscriber flush is *not* started here. The fast path
     // (write buffer not full at emit time) is already handled inline

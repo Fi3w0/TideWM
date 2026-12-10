@@ -55,14 +55,6 @@ pub(crate) fn raise_target(limit: NofileLimit) -> Option<u64> {
     (target > limit.soft).then_some(target)
 }
 
-/// Share of the soft limit in use, rounded down. A zero limit counts as full.
-pub(crate) fn usage_percent(open: u64, soft: u64) -> u64 {
-    if soft == 0 {
-        return 100;
-    }
-    open.saturating_mul(100) / soft
-}
-
 // The limit TideWM started with, restored in children. `RAISED` is written
 // last, so a child that sees it set also sees both values.
 static ORIGINAL_SOFT: AtomicU64 = AtomicU64::new(0);
@@ -79,15 +71,28 @@ fn get_limit() -> io::Result<NofileLimit> {
         return Err(io::Error::last_os_error());
     }
     Ok(NofileLimit {
-        soft: raw.rlim_cur,
-        hard: raw.rlim_max,
+        soft: from_rlim(raw.rlim_cur),
+        hard: from_rlim(raw.rlim_max),
     })
 }
 
-fn set_limit(soft: libc::rlim_t, hard: libc::rlim_t) -> io::Result<()> {
+/// `rlim_t` is 32 bits wide on 32-bit glibc: values that do not fit
+/// saturate to the largest representable limit.
+fn to_rlim(value: u64) -> libc::rlim_t {
+    libc::rlim_t::try_from(value).unwrap_or(libc::rlim_t::MAX)
+}
+
+// `rlim_t` is `u32` or `u64` depending on the target and never wider, so
+// widening with `as` is lossless; it is a no-op cast on 64-bit targets.
+#[allow(clippy::unnecessary_cast)]
+fn from_rlim(value: libc::rlim_t) -> u64 {
+    value as u64
+}
+
+fn set_limit(soft: u64, hard: u64) -> io::Result<()> {
     let raw = libc::rlimit {
-        rlim_cur: soft,
-        rlim_max: hard,
+        rlim_cur: to_rlim(soft),
+        rlim_max: to_rlim(hard),
     };
     // Safety: `raw` is a valid rlimit that outlives the call.
     if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw) } != 0 {
@@ -168,8 +173,8 @@ pub(crate) fn restore_in_child() {
         return;
     }
     let raw = libc::rlimit {
-        rlim_cur: ORIGINAL_SOFT.load(Ordering::Relaxed),
-        rlim_max: ORIGINAL_HARD.load(Ordering::Relaxed),
+        rlim_cur: to_rlim(ORIGINAL_SOFT.load(Ordering::Relaxed)),
+        rlim_max: to_rlim(ORIGINAL_HARD.load(Ordering::Relaxed)),
     };
     // Safety: `raw` is a valid rlimit on the stack; `setrlimit` is a plain
     // syscall wrapper and async-signal-safe.
@@ -219,6 +224,17 @@ impl WarnLimiter {
 }
 
 static EXHAUSTION_WARNING: Mutex<Option<WarnLimiter>> = Mutex::new(None);
+static ACCEPT_WARNING: Mutex<Option<WarnLimiter>> = Mutex::new(None);
+
+/// Number of events to report if a warning is due now.
+fn warning_due(limiter: &Mutex<Option<WarnLimiter>>) -> Option<u64> {
+    let mut guard = limiter
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .get_or_insert_with(WarnLimiter::default)
+        .note(Instant::now())
+}
 
 /// Logs one rate-limited warning when `err` is fd exhaustion; other errors
 /// are ignored. `what` names the failed operation.
@@ -226,29 +242,30 @@ pub(crate) fn note_if_exhausted(what: &str, err: &io::Error) {
     if !is_fd_exhaustion(err) {
         return;
     }
-    let due = {
-        let mut guard = EXHAUSTION_WARNING
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard
-            .get_or_insert_with(WarnLimiter::default)
-            .note(Instant::now())
-    };
-    let Some(failures) = due else {
+    let Some(failures) = warning_due(&EXHAUSTION_WARNING) else {
         return;
     };
+    // The open count is left out on purpose: reading it needs a descriptor
+    // for `/proc/self/fd`, which is exactly what just ran out.
     let limit = current();
-    let open = open_fd_count();
     tracing::warn!(
         what,
         failures,
-        open,
-        usage_percent = open.zip(limit).map(|(open, limit)| usage_percent(open, limit.soft)),
         soft_limit = limit.map(|limit| limit.soft),
         hard_limit = limit.map(|limit| limit.hard),
         %err,
         "Out of file descriptors; clients and IPC connections may fail"
     );
+}
+
+/// Logs a failed `accept` (rate limited): fd exhaustion with the limits, any
+/// other error with its message.
+pub(crate) fn note_accept_failure(what: &str, err: &io::Error) {
+    if is_fd_exhaustion(err) {
+        note_if_exhausted(what, err);
+    } else if let Some(failures) = warning_due(&ACCEPT_WARNING) {
+        tracing::warn!(what, failures, %err, "Accepting a connection failed; retrying shortly");
+    }
 }
 
 /// `{"open", "soft_limit", "hard_limit"}` for `tidectl perf`.
@@ -291,16 +308,6 @@ mod tests {
     #[test]
     fn never_lowers_a_soft_limit_above_the_cap() {
         assert_eq!(raise_target(limit(MAX_SOFT_LIMIT * 2, u64::MAX)), None);
-    }
-
-    #[test]
-    fn usage_percent_rounds_down_and_handles_zero() {
-        assert_eq!(usage_percent(0, 1024), 0);
-        assert_eq!(usage_percent(819, 1024), 79);
-        assert_eq!(usage_percent(820, 1024), 80);
-        assert_eq!(usage_percent(2000, 1024), 195);
-        assert_eq!(usage_percent(5, 0), 100);
-        assert_eq!(usage_percent(u64::MAX, 10), u64::MAX / 10);
     }
 
     #[test]
