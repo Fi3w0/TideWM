@@ -389,6 +389,20 @@ fn builtin_wallpaper_defaults_on_and_parses_toggle() {
 }
 
 #[test]
+fn background_effect_defaults_on_and_parses_toggle() {
+    // A client has to ask for the effect, so it is served by default.
+    let config = Config::from_raw(lower_entries(&wave_entries(""))).0;
+    assert!(config.background_effect);
+
+    let config = Config::from_raw(lower_entries(&wave_entries("background_effect = false\n"))).0;
+    assert!(!config.background_effect);
+
+    // Independent of the water master switch.
+    let config = Config::from_raw(lower_entries(&wave_entries("water_effects = false\n"))).0;
+    assert!(config.background_effect);
+}
+
+#[test]
 fn parse_workspace_names_skips_malformed_entries_and_last_duplicate_wins() {
     let names = parse_workspace_names(&[
         "3 web".to_string(),
@@ -1219,6 +1233,7 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         show_welcome_hint: false,
         show_config_reload_toast: true,
         water_effects: true,
+        background_effect: true,
         snap: SnapConfig::default(),
         builtin_wallpaper: true,
         viscosity: 1.0,

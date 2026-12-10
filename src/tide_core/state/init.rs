@@ -111,6 +111,10 @@ impl Tide {
 
         let compositor_state = CompositorState::new::<Self>(&dh);
         crate::handlers::alpha_modifier::register(&dh);
+        let background_effect = crate::state::background_effect::BackgroundEffect::new(
+            config.background_effect && config.frost.enabled,
+            &dh,
+        );
         crate::handlers::commit_timing::register(&dh);
         crate::handlers::fifo::register(&dh);
         crate::handlers::pointer_warp::register(&dh);
@@ -525,6 +529,7 @@ impl Tide {
             wlr_screencopy_global,
             hyprland_toplevel_export_global,
             tearing_control_global,
+            background_effect,
             capture_sessions: Vec::new(),
             virtual_outputs: HashMap::new(),
             tab_style_generation: 0,

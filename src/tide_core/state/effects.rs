@@ -278,7 +278,7 @@ impl Tide {
 
     /// Whether a custom effect can draw for this window this frame: assigned
     /// with the master on, and a last-good program or an untried source.
-    fn custom_shader_drawable(&self, surface: &WlSurface) -> bool {
+    pub(super) fn custom_shader_drawable(&self, surface: &WlSurface) -> bool {
         !self.render.gpu.custom_shader_bypassed.contains(surface)
             && self.custom_shader_wanted(surface)
     }
@@ -402,6 +402,7 @@ impl Tide {
         self.custom_shader_drawable(surface)
             || (self.config.water_effects
                 && self.glass_mode_for_surface(surface, fullscreen).is_some())
+            || self.window_background_blur(surface)
     }
 
     fn glass_mode_for_surface(
@@ -441,7 +442,10 @@ impl Tide {
             .unwrap_or(1.0)
     }
 
-    fn frost_config_for_surface(&self, surface: &WlSurface) -> crate::config::FrostConfig {
+    pub(super) fn frost_config_for_surface(
+        &self,
+        surface: &WlSurface,
+    ) -> crate::config::FrostConfig {
         if self.is_x11_overlay(surface) {
             let mut config = self.config.frost.clone();
             config.enabled = false;
@@ -941,6 +945,7 @@ impl Tide {
                 .filter(|layer| {
                     self.custom_shader_drawable(layer.wl_surface())
                         || (frost_enabled && self.config.layer_blur(layer.namespace()))
+                        || self.layer_background_blur(layer.wl_surface())
                 })
                 .filter_map(|layer| {
                     let geometry = layer_map.layer_geometry(layer)?;
@@ -1155,6 +1160,7 @@ impl Tide {
     ) -> HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>> {
         let mut layers: HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>> =
             HashMap::new();
+        self.prune_background_masks();
         if surfaces.is_empty() {
             return layers;
         }
@@ -1235,6 +1241,21 @@ impl Tide {
                     .glass_mode_for_surface(surface, placement.is_fullscreen())
                     .is_none()
             {
+                // No glass of its own: serve the client's blur request.
+                if self.window_background_blur(surface) {
+                    let rounding = self.rounding_config_for_surface(surface);
+                    if let Some(element) = self.window_background_blur_element(
+                        renderer,
+                        output,
+                        surface,
+                        placement.window.geometry(),
+                        physical_rect,
+                        visual.opacity,
+                        &rounding,
+                    ) {
+                        layers.entry(surface.clone()).or_default().push(element);
+                    }
+                }
                 continue;
             }
             match self.render.windows.window_glass_modes.get(surface).copied() {
@@ -1356,125 +1377,5 @@ impl Tide {
             }
         }
         layers
-    }
-
-    /// The layer-shell analog of `glass_layer_elements`, much smaller:
-    /// layers have no water mode, no per-window opacity/rounding to fold
-    /// in, and no rule-scoped frost override -- just the global `frost { }`
-    /// block, matching how Hyprland's own `layerrule = blur` has no
-    /// per-namespace strength knob either. Callers merge the result into
-    /// the same `glass_layers` map already threaded through
-    /// `desktop_render_elements` for windows -- disjoint `WlSurface` keys,
-    /// so a plain `HashMap::extend` is enough, no new parameter needed
-    /// anywhere in that call chain.
-    #[allow(clippy::mutable_key_type)]
-    pub(crate) fn layer_glass_elements(
-        &mut self,
-        renderer: &mut GlesRenderer,
-        output: &Output,
-    ) -> HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>> {
-        let mut result = HashMap::new();
-        let output_scale = output.current_scale().fractional_scale();
-        let frost_enabled = self.config.frost.enabled;
-        // Surface, physical rect, `ignore_alpha` threshold, frost fallback.
-        type LayerEffect = (WlSurface, Rectangle<i32, Physical>, Option<f32>, bool);
-        let eligible: Vec<LayerEffect> = {
-            let layer_map = layer_map_for_output(output);
-            layer_map
-                .layers()
-                .filter(|layer| !self.unmapped_layer_surfaces.contains(layer.wl_surface()))
-                .filter_map(|layer| {
-                    let blur = frost_enabled && self.config.layer_blur(layer.namespace());
-                    if !blur && !self.custom_shader_drawable(layer.wl_surface()) {
-                        return None;
-                    }
-                    let geometry = layer_map.layer_geometry(layer)?;
-                    Some((
-                        layer.wl_surface().clone(),
-                        geometry.to_physical_precise_round(output_scale),
-                        self.config.layer_ignore_alpha(layer.namespace()),
-                        blur,
-                    ))
-                })
-                .collect()
-        };
-        if eligible.is_empty() {
-            return result;
-        }
-        let program = eligible
-            .iter()
-            .any(|(_, _, _, blur)| *blur)
-            .then(|| {
-                crate::frost_glass::frost_glass_program(
-                    &mut self.render.gpu.frost_glass_program,
-                    renderer,
-                )
-            })
-            .flatten();
-        let frost = self.config.frost.clone();
-        let scale = output_scale as f32;
-        let corner_radii = [frost.corner_radius * scale; 4];
-        let rounding_power = 2.0;
-        let corner_softness = frost.corner_softness * scale;
-        for (surface, physical_rect, ignore_alpha, blur) in eligible {
-            let Some(capture) = self.render.gpu.backdrop_textures.get(&surface) else {
-                continue;
-            };
-            let (id, version, texture) =
-                (capture.id.clone(), capture.version, capture.texture.clone());
-            let alpha_mask = ignore_alpha.and_then(|threshold| {
-                self.render
-                    .gpu
-                    .layer_alpha_masks
-                    .get(&surface)
-                    .map(|mask| (mask.texture.clone(), mask.version, threshold))
-            });
-            // A layer's own effect replaces its frost; without a program yet
-            // it falls back to frost if its rule also blurs.
-            if let Some(element) = self.custom_shader_last_stage(
-                renderer,
-                &surface,
-                (id.clone(), version, &texture),
-                physical_rect,
-                None,
-                alpha_mask.as_ref(),
-            ) {
-                result.entry(surface).or_insert_with(Vec::new).push(
-                    crate::backend::udev::OutputRenderElements::CustomShader(element),
-                );
-                continue;
-            }
-            let Some(program) = program.as_ref().filter(|_| blur) else {
-                continue;
-            };
-            let commit_mask = alpha_mask
-                .as_ref()
-                .map(|(_, version, threshold)| (*version, *threshold));
-            let mut element = crate::frost_glass::FrostGlassElement::new(
-                id,
-                crate::frost_glass::frost_glass_commit(
-                    version,
-                    &frost,
-                    corner_radii,
-                    rounding_power,
-                    corner_softness,
-                    commit_mask,
-                ),
-                texture,
-                physical_rect,
-                program.clone(),
-                frost.clone(),
-                corner_radii,
-                rounding_power,
-                corner_softness,
-            );
-            if let Some((mask, _, threshold)) = alpha_mask {
-                element = element.with_alpha_mask(mask, threshold);
-            }
-            result.entry(surface).or_insert_with(Vec::new).push(
-                crate::backend::udev::OutputRenderElements::FrostGlass(element),
-            );
-        }
-        result
     }
 }

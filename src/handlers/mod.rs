@@ -1,4 +1,5 @@
 pub(crate) mod alpha_modifier;
+pub(crate) mod background_effect;
 mod capture;
 pub(crate) mod commit_timing;
 mod compositor;

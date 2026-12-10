@@ -2,6 +2,7 @@ pub(crate) mod animation_pacing;
 mod async_buffers;
 mod async_flip;
 mod async_handoff;
+pub(crate) mod background_blur;
 mod connector_identity;
 mod edid;
 mod multigpu;
