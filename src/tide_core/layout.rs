@@ -27,6 +27,8 @@ use smithay::{
 use crate::config::{LayoutAlgorithm, MasterOrientation, SplitBias};
 use crate::split_ratio;
 
+#[path = "layout_crowded.rs"]
+mod crowded;
 #[path = "layout_fit.rs"]
 mod fit;
 #[path = "layout_minimum.rs"]
@@ -36,6 +38,9 @@ mod scroll_policy;
 #[path = "layout_swap.rs"]
 mod swap;
 
+pub(crate) use self::crowded::TilingContext;
+#[cfg(test)]
+pub(crate) use self::crowded::MIN_TILE_SPAN;
 use self::fit::fits_node;
 #[cfg(test)]
 use self::minimum::leaf_minimum;
@@ -452,6 +457,9 @@ pub struct Layouts {
     /// removal, leaf swap, or workspace-content swap cannot make an old
     /// split path silently address an unrelated node.
     topology_revision: u64,
+    /// Each output's tiling area and gap as of its last Classic retile, so a
+    /// new window can pick a tile big enough to split (see `crowded`).
+    tiling: HashMap<String, TilingContext>,
 }
 
 impl Layouts {
@@ -541,10 +549,12 @@ impl Layouts {
         if let Some(surface) = &surface {
             self.scroll.set_stacked(surface, false);
         }
-        self.trees
-            .entry(key.clone())
-            .or_default()
-            .insert(window, target.as_ref());
+        let (bias, fit) = (self.split_bias, self.fitted_insertion(output, workspace));
+        let tree = self.trees.entry(key.clone()).or_default();
+        match fit {
+            Some(fit) => tree.insert_fitted(window, target.as_ref(), fit, bias),
+            None => tree.insert(window, target.as_ref()),
+        }
         if let Some(surface) = surface {
             let old = self.owners.insert(surface, key);
             debug_assert!(old.is_none(), "a tiled surface must have exactly one owner");
@@ -1311,11 +1321,16 @@ fn unindex_tree_owners(owners: &mut HashMap<WlSurface, (String, u32)>, tree: &Bs
     }
 }
 
-fn insert_into(mut root: Node, window: Window, target: Option<&WlSurface>) -> Node {
+fn insert_into(root: Node, window: Window, target: Option<&WlSurface>) -> Node {
     let path = target
         .and_then(|target| find_path(&root, target))
         .unwrap_or_else(|| last_leaf_path(&root));
-    let leaf = node_mut_at_path(&mut root, &path).expect("a discovered BSP path must remain valid");
+    insert_at(root, &path, window)
+}
+
+/// Splits the leaf at `path` in two, the new window second.
+fn insert_at(mut root: Node, path: &[Side], window: Window) -> Node {
+    let leaf = node_mut_at_path(&mut root, path).expect("a discovered BSP path must remain valid");
     let old = std::mem::replace(leaf, Node::Leaf(window.clone()));
     let Node::Leaf(existing) = old else {
         unreachable!("BSP insertion paths always terminate at a leaf")
@@ -1795,7 +1810,7 @@ fn split_areas(
     let ratio = clamp_split_ratio(axis, area, ratio, first_min, second_min);
     match axis {
         Axis::Horizontal => {
-            let first_w = (area.size.w as f32 * ratio).round() as i32;
+            let first_w = both_children_visible(area.size.w, ratio);
             let first = Rectangle::new(area.loc, (first_w, area.size.h).into());
             let second = Rectangle::new(
                 (area.loc.x + first_w, area.loc.y).into(),
@@ -1804,7 +1819,7 @@ fn split_areas(
             (first, second)
         }
         Axis::Vertical => {
-            let first_h = (area.size.h as f32 * ratio).round() as i32;
+            let first_h = both_children_visible(area.size.h, ratio);
             let first = Rectangle::new(area.loc, (area.size.w, first_h).into());
             let second = Rectangle::new(
                 (area.loc.x, area.loc.y + first_h).into(),
@@ -1812,6 +1827,19 @@ fn split_areas(
             );
             (first, second)
         }
+    }
+}
+
+/// The first child's span of a split of `span` pixels at `ratio`, rounded.
+/// Rounding must never leave a child without a pixel (a 5 % share of 3 px
+/// is none), or its tile lands on top of its sibling's; a span that cannot
+/// hold two pixels gives the second child nothing.
+fn both_children_visible(span: i32, ratio: f32) -> i32 {
+    let first = (span as f32 * ratio).round() as i32;
+    if span >= 2 {
+        first.clamp(1, span - 1)
+    } else {
+        first
     }
 }
 

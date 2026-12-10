@@ -348,6 +348,29 @@ fn event_kind_all_lists_every_channel_once() {
     assert_eq!(names.len(), EventKind::ALL.len());
 }
 
+/// The channel names `tidectl subscribe` accepts before it connects live in
+/// `tidectl_completions::EVENTS`. That file is a binary-only module, so read
+/// its source here: a channel added to `EventKind` without the tidectl list
+/// (as `region-pick` once was) fails this test.
+#[test]
+fn tidectl_event_channels_match_event_kind() {
+    let source = include_str!("../bin/tidectl_completions/mod.rs");
+    let list = source
+        .split("pub const EVENTS: &[&str] = &[")
+        .nth(1)
+        .and_then(|rest| rest.split("];").next())
+        .expect("EVENTS list in tidectl_completions");
+    let mut tidectl: Vec<&str> = list
+        .split('"')
+        .enumerate()
+        .filter_map(|(i, part)| (i % 2 == 1).then_some(part))
+        .collect();
+    let mut compositor: Vec<&str> = EventKind::ALL.iter().map(|kind| kind.wire_name()).collect();
+    tidectl.sort_unstable();
+    compositor.sort_unstable();
+    assert_eq!(tidectl, compositor);
+}
+
 #[test]
 fn system_bell_is_its_own_channel() {
     let event = IpcEvent::SystemBell { surface: None };
