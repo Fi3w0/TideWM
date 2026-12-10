@@ -64,7 +64,6 @@ fn run(grabs: Arc<Mutex<KeyboardGrabs>>, from_compositor: mpsc::Receiver<KeyEven
 
     let connection = match zbus::blocking::connection::Builder::session()
         .and_then(|builder| builder.serve_at(PATH, iface))
-        .and_then(|builder| builder.name(NAME))
         .and_then(|builder| builder.build())
     {
         Ok(connection) => connection,
@@ -73,11 +72,20 @@ fn run(grabs: Arc<Mutex<KeyboardGrabs>>, from_compositor: mpsc::Receiver<KeyEven
             return;
         }
     };
-    tracing::info!(
-        bus_name = NAME,
-        path = PATH,
-        "Accessibility DBus service registered"
+    // Queue for the name instead of replacing an existing owner (see
+    // `dbus_names`); the interface is already served, so no call is lost.
+    let names_task = connection.inner().executor().spawn(
+        crate::tide_core::dbus_names::serve(
+            connection.inner().clone(),
+            crate::tide_core::dbus_names::NameGroup {
+                names: &[NAME],
+                what: "accessibility keyboard monitor",
+            },
+        ),
+        "a11y bus name",
     );
+    names_task.detach();
+    tracing::info!(path = PATH, "Accessibility DBus service served");
 
     // A client that closes its DBus connection without an explicit
     // Ungrab/Unwatch (crashed, killed) must not leave a phantom grab

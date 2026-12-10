@@ -118,7 +118,6 @@ fn run(
 
     let connection = match zbus::blocking::connection::Builder::session()
         .and_then(|builder| builder.serve_at("/org/gnome/Mutter/ScreenCast", root))
-        .and_then(|builder| builder.name("org.gnome.Mutter.ScreenCast"))
         .and_then(|builder| builder.serve_at("/org/freedesktop/portal/desktop", portal_root))
         .and_then(|builder| builder.serve_at("/org/freedesktop/portal/desktop", shortcuts_root))
         .and_then(|builder| builder.build())
@@ -129,7 +128,6 @@ fn run(
             return;
         }
     };
-    tracing::info!("Screencast DBus service registered as org.gnome.Mutter.ScreenCast");
 
     let async_connection = connection.inner().clone();
     let watcher_connection = async_connection.clone();
@@ -143,28 +141,30 @@ fn run(
     );
     task.detach();
 
-    // Claim portal names separately so a collision cannot tear down the
-    // Mutter interface. Both desktop-name spellings are used by portal versions.
+    // Claim the bus names after the objects are served, and never as a
+    // replacement: a second TideWM on this bus queues behind the owner instead
+    // of stealing the names (see `dbus_names`). Both portal desktop-name
+    // spellings are used by portal versions.
+    let names_connection = async_connection.clone();
+    let names_task = async_connection.executor().spawn(
+        crate::tide_core::dbus_names::serve(
+            names_connection,
+            crate::tide_core::dbus_names::NameGroup {
+                names: &[
+                    "org.gnome.Mutter.ScreenCast",
+                    "org.freedesktop.impl.portal.desktop.tidewm",
+                    "org.freedesktop.impl.portal.desktop.TideWM",
+                ],
+                what: "screencast portal",
+            },
+        ),
+        "screencast bus names",
+    );
+    names_task.detach();
+
     let portal_connection = async_connection.clone();
     let portal_task = async_connection.executor().spawn(
         async move {
-            for name in [
-                "org.freedesktop.impl.portal.desktop.tidewm",
-                "org.freedesktop.impl.portal.desktop.TideWM",
-            ] {
-                match portal_connection.request_name(name).await {
-                    Ok(()) => tracing::info!("Screencast portal backend registered as {name}"),
-                    Err(err) => {
-                        tracing::warn!(
-                            %err,
-                            name,
-                            "Failed to claim the screencast portal backend name; Discord/OBS-style \
-                             portal screen sharing will not reach TideWM (org.gnome.Mutter.ScreenCast \
-                             is still available for xdg-desktop-portal-gnome setups)"
-                        );
-                    }
-                }
-            }
             if let Err(err) =
                 super::portal_session::watch_disconnects(&portal_connection, portal_sessions).await
             {
