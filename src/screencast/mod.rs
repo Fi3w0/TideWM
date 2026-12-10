@@ -39,10 +39,19 @@ mod picker_thumbs;
 mod pipewire_thread;
 mod portal;
 mod portal_session;
+mod portal_streams;
+mod region;
+mod region_frames;
 pub(crate) mod restore;
 mod restore_epoch;
 mod restore_resolve;
+mod restore_session;
 pub(crate) mod retarget;
+mod screenshot_compose;
+mod screenshot_file;
+mod screenshot_pick;
+mod screenshot_portal;
+mod screenshot_request;
 mod shm_copy;
 mod stream_buffers;
 mod stream_cursor_meta;
@@ -59,6 +68,7 @@ pub(crate) use cursor_mode::CursorMode;
 pub(crate) use dmabuf_caps::{publish_renderer, set_capture_exclusions, set_dmabuf_enabled};
 pub use dmabuf_outcome::DmabufOutcome;
 pub use frame_target::FrameTarget;
+pub(crate) use region::CastRegion;
 pub(crate) use stream_rate::set_configured_max_fps;
 
 use std::collections::HashMap;
@@ -101,6 +111,22 @@ pub(crate) struct WindowSnapshot {
 pub(crate) enum ScreencastSource {
     Output(String),
     Window(u64),
+    /// A rectangle of an output (`region`).
+    Region {
+        output: String,
+        region: CastRegion,
+    },
+}
+
+impl ScreencastSource {
+    /// A short name for thread and PipeWire node names and mapping ids.
+    pub(crate) fn tag(&self) -> String {
+        match self {
+            Self::Output(output) => output.clone(),
+            Self::Window(id) => format!("window-{id}"),
+            Self::Region { output, region } => format!("{output}-{}", region.describe()),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -116,6 +142,10 @@ pub(crate) struct SourceChoice {
     pub(crate) remember: bool,
 }
 
+/// Where a source pick is answered: the chosen sources, or `None` when the
+/// user cancelled. Several only when the request set `multiple`.
+pub(crate) type PickResponse = mpsc::SyncSender<Option<Vec<SourceChoice>>>;
+
 pub(crate) struct ScreencastFrame {
     pub(crate) pixels: Vec<u8>,
     pub(crate) width: u32,
@@ -130,12 +160,10 @@ pub enum ScreencastEvent {
     },
     PickSource {
         source_types: u32,
-        /// The requesting application, when the portal named one.
-        app_id: Option<String>,
-        restore: Option<restore::RestoreTarget>,
-        /// The request asked for a restore token (`persist_mode` 1 or 2).
-        persist: bool,
-        response: mpsc::SyncSender<Option<SourceChoice>>,
+        /// Who asks, whether for a restore token, and for how many sources.
+        prompt: chooser::PickerPrompt,
+        restore: Vec<restore::RestoreTarget>,
+        response: PickResponse,
     },
     /// Render straight into one of the stream's own DMA-BUFs. `target`
     /// carries the cursor choice and is closed when the stream must restart.
@@ -159,6 +187,7 @@ pub enum ScreencastEvent {
         previous: ScreencastSource,
     },
     GlobalShortcuts(crate::tide_core::global_shortcuts::PortalRequest),
+    Screenshot(screenshot_request::ScreenshotRequest),
 }
 
 /// Screencast subsystem handle.
@@ -377,14 +406,16 @@ pub fn init<'a>(
                         target.close();
                     }
                 }
+                ScreencastSource::Region { output, region } => {
+                    state.queue_region_screencast_frame(&output, region, target)
+                }
             },
             ScreencastEvent::PickSource {
                 source_types,
-                app_id,
+                prompt,
                 restore,
-                persist,
                 response,
-            } => state.open_screencast_picker(source_types, app_id, restore, persist, response),
+            } => state.open_screencast_picker(source_types, prompt, restore, response),
             ScreencastEvent::ChooserFinished { token, result } => {
                 state.finish_screencast_chooser(token, result)
             }
@@ -402,6 +433,7 @@ pub fn init<'a>(
             ScreencastEvent::GlobalShortcuts(request) => {
                 state.handle_global_shortcuts_request(request)
             }
+            ScreencastEvent::Screenshot(request) => state.handle_screenshot_request(request),
         }
     }) {
         tracing::warn!(%err, "Failed to register screencast compositor channel");

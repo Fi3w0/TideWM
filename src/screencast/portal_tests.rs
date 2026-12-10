@@ -5,7 +5,10 @@ fn session_entry() -> Arc<SessionEntry> {
         owner: OwnedUniqueName::try_from(":1.42").unwrap(),
         registered: AtomicBool::new(true),
         cursor_mode: Mutex::new(Some(CursorMode::Hidden)),
-        source_types: Mutex::new(Some(SOURCE_TYPE_MONITOR)),
+        sources: Mutex::new(Some(SourceRequest {
+            types: SOURCE_TYPE_MONITOR,
+            multiple: false,
+        })),
         restore: Mutex::new(restore::SessionRestore::default()),
         stream: Mutex::new(PortalStreamState::Idle),
     })
@@ -72,7 +75,7 @@ fn portal_interfaces_introspect_as_well_formed_xml() {
 }
 
 #[test]
-fn portal_advertises_interface_version_four() {
+fn portal_advertises_interface_version_six() {
     let (sender, _source) = smithay::reexports::calloop::channel::channel();
     let registry = Arc::new(crate::screencast::ipc::ScreencastRegistry::new(
         sender.clone(),
@@ -83,5 +86,5 @@ fn portal_advertises_interface_version_four() {
         Arc::new(AtomicU64::new(1)),
         registry,
     );
-    assert_eq!(portal.version(), 4);
+    assert_eq!(portal.version(), 6);
 }

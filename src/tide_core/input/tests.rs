@@ -3,7 +3,10 @@
 use super::axis::stack_wheel_delta;
 use super::button::suppress_consumed_pointer_release;
 use super::grab_start::floating_resize_edge;
-use super::keybind_match::{matching_keybind, select_tap_hold};
+use super::keybind_match::{
+    is_modifier_keysym, matching_keybind, matching_keybind_locked, matching_release_bind,
+    select_tap_hold,
+};
 use super::pointer::absolute_position_on_output;
 use super::swipe_nav::{
     completed_swipe_direction, modifier_move_completed, swim_advance_target, workspace_swipe_target,
@@ -52,6 +55,7 @@ fn held_helpers_choose_the_most_specific_matching_chord() {
             combo: String::new(),
             action_text: String::new(),
             hold: None,
+            flags: Default::default(),
         },
         Keybind {
             mods: Default::default(),
@@ -61,6 +65,7 @@ fn held_helpers_choose_the_most_specific_matching_chord() {
             combo: String::new(),
             action_text: String::new(),
             hold: None,
+            flags: Default::default(),
         },
         Keybind {
             mods: Default::default(),
@@ -70,6 +75,7 @@ fn held_helpers_choose_the_most_specific_matching_chord() {
             combo: String::new(),
             action_text: String::new(),
             hold: None,
+            flags: Default::default(),
         },
     ];
 
@@ -131,6 +137,7 @@ fn latin_bind_matches_cyrillic_layout_alias() {
         combo: String::new(),
         action_text: String::new(),
         hold: None,
+        flags: Default::default(),
     }];
     let none = HashSet::new();
 
@@ -169,6 +176,7 @@ fn active_layout_bind_wins_over_latin_alias() {
             combo: String::new(),
             action_text: String::new(),
             hold: None,
+            flags: Default::default(),
         },
         Keybind {
             mods: Default::default(),
@@ -178,6 +186,7 @@ fn active_layout_bind_wins_over_latin_alias() {
             combo: String::new(),
             action_text: String::new(),
             hold: None,
+            flags: Default::default(),
         },
     ];
     let none = HashSet::new();
@@ -401,4 +410,102 @@ fn select_tap_hold_prefers_higher_helper_specificity() {
     let (t, h) = select_tap_hold(Some(&tap_plain), Some(&hold_helper));
     assert!(t.is_none());
     assert_eq!(h.map(|b| b.action_text.as_str()), Some("toggle-fullscreen"));
+}
+
+fn mods(ctrl: bool, alt: bool, shift: bool, logo: bool) -> ModifiersState {
+    ModifiersState {
+        ctrl,
+        alt,
+        shift,
+        logo,
+        ..Default::default()
+    }
+}
+
+fn sym(name: &str) -> smithay::input::keyboard::Keysym {
+    xkb::keysym_from_name(name, xkb::KEYSYM_CASE_INSENSITIVE)
+}
+
+#[test]
+fn press_matching_never_returns_a_release_bind_and_release_matching_only_does() {
+    let table = [
+        parse_bind("Super+P", "close-window"),
+        parse_bind("Super+P:release", "toggle-floating"),
+    ];
+    let none = HashSet::new();
+    let logo = mods(false, false, false, true);
+    let press = matching_keybind(&table, sym("p"), None, &logo, &none, true, false).unwrap();
+    assert_eq!(press.action_text, "close-window");
+    let release = matching_release_bind(&table, sym("p"), None, &logo, &none, true, false).unwrap();
+    assert_eq!(release.action_text, "toggle-floating");
+    // Wrong modifiers arm nothing.
+    let plain = mods(false, false, false, false);
+    assert!(matching_release_bind(&table, sym("p"), None, &plain, &none, true, false).is_none());
+}
+
+#[test]
+fn a_release_bind_on_a_modifier_key_ignores_extra_held_modifiers() {
+    let table = [parse_bind("Alt_L:release", "close-window")];
+    let none = HashSet::new();
+    assert!(is_modifier_keysym(sym("Alt_L")));
+    assert!(!is_modifier_keysym(sym("Tab")));
+    // Pressing Alt_L makes alt true in the state; that is the key itself.
+    let alt = mods(false, true, false, false);
+    assert!(matching_release_bind(&table, sym("Alt_L"), None, &alt, &none, true, false).is_some());
+    // Other held modifiers do not stop a bare modifier trigger from arming:
+    // Shift held before Alt+Tab must still commit on the Alt release.
+    let alt_shift = mods(false, true, true, false);
+    assert!(
+        matching_release_bind(&table, sym("Alt_L"), None, &alt_shift, &none, true, false).is_some()
+    );
+    // A bind that names a modifier needs it held.
+    let named = [parse_bind("Super+Alt_L:release", "close-window")];
+    assert!(matching_release_bind(&named, sym("Alt_L"), None, &alt, &none, true, false).is_none());
+    let super_alt = mods(false, true, false, true);
+    assert!(
+        matching_release_bind(&named, sym("Alt_L"), None, &super_alt, &none, true, false).is_some()
+    );
+    // Alt_R is a different key.
+    assert!(matching_release_bind(&table, sym("Alt_R"), None, &alt, &none, true, false).is_none());
+}
+
+#[test]
+fn locked_only_keeps_binds_that_opted_in() {
+    let table = [
+        parse_bind("XF86AudioMute", "close-window"),
+        parse_bind("XF86AudioRaiseVolume:locked", "toggle-floating"),
+        parse_bind("XF86AudioLowerVolume:release:locked", "toggle-fullscreen"),
+    ];
+    let none = HashSet::new();
+    let plain = mods(false, false, false, false);
+    let find = |name: &str, locked_only| {
+        matching_keybind_locked(
+            &table,
+            sym(name),
+            None,
+            &plain,
+            &none,
+            true,
+            false,
+            locked_only,
+        )
+    };
+    assert!(find("XF86AudioMute", false).is_some());
+    assert!(find("XF86AudioMute", true).is_none());
+    assert!(find("XF86AudioRaiseVolume", true).is_some());
+    // The release bind is not a press bind, locked or not.
+    assert!(find("XF86AudioLowerVolume", false).is_none());
+    let release = |locked_only| {
+        matching_release_bind(
+            &table,
+            sym("XF86AudioLowerVolume"),
+            None,
+            &plain,
+            &none,
+            true,
+            locked_only,
+        )
+    };
+    assert!(release(true).is_some());
+    assert!(release(false).is_some());
 }

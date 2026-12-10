@@ -28,10 +28,10 @@ use smithay::{
 use super::{
     cursor_shm::{bitmap_from_shm, ShmLayout},
     cursor_slot::{ImageKey, SurfaceVersion},
-    FrameTarget,
+    CastRegion, FrameTarget,
 };
 use crate::{
-    capture::{output_capture_size, window_capture_size},
+    capture::{output_capture_rect, output_capture_size, window_capture_size},
     cursor::bitmap::CursorBitmap,
     state::SessionLock,
     Tide,
@@ -115,6 +115,33 @@ impl Tide {
         output: &Output,
         window: Option<&WlSurface>,
     ) {
+        if target.cursor.is_some() {
+            let position = self.pointer_in_stream(output, window);
+            self.publish_cursor_slot(target, output, position);
+        }
+    }
+
+    /// [`Self::update_cursor_slot`] for a stream of `region` of `output`.
+    pub(crate) fn update_region_cursor_slot(
+        &mut self,
+        target: &FrameTarget,
+        output: &Output,
+        region: CastRegion,
+    ) {
+        if target.cursor.is_some() {
+            let position = self.pointer_in_region(output, region);
+            self.publish_cursor_slot(target, output, position);
+        }
+    }
+
+    /// Publishes the pointer at stream pixel `position`, or the empty image
+    /// when it is outside the stream or hidden.
+    fn publish_cursor_slot(
+        &mut self,
+        target: &FrameTarget,
+        output: &Output,
+        position: Option<(i32, i32)>,
+    ) {
         let Some(slot) = target.cursor.as_ref() else {
             return;
         };
@@ -123,9 +150,7 @@ impl Tide {
         } else {
             CursorImageStatus::Hidden
         };
-        let position = self
-            .pointer_in_stream(output, window)
-            .filter(|_| !matches!(status, CursorImageStatus::Hidden));
+        let position = position.filter(|_| !matches!(status, CursorImageStatus::Hidden));
         let Some(position) = position else {
             let bitmap = (!slot.has_image(&ImageKey::Empty)).then(CursorBitmap::transparent);
             slot.update(ImageKey::Empty, bitmap, (-1, -1));
@@ -167,6 +192,16 @@ impl Tide {
             }
         };
         stream_pixel(local, scale, size)
+    }
+
+    /// The pointer in the pixels of a `region` stream of `output`.
+    fn pointer_in_region(&self, output: &Output, region: CastRegion) -> Option<(i32, i32)> {
+        let pointer = self.seat.get_pointer()?.current_location();
+        let scale = output.current_scale().fractional_scale();
+        let origin = self.space.output_geometry(output)?.loc.to_f64();
+        let rect = output_capture_rect(output, Some(region.rect()))?;
+        let corner = Point::from((f64::from(rect.loc.x), f64::from(rect.loc.y))).downscale(scale);
+        stream_pixel(pointer - origin - corner, scale, (rect.size.w, rect.size.h))
     }
 
     /// A named theme pointer: the theme's frame, or the built-in dot when

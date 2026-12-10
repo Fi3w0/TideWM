@@ -11,6 +11,7 @@ impl SecurityContextHandler for Tide {
             .insert_source(source, move |client_stream, _, state| {
                 let client_state = crate::state::ClientState {
                     security_context: Some(context.clone()),
+                    peer: crate::state::PeerProcess::of_stream(&client_stream),
                     ..Default::default()
                 };
                 if let Err(err) = state

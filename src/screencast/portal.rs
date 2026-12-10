@@ -3,10 +3,10 @@
 //! routing configuration under `share/xdg-desktop-portal/` direct the desktop
 //! portal frontend here.
 //!
-//! Each session owns at most one PipeWire stream. `Start` asks the compositor
-//! thread to select a monitor, window, or virtual source; the DBus worker does
-//! not inspect live compositor state directly. `CHANGELOG.md` records the
-//! runtime verification scope.
+//! Each session owns the PipeWire streams of one `Start`: one, or several
+//! when `SelectSources` set `multiple` (`portal_streams`). `Start` asks the
+//! compositor thread to select monitor, window, region or virtual sources;
+//! the DBus worker does not inspect live compositor state directly.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -20,15 +20,12 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use super::portal_session::{close_portal_session, SessionObject};
-use super::stream_rate::StreamRate;
-use super::{pipewire_thread, restore, CursorMode, OutputSnapshot, ScreencastEvent};
+#[cfg(test)]
+use super::portal_streams::SOURCE_TYPE_MONITOR;
+use super::portal_streams::{self as streams, SourceRequest, SOURCE_TYPES};
+use super::{chooser::PickerPrompt, restore, CursorMode, OutputSnapshot, ScreencastEvent};
 
 const MAX_PORTAL_SESSIONS: usize = 8;
-
-const SOURCE_TYPE_MONITOR: u32 = 1;
-const SOURCE_TYPE_WINDOW: u32 = 2;
-const SOURCE_TYPE_VIRTUAL: u32 = 4;
-const SOURCE_TYPES: u32 = SOURCE_TYPE_MONITOR | SOURCE_TYPE_WINDOW | SOURCE_TYPE_VIRTUAL;
 
 pub(super) struct SessionEntry {
     pub(super) owner: OwnedUniqueName,
@@ -37,13 +34,20 @@ pub(super) struct SessionEntry {
     registered: AtomicBool,
     /// `None` until `SelectSources` runs; `Start` requires it.
     cursor_mode: Mutex<Option<CursorMode>>,
-    source_types: Mutex<Option<u32>>,
+    sources: Mutex<Option<SourceRequest>>,
     restore: Mutex<restore::SessionRestore>,
     stream: Mutex<PortalStreamState>,
 }
 
+/// The streams one `Start` opened, alive while any of them is.
 pub(super) struct PortalStream {
-    handle: pipewire_thread::StreamHandle,
+    handles: Vec<super::pipewire_thread::StreamHandle>,
+}
+
+impl PortalStream {
+    fn is_alive(&self) -> bool {
+        self.handles.iter().any(|handle| handle.is_alive())
+    }
 }
 
 pub(super) enum PortalStreamState {
@@ -83,7 +87,7 @@ impl StartReservation {
                     *state = PortalStreamState::Starting;
                     None
                 }
-                PortalStreamState::Active { stream } if !stream.handle.is_alive() => {
+                PortalStreamState::Active { stream } if !stream.is_alive() => {
                     Some(std::mem::replace(&mut *state, PortalStreamState::Starting))
                 }
                 PortalStreamState::Starting
@@ -200,12 +204,9 @@ impl Portal {
         super::cursor_mode::PORTAL_MODES
     }
 
-    // Claims support for interface version 4 (adds `source_type` to each
-    // stream and `persist_mode`/`restore_data` restore tokens) -- not the
-    // current upstream version 6, since `mapping_id`/`pipewire-serial`
-    // (versions 5-6) aren't implemented. Claiming a version this backend
-    // doesn't back would invite a frontend to rely on fields that never
-    // arrive.
+    // Claims interface version 6: restore tokens (4), `mapping_id` (5) and
+    // `pipewire-serial` (6) on each stream, see `portal_streams`. Claim a
+    // newer version only once its additions are implemented.
     //
     // `name = "version"` matters: `org.freedesktop.impl.portal.ScreenCast.xml`
     // declares this one property lowercase (unlike `AvailableCursorModes`/
@@ -218,7 +219,7 @@ impl Portal {
     // as unavailable, forever, with no error anywhere on TideWM's side to see.
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
-        4
+        6
     }
 
     /// The request handle is unused because session creation returns without
@@ -237,7 +238,7 @@ impl Portal {
             owner,
             registered: AtomicBool::new(false),
             cursor_mode: Mutex::new(None),
-            source_types: Mutex::new(None),
+            sources: Mutex::new(None),
             restore: Mutex::new(restore::SessionRestore::default()),
             stream: Mutex::new(PortalStreamState::Idle),
         });
@@ -291,9 +292,8 @@ impl Portal {
         Ok((RESPONSE_SUCCESS, results))
     }
 
-    // Honors the portal source-type bitmask, `cursor_mode`, `persist_mode`,
-    // and `restore_data`. `multiple` is ignored -- this backend never offers
-    // more than one stream per session.
+    // Honors the portal source-type bitmask, `multiple`, `cursor_mode`,
+    // `persist_mode`, and `restore_data`.
     async fn select_sources(
         &self,
         _handle: OwnedObjectPath,
@@ -306,18 +306,10 @@ impl Portal {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         };
 
-        let types = options
-            .get("types")
-            .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(SOURCE_TYPE_MONITOR)
-            & SOURCE_TYPES;
-        if types == 0 {
-            tracing::warn!(
-                types,
-                "Portal screencast requested no supported source type"
-            );
+        let Some(sources) = SourceRequest::from_options(&options) else {
+            tracing::warn!("Portal screencast requested no supported source type");
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
-        }
+        };
 
         // A mode that is not one advertised ends the session, per the spec.
         let Some(cursor_mode) = CursorMode::from_portal_options(&options) else {
@@ -325,7 +317,7 @@ impl Portal {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         };
         *entry.cursor_mode.lock().unwrap() = Some(cursor_mode);
-        *entry.source_types.lock().unwrap() = Some(types);
+        *entry.sources.lock().unwrap() = Some(sources);
         *entry.restore.lock().unwrap() = restore::SessionRestore::from_options(&options);
 
         Ok((RESPONSE_SUCCESS, HashMap::new()))
@@ -352,7 +344,7 @@ impl Portal {
             tracing::warn!(%session_handle, "Portal screencast Start called before SelectSources");
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         };
-        let Some(source_types) = *entry.source_types.lock().unwrap() else {
+        let Some(sources) = *entry.sources.lock().unwrap() else {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         };
         let restore_session = entry.restore.lock().unwrap().clone();
@@ -360,87 +352,55 @@ impl Portal {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         };
 
+        let client_app = super::ipc::normalize_client_app(&app_id);
         let (choice_tx, choice_rx) = mpsc::sync_channel(1);
-        if self
-            .compositor
-            .send(ScreencastEvent::PickSource {
-                source_types,
-                app_id: super::ipc::normalize_client_app(&app_id),
-                restore: restore_session.target,
-                persist: restore_session.persist_mode != 0,
-                response: choice_tx,
-            })
-            .is_err()
-        {
+        let prompt = PickerPrompt {
+            app_id: client_app.clone(),
+            persist: restore_session.persist_mode != 0,
+            multiple: sources.multiple,
+        };
+        let pick = ScreencastEvent::PickSource {
+            source_types: sources.types,
+            prompt,
+            restore: restore_session.targets,
+            response: choice_tx,
+        };
+        if self.compositor.send(pick).is_err() {
             return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
         }
-        let choice = blocking::unblock(move || choice_rx.recv())
+        let choices = blocking::unblock(move || choice_rx.recv())
             .await
             .ok()
             .flatten();
-        let Some(choice) = choice else {
-            // Portal response 1 is user cancellation.
+        // Portal response 1 is user cancellation.
+        let Some(mut choices) = choices.filter(|choices| !choices.is_empty()) else {
             return Ok((1, HashMap::new()));
         };
+        if !sources.multiple {
+            choices.truncate(1);
+        }
 
-        let source = choice.source.clone();
-        let source_for_info = source.clone();
-        let compositor = self.compositor.clone();
-        let (width, height) = (choice.width, choice.height);
-        let rate = StreamRate::for_refresh(choice.refresh_mhz);
-        let exit_slot = super::ipc::ExitSlot::new();
-        let exit_for_worker = exit_slot.clone();
-        let started = blocking::unblock(move || {
-            pipewire_thread::start(
-                source,
-                width,
-                height,
-                cursor_mode,
-                rate,
-                compositor,
-                exit_for_worker,
-            )
-        })
-        .await;
-
-        let (handle, node_id) = match started {
+        let started = match streams::start_all(choices, cursor_mode, &self.compositor).await {
             Ok(started) => started,
             Err(err) => {
                 tracing::warn!(%err, "Portal screencast PipeWire startup failed");
                 return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
             }
         };
-
-        let alive = handle.alive_flag();
-        if let Err(stream) = start_reservation.complete(PortalStream { handle }) {
-            // The session was closed while the picker or PipeWire startup was
-            // in flight. Dropping this handle stops the late worker.
-            drop(stream);
-            return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
-        }
-
-        let info = super::ipc::ScreencastSessionInfo {
-            id: 0,
-            source: source_for_info,
-            window_app_id: None,
-            client_pid: None,
-            client_app: super::ipc::normalize_client_app(&app_id),
-            started_at: super::ipc::now_unix_secs(),
-            width,
-            height,
-            fps: Some(rate.offered_fps()),
-            cursor_mode,
-            node_id: Some(node_id),
-        };
-        let conn = emitter.connection().clone();
-        let sessions = self.sessions.clone();
-        let path = session_handle.clone();
-        let entry_for_stop = entry.clone();
-        self.ipc_registry.track_live_stream(
-            info,
-            &alive,
-            &exit_slot,
-            Box::new(move || {
+        let entries: Vec<_> = started
+            .iter()
+            .map(|stream| {
+                streams::stream_entry(stream.node_id, stream.handle.serial(), &stream.choice)
+            })
+            .collect();
+        let chosen: Vec<_> = started.iter().map(|stream| stream.choice.clone()).collect();
+        for stream in &started {
+            let conn = emitter.connection().clone();
+            let sessions = self.sessions.clone();
+            let path = session_handle.clone();
+            let entry_for_stop = entry.clone();
+            // Stopping one stream from IPC ends the whole portal session.
+            let stop = Box::new(move || {
                 let task_conn = conn.clone();
                 let task = conn.executor().spawn(
                     async move {
@@ -450,40 +410,36 @@ impl Portal {
                     "stop portal screencast from IPC",
                 );
                 task.detach();
-            }),
-        );
-
-        let mut stream_props: HashMap<String, OwnedValue> = HashMap::new();
-        stream_props.insert(
-            "position".to_string(),
-            OwnedValue::try_from(Value::from((0i32, 0i32)))
-                .expect("tuple of two i32s always converts to OwnedValue"),
-        );
-        stream_props.insert(
-            "size".to_string(),
-            OwnedValue::try_from(Value::from((width as i32, height as i32)))
-                .expect("tuple of two i32s always converts to OwnedValue"),
-        );
-        stream_props.insert(
-            "source_type".to_string(),
-            OwnedValue::from(choice.source_type),
-        );
-        let streams: Vec<(u32, HashMap<String, OwnedValue>)> = vec![(node_id, stream_props)];
+            });
+            streams::track(
+                &self.ipc_registry,
+                stream,
+                client_app.clone(),
+                cursor_mode,
+                stop,
+            );
+        }
+        let handles = started.into_iter().map(|stream| stream.handle).collect();
+        if let Err(stream) = start_reservation.complete(PortalStream { handles }) {
+            // The session was closed while the picker or PipeWire startup was
+            // in flight. Dropping the handles stops the late workers.
+            drop(stream);
+            return Ok((RESPONSE_OTHER_ERROR, HashMap::new()));
+        }
 
         let mut results = HashMap::new();
         results.insert(
             "streams".to_string(),
-            OwnedValue::try_from(Value::from(streams))
+            OwnedValue::try_from(Value::from(entries))
                 .expect("Vec<(u32, HashMap<String, OwnedValue>)> always converts to OwnedValue"),
         );
-        for (key, value) in restore::start_results(
-            &choice,
-            restore_session.persist_mode,
-            choice.identity.is_some(),
-        ) {
+        let restore_enabled = chosen.iter().all(|choice| choice.identity.is_some());
+        for (key, value) in
+            restore::start_results(&chosen, restore_session.persist_mode, restore_enabled)
+        {
             results.insert(key.to_string(), value);
         }
-        tracing::debug!(%session_handle, node_id, "Portal screencast stream started");
+        tracing::debug!(%session_handle, streams = chosen.len(), "Portal screencast streams started");
         Ok((RESPONSE_SUCCESS, results))
     }
 }

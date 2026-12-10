@@ -171,7 +171,7 @@ pub(super) fn apply_overview_block(cfg: &mut OverviewConfig, body: &[waves::Entr
                 Err(reason) => tracing::warn!(value, reason, "Invalid overview.curve, ignoring"),
             },
             "gap" => match value.parse::<i32>() {
-                Ok(gap) => cfg.gap = gap.clamp(0, 200),
+                Ok(gap) => cfg.gap = clamp_i32_warn(gap, 0, 200, "overview.gap"),
                 Err(_) => tracing::warn!(value, "Expected overview.gap in pixels, ignoring"),
             },
             "dim" => {
@@ -195,7 +195,9 @@ pub(super) fn apply_overview_block(cfg: &mut OverviewConfig, body: &[waves::Entr
                 _ => tracing::warn!(value, "Expected overview.spread_scope as output or workspace, ignoring"),
             },
             "spread_padding" => match value.parse::<i32>() {
-                Ok(padding) => cfg.spread_padding = padding.clamp(0, 400),
+                Ok(padding) => {
+                    cfg.spread_padding = clamp_i32_warn(padding, 0, 400, "overview.spread_padding")
+                }
                 Err(_) => tracing::warn!(value, "Expected overview.spread_padding in pixels, ignoring"),
             },
             "spread_max_upscale" => {

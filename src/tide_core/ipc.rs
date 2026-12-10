@@ -37,6 +37,7 @@ use smithay::{
     wayland::content_type::ContentTypeSurfaceCachedState,
 };
 
+use super::ipc_action_targets::unresolved_action_target;
 use super::{
     ipc_binds::binds_json,
     ipc_devices::InputDeviceInfo,
@@ -56,9 +57,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) struct ConnectionLease(Arc<AtomicUsize>);
 
-#[cfg(test)]
 impl ConnectionLease {
-    pub(crate) fn for_test() -> Self {
+    /// A lease no connection limit counts (the Screenshot portal, tests).
+    #[cfg(any(test, feature = "screencast"))]
+    pub(crate) fn detached() -> Self {
         Self(Arc::new(AtomicUsize::new(1)))
     }
 }
@@ -741,7 +743,7 @@ impl IpcSubscriber {
     #[cfg(all(test, feature = "screencast"))]
     pub(crate) fn for_test(stream: UnixStream, filter: HashSet<EventKind>) -> Self {
         Self {
-            _connection_lease: ConnectionLease::for_test(),
+            _connection_lease: ConnectionLease::detached(),
             stream,
             filter,
             pending: VecDeque::new(),
@@ -1398,6 +1400,9 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
     if matches!(action, config::Action::ScreencastForget) {
         return Err("screencast support not built".into());
     }
+    if let config::Action::Window(window_action) = action {
+        return state.try_window_action(window_action);
+    }
     if let config::Action::ScreencastStop(id) = action {
         return state.stop_screencast(id);
     }
@@ -1472,52 +1477,6 @@ impl DroppedClientWarning {
         }
         self.last = Some(now);
         Some(std::mem::take(&mut self.dropped))
-    }
-}
-
-/// A named target the action would silently ignore: a workspace name with no
-/// `workspace_names` entry, an Ocean bookmark that does not exist, or a mode
-/// with no `mode { }` block. Keybinds keep logging and ignoring these; IPC
-/// callers get an error instead of a false `ok`. Checked when the action
-/// runs, so earlier actions in a batch have already taken effect.
-/// The workspace rename and reorder actions are refused under Ocean here too.
-fn unresolved_action_target(state: &Tide, action: &config::Action) -> Option<String> {
-    use config::{Action, WorkspaceRef};
-    if let Some(err) = state.validate_workspace_ipc_action(action) {
-        return Some(err);
-    }
-    let ocean = state.spatial.engine.ownership() == config::SpatialOwnership::Ocean;
-    let workspace_lookup = match action {
-        Action::SwitchWorkspace(WorkspaceRef::Name(name)) if ocean => {
-            return (!state.spatial.ocean.has_bookmark(name))
-                .then(|| format!("unknown Ocean bookmark: {name}"));
-        }
-        // Outside the switch, Ocean gives workspace targets no meaning and
-        // the engine reports that itself.
-        _ if ocean => None,
-        Action::SwitchWorkspaceOn(output, WorkspaceRef::Name(name)) => {
-            Some((Some(output.clone()), name.as_str()))
-        }
-        Action::SwitchWorkspace(WorkspaceRef::Name(name))
-        | Action::MoveToWorkspace(WorkspaceRef::Name(name))
-        | Action::MoveColumnToWorkspace(WorkspaceRef::Name(name)) => {
-            Some((state.primary_output().map(|o| o.name()), name.as_str()))
-        }
-        _ => None,
-    };
-    if let Some((output, name)) = workspace_lookup {
-        return state
-            .resolve_workspace_name_on(output.as_deref(), name)
-            .is_none()
-            .then(|| format!("unknown workspace name: {name}"));
-    }
-    match action {
-        Action::EnterMode(name) if !state.config.modes.contains_key(name) => {
-            Some(format!("unknown mode: {name}"))
-        }
-        Action::GlobalShortcut(target) => state.unknown_global_shortcut(target),
-        Action::ToggleOutputShader(name) => state.output_shader_action_error(name.as_deref()),
-        _ => None,
     }
 }
 
@@ -2173,9 +2132,10 @@ fn window_json(
         "maximized": state.maximized.contains_key(surface)
             && !state.fullscreen.contains_key(surface),
         "focused": focused == Some(surface),
-        // Recent-use position for external switchers: 0 is the most recently
-        // focused window, null for one that never held focus.
+        // For external switchers: rank 0 is the most recently focused window;
+        // `focus_time_ms` is when it took focus (ms since start). Null: never.
         "focus_rank": state.input.focus_history.iter().position(|s| s == surface),
+        "focus_time_ms": state.focus_time_ms(surface),
         "content_type": smithay::wayland::compositor::with_states(surface, |states| {
             let mut guard = states
                 .cached_state

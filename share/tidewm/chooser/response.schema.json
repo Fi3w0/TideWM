@@ -28,6 +28,19 @@
             "type": "object",
             "required": ["kind"],
             "properties": { "kind": { "const": "virtual" } }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "output", "x", "y", "width", "height"],
+            "description": "A rectangle of an offered monitor, only when the request set regions. x and y are logical pixels from the monitor's top-left corner; the part on the monitor is streamed.",
+            "properties": {
+              "kind": { "const": "region" },
+              "output": { "type": "string" },
+              "x": { "type": "integer" },
+              "y": { "type": "integer" },
+              "width": { "type": "integer", "minimum": 1, "maximum": 32768 },
+              "height": { "type": "integer", "minimum": 1, "maximum": 32768 }
+            }
           }
         ]
       }

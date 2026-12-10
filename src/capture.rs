@@ -44,8 +44,12 @@ use smithay::{
 mod completion;
 mod cursor_status;
 mod direct;
+mod region;
 
 pub use completion::CaptureCompletion;
+pub(crate) use region::output_capture_rect;
+#[cfg(feature = "screencast")]
+use region::screencast_pixels;
 
 use crate::{backend::udev::OutputRenderElements, state::SessionLock, Tide};
 use direct::{is_direct_dmabuf_completion, run_guarded};
@@ -942,23 +946,17 @@ impl Tide {
 
         #[cfg(feature = "screencast")]
         if let CaptureCompletion::Screencast(targets) = &completion {
-            let stride = size.w as usize * 4;
-            let mut owned = vec![0u8; stride * size.h as usize];
-            for row in 0..size.h as usize {
-                let source_start = row * stride;
-                let destination_start = row * stride;
-                owned[destination_start..destination_start + stride]
-                    .copy_from_slice(&pixels[source_start..source_start + stride]);
-            }
-            black_out_rects(&mut owned, size, full_rect, &excluded_rects);
-            let frame = std::sync::Arc::new(crate::screencast::ScreencastFrame {
-                pixels: owned,
-                width: size.w as u32,
-                height: size.h as u32,
-                stride: stride as u32,
+            let owned = screencast_pixels(pixels, size, rect, &excluded_rects);
+            let frame = owned.map(|pixels| {
+                std::sync::Arc::new(crate::screencast::ScreencastFrame {
+                    pixels,
+                    width: rect.size.w as u32,
+                    height: rect.size.h as u32,
+                    stride: rect.size.w as u32 * 4,
+                })
             });
             for target in targets {
-                target.complete(Some(frame.clone()));
+                target.complete(frame.clone());
             }
             return;
         }

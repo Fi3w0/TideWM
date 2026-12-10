@@ -352,8 +352,7 @@ impl Fixture {
                 server,
                 Arc::new(ClientState {
                     compositor_state: CompositorClientState::default(),
-                    security_context: None,
-                    disconnect_sender: None,
+                    ..Default::default()
                 }),
             )
             .unwrap();

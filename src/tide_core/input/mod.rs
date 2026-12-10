@@ -3,12 +3,14 @@
 mod axis;
 mod button;
 mod canvas_pan;
+mod cooldown;
 mod device_config;
 mod devices;
 mod gestures;
 mod grab_start;
 mod hold;
 mod hold_state;
+mod key_flags;
 mod keybind_match;
 mod keyboard;
 mod modal;
@@ -21,8 +23,11 @@ mod pointer_constraint;
 mod swipe_nav;
 mod tablet;
 mod touch;
+mod wheel_bind;
+mod wheel_bind_state;
 
 pub(crate) use hold::HoldRuntime;
+pub(crate) use key_flags::KeyFlagRuntime;
 pub(crate) use pointer_bind::PointerBindRuntime;
 
 use smithay::{

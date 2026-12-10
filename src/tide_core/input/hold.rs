@@ -13,7 +13,10 @@ use smithay::{
 
 use super::{
     hold_state::{HoldId, HoldPress, HoldTracker, PressResult, ReleaseResult},
-    keybind_match::{matching_keybind, select_tap_hold},
+    key_flags::Timed,
+    keybind_match::{
+        is_modifier_keysym, matching_keybind_locked, matching_release_bind, select_tap_hold,
+    },
 };
 use crate::{
     config::{Action, Mods, SpatialOwnership},
@@ -31,7 +34,7 @@ pub(crate) struct HoldContext {
 /// Live hold tracker and calloop timer tokens stored inside `InputState`.
 #[derive(Default)]
 pub(crate) struct HoldRuntime {
-    tracker: HoldTracker<Action, HoldContext>,
+    tracker: HoldTracker<Timed, HoldContext>,
     timers: HashMap<HoldId, RegistrationToken>,
 }
 
@@ -42,7 +45,7 @@ pub(super) enum KeyPress {
     NoMatch,
 }
 
-fn mods_from_state(modifiers: &ModifiersState) -> Mods {
+pub(super) fn mods_from_state(modifiers: &ModifiersState) -> Mods {
     Mods {
         ctrl: modifiers.ctrl,
         alt: modifiers.alt,
@@ -98,55 +101,84 @@ impl Tide {
         }
     }
 
-    /// Resolves a key press against tap and hold keybinds, arming a hold timer when needed.
+    /// Resolves a key press against tap, hold and `:release` keybinds, arming
+    /// a hold timer or a release when needed. `locked` limits the table to
+    /// binds that opted in to working while the session is locked.
     pub(super) fn resolve_keybind_press(
         &mut self,
         keysym: Keysym,
         latin_keysym: Option<Keysym>,
         modifiers: &ModifiersState,
         code: u32,
+        locked: bool,
     ) -> KeyPress {
-        if self.input.hold.tracker.is_tracked(code) {
+        if self.input.hold.tracker.is_tracked(code) || self.repeat_active(code) {
             return KeyPress::Consumed;
         }
         let ocean_selected = self.spatial.engine.ownership() == SpatialOwnership::Ocean;
         let table = self.keybind_table();
-        let tap = matching_keybind(
-            table,
-            keysym,
-            latin_keysym,
-            modifiers,
-            &self.input.helper_keys_down,
-            ocean_selected,
-            false,
-        );
-        let hold = matching_keybind(
-            table,
-            keysym,
-            latin_keysym,
-            modifiers,
-            &self.input.helper_keys_down,
-            ocean_selected,
-            true,
-        );
-        let (tap, hold) = select_tap_hold(tap, hold);
-        let press = match (tap, hold) {
-            (Some(tap_bind), None) => return KeyPress::Fire(tap_bind.action.clone()),
-            (None, None) => return KeyPress::NoMatch,
-            (tap_bind, Some(hold_bind)) => {
-                let delay_ms = hold_bind
-                    .effective_hold_ms(self.config.input.hold_delay)
-                    .unwrap_or(self.config.input.hold_delay);
-                HoldPress {
-                    code,
-                    hold: hold_bind.action.clone(),
-                    tap: tap_bind.map(|bind| bind.action.clone()),
-                    mods: hold_bind.mods,
-                    helpers: hold_bind.held_keysyms.clone(),
-                    delay: Duration::from_millis(u64::from(delay_ms)),
-                    ctx: self.hold_context(),
-                }
+        let find = |hold| {
+            matching_keybind_locked(
+                table,
+                keysym,
+                latin_keysym,
+                modifiers,
+                &self.input.helper_keys_down,
+                ocean_selected,
+                hold,
+                locked,
+            )
+        };
+        let (tap, hold) = select_tap_hold(find(false), find(true));
+        let release = (!self.release_armed(code))
+            .then(|| {
+                matching_release_bind(
+                    table,
+                    keysym,
+                    latin_keysym,
+                    modifiers,
+                    &self.input.helper_keys_down,
+                    ocean_selected,
+                    locked,
+                )
+            })
+            .flatten();
+        let tap_fired = tap.map(|bind| self.fired_from(bind));
+        let release_fired = release.map(|bind| self.fired_from(bind));
+        let hold_press = hold.map(|hold_bind| {
+            let delay_ms = hold_bind
+                .effective_hold_ms(self.config.input.hold_delay)
+                .unwrap_or(self.config.input.hold_delay);
+            HoldPress {
+                code,
+                hold: Timed {
+                    action: hold_bind.action.clone(),
+                    cooldown: None,
+                },
+                // A deferred tap keeps its cooldown; the release checks it.
+                tap: tap_fired.as_ref().map(|fired| Timed {
+                    action: fired.action.clone(),
+                    cooldown: fired.cooldown.clone(),
+                }),
+                mods: hold_bind.mods,
+                helpers: hold_bind.held_keysyms.clone(),
+                delay: Duration::from_millis(u64::from(delay_ms)),
+                ctx: self.hold_context(),
             }
+        });
+        // The trigger of a release bind that is a modifier key stays visible
+        // to clients; any other trigger is swallowed along with its release.
+        let swallow_release = !is_modifier_keysym(keysym);
+        let armed_release = release_fired.is_some();
+        if let Some(fired) = release_fired {
+            self.arm_release(code, fired, swallow_release);
+        }
+        let Some(press) = hold_press else {
+            return match tap_fired {
+                Some(fired) => self.fire_press(code, fired),
+                None if armed_release && swallow_release => KeyPress::Consumed,
+                None => KeyPress::NoMatch,
+            };
         };
         match self.input.hold.tracker.press(press) {
             PressResult::Started { id, delay } => {
@@ -170,6 +202,7 @@ impl Tide {
         for id in cancelled {
             self.remove_hold_timer(id);
         }
+        self.repeat_modifiers_changed(modifiers);
         match self.input.hold.tracker.release(code) {
             ReleaseResult::Untracked => false,
             ReleaseResult::Swallow { id } => {
@@ -178,9 +211,9 @@ impl Tide {
             }
             ReleaseResult::Tap { id, action, ctx } => {
                 self.remove_hold_timer(id);
-                if self.hold_context_valid(&ctx) {
+                if self.hold_context_valid(&ctx) && self.cooldown_ready(action.cooldown.as_ref()) {
                     tracing::trace!(id, "Firing deferred tap keybind action on release");
-                    self.run_action(action);
+                    self.run_action(action.action);
                 }
                 true
             }
@@ -198,7 +231,7 @@ impl Tide {
             return;
         }
         tracing::trace!(id, "Firing long-press keybind action");
-        self.run_action(action);
+        self.run_action(action.action);
     }
 
     /// Cancels all pending holds while keeping them tracked so their releases are swallowed.
@@ -211,6 +244,7 @@ impl Tide {
     /// Clears held helper keys and all hold tracking plus timers (lost releases or reload).
     pub(crate) fn clear_key_tracking(&mut self) {
         self.input.helper_keys_down.clear();
+        self.clear_key_flags();
         for id in self.input.hold.tracker.clear() {
             self.remove_hold_timer(id);
         }

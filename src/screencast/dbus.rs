@@ -115,11 +115,11 @@ fn run(
     let (shortcuts_root, shortcut_sessions) = ShortcutsPortal::new(compositor.clone());
     let (portal_root, portal_sessions) =
         super::portal::Portal::new(outputs, compositor.clone(), next_id, ipc_registry);
-
     let connection = match zbus::blocking::connection::Builder::session()
         .and_then(|builder| builder.serve_at("/org/gnome/Mutter/ScreenCast", root))
         .and_then(|builder| builder.serve_at("/org/freedesktop/portal/desktop", portal_root))
         .and_then(|builder| builder.serve_at("/org/freedesktop/portal/desktop", shortcuts_root))
+        .and_then(|builder| super::screenshot_portal::serve(builder, compositor.clone()))
         .and_then(|builder| builder.build())
     {
         Ok(connection) => connection,
@@ -197,13 +197,11 @@ struct Mutter {
 
 #[interface(name = "org.gnome.Mutter.ScreenCast")]
 impl Mutter {
-    // Present mainly so a real portal client never sees `UnknownProperty`
-    // on a `Get` for it -- some clients read this before deciding whether
-    // to proceed at all, so an absent property risks rejecting the whole
-    // backend before `CreateSession` is ever tried, which is worse than
-    // reporting a best-effort number. The value itself (matching recent
-    // Mutter releases at the time of writing) is not cross-checked
-    // against Mutter's own source -- see the module doc's honesty note.
+    // Present so a real client never sees `UnknownProperty` on a `Get`: some
+    // read it before deciding whether to proceed, so an absent property risks
+    // rejecting the whole backend before `CreateSession` is tried. The value
+    // (recent Mutter releases at the time of writing) is best effort and not
+    // cross-checked against Mutter's own source.
     #[zbus(property)]
     fn version(&self) -> i32 {
         4
@@ -577,6 +575,7 @@ impl Session {
                 let dimensions = match &stream.source {
                     ScreencastSource::Output(connector) => output_sizes.get(connector).copied(),
                     ScreencastSource::Window(id) => window_sizes.get(id).copied(),
+                    ScreencastSource::Region { .. } => None,
                 };
                 let Some((width, height, refresh_mhz)) = dimensions else {
                     return Err(zbus::fdo::Error::Failed(

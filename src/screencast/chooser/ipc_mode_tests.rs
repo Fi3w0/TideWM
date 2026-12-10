@@ -44,7 +44,7 @@ impl Rig {
             fixture.state.ipc.subscribers.insert(
                 1,
                 IpcSubscriber {
-                    _connection_lease: ConnectionLease::for_test(),
+                    _connection_lease: ConnectionLease::detached(),
                     stream: subscriber_end,
                     filter,
                     pending: VecDeque::new(),
@@ -67,15 +67,14 @@ impl Rig {
         &mut self.fixture.state
     }
 
-    fn open(&mut self) -> Receiver<Option<SourceChoice>> {
+    fn open(&mut self) -> Receiver<Option<Vec<SourceChoice>>> {
         let (tx, rx) = mpsc::sync_channel(1);
-        self.state().open_screencast_picker(
-            ALL_TYPES,
-            Some("org.test.Recorder".into()),
-            None,
-            false,
-            tx,
-        );
+        let prompt = PickerPrompt {
+            app_id: Some("org.test.Recorder".into()),
+            ..Default::default()
+        };
+        self.state()
+            .open_screencast_picker(ALL_TYPES, prompt, Vec::new(), tx);
         rx
     }
 
@@ -188,7 +187,11 @@ fn the_event_carries_the_request_and_a_valid_answer_selects() {
     });
     let reply = test_response(rig.state(), &line.to_string());
     assert_eq!(reply, json!({ "ok": true }));
-    let choice = rx.try_recv().unwrap().expect("the portal got a source");
+    let choice = rx
+        .try_recv()
+        .unwrap()
+        .expect("the portal got a source")
+        .remove(0);
     assert_eq!(choice.source_type, MONITOR);
     assert!(!choice.remember, "the shell's remember toggle wins");
     assert!(!rig.pending());

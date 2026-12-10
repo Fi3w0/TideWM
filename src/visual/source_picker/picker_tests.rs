@@ -41,8 +41,11 @@ fn make(
     choices: Vec<SourceChoice>,
     persist: bool,
     origin: (i32, i32),
-) -> (SourcePicker, mpsc::Receiver<Option<SourceChoice>>) {
-    let (tx, rx) = mpsc::sync_channel(1);
+) -> (
+    SourcePicker,
+    std::sync::mpsc::Receiver<Option<Vec<SourceChoice>>>,
+) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let setup = PickerSetup {
         output_name: "test-output".into(),
         output_geometry: Rectangle::new(origin.into(), (1920, 1080).into()),
@@ -117,7 +120,7 @@ fn keyboard_share_answers_with_the_checkbox_value() {
     assert_eq!(picker.key(Keysym::space), PickerAction::Redraw);
     assert_eq!(picker.key(Keysym::Return), PickerAction::Share);
     picker.finish(true);
-    let chosen = rx.try_recv().unwrap().expect("a source");
+    let chosen = rx.try_recv().unwrap().expect("a source").remove(0);
     assert_eq!(chosen.source_type, MONITOR);
     assert!(!chosen.remember, "space turned the default off");
 }
@@ -131,7 +134,7 @@ fn without_persistence_the_choice_keeps_its_default() {
     picker.key(Keysym::Down);
     picker.key(Keysym::space);
     picker.finish(true);
-    assert!(rx.try_recv().unwrap().unwrap().remember);
+    assert!(rx.try_recv().unwrap().unwrap()[0].remember);
 }
 
 #[test]
@@ -150,7 +153,7 @@ fn pointer_input_accounts_for_the_output_origin() {
     assert_eq!(picker.press(at, now), PickerAction::Redraw);
     assert_eq!(picker.press(at, now), PickerAction::Share);
     picker.finish(true);
-    let chosen = rx.try_recv().unwrap().unwrap();
+    let chosen = rx.try_recv().unwrap().unwrap().remove(0);
     assert_eq!(chosen.source, ScreencastSource::Window(9));
 }
 

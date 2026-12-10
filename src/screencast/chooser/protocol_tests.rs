@@ -396,3 +396,98 @@ fn encode_drops_windows_that_do_not_fit_and_stops_offering_them() {
     let parsed: Request = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(parsed.windows.len(), request.windows.len());
 }
+
+#[test]
+fn a_region_of_an_offered_monitor_is_a_selection() {
+    // DP-1 in the sample is 2560x1440 at 1.25: 2048x1152 logical.
+    let request = sample();
+    assert!(request.regions);
+    let line = r#"{"version":1,"selections":[{"kind":"region","output":"DP-1","x":100,"y":50,"width":800,"height":600}]}"#;
+    assert_eq!(
+        answer(&request, line),
+        Ok(Verdict::Selected {
+            selections: vec![Selection::Region {
+                output: "DP-1".into(),
+                x: 100,
+                y: 50,
+                width: 800,
+                height: 600,
+            }],
+            remember: None,
+        })
+    );
+    // Hanging over an edge is fine; TideWM streams the part on the monitor.
+    let over = r#"{"version":1,"selections":[{"kind":"region","output":"DP-1","x":-10,"y":1100,"width":100,"height":100}]}"#;
+    assert!(answer(&request, over).is_ok());
+}
+
+#[test]
+fn regions_off_the_monitor_or_not_offered_are_rejected() {
+    let request = sample();
+    let region = |output: &str, x: i64, y: i64, width: i64, height: i64| {
+        json!({"version": 1, "selections": [{
+            "kind": "region", "output": output,
+            "x": x, "y": y, "width": width, "height": height,
+        }]})
+        .to_string()
+    };
+    for (line, why) in [
+        (
+            region("DP-1", 2048, 0, 10, 10),
+            "right of the logical width",
+        ),
+        (region("DP-1", 0, 1152, 10, 10), "below the logical height"),
+        (region("DP-1", -20, 0, 20, 10), "ends left of the monitor"),
+        (region("DP-1", 0, 0, 0, 10), "empty"),
+        (region("DP-1", 0, 0, 32_769, 10), "too wide"),
+        (region("eDP-9", 0, 0, 10, 10), "unknown monitor"),
+    ] {
+        assert!(
+            matches!(answer(&request, &line), Err(ResponseError::NotOffered(_))),
+            "{why}"
+        );
+    }
+    for line in [
+        region("DP-1", 0, 0, -1, 10),
+        region("DP-1", i64::from(i32::MAX) + 1, 0, 10, 10),
+    ] {
+        assert!(matches!(
+            answer(&request, &line),
+            Err(ResponseError::NotJson(_))
+        ));
+    }
+
+    // No region unless the request offers them, and only with monitors.
+    let inside = region("DP-1", 0, 0, 10, 10);
+    let mut no_regions = sample();
+    no_regions.regions = false;
+    assert!(answer(&no_regions, &inside).is_err());
+    let mut windows_only = sample();
+    windows_only.source_types = vec![SourceKind::Window];
+    assert!(answer(&windows_only, &inside).is_err());
+}
+
+#[test]
+fn a_request_without_regions_still_parses() {
+    let mut value: Value = serde_json::from_str(SAMPLE_REQUEST).unwrap();
+    value.as_object_mut().unwrap().remove("regions");
+    let request: Request = serde_json::from_value(value).unwrap();
+    assert!(!request.regions);
+}
+
+#[test]
+fn the_response_schema_bounds_region_edges() {
+    let schema: Value = serde_json::from_str(RESPONSE_SCHEMA).unwrap();
+    let region = schema["properties"]["selections"]["items"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["properties"]["kind"]["const"] == "region")
+        .expect("the schema lists region selections");
+    for edge in ["width", "height"] {
+        assert_eq!(
+            region["properties"][edge]["maximum"],
+            u64::from(MAX_REGION_EDGE)
+        );
+    }
+}

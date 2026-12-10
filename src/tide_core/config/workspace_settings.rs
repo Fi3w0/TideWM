@@ -31,7 +31,10 @@ pub(super) fn parse_workspace_gaps_at(
             );
             continue;
         };
-        gaps.insert(number, pixels);
+        gaps.insert(
+            number,
+            clamp_i32_warn(pixels, GAP_RANGE.0, GAP_RANGE.1, "workspace_gaps"),
+        );
     }
     gaps
 }

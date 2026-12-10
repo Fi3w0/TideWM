@@ -878,13 +878,13 @@ pub(super) fn apply_snap_block(cfg: &mut SnapConfig, body: &[waves::Entry]) {
                 None => tracing::warn!(value, "Expected a list of snap zones, ignoring"),
             },
             "distance" => match value.parse::<i32>() {
-                Ok(value) => cfg.distance = value.clamp(0, 512),
+                Ok(value) => cfg.distance = clamp_i32_warn(value, 0, 512, "snap.distance"),
                 Err(_) => tracing::warn!(value, "Expected snap distance from 0 to 512, ignoring"),
             },
             "gap" => match value.trim() {
                 "workspace" | "inherit" | "auto" => cfg.gap = None,
                 value => match value.parse::<i32>() {
-                    Ok(value) => cfg.gap = Some(value.clamp(0, 256)),
+                    Ok(value) => cfg.gap = Some(clamp_i32_warn(value, 0, 256, "snap.gap")),
                     Err(_) => tracing::warn!(
                         value,
                         "Expected snap gap from 0 to 256 or workspace, ignoring"

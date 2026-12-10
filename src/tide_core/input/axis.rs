@@ -39,6 +39,11 @@ impl Tide {
         // Navigation can move a new client under a stationary mouse.
         // Resolve it before applying its rules or delivering the wheel.
         self.refresh_scroll_pointer_focus();
+        // A wheel bind owns its event; no client and no built-in Mod+wheel
+        // behaviour below hears it.
+        if self.wheel_bind_event::<I>(&event) {
+            return;
+        }
         let source = event.source();
 
         let horizontal_amount = event

@@ -259,7 +259,7 @@ fn picker_ends_the_touch_sequence() {
     let (tx, _rx) = std::sync::mpsc::sync_channel(1);
     fixture
         .state
-        .open_screencast_picker(3, None, None, false, tx);
+        .open_screencast_picker(3, Default::default(), Vec::new(), tx);
     assert!(fixture.state.screencast_picker.is_some());
     let events = fixture.dispatch();
     assert_eq!(
