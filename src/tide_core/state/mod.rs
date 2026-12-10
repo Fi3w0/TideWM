@@ -2,6 +2,7 @@
 
 mod background_effect;
 mod border_pacing;
+mod config_error;
 mod config_reload;
 mod engine_names;
 mod engine_retry;
@@ -262,6 +263,8 @@ pub struct Tide {
     /// `tidectl report`'s quick check can show "config has N warnings"
     /// instead of the user having to reproduce them by saving the file.
     pub(crate) config_warnings: Vec<String>,
+    /// The last reload (or startup load) that failed, until a reload succeeds.
+    pub(crate) config_error: Option<config_error::ConfigError>,
 
     pub config: Config,
     /// Event-driven watches for the main Wave file and its current include

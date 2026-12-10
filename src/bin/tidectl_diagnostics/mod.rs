@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+mod config_check;
 mod nvidia_profile;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -192,47 +193,7 @@ pub fn run_checks(socket_override: Option<&Path>) -> (Vec<Check>, Option<Diagnos
         ));
     }
 
-    // --- Config ------------------------------------------------------------------
-    if let Some(diag) = &diagnostics {
-        let data = &diag.json["data"];
-        let path = data
-            .get("config_path")
-            .and_then(Value::as_str)
-            .unwrap_or("?");
-        let warnings: Vec<String> = data
-            .get("config_warnings")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        if warnings.is_empty() {
-            checks.push(Check::new(
-                "config",
-                Verdict::Pass,
-                format!("{path} parses cleanly"),
-            ));
-        } else {
-            checks.push(Check::new(
-                "config",
-                Verdict::Warn,
-                format!(
-                    "{} warning(s) in {path}: {}",
-                    warnings.len(),
-                    warnings.join("; ")
-                ),
-            ));
-        }
-    } else {
-        checks.push(Check::new(
-            "config",
-            Verdict::Skip,
-            "compositor not running; config state unknown".to_string(),
-        ));
-    }
+    checks.push(config_check::check(diagnostics.as_ref()));
 
     // --- PipeWire ------------------------------------------------------------------
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -943,6 +904,9 @@ pub fn render_report(checks: &[Check], diagnostics: &Option<Diagnostics>, verbos
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        if let Some(error) = config_check::error_line(&diag.json["data"]) {
+            out.push_str(&format!("Config error (last reload failed): {error}\n"));
+        }
         if !warnings.is_empty() {
             out.push_str("Config warnings:\n");
             for warning in warnings {

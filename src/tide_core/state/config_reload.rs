@@ -10,7 +10,7 @@ use crate::{
     toast::{Toast, ToastKind},
 };
 
-use super::Tide;
+use super::{config_error::ConfigError, Tide};
 
 impl Tide {
     pub(super) fn has_lua_handler(&self, name: &str) -> bool {
@@ -172,36 +172,11 @@ impl Tide {
         notices
     }
 
-    /// Switches the running session to the config file at `path` and reloads
-    /// it (`load-config-file`). A file that does not exist, or that fails to
-    /// load, leaves the current configuration and path in place; the usual
-    /// error overlay explains why. Session-only: nothing is written, and a
-    /// restart goes back to the normal path.
-    pub fn load_config_file(&mut self, path: &str) {
-        let Some(target) = crate::config::session_config_path(path) else {
-            tracing::warn!(path, "load-config-file: no such file");
-            return;
-        };
-        let previous = crate::config::set_config_path_override(target.clone());
-        self.reload_config();
-        if !self
-            .config
-            .source_paths
-            .iter()
-            .any(|loaded| loaded == &target)
-        {
-            // The new file did not load, so the old configuration is still
-            // live: keep watching and reloading that one.
-            crate::config::replace_config_path_override(previous);
-            tracing::warn!(path = %target.display(), "load-config-file: keeping the previous config");
-        } else {
-            tracing::info!(path = %target.display(), "Loaded config file for this session");
-        }
-    }
-
-    pub fn reload_config(&mut self) {
+    /// Reloads the config; on failure the previous one stays active and
+    /// the error is returned (and kept in `config_error`).
+    pub(crate) fn try_reload_config(&mut self) -> Result<(), ConfigError> {
         self.sync_tide();
-        match Config::reload_staged(&self.tide) {
+        let outcome = match Config::reload_staged(&self.tide) {
             Ok((staged_lua, mut new_config, mut warnings)) => {
                 let previous_input_device_rules = self.config.input.devices.clone();
                 // Swap the staged runtime in as one transaction: a failed
@@ -595,6 +570,7 @@ impl Tide {
                 if !diff.is_empty() || had_error_overlay || !warnings.is_empty() {
                     self.request_redraw();
                 }
+                Ok(())
             }
             Err(err) => {
                 tracing::warn!(%err, "Failed to reload config, keeping the previous one");
@@ -616,11 +592,14 @@ impl Tide {
                 self.toast = None;
                 self.retile();
                 self.request_redraw();
+                Err(ConfigError::parse(&err))
             }
-        }
+        };
+        self.config_error = outcome.clone().err();
         // Emit on both success and failure: a bar may want to refresh
         // config-derived state either way, and a reload that failed
         // still left the previously-applied config in place.
         self.emit_ipc_event(crate::ipc::IpcEvent::ConfigReloaded);
+        outcome
     }
 }

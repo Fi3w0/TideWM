@@ -2810,7 +2810,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `toggle-keyboard-shortcuts-inhibit` — turn the focused client's shortcuts inhibitor off or back on (VMs, remote desktops). While an inhibitor is active this is the only bind that still fires, so keep it bound
 - `toggle-touchpad` — disable or re-enable every touchpad (physical touchpads only; the choice survives hotplug and config reloads, not a restart). A touchpad whose `input { device "<name>" { } }` block sets `enabled` is skipped, since that value always wins
 - `load-config-file:<path>` — switch this session to another config file and reload it (`tidectl load-config <file>` resolves a relative path first). If the file is missing or fails to load, the current config stays and the error overlay says why. Session-only: nothing is written, and a restart goes back to the normal path (or `-c`). It is as powerful as editing your config, so keep the IPC socket private
-- `reload-config` — re-read the config files now (what the file watcher does automatically); `tidectl reload` is the shorthand
+- `reload-config` — re-read the config files now (what the file watcher does automatically); `tidectl reload` is the shorthand. A reload that fails (a syntax error, a missing include) keeps the previous config, shows the on-screen error panel, and also answers the request with an error: `tidectl reload` prints `tidectl: in file <path> at line <n>: <message>` and exits 1 (so scripts and keybind wrappers can tell), and the same holds for `load-config-file` and `batch`. The failure stays in `tidectl diagnostics` as `config_error` until a later reload succeeds
 - `focus-left` / `focus-right` / `focus-up` / `focus-down` — Classic selects by live screen geometry. Ocean compares the current camera projection, keeps the camera still for a visible neighbor, and glides it to an off-camera neighbor using `ocean.camera_animation_ms`/`camera_sway`; screen pins use their viewport position.
 - `swap-left` / `swap-right` / `swap-up` / `swap-down` — in Scroll, along the strip moves the whole column, across it reorders inside the column
 - `consume-or-expel-left` / `consume-or-expel-right` — Scroll only: a window alone joins the neighbor column on that side; a window sharing a column leaves it for a new column on that side
@@ -3098,6 +3098,7 @@ input seat. Under winit the array contains `winit keyboard` and
 | `depth` | object | The same object the `depth` query returns. |
 | `config_path` | string | Path of the main config file. |
 | `config_warnings` | array of strings | Warnings from the running config parse; empty when clean. |
+| `config_error` | object or `null` | `null` while the running config loaded cleanly. After a failed startup load or reload (TideWM keeps the previous config): `{message, file, line}`, with `file` and `line` `null` when the loader gave no location. A successful reload clears it. |
 | `xwayland_enabled` | bool | The `xwayland { enabled }` setting, not whether XWayland actually started. |
 | `session_lock` | bool | True while the session is locking or locked. |
 | `layer_surfaces` | integer | Mapped layer-shell surfaces across all outputs. |
@@ -3249,7 +3250,7 @@ channel except `screencast-choose`, which only a subscriber that names it receiv
 | `depth-background-changed` | `depth` | The `depth` query object. |
 | `ebb-warning` | `ebb` | The serialized `ebb::Warning`: `code`, `message`, `active`, `first_seen_secs`, `last_seen_secs`, `last_notified_secs`. |
 | `ebb-pressure` | `ebb` | `{source, system_available_bytes, pressure_some_avg10}`; the last two can be `null`. |
-| `config-reloaded` | `config` | `null`. |
+| `config-reloaded` | `config` | `{ok, error}`: `ok` is `false` when the reload failed (the previous config stays active) and `error` is the same `{message, file, line}` object as `config_error` in `diagnostics`; `null` when it worked. Fires after every reload, successful or not. |
 | `layout-changed` | `layout` | `{current_idx, names, codes}`, the same object `keyboard-layouts` returns. |
 | `device-added` | `device` | A `devices` entry after TideWM applies the device configuration. |
 | `device-removed` | `device` | The last `devices` entry for the removed device. |

@@ -336,6 +336,7 @@ impl Tide {
             config,
             config_watcher: None,
             toast: None,
+            config_error: super::config_error::ConfigError::startup(&startup_config_error),
             config_error_overlay: startup_config_error
                 .map(|message| {
                     crate::error_overlay::ConfigErrorOverlay::new(

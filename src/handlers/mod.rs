@@ -525,6 +525,9 @@ mod float_physics_frames_test;
 mod actions_small_test;
 
 #[cfg(test)]
+mod config_reload_error_test;
+
+#[cfg(test)]
 mod engine_reload_retry_test;
 
 #[cfg(test)]

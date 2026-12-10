@@ -670,7 +670,7 @@ impl IpcEvent {
                 "system_available_bytes": system_available_bytes,
                 "pressure_some_avg10": pressure_some_avg10,
             }),
-            IpcEvent::ConfigReloaded => serde_json::Value::Null,
+            IpcEvent::ConfigReloaded => state.config_reloaded_json(),
             IpcEvent::ScreencastStarted { data }
             | IpcEvent::ScreencastStopped { data }
             | IpcEvent::ScreencastChanged { data } => data.clone(),
@@ -1415,6 +1415,10 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
             state.close_overview();
             return Ok(());
         }
+        config::Action::ReloadConfig => {
+            return state.try_reload_config().map_err(|e| e.to_string())
+        }
+        config::Action::LoadConfigFile(path) => return state.load_config_file(&path),
         _ => {}
     }
     if let config::Action::SetEngine(target) = action {
@@ -1825,6 +1829,7 @@ fn diagnostics_json(state: &Tide) -> serde_json::Value {
         "depth": depth_json(state),
         "config_path": crate::config::Config::path(),
         "config_warnings": state.config_warnings,
+        "config_error": state.config_error_json(),
         "xwayland_enabled": state.config.xwayland.enabled,
         "session_lock": !matches!(state.session_lock, crate::tide_core::state::SessionLock::Unlocked),
         "layer_surfaces": layer_surfaces,
