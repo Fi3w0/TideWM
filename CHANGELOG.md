@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- TideWM no longer runs out of file descriptors with around a hundred clients open (which dropped clients and disconnected the shell and wallpapers): it raises its open-file limit at startup, programs it starts keep the usual limit, and `tidectl perf` and `tidectl doctor` show descriptor usage.
 - Classic no longer keeps resizing windows forever when their minimum sizes cannot all fit on the workspace; crowded workspaces settle in a couple of rounds.
 - Idle Firefox tabs and the live overview no longer make TideWM draw empty frames, an animated border wakes TideWM once per border step instead of twice, and an animated Depth artwork repaints only the outputs that show it.
 - Screen sharing can stream several sources at once when an app asks, and a chooser can share a region of a monitor (`screencast { chooser_regions = true }`, off by default so single-monitor shares still pick the monitor without asking). The portal backend now speaks ScreenCast version 6.
