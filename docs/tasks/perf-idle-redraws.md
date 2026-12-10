@@ -51,3 +51,111 @@ Evidence: `.hermes/worklogs/perf-2026-12-07/`.
   abyssal-panel 36, kitty 23 (unaligned). DP-4 186 fps: spotify 183/s; Fi3w0's
   config has no `max_fps` rule yet. 15.9% of a core, 83 MiB PSS. Follow-up:
   check why the Abyssal panel commits 36/s when idle.
+- 2026-12-10 hardware audit (Antigravity, native 0.92.63) queued three items
+  here: (a) ~100 maintenance wakes/s for a 60 fps border, (b) live overview
+  at ~25.8 empty frames/s from an off-workspace Firefox, (c) the Next #1
+  remainder. Branch `wip/pacing` (session 2026-12-10c).
+
+## 2026-12-10 findings
+
+- (a) Root cause confirmed: a due border step armed the timer for one
+  retrace (`maintenance_delay`, `output.period`), only to learn the next
+  step's deadline and re-arm. Two wakes per step. A due paced step also made
+  `output_has_active_animation` true, so the timer could not tell a
+  border-only output from one with a full-rate chain. Reproduced in a fixture
+  simulation of the native timer: 120 wakes for 60 border frames.
+- (b) Root cause: Firefox's refresh driver commits `wl_surface.frame` +
+  `commit` with no buffer and no damage on every callback (seen with
+  `WAYLAND_DEBUG` in nested). Each commit requested a redraw of every output
+  showing the window; the damage tracker found nothing, so the output drew an
+  empty frame only to answer the callback. In the overview the card's
+  `live_fps` throttle (30) paced the loop at ~26/s. The same loop drives the
+  desktop empty frames (13.7% of DP-4 frames in the audit's daily session).
+- (c) The maintenance timer cadence was already per output (1 s idle) since
+  the 2026-12-07 work. Remaining global repaint found: an animated Depth
+  `look = image` artwork frame called `request_redraw()` for every output.
+  `refresh_space` still runs once per rendered frame of any output (render
+  paths), which is per frame of the animating output, not a timer cadence.
+
+## What changed (wip/pacing)
+
+1. `perf: log each nested frame's submit result at trace level`
+   (`winit.rs`, "Nested frame finished", for nested frame counts).
+2. `perf: wake the maintenance timer once per paced border step`:
+   `border_step_delay` returns `BorderWake { delay, next_step }`; a due step
+   sleeps until the step boundary after now. The timer's sample uses
+   `output_animates_besides_paced_borders`. Test:
+   `border_only_output_wakes_the_timer_once_per_step` (fails on the old code
+   with 120 wakes / 60 frames).
+3. `perf: answer commits that change nothing without a frame`: new
+   `state/frame_only_commit.rs` fingerprints the window's surface tree after
+   each commit (commit counter, size, scale, transform, viewport, subsurface
+   offset and order, opaque region, alpha multiplier, blur region, window
+   geometry). An unchanged commit skips the redraw and holds its callbacks on
+   the `frame_cap` timer (`hold_frame_request`), one retrace or one card slot
+   after the last answer. Presentation feedback and FIFO barriers keep the
+   old path. Tests: `frame_only_commit_test.rs` (desktop and overview card).
+4. `perf: repaint only outputs that show the Depth artwork`: new
+   `state/depth_artwork.rs`; artwork frames request only outputs whose scene
+   holds a sleeping window.
+
+## Verification (2026-12-10)
+
+Gates: archcheck ok, fmt ok, clippy ok, tests 2145 + 122 + 19 + 9 passed.
+
+Nested (debug build, winit-0 at 144 Hz, Firefox on a page with an idle
+`requestAnimationFrame` loop, frames/s from the trace line, 5 s windows):
+
+| Phase | before | after |
+| --- | --- | --- |
+| ws1, Firefox visible | 71 | 0 |
+| ws9, empty | 0 | 0 |
+| overview rows (Firefox card) | 30 | 0 |
+| overview spread | 30 | 0 |
+| ws1 + `border.animate`, 60 fps | 72 | 60 |
+| overview rows + animated border | 60 | 60 |
+
+Firefox still gets ~140 callbacks/s on ws1 (144 Hz) and 30/s as an overview
+card, now with no frames. Live content still redraws: a Firefox CSS
+animation at 71 fps (30 as a card), mpv `testsrc` at 30 fps on the desktop
+and as a card (screenshots differ). The animated border still animates
+(screenshots differ). Only WARNs: D-Bus names held by the live session.
+
+Not verified natively: maintenance wakes/s (udev only; nested has no
+maintenance timer), DP-4 empty frames/s, the Depth artwork scoping on two
+monitors. Native check for Fi3w0 after relog: `tidectl perf -w 5 --json`
+with a 60 fps animated border alone on DP-4 (expect `native_maintenance`
+ticks about equal to DP-4 frames, not double), then the overview rows from
+an empty workspace with Firefox on ws1 (expect empty frames ~0/s).
+
+## Open
+
+- Layer surfaces still redraw on every commit. If Abyssal's panel (36
+  commits/s idle on 2026-12-08) is doing frame-only commits, the same hold
+  would need a layer variant of the callback timer.
+- Spotify/Chromium at ~183 commits/s on DP-4: native check whether those are
+  frame-only commits (then fixed here) or real buffers (client side).
+
+## Changelog draft
+
+- CHANGELOG.md: Idle Firefox tabs and the live overview no longer make
+  TideWM draw empty frames, and an animated border wakes TideWM once per
+  border step instead of twice.
+- DEV_CHANGELOG.md: The udev maintenance timer slept one retrace after a
+  due `border.animation_fps` step, only to learn the next deadline: two wakes
+  per step (~100/s for a 60 fps border on 180 Hz). `border_step_delay` now
+  returns `BorderWake { delay, next_step }` and a due step sleeps until the
+  boundary after now; the timer samples `output_animates_besides_paced_borders`
+  so a due paced step no longer looks like a full-rate chain. Commits that
+  change nothing the renderer reads (new `state/frame_only_commit.rs`: per
+  surface commit counter, size, scale, transform, viewport, subsurface offset
+  and order, opaque region, alpha multiplier, blur region, plus window
+  geometry) no longer request a redraw; their frame callbacks are held on the
+  `frame_cap` timer (`hold_frame_request`, not before one retrace or one
+  overview card slot after the last answer) and answered without a render.
+  Presentation feedback and FIFO barriers keep the render path. This removes
+  the live overview's ~26 empty frames/s from an off-workspace Firefox and
+  Firefox's empty frames on the desktop. `frame_cap_fire` skips windows with
+  no pending callbacks. Animated Depth artwork frames now request only
+  outputs with a sleeping window (`state/depth_artwork.rs`). Nested
+  "Nested frame finished" trace line for frame counts.
