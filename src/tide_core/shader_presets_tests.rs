@@ -53,7 +53,7 @@ fn definition_block_swaps_only_the_last_file() {
     let acrylic = preset("acrylic").unwrap();
     let block = definition_block("mine", acrylic, Some("shaders/mine.frag"));
     assert!(block.starts_with("shader mine {\n"));
-    assert!(block.contains("file = \"preset:blur-h.frag\""));
+    assert!(block.contains("file = \"preset:gauss-h.frag\""));
     assert!(block.contains("file = \"shaders/mine.frag\""));
     assert!(!block.contains("preset:acrylic.frag"));
 }

@@ -28,6 +28,14 @@ pub const FILES: &[(&str, &str)] = &[
         include_str!("../../share/shaders/edge-mix.frag"),
     ),
     (
+        "gauss-h.frag",
+        include_str!("../../share/shaders/gauss-h.frag"),
+    ),
+    (
+        "gauss-v.frag",
+        include_str!("../../share/shaders/gauss-v.frag"),
+    ),
+    (
         "gradient-tint.frag",
         include_str!("../../share/shaders/gradient-tint.frag"),
     ),
@@ -62,72 +70,72 @@ pub struct Preset {
     pub stages: &'static [PresetStage],
 }
 
-const BLUR_H: &str = "blur-h.frag";
-const BLUR_V: &str = "blur-v.frag";
+const GAUSS_H: &str = "gauss-h.frag";
+const GAUSS_V: &str = "gauss-v.frag";
 
 pub const PRESETS: &[Preset] = &[
     Preset {
         name: "acrylic",
-        summary: "blur, a dark tint, boosted color and fine grain",
-        render_scale: Some("4"),
+        summary: "light blur, a faint neutral tint and fine grain",
+        render_scale: None,
         stages: &[
             PresetStage {
-                file: BLUR_H,
-                params: &[("radius", "3")],
+                file: GAUSS_H,
+                params: &[("sigma", "2.0")],
             },
             PresetStage {
-                file: BLUR_V,
-                params: &[("radius", "3")],
+                file: GAUSS_V,
+                params: &[("sigma", "2.0")],
             },
             PresetStage {
                 file: "acrylic.frag",
                 params: &[
-                    ("tint_color", "\"#1B2433\""),
-                    ("tint_strength", "0.25"),
-                    ("saturation", "1.25"),
-                    ("grain", "0.04"),
+                    ("tint_color", "\"#20262E\""),
+                    ("tint_strength", "0.10"),
+                    ("saturation", "1.15"),
+                    ("grain", "0.03"),
                 ],
             },
         ],
     },
     Preset {
         name: "tinted-frost",
-        summary: "blur pulled toward one color",
-        render_scale: Some("4"),
+        summary: "strong frosted blur with a clear color cast",
+        render_scale: Some("3"),
         stages: &[
             PresetStage {
-                file: BLUR_H,
-                params: &[("radius", "3")],
+                file: GAUSS_H,
+                params: &[("sigma", "2.5")],
             },
             PresetStage {
-                file: BLUR_V,
-                params: &[("radius", "3")],
+                file: GAUSS_V,
+                params: &[("sigma", "2.5")],
             },
             PresetStage {
                 file: "tint.frag",
-                params: &[("strength", "0.3"), ("tint_color", "\"#88CCFF\"")],
+                params: &[("strength", "0.28"), ("tint_color", "\"#6FD6C0\"")],
             },
         ],
     },
     Preset {
         name: "gradient-tint",
-        summary: "light blur under a two-color gradient wash",
-        render_scale: Some("4"),
+        summary: "nearly sharp backdrop under a two-color gradient wash",
+        render_scale: None,
         stages: &[
             PresetStage {
-                file: BLUR_H,
-                params: &[("radius", "2")],
+                file: GAUSS_H,
+                params: &[("sigma", "1.0")],
             },
             PresetStage {
-                file: BLUR_V,
-                params: &[("radius", "2")],
+                file: GAUSS_V,
+                params: &[("sigma", "1.0")],
             },
             PresetStage {
                 file: "gradient-tint.frag",
                 params: &[
-                    ("top_color", "\"#5AA9FF\""),
-                    ("bottom_color", "\"#B86CFF\""),
-                    ("strength", "0.35"),
+                    ("top_color", "\"#FF5FA8\""),
+                    ("bottom_color", "\"#3F8CFF\""),
+                    ("strength", "0.34"),
                     ("angle", "0"),
                 ],
             },
