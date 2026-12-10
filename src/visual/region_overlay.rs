@@ -56,7 +56,7 @@ const LABEL_RADIUS: f32 = 8.0;
 /// Gap between the rectangle and its label.
 const LABEL_GAP: i32 = 8;
 /// Distance from the top of the output to the requester's chip.
-const CAPTION_TOP: i32 = 28;
+pub(super) const CAPTION_TOP: i32 = 28;
 /// Widest label text kept, in logical pixels.
 const LABEL_MAX_TEXT: i32 = 320;
 
@@ -86,13 +86,25 @@ fn label_text(logical: Size<i32, Logical>, stream: Option<(i32, i32)>) -> String
 }
 
 /// The label drawn for one text at one scale.
-struct Label {
+pub(super) struct Label {
     text: String,
     scale: f64,
     size: (i32, i32),
     /// The buffer's size in pixels.
     pixels: (i32, i32),
     buffer: MemoryRenderBuffer,
+}
+
+impl Label {
+    /// Whether this label is the one for `text` at scale `k`.
+    pub(super) fn is(&self, text: &str, k: f64) -> bool {
+        self.text == text && self.scale == k
+    }
+
+    /// The label's logical size.
+    pub(super) fn size(&self) -> (i32, i32) {
+        self.size
+    }
 }
 
 /// Buffers kept across frames, so damage tracking sees the same elements.
@@ -228,7 +240,7 @@ impl RegionOverlay {
 }
 
 /// `label` drawn with its top-left corner at the logical point `at`.
-fn chip_element(
+pub(super) fn chip_element(
     renderer: &mut GlesRenderer,
     label: &Label,
     k: f64,
@@ -269,7 +281,7 @@ fn solid(
 
 /// The size chip for `text` at scale `k`: the picker panel's fill inside
 /// its 1 px hairline, the text centred.
-fn draw_label(text: String, k: f64) -> Label {
+pub(super) fn draw_label(text: String, k: f64) -> Label {
     let font = crate::toast::font();
     let text_px = crate::text::line_width(
         font,

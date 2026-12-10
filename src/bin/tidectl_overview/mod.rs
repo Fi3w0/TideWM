@@ -48,13 +48,22 @@ pub fn print_overview(data: &Value) {
         println!("{schematic}{note}");
         return;
     }
-    println!(
-        "{} {} on {} (workspace {})",
-        data["mode"].as_str().unwrap_or("rows"),
-        data["phase"].as_str().unwrap_or("open"),
-        data["output"].as_str().unwrap_or("?"),
-        data["workspace"]
-    );
+    if data["mode"].as_str() == Some("ocean") {
+        let matches = data["matches"].as_array().map_or(0, Vec::len);
+        println!(
+            "ocean open on {}, query \"{}\", {matches} matching",
+            data["output"].as_str().unwrap_or("?"),
+            data["query"].as_str().unwrap_or("")
+        );
+    } else {
+        println!(
+            "{} {} on {} (workspace {})",
+            data["mode"].as_str().unwrap_or("rows"),
+            data["phase"].as_str().unwrap_or("open"),
+            data["output"].as_str().unwrap_or("?"),
+            data["workspace"]
+        );
+    }
     match data["selected"].as_u64() {
         Some(id) => println!("selected window {id}"),
         None => println!("no window selected"),

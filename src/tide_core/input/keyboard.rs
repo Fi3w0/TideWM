@@ -330,7 +330,7 @@ impl Tide {
                 // The portal picker and the live overview are compositor-owned
                 // modal UI: while open, no plain key leaks into the client
                 // underneath. Chords with Ctrl, Alt or Logo fall through.
-                if data.modal_key(keysym, modifiers) {
+                if data.modal_key(handle.raw_code().raw(), keysym, latin_keysym, modifiers) {
                     return FilterResult::Intercept(());
                 }
 

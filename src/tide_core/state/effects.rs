@@ -54,15 +54,11 @@ impl Tide {
                 .region_overlay
                 .elements(renderer, &view, &self.config.region_picker);
         }
+        #[cfg_attr(not(feature = "screencast"), allow(unused_mut))]
+        let mut elements = self.ocean_overview_chip_elements(output, renderer);
         #[cfg(feature = "screencast")]
-        {
-            self.screencast_picker_frame(output, renderer)
-        }
-        #[cfg(not(feature = "screencast"))]
-        {
-            let _ = (output, renderer);
-            Vec::new()
-        }
+        elements.extend(self.screencast_picker_frame(output, renderer));
+        elements
     }
 
     /// `refresh_scroll_pointer_focus` before a button, except under the
@@ -600,6 +596,7 @@ impl Tide {
     pub(super) fn borders_possible(&self) -> bool {
         self.config.border.enabled
             || self.live_overview.is_some()
+            || self.ocean_overview.is_some()
             || self.config.window_rules.iter().any(|rule| {
                 rule.border
                     .as_ref()

@@ -57,10 +57,11 @@ impl Tide {
         target: KeyboardFocusTarget,
     ) -> KeyboardFocusTarget {
         let open = matches!(self.session_lock, SessionLock::Unlocked)
-            && self
-                .live_overview
-                .as_ref()
-                .is_some_and(|overview| !overview.closing);
+            && (self.ocean_overview.is_some()
+                || self
+                    .live_overview
+                    .as_ref()
+                    .is_some_and(|overview| !overview.closing));
         match target {
             KeyboardFocusTarget::Layer(_) if open => KeyboardFocusTarget::None,
             other => other,

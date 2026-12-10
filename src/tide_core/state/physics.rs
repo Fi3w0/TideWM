@@ -1085,6 +1085,7 @@ impl Tide {
     /// needed even when no client or input event produced damage.
     pub fn has_active_animation(&mut self) -> bool {
         self.tick_live_overview();
+        self.tick_ocean_overview();
         let tab_switch_active = self.prune_tab_switches();
         // Completion cleanup must not depend on an output actually being
         // rendered. A DPMS-off/minimized output can skip its frame path;

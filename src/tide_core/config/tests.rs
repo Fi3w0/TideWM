@@ -2267,6 +2267,25 @@ fn ocean_direct_manipulation_and_reload_card_are_user_configurable() {
 }
 
 #[test]
+fn ocean_overview_block_parses_inside_the_ocean_block_and_defaults_otherwise() {
+    let entries = wave_entries(
+        "ocean {\n\
+             camera_step = 600\n\
+             overview {\n\
+                 dim = 0.25\n\
+                 padding = 12\n\
+             }\n\
+         }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert_eq!(config.ocean.camera_step, 600);
+    assert_eq!(config.ocean.overview.dim, 0.25);
+    assert_eq!(config.ocean.overview.padding, 12);
+    let defaults = parse_default_config();
+    assert_eq!(defaults.ocean.overview, Default::default());
+}
+
+#[test]
 fn old_ocean_snap_distance_key_is_ignored_without_failing_the_load() {
     let entries = wave_entries(
         "ocean {\n\

@@ -20,6 +20,8 @@ mod hidden_capture_test;
 mod hold_bind_test;
 #[path = "modal_order_test.rs"]
 mod modal_order_test;
+#[path = "ocean_overview_test.rs"]
+mod ocean_overview_test;
 #[path = "overview_crop_test.rs"]
 mod overview_crop_test;
 #[path = "overview_keyboard_test.rs"]

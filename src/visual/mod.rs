@@ -27,6 +27,7 @@ mod font_fallback;
 pub(crate) mod frost_glass;
 pub(crate) mod minimap;
 pub(crate) mod ocean_canvas;
+pub(crate) mod ocean_chip;
 mod outline_raster;
 pub(crate) mod output_shader;
 pub(crate) mod overview;

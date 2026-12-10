@@ -1450,6 +1450,9 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
         config::Action::PickRegion => {
             return state.begin_action_region_pick().map_err(str::to_string)
         }
+        config::Action::OceanOverview => {
+            return state.toggle_ocean_overview().map_err(str::to_string)
+        }
         config::Action::ReloadConfig => {
             return state.try_reload_config().map_err(|e| e.to_string())
         }

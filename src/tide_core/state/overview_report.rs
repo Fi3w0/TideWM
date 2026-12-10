@@ -13,6 +13,9 @@ impl Tide {
     /// window id the keyboard would pick, `rows` lists each workspace row with
     /// the ids of the windows its cards show.
     pub(crate) fn overview_report(&self) -> Value {
+        if let Some(report) = self.ocean_overview_report() {
+            return report;
+        }
         let base = json!({
             "live": self.config.overview.live,
             "supported": self.live_overview_supported(),
