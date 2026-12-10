@@ -13,7 +13,7 @@ use smithay::{
 };
 
 const CONFIG: &str = "engine = ocean\nwelcome_hint = false\nwater_effects = false\ngaps = 8\n\
-    animations {\n enabled = false\n}\nocean {\n camera_animation_ms = 0\n}\n\
+    animations {\n enabled = false\n}\nocean {\n camera_animation_ms = 0\n placement = reef\n}\n\
     rule {\n app_id = a\n output = A\n}\n";
 
 fn map(f: &mut Fixture) -> WlSurface {
