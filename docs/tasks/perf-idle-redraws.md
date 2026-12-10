@@ -128,6 +128,29 @@ with a 60 fps animated border alone on DP-4 (expect `native_maintenance`
 ticks about equal to DP-4 frames, not double), then the overview rows from
 an empty workspace with Firefox on ws1 (expect empty frames ~0/s).
 
+## Review fixes (2026-12-10)
+
+- A frame-only hold on a dark output (DPMS off) or with the udev session
+  paused is not answered: before, no render answered callbacks there, and
+  the timer would have woken TideWM at refresh rate all night for an idle
+  Firefox. `output_shows_frames` (power on, session active) gates both the
+  hold and `frame_cap_fire`. Test:
+  `dark_outputs_and_a_paused_session_answer_no_frame_only_commits`.
+- `CompositorHandler::destroyed` calls `frame_cap_forget`, since frame-only
+  holds record `last_sent` for windows no `max_fps` rule caps and nothing
+  else swept them. Test: `a_destroyed_window_leaves_no_frame_cap_entry`.
+- Firefox callback rate: nested, its refresh driver now gets ~140
+  callbacks/s on the 144 Hz nested output (refresh-paced), up from ~71. The
+  71 was a nested artifact (winit renders on its host tick, and each commit
+  landed after the tick, so every other tick answered). Natively it already
+  ran at refresh rate before this change (firefox-bin 189 to 211 commits/s
+  on the 180 Hz DP-4, 2026-12-08 and the audit). One callback per refresh
+  for a visible surface is standard: niri answers callbacks on every redraw
+  and on its estimated-VBlank timer after an empty frame, and KWin schedules
+  a repaint for a commit with a frame callback and sends callbacks per
+  repaint. So Firefox's own CPU should not change natively; nested it may
+  show about twice the refresh-driver ticks.
+
 ## Open
 
 - Layer surfaces still redraw on every commit. If Abyssal's panel (36
