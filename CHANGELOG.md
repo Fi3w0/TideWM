@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Switching to Classic (or between Classic and Ocean) with many windows on one workspace no longer stalls: 100 windows switch in well under a millisecond of layout time.
 - Key binds gain flags: `:release` fires when the key comes up (for Alt+Tab style switchers; a modifier trigger like `Alt_L:release` ignores other held modifiers), `:locked` works on the lock screen (off unless set), `:repeat` repeats while held, and `:cooldown=<ms>` limits how often a bind fires. New wheel binds (`$mod+WheelUp` and friends). Windows report `focus_time_ms`.
 - New actions: `move-window-to` and `resize-window-to` place a floating window at exact pixels, `kill-window` and `signal-window` signal a window's own process, `set-urgent`, `unset-urgent` and `toggle-urgent` mark a window urgent by id, `focus-monitor-next`, `focus-monitor-previous` and `focus-monitor-last` step through monitors, and `move-to-workspace-follow` moves a window and follows it (the pointer comes along to another monitor). All work from binds and `tidectl`, and over IPC they say why they refused.
 - TideWM now answers Screenshot and colour-picker portal requests itself (`screencast` feature): screenshots join all outputs into one PNG, and the colour picker returns the pixel under a left click. Sandboxed apps get a screenshot only when the portal permission store already allowed it; interactive requests from them are refused until a confirmation dialog exists.
