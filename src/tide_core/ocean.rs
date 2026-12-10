@@ -243,6 +243,10 @@ pub struct OceanSpace {
     /// entry) and pruned by `remove`, which shifts every later slot down
     /// to fill the gap rather than leaving a hole.
     app_order: Vec<WlSurface>,
+    /// Free windows `placement = beside` opened (not floated by the user).
+    /// Migration to Classic or Scroll tiles them instead of piling them up
+    /// as overlapping floats. See `ocean/beside.rs`.
+    placed: HashSet<WlSurface>,
 }
 
 /// Upper bound for one reef edge. Neighbor clearance usually caps growth
@@ -339,6 +343,7 @@ impl OceanSpace {
             drag_override: None,
             drag_hint: None,
             app_order: Vec::new(),
+            placed: HashSet::new(),
         }
     }
 
@@ -863,6 +868,7 @@ impl OceanSpace {
         self.attached_sizes.remove(surface);
         self.floating_stack.retain(|candidate| candidate != surface);
         self.screen_pins.remove(surface);
+        self.placed.remove(surface);
         self.app_order.retain(|candidate| candidate != surface);
         if self
             .drag_override
@@ -1344,6 +1350,7 @@ impl OceanSpace {
             return false;
         };
         let attached_size = rect.size;
+        self.placed.remove(surface);
         self.floating_stack.retain(|candidate| candidate != surface);
         self.screen_pins.remove(surface);
         self.insert(output, viewport, window, target);

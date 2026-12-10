@@ -13,6 +13,19 @@ use super::{
 use crate::config::SplitBias;
 
 impl OceanSpace {
+    /// Remembers that `placement = beside` opened `surface`, so migration to
+    /// Classic or Scroll tiles it rather than keeping it a float.
+    pub(crate) fn mark_placed(&mut self, surface: &WlSurface) {
+        self.placed.insert(surface.clone());
+    }
+
+    /// Hands the migration the windows opened by `placement = beside` that
+    /// are still free, and forgets them.
+    #[allow(clippy::mutable_key_type)]
+    pub(crate) fn take_placed(&mut self) -> std::collections::HashSet<WlSurface> {
+        std::mem::take(&mut self.placed)
+    }
+
     /// Maps `window` as a free window of `size` beside `anchor`, the focused
     /// window, or at the viewport centre without one. Only the new window is
     /// placed: no reef is touched and no neighbour moves or shrinks, so the

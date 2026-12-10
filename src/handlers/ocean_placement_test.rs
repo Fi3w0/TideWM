@@ -96,6 +96,16 @@ fn beside_opens_free_windows_next_to_focus_and_moves_nothing() {
             "window {n} is off screen"
         );
     }
+    // The row wraps: the view holds two windows across, so there are rows.
+    let mut ys: Vec<i32> = placed.iter().map(|(_, r)| r.loc.y).collect();
+    ys.sort_unstable();
+    ys.dedup();
+    assert!(ys.len() >= 4, "windows did not wrap into rows: {ys:?}");
+    assert_eq!(
+        placed[2].1.loc.x, placed[0].1.loc.x,
+        "a new row starts left"
+    );
+    assert_eq!(placed[2].1.loc.y, placed[0].1.loc.y + 300 + GAP);
     println!("beside placement checked");
 }
 
@@ -250,12 +260,12 @@ fn the_camera_moves_only_when_the_new_window_would_be_off_screen() {
 }
 
 #[test]
-fn a_free_fullscreen_window_keeps_its_output_through_classic() {
+fn a_placed_fullscreen_window_keeps_its_output_through_classic() {
     let config = config(" shared_canvas = true", "");
     let config = format!("{config}rule {{\n app_id = b\n output = B\n}}\n");
     if run_isolated_in(
         module_path!(),
-        "a_free_fullscreen_window_keeps_its_output_through_classic",
+        "a_placed_fullscreen_window_keeps_its_output_through_classic",
         &config,
         "free fullscreen checked",
     ) {
@@ -287,14 +297,123 @@ fn a_free_fullscreen_window_keeps_its_output_through_classic() {
             .map(|entry| entry.output.as_str()),
         Some("B")
     );
-    assert_eq!(
+    // A placed window tiles in Classic, on the output it was fullscreen on.
+    assert_eq!(f.state.spatial.workspaces.layout.output_of(&b), Some("B"));
+    println!("free fullscreen checked");
+}
+
+#[test]
+fn a_huge_minimum_size_cannot_overflow_the_world() {
+    if run_isolated_in(
+        module_path!(),
+        "a_huge_minimum_size_cannot_overflow_the_world",
+        &config("", ""),
+        "huge minimum checked",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let output = f.state.output_by_name("A").unwrap();
+    let viewport = f.state.space.output_geometry(&output).unwrap().size;
+    let (_, first) = map(&mut f, (400, 300));
+    // xdg_toplevel.set_min_size(i32::MAX, i32::MAX) before the first commit.
+    let id = f.window_with("a", None, (400, 300), |f, id| {
+        f.request(id + 2, 8, &[i32::MAX as u32, i32::MAX as u32], &[]);
+    });
+    let huge = f.surface(id);
+    let huge_rect = rect(&f, &huge);
+    assert!(
+        huge_rect.size.w <= viewport.w.max(16_384) && huge_rect.size.h <= viewport.h.max(16_384)
+    );
+    assert!(huge_rect.size.w >= 1 && huge_rect.size.h >= 1);
+    assert!(huge_rect.loc.x.checked_add(huge_rect.size.w).is_some());
+    assert!(huge_rect.loc.y.checked_add(huge_rect.size.h).is_some());
+    assert!(!huge_rect.overlaps(rect(&f, &first)));
+    // A window much larger than the output is capped to it as well.
+    let big = f.window("a", None, (30_000, 20_000));
+    let big = f.surface(big);
+    let big_rect = rect(&f, &big);
+    assert!(
+        big_rect.size.w <= viewport.w && big_rect.size.h <= viewport.h,
+        "{big_rect:?}"
+    );
+    println!("huge minimum checked");
+}
+
+const FLOAT_RULE: &str = "rule {\n app_id = flt\n output = A\n float = true\n}\n";
+
+/// Ocean to `target` with several placed windows and one the user floated:
+/// the placed ones tile, the float stays a float, and back in Ocean nothing
+/// overlaps.
+fn migrate_placed_windows(target: SpatialEngine) {
+    let mut f = two_output_fixture();
+    let placed: Vec<WlSurface> = (0..6).map(|_| map(&mut f, (300, 200)).1).collect();
+    let floated = f.window("flt", None, (300, 200));
+    let floated = f.surface(floated);
+    assert!(placed
+        .iter()
+        .all(|s| f.state.spatial.ocean.floating_rect(s).is_some()));
+    assert!(f.state.migrate_spatial_engine(target));
+    f.dispatch();
+    let layout = &f.state.spatial.workspaces.layout;
+    for surface in &placed {
+        assert!(layout.contains(surface), "a placed window stayed a float");
+        assert_eq!(layout.output_of(surface), Some("A"));
+        assert!(!f
+            .state
+            .spatial
+            .workspaces
+            .floating_workspace
+            .contains_key(surface));
+    }
+    assert!(
         f.state
             .spatial
             .workspaces
             .floating_workspace
-            .get(&b)
-            .map(|tag| tag.output.as_str()),
-        Some("B")
+            .contains_key(&floated),
+        "a float the user asked for must stay a float"
     );
-    println!("free fullscreen checked");
+    if target == SpatialEngine::Classic {
+        // The tree slots, not the fixture clients' fixed-size buffers.
+        let rects: Vec<_> = placed
+            .iter()
+            .map(|s| f.state.tiled_rect_for_surface(s).expect("a tile slot"))
+            .collect();
+        assert_disjoint(&rects);
+    }
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Ocean));
+    f.dispatch();
+    let (_, extra) = map(&mut f, (300, 200));
+    let rects: Vec<_> = placed.iter().chain([&extra]).map(|s| rect(&f, s)).collect();
+    assert_disjoint(&rects);
+    assert!(f.state.spatial.ocean.floating_rect(&floated).is_some());
+}
+
+#[test]
+fn placed_windows_tile_when_ocean_becomes_classic() {
+    if run_isolated_in(
+        module_path!(),
+        "placed_windows_tile_when_ocean_becomes_classic",
+        &config("", FLOAT_RULE),
+        "classic migration checked",
+    ) {
+        return;
+    }
+    migrate_placed_windows(SpatialEngine::Classic);
+    println!("classic migration checked");
+}
+
+#[test]
+fn placed_windows_tile_when_ocean_becomes_scroll() {
+    if run_isolated_in(
+        module_path!(),
+        "placed_windows_tile_when_ocean_becomes_scroll",
+        &config("", FLOAT_RULE),
+        "scroll migration checked",
+    ) {
+        return;
+    }
+    migrate_placed_windows(SpatialEngine::Scroll);
+    println!("scroll migration checked");
 }

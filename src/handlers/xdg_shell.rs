@@ -1381,7 +1381,16 @@ impl Tide {
             // `placement = beside` opens a free window next to the focused
             // one; an explicit `tile` rule or `placement = reef` tiles it.
             if self.config.ocean.places_beside() && !rule.tile && !rule.pseudo_tile {
-                self.place_ocean_beside(surface, window, &output, viewport, focused.as_ref());
+                let floated_by_rule =
+                    rule.float || rule.pin || rule.maximize || implicit_float || flutter_float;
+                self.place_ocean_beside(
+                    surface,
+                    window,
+                    &output,
+                    viewport,
+                    focused.as_ref(),
+                    floated_by_rule,
+                );
             } else {
                 self.spatial
                     .ocean
