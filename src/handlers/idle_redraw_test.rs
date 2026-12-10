@@ -101,7 +101,7 @@ fn ocean_idle_desktop_requests_no_redraw() {
 
 #[test]
 fn ocean_currents_run_for_ocean_floating_windows() {
-    let config = "engine = ocean\nwelcome_hint = false\nwater_effects = true\ncurrents {\n enabled = true\n strength = 1.0\n}\nanimations {\n enabled = false\n}\n";
+    let config = "engine = ocean\nwelcome_hint = false\nwater_effects = true\ncurrents {\n enabled = true\n strength = 1.0\n}\nanimations {\n enabled = false\n}\nocean {\n placement = reef\n}\n";
     if run_isolated(
         "TIDEWM_OCEAN_CURRENTS_CHILD",
         concat!(
@@ -155,7 +155,7 @@ fn ocean_currents_run_for_ocean_floating_windows() {
 /// spin until the glide ends.
 #[test]
 fn camera_glide_does_not_rewake_a_settling_floater() {
-    let config = "engine = ocean\nwelcome_hint = false\nwater_effects = true\ngaps = 0\ncurrents {\n enabled = false\n}\nbuoyancy {\n enabled = true\n default_weight = 1.0\n settle = 5000ms\n}\nanimations {\n enabled = false\n}\n";
+    let config = "engine = ocean\nwelcome_hint = false\nwater_effects = true\ngaps = 0\ncurrents {\n enabled = false\n}\nbuoyancy {\n enabled = true\n default_weight = 1.0\n settle = 5000ms\n}\nanimations {\n enabled = false\n}\nocean {\n placement = reef\n}\n";
     if run_isolated(
         "TIDEWM_BUOYANCY_GLIDE_CHILD",
         concat!(

@@ -24,6 +24,9 @@ use crate::{
     placement::{PlacedWindow, PlacementKind},
 };
 
+mod beside;
+mod place;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct OceanPoint {
     pub x: f64,
