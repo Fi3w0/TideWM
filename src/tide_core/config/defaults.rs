@@ -190,7 +190,10 @@ bind $mod+Alt+Right  { ocean-pan-right }
 bind $mod+Alt+Up  { ocean-pan-up }
 bind $mod+Alt+Down  { ocean-pan-down }
 bind $mod+Alt+Equal  { ocean-zoom-in }
+bind $mod+Alt+plus  { ocean-zoom-in }
+bind $mod+Alt+KP_Add  { ocean-zoom-in }
 bind $mod+Alt+Minus  { ocean-zoom-out }
+bind $mod+Alt+KP_Subtract  { ocean-zoom-out }
 bind $mod+Alt+0  { ocean-zoom-reset }
 bind $mod+Alt+A  { ocean-fit-all }
 bind $mod+Alt+F  { ocean-frame-window }

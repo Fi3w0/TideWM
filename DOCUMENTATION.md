@@ -2972,9 +2972,8 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `ocean-surface-window` (alias `surface-window`) — place the focused window at world Y=0 and center the camera on it; a tiled window becomes a floater first and a screen pin is removed. Does nothing without a focused window, and needs `ocean.depth_enabled`
 
 The shipped `keybinds.wave` binds the camera on `$mod+Alt`: the arrows pan,
-`Equal`/`Minus`/`0` zoom in, out and reset, `A` runs `ocean-fit-all`, `F`
-`ocean-frame-window` and `C` `ocean-center-focused`. They do nothing outside
-Ocean and clash with no other shipped bind. Pointer-anchored wheel zoom and
+`Equal` (also `plus` and `KP_Add`) zooms in, `Minus` (also `KP_Subtract`) out and `0` resets, `A` runs `ocean-fit-all`, `F`
+`ocean-frame-window` and `C` `ocean-center-focused`. Outside Ocean they match nothing, so the key reaches the focused window as usual. They clash with no other shipped bind. Pointer-anchored wheel zoom and
 canvas drag use `drag_modifier`. The depth examples stay commented out. These
 are ordinary explicit `bind` lines: TideWM never synthesizes Ocean or Depth
 bindings behind the config, and deleting or rewriting a line removes or

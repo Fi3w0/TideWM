@@ -22,6 +22,8 @@ pub struct OceanPanGrab {
     /// Recent camera motion, so releasing mid-flick keeps the canvas gliding.
     tracker: PanTracker,
     released: bool,
+    /// When the last motion arrived, by this machine's clock.
+    last_motion: Option<std::time::Instant>,
 }
 
 impl OceanPanGrab {
@@ -33,16 +35,23 @@ impl OceanPanGrab {
             last_location,
             tracker: PanTracker::default(),
             released: false,
+            last_motion: None,
         }
     }
 
     /// Lets the canvas glide on at the speed it had, once. `at_ms` is the
-    /// release time; a gesture that ends without a button uses its last motion.
+    /// release time on the event clock. A grab that ends without a button
+    /// (a gesture ending, or a teardown) judges the release by the time that
+    /// really passed since the last motion, so a stale velocity never glides.
     fn release(&mut self, data: &mut Tide, at_ms: Option<u64>) {
         if std::mem::replace(&mut self.released, true) {
             return;
         }
-        if let Some(at_ms) = at_ms.or_else(|| self.tracker.last_ms()) {
+        let at_ms = at_ms.or_else(|| {
+            let waited = self.last_motion?.elapsed().as_millis() as u64;
+            Some(self.tracker.last_ms()? + waited)
+        });
+        if let Some(at_ms) = at_ms {
             data.ocean_release_pan(&self.output, &self.tracker, at_ms);
         }
     }
@@ -69,6 +78,7 @@ impl PointerGrab<Tide> for OceanPanGrab {
             .pan(&self.output, camera_delta.x, camera_delta.y);
         self.tracker
             .push(input_ms(event.time), camera_delta.x, camera_delta.y);
+        self.last_motion = Some(std::time::Instant::now());
         data.request_redraw();
     }
 

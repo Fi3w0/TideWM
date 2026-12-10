@@ -48,25 +48,31 @@ impl Tide {
         let Some(output) = self.output_for_point(location).map(|output| output.name()) else {
             return false;
         };
+        // libinput reports the lift as an event whose present axes are all
+        // zero; an axis that was not scrolling is absent, not `Some(0.0)`.
+        let (h, v) = (event.amount(Axis::Horizontal), event.amount(Axis::Vertical));
         let stop = event.source() == AxisSource::Finger
-            && event.amount(Axis::Horizontal) == Some(0.0)
-            && event.amount(Axis::Vertical) == Some(0.0);
+            && (h.is_some() || v.is_some())
+            && h.unwrap_or(0.0) == 0.0
+            && v.unwrap_or(0.0) == 0.0;
         if stop {
-            // The lift of fingers that were panning ends that pan; any other
-            // stop belongs to a client.
-            let panning = self.input.ocean_nav.scroll_pan.is_some();
-            if panning {
+            // The lift of fingers that were panning ends that pan, even when
+            // an idle pause already released it; any other stop is a client's.
+            let owed = std::mem::take(&mut self.input.ocean_nav.stop_owed);
+            if owed {
                 self.ocean_scroll_pan(&output, (0.0, 0.0), Event::time(event), true);
             }
-            return panning;
+            return owed;
         }
         let continuing = self.input.ocean_nav.scroll_pan.is_some();
         if !(continuing || self.canvas_owns_gesture_at(location)) {
+            self.input.ocean_nav.stop_owed = false;
             return false;
         }
         if horizontal == 0.0 && vertical == 0.0 {
             return false;
         }
+        self.input.ocean_nav.stop_owed = true;
         // Scrolling down moves the view down, like paging a document.
         self.ocean_scroll_pan(&output, (-horizontal, -vertical), Event::time(event), false);
         true

@@ -2,6 +2,8 @@
 //! already fully on screen is never recentred, directional focus brings a
 //! clipped window into view, the canvas has no Classic snap zones, and a
 //! window drag near an output edge pans the canvas.
+#[path = "finger_scroll_fixture.rs"]
+mod finger_scroll_fixture;
 use super::engine_transition_test::{run_isolated_in, two_output_fixture};
 use super::floating_placement_test::Fixture;
 use crate::ocean::framing::{visibility, Visibility};
@@ -217,6 +219,7 @@ fn fit_all_frames_every_window_and_frame_window_the_focused_one() {
 }
 
 mod input {
+    use super::finger_scroll_fixture::{FingerScroll, TestPad};
     use super::*;
     use crate::handlers::pointer_fixture::{
         TestButton, TestKey, TestMotion, TestMouse, TestWheel, BTN_LEFT,
@@ -411,8 +414,9 @@ mod input {
         f.state
             .ocean_scroll_pan("A", (0.0, 0.0), InputTime::from_millis(1064), true);
         assert!(f.state.spatial.ocean.has_active_camera_motion());
-        let glide_to = f.state.spatial.ocean.camera_target("A").origin;
-        assert!(glide_to.y > panned.y && (glide_to.x - panned.x).abs() < 1e-6);
+        std::thread::sleep(Duration::from_millis(30));
+        let glided = f.state.spatial.ocean.camera("A").origin;
+        assert!(glided.y > panned.y && (glided.x - panned.x).abs() < 1e-6);
 
         // A touchpad that sends no stop: the tick ends the pan after a pause.
         f.state.spatial.ocean.pan("A", 0.0, 0.0);
@@ -428,9 +432,16 @@ mod input {
         assert!(f.state.input.ocean_nav.active());
         std::thread::sleep(Duration::from_millis(80));
         assert!(f.state.has_active_animation());
+        // The pause ended the pan. A flick that sat still for 80 ms is not a
+        // flick any more, so it stops where it is instead of lurching.
+        f.state.tick_ocean_navigation();
         assert!(
-            f.state.spatial.ocean.has_active_camera_motion(),
+            !f.state.input.ocean_nav.active(),
             "idle scroll never released"
+        );
+        assert!(
+            !f.state.spatial.ocean.has_active_camera_motion(),
+            "a stale velocity glided"
         );
 
         // drift = 0 stops dead.
@@ -539,5 +550,122 @@ mod input {
         f.state.config.ocean.nav.pinch_zoom = false;
         assert!(!f.state.ocean_pinch_begin());
         println!("pinch checked");
+    }
+
+    fn finger(f: &mut Fixture, h: Option<f64>, v: Option<f64>, at_ms: u32) {
+        f.state
+            .process_input_event(InputEvent::<TestPad>::PointerAxis {
+                event: FingerScroll { h, v, at_ms },
+            });
+    }
+
+    #[test]
+    fn a_touchpad_stop_with_an_absent_axis_ends_the_pan_and_stays_off_the_client() {
+        if run_isolated_in(
+            module_path!(),
+            "a_touchpad_stop_with_an_absent_axis_ends_the_pan_and_stays_off_the_client",
+            &SLOW.replace(" drift = 0\n", " drift = 0.5\n"),
+            "scroll stop checked",
+        ) {
+            return;
+        }
+        let mut f = two_output_fixture();
+        map(&mut f);
+        move_pointer_to(&mut f, 2.0, 2.0);
+        // libinput leaves the horizontal axis absent while only the vertical
+        // one scrolled, and reports the lift as the present axis at zero.
+        for step in 0..6u32 {
+            finger(&mut f, None, Some(12.0), 1000 + step * 8);
+        }
+        assert!(f.state.input.ocean_nav.stop_owed);
+        let at_lift = f.state.spatial.ocean.camera("A").origin;
+        finger(&mut f, None, Some(0.0), 1048);
+        assert!(!f.state.input.ocean_nav.stop_owed, "the stop was not taken");
+        assert!(
+            f.state.spatial.ocean.has_active_camera_motion(),
+            "the glide did not start at the lift"
+        );
+        assert!(f.state.input.ocean_nav.scroll_pan.is_none());
+        assert!((f.state.spatial.ocean.camera("A").origin.y - at_lift.y).abs() < 3.0);
+
+        // A stop nobody panned for belongs to the client under the pointer.
+        move_pointer_to(&mut f, 600.0, 450.0);
+        finger(&mut f, Some(0.0), None, 2000);
+        assert!(!f.state.input.ocean_nav.stop_owed);
+        println!("scroll stop checked");
+    }
+
+    #[test]
+    fn a_pause_before_the_lift_does_not_glide_and_a_late_stop_is_still_the_cameras() {
+        if run_isolated_in(
+            module_path!(),
+            "a_pause_before_the_lift_does_not_glide_and_a_late_stop_is_still_the_cameras",
+            &SLOW.replace(" drift = 0\n", " drift = 0.5\n"),
+            "paused release checked",
+        ) {
+            return;
+        }
+        let mut f = two_output_fixture();
+        map(&mut f);
+        move_pointer_to(&mut f, 2.0, 2.0);
+        for step in 0..6u32 {
+            finger(&mut f, Some(0.0), Some(12.0), 1000 + step * 8);
+        }
+        // Held still for 300 ms, then lifted: no flick to carry on.
+        finger(&mut f, Some(0.0), Some(0.0), 1340);
+        assert!(!f.state.spatial.ocean.has_active_camera_motion());
+        assert!(!f.state.input.ocean_nav.stop_owed);
+
+        // The idle tick already ended a pan; the lift that follows is still
+        // the camera's to swallow, and does not glide either.
+        for step in 0..6u32 {
+            finger(&mut f, Some(0.0), Some(12.0), 2000 + step * 8);
+        }
+        std::thread::sleep(Duration::from_millis(80));
+        f.state.tick_ocean_navigation();
+        assert!(f.state.input.ocean_nav.scroll_pan.is_none());
+        assert!(f.state.input.ocean_nav.stop_owed);
+        finger(&mut f, Some(0.0), Some(0.0), 2200);
+        assert!(!f.state.input.ocean_nav.stop_owed);
+        assert!(!f.state.spatial.ocean.has_active_camera_motion());
+
+        // No glide at all when the session is locked under the release.
+        for step in 0..6u32 {
+            finger(&mut f, Some(0.0), Some(12.0), 3000 + step * 8);
+        }
+        f.state.session_lock = crate::state::SessionLock::Locked;
+        f.state
+            .ocean_scroll_pan("A", (0.0, 0.0), InputTime::from_millis(3048), true);
+        assert!(!f.state.spatial.ocean.has_active_camera_motion());
+        println!("paused release checked");
+    }
+
+    #[test]
+    fn a_window_drag_across_outputs_keeps_the_camera_follow_it_had() {
+        if run_isolated_in(
+            module_path!(),
+            "a_window_drag_across_outputs_keeps_the_camera_follow_it_had",
+            CONFIG,
+            "cross-output drag checked",
+        ) {
+            return;
+        }
+        let mut f = two_output_fixture();
+        map(&mut f);
+        let on_a = (600.0, 450.0).into();
+        let on_b = (1800.0, 450.0).into();
+        assert_eq!(f.state.ocean_drag_camera_delta(on_a), (0.0, 0.0));
+        f.state.spatial.ocean.pan("A", 90.0, 40.0);
+        assert_eq!(f.state.ocean_drag_camera_delta(on_a), (90.0, 40.0));
+        // Crossing onto B keeps what A's camera did; the window must not
+        // snap back by that much.
+        assert_eq!(f.state.ocean_drag_camera_delta(on_b), (90.0, 40.0));
+        f.state.spatial.ocean.pan("B", 10.0, 0.0);
+        assert_eq!(f.state.ocean_drag_camera_delta(on_b), (100.0, 40.0));
+        // Back on A, B's share is kept and A has not moved since.
+        assert_eq!(f.state.ocean_drag_camera_delta(on_a), (100.0, 40.0));
+        f.state.ocean_drag_end();
+        assert_eq!(f.state.ocean_drag_camera_delta(on_a), (0.0, 0.0));
+        println!("cross-output drag checked");
     }
 }

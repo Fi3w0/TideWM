@@ -34,6 +34,11 @@ impl OceanSpace {
     /// or the camera itself at rest. Repeated pan, zoom and key steps build
     /// on this, never on the sampled camera, so none of them is lost.
     pub fn camera_target(&self, output: &str) -> OceanCamera {
+        // A glide has no destination to build on (its stored end is only the
+        // far point of the curve), so new steps start from where it is.
+        if self.camera_motions.get(output).is_some_and(|m| m.glide) {
+            return self.camera(output);
+        }
         self.cameras
             .get(output)
             .copied()
@@ -247,7 +252,7 @@ mod tests {
         // It starts at the release speed and covers v / rate in total.
         assert!((motion.origin_speed_at(motion.started) - 2000.0).abs() < 1e-6);
         let rate = std::f64::consts::LN_2 / 0.5;
-        assert!((ocean.camera_target("main").origin.x - 2000.0 / rate).abs() < 1e-6);
+        assert!((motion.to.origin.x - 2000.0 / rate).abs() < 1e-6);
         // After it settles the camera stays where it came to rest.
         ocean.camera_motions.get_mut("main").unwrap().started -=
             motion.settle_time() + Duration::from_secs(1);
@@ -324,5 +329,64 @@ mod tests {
             );
         }
         assert!(target.zoom < 0.3 && target.zoom >= 0.1);
+    }
+
+    #[test]
+    fn a_zoom_step_keeps_the_pan_that_is_still_pending() {
+        let mut ocean = space();
+        let anchor = Point::from((400.0, 300.0));
+        ocean.animate_pan("main", 480.0, 0.0, ANIMATE, 0.0);
+        ocean.zoom_by_at("main", anchor, 2.0, (0.1, 4.0), ANIMATE);
+        let end = ocean.camera_target("main");
+        // The point under the pointer once the pan lands (480 + 400) is the
+        // one the zoom holds still.
+        assert!((end.zoom - 2.0).abs() < 1e-9);
+        assert!(
+            (end.origin.x - (880.0 - 400.0 / 2.0)).abs() < 1e-6,
+            "{end:?}"
+        );
+        assert!(
+            (end.origin.y - (300.0 - 300.0 / 2.0)).abs() < 1e-6,
+            "{end:?}"
+        );
+    }
+
+    #[test]
+    fn steps_during_a_glide_build_on_where_it_is_not_on_its_far_end() {
+        let mut ocean = space();
+        ocean.ensure_camera("main");
+        assert!(ocean.glide("main", (1000.0, 0.0), Duration::from_millis(500), 40.0));
+        let here = ocean.camera("main");
+        let heading = ocean.camera_target("main");
+        // The glide's far end is about 721 px away; the target is the camera.
+        assert!(
+            (heading.origin.x - here.origin.x).abs() < 5.0,
+            "{here:?} {heading:?}"
+        );
+        ocean.animate_pan("main", 100.0, 0.0, ANIMATE, 0.0);
+        assert!(ocean.camera_target("main").origin.x < 200.0);
+    }
+
+    #[test]
+    fn a_reload_clamp_leaves_a_motion_in_flight_alone() {
+        let mut ocean = space();
+        ocean.animate_pan("main", 480.0, 0.0, ANIMATE, 0.0);
+        let before = ocean.camera("main");
+        ocean.clamp_zooms(0.1, 4.0);
+        assert!(
+            ocean.has_active_camera_motion(),
+            "the reload cut the motion"
+        );
+        let after = ocean.camera("main");
+        assert!(
+            (after.origin.x - before.origin.x).abs() < 5.0,
+            "jumped: {before:?} {after:?}"
+        );
+        assert!(after.origin.x < 400.0);
+
+        // A zoom outside the new range is pulled in, motion included.
+        ocean.zoom_by_at("main", Point::from((0.0, 0.0)), 3.0, (0.1, 8.0), ANIMATE);
+        ocean.clamp_zooms(0.1, 2.0);
+        assert_eq!(ocean.camera_target("main").zoom, 2.0);
     }
 }

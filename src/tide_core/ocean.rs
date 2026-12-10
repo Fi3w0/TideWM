@@ -422,7 +422,13 @@ impl OceanSpace {
         for camera in self.cameras.values_mut() {
             camera.zoom = camera.zoom.clamp(min_zoom, max_zoom);
         }
-        self.camera_motions.clear();
+        // A motion in flight keeps going; only an out-of-range end is pulled
+        // in, so a reload that leaves the zoom alone never jumps the camera.
+        for motion in self.camera_motions.values_mut() {
+            motion.from.zoom = motion.from.zoom.clamp(min_zoom, max_zoom);
+            motion.to.zoom = motion.to.zoom.clamp(min_zoom, max_zoom);
+        }
+        self.camera_revision = self.camera_revision.wrapping_add(1);
     }
 
     pub fn pan(&mut self, output: &str, dx: f64, dy: f64) {
@@ -546,6 +552,30 @@ impl OceanSpace {
             x: current.origin.x + viewport_anchor.x / current.zoom,
             y: current.origin.y + viewport_anchor.y / current.zoom,
         };
+        // Where the pointer's world point will be once the motion in flight
+        // arrives. When a pan is pending it differs from where it is now;
+        // the zoom composes with that pan instead of dropping it.
+        let heading = self.camera_target(output);
+        let pending_anchor = OceanPoint {
+            x: heading.origin.x + viewport_anchor.x / heading.zoom,
+            y: heading.origin.y + viewport_anchor.y / heading.zoom,
+        };
+        let pending = (pending_anchor.x - world_anchor.x).hypot(pending_anchor.y - world_anchor.y);
+        if pending > 0.5 / heading.zoom.min(current.zoom) {
+            self.set_camera(
+                output,
+                OceanCamera {
+                    origin: OceanPoint {
+                        x: pending_anchor.x - viewport_anchor.x / target_zoom,
+                        y: pending_anchor.y - viewport_anchor.y / target_zoom,
+                    },
+                    zoom: target_zoom,
+                },
+                duration,
+                None,
+            );
+            return;
+        }
         let anchored = AnchoredZoom {
             world_anchor,
             viewport_anchor,

@@ -66,7 +66,12 @@ impl Tide {
         let Some(surface) = self.focused_window_surface() else {
             return;
         };
-        let Some(output) = self.primary_output() else {
+        // The output the window lives on, so the camera that frames it is
+        // the one that shows it; the usual focused/pointer output otherwise.
+        let Some(output) = self
+            .owner_output_of_surface(&surface)
+            .or_else(|| self.primary_output())
+        else {
             return;
         };
         let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size) else {

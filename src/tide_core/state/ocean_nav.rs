@@ -51,9 +51,22 @@ pub(crate) struct ScrollPan {
 pub(crate) struct OceanNavState {
     pub(crate) edge_pan: Option<EdgePan>,
     pub(crate) scroll_pan: Option<ScrollPan>,
+    /// The camera took a scroll gesture and its "fingers lifted" event has
+    /// not arrived yet, so that event is the camera's too.
+    pub(crate) stop_owed: bool,
     /// Camera origin when the current window drag began (per output), so the
     /// dragged window follows a camera that edge panning moves.
-    drag_origin: Option<(String, OceanPoint)>,
+    drag_origin: Option<DragFollow>,
+}
+
+/// How far the cameras have moved under a window drag so far.
+struct DragFollow {
+    /// The output whose camera the drag is following right now.
+    output: String,
+    /// That camera's origin when the drag started or moved onto it.
+    origin: OceanPoint,
+    /// Camera motion already banked from outputs the drag has left.
+    carried: (f64, f64),
 }
 
 impl OceanNavState {
@@ -102,7 +115,9 @@ impl Tide {
     /// Lets a released pan keep gliding at the speed it had, per `drift`.
     pub(crate) fn ocean_release_pan(&mut self, output: &str, tracker: &PanTracker, now_ms: u64) {
         let drift = self.config.ocean.nav.drift;
-        if drift <= 0.0 {
+        // No glide when the camera is not Ocean's to move (session lock,
+        // engine switch tearing a pan down).
+        if drift <= 0.0 || !self.ocean_navigation_enabled() {
             return;
         }
         let Some(velocity) = tracker.velocity(now_ms) else {
@@ -146,7 +161,9 @@ impl Tide {
             pan.last_event_ms = now_ms;
         }
         if stop {
-            self.ocean_release_pan(output, &pan.tracker, pan.last_event_ms);
+            // The release happens when the stop event arrives: a pause with
+            // the fingers down before the lift is a stop, not a flick.
+            self.ocean_release_pan(output, &pan.tracker, now_ms);
         } else {
             self.input.ocean_nav.scroll_pan = Some(pan);
         }
@@ -165,7 +182,10 @@ impl Tide {
             .is_some_and(|pan| pan.last_event.elapsed() >= SCROLL_IDLE);
         if idle_scroll {
             if let Some(pan) = self.input.ocean_nav.scroll_pan.take() {
-                self.ocean_release_pan(&pan.output, &pan.tracker, pan.last_event_ms);
+                // Judge the release by the time that really passed since the
+                // last event, so a flick that paused does not lurch.
+                let now_ms = pan.last_event_ms + pan.last_event.elapsed().as_millis() as u64;
+                self.ocean_release_pan(&pan.output, &pan.tracker, now_ms);
             }
         }
         self.tick_edge_pan();
@@ -269,15 +289,24 @@ impl Tide {
             return (0.0, 0.0);
         };
         let origin = self.spatial.ocean.camera(&output).origin;
-        let (start_output, start) = self
-            .input
-            .ocean_nav
-            .drag_origin
-            .get_or_insert_with(|| (output.clone(), origin));
-        if *start_output != output {
-            return (0.0, 0.0);
+        let follow = self.input.ocean_nav.drag_origin.get_or_insert(DragFollow {
+            output: output.clone(),
+            origin,
+            carried: (0.0, 0.0),
+        });
+        if follow.output != output {
+            // The drag crossed onto another output: bank what the first
+            // camera did, so the window stays put instead of snapping back.
+            let left = self.spatial.ocean.camera(&follow.output).origin;
+            follow.carried.0 += left.x - follow.origin.x;
+            follow.carried.1 += left.y - follow.origin.y;
+            follow.output = output;
+            follow.origin = origin;
         }
-        (origin.x - start.x, origin.y - start.y)
+        (
+            follow.carried.0 + origin.x - follow.origin.x,
+            follow.carried.1 + origin.y - follow.origin.y,
+        )
     }
 
     /// Ends a window drag's navigation state.

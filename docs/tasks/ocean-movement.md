@@ -47,7 +47,7 @@ without binds, and fixes for the camera jumping when it should not.
 | `fit_padding` | 80 px | 0 to 400 |
 | `min_zoom` / `max_zoom` | 0.1 / 4.0 (were 0.25 / 2.0) | clamped to 0.05..8 with a warning |
 
-Shipped binds: `$mod+Alt+Left/Right/Up/Down` pan, `$mod+Alt+Equal/Minus/0` zoom in/out/reset, `$mod+Alt+A` fit-all, `$mod+Alt+F` frame-window, `$mod+Alt+C` center-focused. The depth binds stay commented.
+Shipped binds: `$mod+Alt+Left/Right/Up/Down` pan, `$mod+Alt+Equal` (also `plus`, `KP_Add`) zoom in, `$mod+Alt+Minus` (also `KP_Subtract`) zoom out, `$mod+Alt+0` reset, `$mod+Alt+A` fit-all, `$mod+Alt+F` frame-window, `$mod+Alt+C` center-focused. The depth binds stay commented.
 
 `camera_sway` is retired (still parsed, ignored). `camera_animation_ms` is now only an on/off (0 = jump).
 
@@ -61,10 +61,20 @@ Shipped binds: `$mod+Alt+Left/Right/Up/Down` pan, `$mod+Alt+Equal/Minus/0` zoom 
 - Speed-dependent drift was not built.
 - Default zoom limits are wider than before.
 
+## Review fixes (second pass)
+
+- Touchpad scroll stop: a lift is "at least one axis present and every present axis zero" (libinput leaves an axis that was not scrolling absent). The stop is swallowed whenever the camera took the gesture, even if the idle tick already released the pan, and the glide starts at the lift.
+- Release judged at the real time: a stop event uses its own time, the idle tick uses last event plus elapsed time, and `OceanPanGrab` without a button uses the time since its last motion. A pause before the lift no longer glides from a stale velocity. No glide at all when navigation is off (session lock, other engine).
+- `zoom_at` composes with a pending pan target; `camera_target` during a glide is the camera itself, not the curve's far end; a config reload only clamps motions' zoom and no longer cuts a motion or jumps the camera.
+- Window drag crossing outputs banks the first camera's follow, so the window no longer snaps back.
+- `ocean-frame-window` uses the output the focused window lives on. `ocean-fit-all` and the other Ocean actions already use `primary_output` (pointer output with focus-follows-mouse, else focused output); there is no separate "pointer-started" path, so nothing more changed there.
+- Zoom-in also bound to `plus` and `KP_Add`, zoom-out to `KP_Subtract`.
+- Ocean binds already fall through outside Ocean: the key matcher skips Ocean actions unless Ocean owns the spatial model, so the chord reaches the client. No change needed.
+
 ## Verification
 
 - agy (Antigravity) was out of quota (429, resets in about 96 h), so Claude wrote all the code. Review was by tests and gates.
-- Gates in this worktree, all exit 0: archcheck, `cargo fmt --check`, clippy `-D warnings`, `cargo test --all-features --all-targets -- --test-threads=1` (2378 + 132 + 19 + 9 passed, 0 failed, 1 ignored), release build, `cargo check --all-targets`.
+- Gates in this worktree, all exit 0: archcheck, `cargo fmt --check`, clippy `-D warnings`, `cargo test --all-features --all-targets -- --test-threads=1` (2384 + 132 + 19 + 9 passed, 0 failed, 1 ignored; rerun after the review fixes), release build, `cargo check --all-targets`.
 - New tests: chase convergence, frame-rate independence, retarget continuity, anchored-zoom invariant, glide decay and `drift = 0`, framing, momentum tracker, edge-pan velocity, nav config parsing; handler tests for no recentre of a visible window, directional focus on a partly visible window, no snap zones, edge-band drag pan, fit-all / frame-window, Mod+drag pan vs Shift, Mod+wheel zoom accumulation and clamp, scroll-pan glide and idle release, swipe pan and cancel, pinch anchor.
 - Nested (winit, real kitty clients, IPC): `ocean-fit-all`, `ocean-frame-window`, six `ocean-pan-right` then six `ocean-pan-left` (returns to the fit-all frame within 189 px of noise), eight `ocean-zoom-in` (magnified above 1:1), twenty `ocean-zoom-out` (clamps at the limit). No WARN from the movement code (only the usual shared-bus D-Bus name warnings and one Ebb sample-cost note). Captures: `/tmp/claude-1000/s/192474752595/scratchpad/png/01-baseline.png`, `02-fit-all.png`, `03-frame-focused.png`, `04-pan-mid.png`, `05-pan-settled.png`, `06-pan-back.png`, `07-zoom-in-magnified.png`, `08-zoom-out-limit.png`, `09-fit-all-after.png`.
 - Not verifiable nested: real touchpad swipe, scroll, pinch and mouse feel. The input paths are covered by handler tests with synthetic events. Native feel is for Fi3w0.
@@ -89,3 +99,5 @@ Then open clients on the nested display and try a 3-finger swipe, Super+scroll, 
 - Ocean: dragging a window into the edge of the screen pans the canvas.
 - Ocean: new `ocean-fit-all` and `ocean-frame-window` actions, and default camera binds on Super+Alt.
 - Ocean: focusing a window that is already fully visible no longer moves the camera, and directional focus now reaches partly visible windows.
+- Ocean: a touchpad scroll that ends in a lift always releases the pan at once, a pause before the lift no longer throws the canvas, and zooming while a pan is still easing keeps that pan.
+- Ocean: dragging a window across monitors no longer snaps it back, and the default zoom-in bind also works on layouts where `=` needs Shift (`Super+Alt+plus`, `KP_Add`).
