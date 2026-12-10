@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use smithay::{
@@ -270,6 +270,7 @@ impl Tide {
             start_time,
             display_handle: dh,
             xwayland_satellite_pid: None,
+            monitor_history: super::MonitorHistory::default(),
             xwayland_display: None,
             x11_overlay: crate::x11_overlay::X11OverlayState::default(),
             x11_settings: crate::xwayland_settings::X11SettingsState::default(),
@@ -365,8 +366,7 @@ impl Tide {
             #[cfg(feature = "screencast")]
             screencast_picker_closing: None,
             welcome_hint: None,
-            last_config_event: Instant::now() - Duration::from_secs(1),
-            config_reload_timer_armed: false,
+            config_debounce: Default::default(),
             engine_retry: None,
             last_bell: None,
 

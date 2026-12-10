@@ -203,6 +203,7 @@ pub(super) fn two_output_fixture() -> Fixture {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -853,7 +854,7 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
         f.state.begin_pick(
             crate::ipc::PickKind::Window,
             server,
-            crate::ipc::ConnectionLease::for_test(),
+            crate::ipc::ConnectionLease::detached(),
             None,
         );
         client

@@ -137,9 +137,12 @@ mod workspace_rules;
 #[cfg(test)]
 use actions::is_depth_action;
 pub use actions::screencast_action::TargetSpec as ScreencastTargetSpec;
+pub use actions::window_action::{UrgentChange, WindowAction, WindowSignal};
 use actions::{depth_action_enabled, parse_keybind};
 pub(crate) use actions::{is_ocean_action, parse_action};
-pub use actions::{Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, WorkspaceRef};
+pub use actions::{
+    Action, ColumnAction, Direction, Keybind, LayoutSwitch, Mods, MonitorStep, WorkspaceRef,
+};
 pub use bind_flags::BindFlags;
 use bind_flags::{drop_repeat_beside_hold, split_key_flags, split_wheel_flags, KeyCombo};
 use chord::{parse_modifiers, parse_simple_chord};
@@ -175,10 +178,11 @@ mod warnings;
 use lower::apply_top_level_assign;
 use lower::lower_entries;
 pub(crate) use values::validate_env_entry;
+use values::{clamp_f32_warn, clamp_i32_warn};
 use values::{
     closest_match, decode_hex_rgb, list_items, parse_bool, parse_duration_list, parse_duration_ms,
     parse_duration_ms_including_zero, parse_f32_clamped, parse_list_value, parse_rgba_color,
-    parse_u32_list, set_bool, set_f64, set_i32, set_opt_bool,
+    parse_u32_list, set_bool, set_f64, set_i32, set_i32_clamped, set_opt_bool, GAP_RANGE,
 };
 
 mod files;
@@ -760,14 +764,7 @@ impl Config {
                 let _source = warnings::at(sources.bind(None, combo));
                 parse_keybind(combo, action, true, &mut warnings)
             })
-            .filter(|bind| {
-                depth_action_enabled(
-                    &bind.action,
-                    ocean_selected,
-                    classic_depth_enabled,
-                    ocean_depth_enabled,
-                )
-            })
+            .filter(|bind| depth_enabled(&bind.action))
             .collect();
         let keybinds = drop_repeat_beside_hold(keybinds, None, &mut warnings);
         let modes = raw
@@ -785,14 +782,7 @@ impl Config {
                         }
                         parse_keybind(combo, action, false, &mut warnings)
                     })
-                    .filter(|bind| {
-                        depth_action_enabled(
-                            &bind.action,
-                            ocean_selected,
-                            classic_depth_enabled,
-                            ocean_depth_enabled,
-                        )
-                    })
+                    .filter(|bind| depth_enabled(&bind.action))
                     .collect();
                 (
                     name.clone(),
@@ -1574,6 +1564,8 @@ mod output_match_tests;
 #[cfg(test)]
 mod pointer_class_tests;
 #[cfg(test)]
+mod range_warning_tests;
+#[cfg(test)]
 mod rule_match_tests;
 
 #[cfg(test)]
@@ -1585,6 +1577,8 @@ mod action_parse_tests;
 mod keybind_parse_tests;
 #[cfg(test)]
 mod parse_helper_tests;
+#[cfg(test)]
+mod window_action_tests;
 
 #[cfg(test)]
 mod tests;

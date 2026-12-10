@@ -42,11 +42,13 @@ impl Tide {
                 // Inside the callback, you should insert the client into the display.
                 //
                 // You may also associate some data with the client when inserting the client.
+                let peer = super::PeerProcess::of_stream(&client_stream);
                 if let Err(err) = state.display_handle.insert_client(
                     client_stream,
                     Arc::new(ClientState {
                         compositor_state: CompositorClientState::default(),
                         security_context: None,
+                        peer,
                         disconnect_sender: Some(sender_for_clients.clone()),
                     }),
                 ) {

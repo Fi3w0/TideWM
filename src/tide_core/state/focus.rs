@@ -743,19 +743,7 @@ impl Tide {
                 activation_changed |= self.set_window_activated(&surface, true);
                 self.refresh_wlr_toplevel_state(&surface);
                 self.note_depth_attention(&surface);
-                if self.urgent.remove(&surface) {
-                    if let Some(depth) = self.render.windows.window_depths.get_mut(&surface) {
-                        depth.visual_changed();
-                    }
-                    // Mirrors `mark_urgent`'s own refresh on the way in --
-                    // a rule keyed on `urgent = true` must stop applying
-                    // the moment urgency clears, not linger until reload.
-                    self.refresh_window_opacity_and_glass_for(&surface);
-                    self.emit_ipc_event(crate::ipc::IpcEvent::UrgentChanged {
-                        surface: surface.clone(),
-                        urgent: false,
-                    });
-                }
+                self.clear_urgent(&surface);
                 self.input.focus_recent.retain(|s| s != &surface);
                 self.input.focus_recent.insert(0, surface.clone());
                 if !self.input.cycling_focus {
@@ -772,6 +760,7 @@ impl Tide {
             self.emit_ipc_event(crate::ipc::IpcEvent::FocusChanged {
                 surface: new_window_for_event,
             });
+            self.note_monitor_visit();
             self.physics.buoyancy_dirty = true;
         }
 
@@ -2097,6 +2086,7 @@ impl Tide {
         if self.monitor_action_blocked() {
             return;
         }
+        self.note_monitor_visit();
         let Some(geometry) = self.space.output_geometry(output) else {
             return;
         };
@@ -2143,6 +2133,7 @@ impl Tide {
             self.focus_window(None, SERIAL_COUNTER.next_serial());
         }
         self.warp_pointer_to_monitor(output);
+        self.note_monitor_visit();
     }
 
     pub(super) fn monitor_action_blocked(&self) -> bool {

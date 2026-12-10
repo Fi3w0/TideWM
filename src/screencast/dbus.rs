@@ -115,11 +115,11 @@ fn run(
     let (shortcuts_root, shortcut_sessions) = ShortcutsPortal::new(compositor.clone());
     let (portal_root, portal_sessions) =
         super::portal::Portal::new(outputs, compositor.clone(), next_id, ipc_registry);
-
     let connection = match zbus::blocking::connection::Builder::session()
         .and_then(|builder| builder.serve_at("/org/gnome/Mutter/ScreenCast", root))
         .and_then(|builder| builder.serve_at("/org/freedesktop/portal/desktop", portal_root))
         .and_then(|builder| builder.serve_at("/org/freedesktop/portal/desktop", shortcuts_root))
+        .and_then(|builder| super::screenshot_portal::serve(builder, compositor.clone()))
         .and_then(|builder| builder.build())
     {
         Ok(connection) => connection,

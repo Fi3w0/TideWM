@@ -23,7 +23,7 @@ fn begin(fixture: &mut Fixture) -> UnixStream {
     fixture.state.begin_pick(
         PickKind::Color,
         server,
-        crate::ipc::ConnectionLease::for_test(),
+        crate::ipc::ConnectionLease::detached(),
         None,
     );
     client
@@ -154,7 +154,7 @@ fn next_click_samples_the_pixel_and_never_reaches_the_client() {
     fixture.state.begin_pick(
         PickKind::Window,
         server,
-        crate::ipc::ConnectionLease::for_test(),
+        crate::ipc::ConnectionLease::detached(),
         None,
     );
     assert_eq!(reply(first)["ok"], false);

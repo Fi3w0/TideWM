@@ -4,6 +4,9 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- New actions: `move-window-to` and `resize-window-to` place a floating window at exact pixels, `kill-window` and `signal-window` signal a window's own process, `set-urgent`, `unset-urgent` and `toggle-urgent` mark a window urgent by id, `focus-monitor-next`, `focus-monitor-previous` and `focus-monitor-last` step through monitors, and `move-to-workspace-follow` moves a window and follows it (the pointer comes along to another monitor). All work from binds and `tidectl`, and over IPC they say why they refused.
+- TideWM now answers Screenshot and colour-picker portal requests itself (`screencast` feature): screenshots join all outputs into one PNG, and the colour picker returns the pixel under a left click. Sandboxed apps get a screenshot only when the portal permission store already allowed it; interactive requests from them are refused until a confirmation dialog exists.
+- Config values outside their supported range (gaps, border width, viscosity, backdrop capture scale and similar) are now clamped with a config warning instead of silently; gaps are limited to -64 to 256. Saving the config and then running `tidectl reload` no longer reloads twice, and turning caustics off frees its textures.
 - Switching to Classic with many windows (about 30 or more on one workspace) no longer freezes TideWM at 100% CPU. Found by the 2026-12-10 hardware audit at 100 windows.
 - A window share of a window blocked by `block_capture` is now opaque black instead of transparent, like blocked layers in a monitor share, so apps that ignore alpha or keep the last picture show nothing of the window.
 - Config Lua no longer has `loadfile` or `dofile`, matching the documented sandbox: config Lua has no file access.

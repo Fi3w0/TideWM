@@ -15,6 +15,9 @@ pub struct ClientState {
     /// `wp_security_context_v1` listener. Privileged global filters use
     /// this marker; the metadata is also retained for diagnostics/policy.
     pub security_context: Option<SecurityContext>,
+    /// The connecting process, held as a pidfd; see `PeerProcess`. `None` for
+    /// in-process test clients.
+    pub peer: Option<super::PeerProcess>,
     pub(crate) disconnect_sender: Option<smithay::reexports::calloop::channel::Sender<ClientId>>,
 }
 

@@ -382,6 +382,7 @@ fn output_configurations_are_transactions() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
