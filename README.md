@@ -143,7 +143,7 @@ Save, and it's live. A typo shows you the file and line on screen while your las
 
 ```text
 for i = 1, 9 do                         # nine workspace binds, one loop
-    bind $mod+Num$i { workspace:$i }
+    bind $mod+$i { workspace:$i }
 end
 
 theme {
@@ -195,13 +195,13 @@ sudo pacman -S pkg-config wayland systemd-libs libinput libxkbcommon mesa libdrm
 sudo dnf install pkgconf-pkg-config wayland-devel systemd-devel libinput-devel libxkbcommon-devel mesa-libEGL-devel mesa-libgbm-devel libdrm-devel pixman-devel libseat-devel
 # Debian / Ubuntu
 sudo apt install pkg-config libwayland-dev libudev-dev libinput-dev libxkbcommon-dev libegl1-mesa-dev libgbm-dev libdrm-dev libpixman-1-dev libseat-dev
-# Gentoo (systemd or OpenRC)
+# Gentoo, systemd or OpenRC (skip sys-fs/eudev if systemd is installed)
 sudo emerge --ask dev-util/pkgconf dev-libs/wayland dev-libs/libinput x11-libs/libxkbcommon media-libs/mesa x11-libs/libdrm x11-libs/pixman sys-auth/seatd sys-fs/eudev
 # Void
 sudo xbps-install -S pkg-config wayland-devel eudev-libudev-devel libinput-devel libxkbcommon-devel MesaLib-devel libdrm-devel pixman-devel libseat-devel seatd
 ```
 
-Screen sharing (OBS, Discord, browsers) needs `--features screencast` and clang/libclang at build time.
+Screen sharing (OBS, Discord, browsers) needs `--features screencast`, PipeWire development headers (`pipewire` / `pipewire-devel` / `libpipewire-0.3-dev`), and clang/libclang at build time.
 
 **GL apps slow but TideWM smooth?** Your user can't reach `/dev/dri/renderD*`; add the `video` group or a `uaccess` rule.
 
