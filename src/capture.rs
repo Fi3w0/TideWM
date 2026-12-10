@@ -528,12 +528,24 @@ impl Tide {
                 return;
             };
             let mut damage_tracker = toplevel_capture_tracker(size, scale);
+            // A blocked window is opaque black, like a blocked layer in an
+            // output capture, so a consumer that composites over its last
+            // picture or ignores alpha still shows nothing of the window.
+            let clear = if blocked {
+                tracing::trace!(
+                    target: "TideWM::screencast",
+                    "Window capture frame blacked out by block_capture"
+                );
+                [0.0, 0.0, 0.0, 1.0]
+            } else {
+                [0.0, 0.0, 0.0, 0.0]
+            };
             let render_result = match damage_tracker.render_output(
                 renderer,
                 &mut target,
                 0,
                 &window_elements,
-                [0.0, 0.0, 0.0, 0.0],
+                clear,
             ) {
                 Ok(result) => result,
                 Err(err) => {
