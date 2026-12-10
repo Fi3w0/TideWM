@@ -365,6 +365,7 @@ impl Tide {
             welcome_hint: None,
             last_config_event: Instant::now() - Duration::from_secs(1),
             config_reload_timer_armed: false,
+            engine_retry: None,
             last_bell: None,
 
             ipc: IpcState {

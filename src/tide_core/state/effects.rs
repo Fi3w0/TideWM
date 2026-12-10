@@ -145,6 +145,18 @@ impl Tide {
             .min()
     }
 
+    /// Replaces the toast with an informational one and schedules a frame.
+    pub(crate) fn show_info_toast(&mut self, message: &str) {
+        let theme = crate::ui_theme::UiTheme::from_config(&self.config);
+        self.toast = crate::toast::Toast::new(
+            message,
+            crate::toast::ToastKind::Info,
+            theme,
+            self.toast_output_width(),
+        );
+        self.request_redraw();
+    }
+
     pub(crate) fn toast_element(
         &mut self,
         output: &Output,

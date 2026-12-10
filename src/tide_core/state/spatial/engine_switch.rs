@@ -15,33 +15,26 @@ impl Tide {
     /// Shared window/protocol tags survive; pins change representation. State
     /// with no counterpart is dropped after restoring any parked windows.
     pub(crate) fn migrate_spatial_engine(&mut self, target: crate::config::SpatialEngine) -> bool {
+        match self.try_migrate_spatial_engine(target) {
+            Ok(()) => true,
+            Err(block) => {
+                tracing::warn!(?target, reason = %block.reason(), "cannot change spatial engine");
+                false
+            }
+        }
+    }
+
+    /// [`Self::migrate_spatial_engine`] that says why it refused. Silent on
+    /// refusal, so a caller that retries does not flood the log.
+    pub(crate) fn try_migrate_spatial_engine(
+        &mut self,
+        target: crate::config::SpatialEngine,
+    ) -> Result<(), super::EngineSwitchBlock> {
         if target == self.spatial.engine {
-            return true;
+            return Ok(());
         }
-        if self.activation_blocked()
-            || self.input.classic_tile_drag.is_some()
-            || self.input.compositor_gesture.is_some()
-            || self
-                .seat
-                .get_pointer()
-                .is_some_and(|pointer| pointer.is_grabbed())
-        {
-            tracing::warn!(
-                ?target,
-                "cannot change spatial engine during lock or an active grab"
-            );
-            return false;
-        }
-        if self
-            .space
-            .outputs()
-            .all(|output| self.space.output_geometry(output).is_none())
-        {
-            tracing::warn!(
-                ?target,
-                "cannot migrate spatial engine without a live output"
-            );
-            return false;
+        if let Some(block) = self.engine_switch_blocker() {
+            return Err(block);
         }
         tracing::info!(
             from = ?self.spatial.engine,
@@ -143,7 +136,9 @@ impl Tide {
         self.refresh_ext_workspaces();
         self.emit_ipc_event(crate::ipc::IpcEvent::ConfigReloaded);
         self.request_redraw();
-        true
+        // Any switch that lands answers a reload request still waiting.
+        self.engine_retry = None;
+        Ok(())
     }
 
     /// After a migration has given every window its new owner, pairs each

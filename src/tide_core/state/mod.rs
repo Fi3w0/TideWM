@@ -4,6 +4,7 @@ mod background_effect;
 mod border_pacing;
 mod config_reload;
 mod engine_names;
+mod engine_retry;
 use engine_names::{engine_name, tide_workspace_value};
 mod cursor_redraw;
 mod depth_sleep;
@@ -304,6 +305,9 @@ pub struct Tide {
     pub welcome_hint: Option<crate::welcome::WelcomeHint>,
     last_config_event: Instant,
     config_reload_timer_armed: bool,
+    /// A reload asked for an engine switch the session refused; retried until
+    /// it lands, is replaced, or times out (`engine_retry.rs`).
+    engine_retry: Option<engine_retry::EngineRetry>,
     /// Last accepted `xdg_system_bell_v1` ring, for the throttle in
     /// `handlers/mod.rs`. `None` until the first ring.
     pub(crate) last_bell: Option<Instant>,
