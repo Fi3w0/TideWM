@@ -361,6 +361,8 @@ impl Tide {
             live_overview: None,
             minimap_peek: None,
             depth_deck_overlay: None,
+            region_pick: None,
+            region_overlay: Default::default(),
             #[cfg(feature = "screencast")]
             screencast_picker: None,
             #[cfg(feature = "screencast")]
@@ -370,13 +372,7 @@ impl Tide {
             engine_retry: None,
             last_bell: None,
 
-            ipc: IpcState {
-                pick: None,
-                subscribers: HashMap::new(),
-                seen: None,
-                flush_token: None,
-                next_subscriber_id: 1,
-            },
+            ipc: IpcState::default(),
 
             space,
             render: RenderState {

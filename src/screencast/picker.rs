@@ -29,6 +29,13 @@ use crate::{
 /// Longest title or detail line a card keeps; drawing cuts it to fit.
 const MAX_CARD_TEXT: usize = 512;
 
+/// Whether `choices` include a whole monitor, which a region can narrow.
+fn offers_monitor(choices: &[SourceChoice]) -> bool {
+    choices.iter().any(|choice| {
+        choice.source_type == MONITOR && matches!(choice.source, ScreencastSource::Output(_))
+    })
+}
+
 impl Tide {
     /// Answers a portal `Start`: a restore token or a single source answers
     /// at once, a configured chooser may take it, and otherwise the
@@ -72,9 +79,16 @@ impl Tide {
             let _ = response.send(Some(restored));
             return;
         }
-        // One source answers at once, unless a chooser that picks regions
-        // could narrow the monitor (the built-in picker cannot).
-        if choices.len() == 1 && !super::chooser::offers_regions(self, source_types) {
+        // One source answers at once. Two exceptions: a chooser that picks
+        // regions could narrow a monitor, and the built-in picker always
+        // opens for a monitor so its region button is within reach (a
+        // configured chooser that cannot pick regions still lets it be).
+        let screencast = &self.config.screencast;
+        let external = screencast.chooser_ipc || !screencast.chooser_cmd.trim().is_empty();
+        if choices.len() == 1
+            && !super::chooser::offers_regions(self, source_types)
+            && (external || !offers_monitor(&choices))
+        {
             let _ = response.send(Some(choices));
             return;
         }
@@ -132,6 +146,8 @@ impl Tide {
             // A token is only worth offering when restore is on.
             persist: prompt.persist && self.config.screencast.restore,
             remember: self.config.screencast.remember_default,
+            // Any request that allows monitors can share part of one.
+            region: offers_monitor(&choices),
         };
         let texts = self.picker_card_texts(&choices, &mut apps);
         let picker = SourcePicker::new(setup, choices, texts, response);
@@ -202,6 +218,11 @@ impl Tide {
         match action {
             PickerAction::None => {}
             PickerAction::Redraw => self.request_redraw(),
+            PickerAction::PickRegion => {
+                if !self.begin_picker_region_pick() {
+                    self.request_redraw();
+                }
+            }
             PickerAction::Share | PickerAction::Cancel => {
                 if let Some(mut picker) = self.screencast_picker.take() {
                     picker.finish(action == PickerAction::Share);

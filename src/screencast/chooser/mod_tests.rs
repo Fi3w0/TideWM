@@ -559,6 +559,30 @@ fn a_chooser_picks_a_region_or_several_sources() {
     println!("region and multiple selections checked");
 }
 
+/// Without a chooser the built-in picker opens for a lone monitor, so its
+/// region button is within reach.
+#[test]
+fn a_lone_monitor_opens_the_built_in_picker() {
+    if run_isolated(
+        "TIDEWM_PICKER_LONE_MONITOR_CHILD",
+        concat!(module_path!(), "::a_lone_monitor_opens_the_built_in_picker"),
+        CONFIG,
+    ) {
+        return;
+    }
+    let mut harness = Harness::new();
+    let (tx, rx) = mpsc::sync_channel(1);
+    harness
+        .fixture
+        .state
+        .open_screencast_picker(MONITOR, Default::default(), Vec::new(), tx);
+    assert!(rx.try_recv().is_err(), "the picker waits for the user");
+    assert!(harness.fixture.state.screencast_picker.is_some());
+    harness.press(Keysym::Escape);
+    assert!(matches!(rx.try_recv(), Ok(None)));
+    println!("lone monitor picker checked");
+}
+
 #[test]
 fn a_lone_monitor_asks_the_chooser_only_when_it_picks_regions() {
     if run_isolated(

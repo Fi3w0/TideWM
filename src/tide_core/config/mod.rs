@@ -30,6 +30,9 @@ pub use layer_visibility::{LayerVisibilityRequest, LayerVisibilityVerb};
 use overview::apply_overview_block;
 pub use overview::{OverviewConfig, OverviewMode, OverviewRequest, SpreadScope};
 
+mod region_picker;
+use region_picker::apply_region_picker_block;
+pub use region_picker::RegionPickerConfig;
 mod screencast;
 use screencast::apply_screencast_block;
 pub use screencast::ScreencastConfig;
@@ -430,6 +433,8 @@ pub struct Config {
     pub input: InputConfig,
     pub xwayland: XwaylandConfig,
     pub screencast: ScreencastConfig,
+    /// `region_picker { }`: the look of the region drag.
+    pub region_picker: RegionPickerConfig,
     pub spawn: Vec<String>,
     /// Global adaptive-sync default; a `output { }`'s own `adaptive_sync`
     /// beats it, same override shape `gaps`/`scale`/etc. already use. See
@@ -966,6 +971,7 @@ impl Config {
             input: raw.input,
             xwayland: raw.xwayland,
             screencast: raw.screencast,
+            region_picker: raw.region_picker,
             spawn: raw.spawn,
             outputs: raw.outputs,
             virtual_outputs: raw.virtual_outputs,
@@ -1380,6 +1386,7 @@ struct RawConfig {
     input: InputConfig,
     xwayland: XwaylandConfig,
     screencast: ScreencastConfig,
+    region_picker: RegionPickerConfig,
     spawn: Vec<String>,
     outputs: Vec<OutputConfig>,
     virtual_outputs: Vec<VirtualOutputConfig>,
@@ -1545,6 +1552,7 @@ impl Default for RawConfig {
             input: InputConfig::default(),
             xwayland: XwaylandConfig::default(),
             screencast: ScreencastConfig::default(),
+            region_picker: RegionPickerConfig::default(),
             spawn: Vec::new(),
             outputs: Vec::new(),
             virtual_outputs: Vec::new(),

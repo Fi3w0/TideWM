@@ -284,7 +284,7 @@ impl InputBackend for TestMouse {
     type GestureHoldEndEvent = UnusedEvent;
     type TouchDownEvent = TestTouchDown;
     type TouchUpEvent = TestTouchUp;
-    type TouchMotionEvent = UnusedEvent;
+    type TouchMotionEvent = super::touch_motion_fixture::TestTouchMotion;
     type TouchCancelEvent = UnusedEvent;
     type TouchFrameEvent = TestTouchFrame;
     type TabletToolAxisEvent = UnusedEvent;

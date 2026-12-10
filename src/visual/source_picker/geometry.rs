@@ -32,6 +32,9 @@ pub(super) const DESK_H: i32 = 250;
 pub(super) const VIRTUAL_H: i32 = 40;
 pub(crate) const VIRTUAL_TEXT: f32 = 13.0;
 pub(crate) const VIRTUAL_LABEL: &str = "Share a new virtual screen instead";
+pub(crate) const REGION_LABEL: &str = "Share part of a screen";
+/// Gap between the buttons under the desk.
+pub(super) const BUTTON_ROW_GAP: i32 = 12;
 pub(super) const GRID_GAP: i32 = 16;
 pub(super) const MAX_COLUMNS: i32 = 3;
 pub(super) const MIN_CARD_W: i32 = 200;
@@ -112,6 +115,9 @@ pub(crate) enum ItemKind {
     Monitor(Rect),
     /// The dashed "virtual screen" button under the desk.
     Virtual,
+    /// The dashed "part of a screen" button under the desk, which opens
+    /// the region drag.
+    Region,
     /// A window card in the grid.
     Card,
 }
@@ -188,7 +194,7 @@ impl Layout {
         let fixed = PAD + HEADER_H + GAP + tabs_h + BAR_GAP + bar_h;
         let natural = tabs
             .iter()
-            .map(|tab| natural_height(&tab.items, inner_w))
+            .map(|tab| natural_height(&tab.items, inner_w, measure))
             .max()
             .unwrap_or(0);
         let max_h = (out_h - MARGIN * 2).max(out_h.min(240)).min(out_h);

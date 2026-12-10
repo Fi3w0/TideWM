@@ -283,45 +283,6 @@ fn resolve_window_accepts_all_three_selectors_together() {
 }
 
 #[test]
-fn pick_window_timeout_must_be_within_one_to_120_seconds() {
-    assert_eq!(
-        build_request(&args(&["pick-window", "--timeout", "1"]))
-            .unwrap_or_else(|error| panic!("pick-window 1: {error}")),
-        json!({"request":"pick-window","timeout_ms":1000})
-    );
-    assert_eq!(
-        build_request(&args(&["pick-window", "--timeout", "120"]))
-            .unwrap_or_else(|error| panic!("pick-window 120: {error}")),
-        json!({"request":"pick-window","timeout_ms":120000})
-    );
-    for words in [
-        &["pick-window", "--timeout", "121"][..],
-        &["pick-window", "--timeout", "abc"][..],
-    ] {
-        let error = build_request(&args(words)).expect_err("out-of-range timeout");
-        assert!(error.contains("1 to 120 seconds"), "{words:?}: {error}");
-    }
-}
-
-#[test]
-fn pick_window_rejects_a_missing_value_or_extra_words() {
-    for words in [
-        &["pick-window", "--timeout"][..],
-        &["pick-window", "--timeout", "5", "x"][..],
-    ] {
-        let error = build_request(&args(words)).expect_err("bad pick-window invocation");
-        assert!(error.contains("usage"), "{words:?}: {error}");
-    }
-}
-
-#[test]
-fn pick_color_rejects_a_non_numeric_timeout() {
-    let error = build_request(&args(&["pick-color", "--timeout", "abc"]))
-        .expect_err("a non-numeric timeout must be rejected");
-    assert!(error.contains("1 to 120 seconds"), "{error}");
-}
-
-#[test]
 fn trailing_json_flag_is_removed_from_every_query() {
     for query in QUERIES {
         for flag in ["--json", "-j"] {
@@ -393,3 +354,4 @@ fn cpu_percent_saturates_when_counters_go_backwards() {
 }
 
 mod binds_tests;
+mod picks_tests;

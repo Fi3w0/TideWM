@@ -508,6 +508,10 @@ mod kde_decoration_test;
 mod pick_color_test;
 
 #[cfg(test)]
+#[path = "pick_region_test.rs"]
+mod pick_region_test;
+
+#[cfg(test)]
 #[path = "output_management_test.rs"]
 mod output_management_test;
 
@@ -549,6 +553,9 @@ mod workspace_home_test;
 #[cfg(test)]
 #[path = "pointer_fixture.rs"]
 pub(crate) mod pointer_fixture;
+#[cfg(test)]
+#[path = "touch_motion_fixture.rs"]
+mod touch_motion_fixture;
 
 #[cfg(test)]
 #[path = "wire_fixture.rs"]

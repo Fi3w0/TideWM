@@ -66,44 +66,9 @@ impl ConnectionLease {
     }
 }
 
-/// What a waiting pick answers with when the click comes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PickKind {
-    /// `pick-window`: the window under the click.
-    Window,
-    /// `pick-color`: the composited pixel under the click.
-    Color,
-}
-
-/// A `pick-window` or `pick-color` request waiting for its click. One at a
-/// time; a newer request of either kind replaces the waiting one.
-pub(crate) struct WindowPick {
-    pub(crate) kind: PickKind,
-    pub(crate) stream: UnixStream,
-    pub(crate) _connection_lease: ConnectionLease,
-    pub(crate) timer: Option<RegistrationToken>,
-}
-
-impl WindowPick {
-    /// Writes the one reply line, which ends the request. A client that
-    /// cannot take one short line into an empty socket buffer has gone, and
-    /// there is nobody to retry for.
-    pub(crate) fn reply(mut self, result: Result<serde_json::Value, &str>) {
-        let reply = match result {
-            Ok(data) => json!({ "ok": true, "data": data }),
-            Err(error) => json!({ "ok": false, "error": error }),
-        };
-        let mut line = serde_json::to_vec(&reply).unwrap_or_default();
-        line.push(b'\n');
-        let _ = self.stream.set_nonblocking(true);
-        if let Err(error) = self.stream.write_all(&line) {
-            tracing::debug!(%error, "pick reply not delivered");
-        }
-    }
-}
-
-pub(crate) const PICK_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
-pub(crate) const PICK_MAX_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) use super::ipc_pick::{
+    client_gone, reply_once, PickKind, WindowPick, PICK_DEFAULT_TIMEOUT, PICK_MAX_TIMEOUT,
+};
 
 /// The `windows` entry for one surface, for replies built outside this file.
 pub(crate) fn window_entry(
@@ -204,6 +169,11 @@ enum Request {
     /// the output's real scale. Same wait and cancel rules as `PickWindow`,
     /// except that cancelling or timing out answers null.
     PickColor {
+        timeout_ms: Option<u64>,
+    },
+    /// Answers with the rectangle the user drags on one output. Same wait
+    /// and cancel rules as `PickWindow`; Enter or the release accepts.
+    PickRegion {
         timeout_ms: Option<u64>,
     },
     EbbRun {
@@ -338,10 +308,13 @@ pub(crate) enum EventKind {
     /// `overview-changed`: the overview opened, closed, started to close, or
     /// moved its selection.
     Overview,
+    /// `region-picked`, `region-pick-cancelled`: the end of a drag the
+    /// `pick-region` action started.
+    RegionPick,
 }
 
 impl EventKind {
-    const ALL: [EventKind; 17] = [
+    const ALL: [EventKind; 18] = [
         EventKind::Window,
         EventKind::Workspace,
         EventKind::Focus,
@@ -359,6 +332,7 @@ impl EventKind {
         EventKind::Screencast,
         EventKind::ScreencastChoose,
         EventKind::Overview,
+        EventKind::RegionPick,
     ];
 
     /// Lowercase kebab string used in the ack and in the `events` array of
@@ -384,6 +358,7 @@ impl EventKind {
             EventKind::Screencast => "screencast",
             EventKind::ScreencastChoose => "screencast-choose",
             EventKind::Overview => "overview",
+            EventKind::RegionPick => "region-pick",
         }
     }
 }
@@ -522,6 +497,16 @@ pub(crate) enum IpcEvent {
     /// The live overview opened, started to close, closed, or moved its
     /// selection. The payload is the `overview` query's answer.
     OverviewChanged,
+    /// A drag started by the `pick-region` action ended with a rectangle.
+    /// The payload is the `pick-region` reply.
+    RegionPicked {
+        data: serde_json::Value,
+    },
+    /// A drag started by the `pick-region` action ended without one
+    /// (Escape, another button, the timeout, a lock, an output that went).
+    RegionPickCancelled {
+        reason: String,
+    },
 }
 
 impl IpcEvent {
@@ -555,6 +540,9 @@ impl IpcEvent {
                 EventKind::ScreencastChoose
             }
             IpcEvent::OverviewChanged => EventKind::Overview,
+            IpcEvent::RegionPicked { .. } | IpcEvent::RegionPickCancelled { .. } => {
+                EventKind::RegionPick
+            }
         }
     }
 
@@ -590,6 +578,8 @@ impl IpcEvent {
             IpcEvent::ScreencastChoose { .. } => "screencast-choose",
             IpcEvent::ScreencastChooseClosed { .. } => "screencast-choose-closed",
             IpcEvent::OverviewChanged => "overview-changed",
+            IpcEvent::RegionPicked { .. } => "region-picked",
+            IpcEvent::RegionPickCancelled { .. } => "region-pick-cancelled",
         }
     }
 
@@ -681,6 +671,8 @@ impl IpcEvent {
                 data.clone()
             }
             IpcEvent::OverviewChanged => state.overview_report(),
+            IpcEvent::RegionPicked { data } => data.clone(),
+            IpcEvent::RegionPickCancelled { reason } => json!({ "reason": reason }),
         };
         let mut line = serde_json::to_vec(&json!({ "event": self.event_name(), "data": data }))
             .unwrap_or_else(|_| b"{\"event\":\"error\",\"data\":null}\n".to_vec());
@@ -968,6 +960,22 @@ fn register_connection(
                             match stream.try_clone() {
                                 Ok(stream) => state.begin_pick(
                                     kind,
+                                    stream,
+                                    pick_lease,
+                                    timeout_ms.map(Duration::from_millis),
+                                ),
+                                Err(err) => {
+                                    tracing::warn!(%err, "Failed to clone IPC pick stream")
+                                }
+                            }
+                            finish!();
+                        }
+                        Ok(Request::PickRegion { timeout_ms }) => {
+                            let pick_lease = lease
+                                .take()
+                                .expect("IPC request lease must exist until conversion");
+                            match stream.try_clone() {
+                                Ok(stream) => state.begin_ipc_region_pick(
                                     stream,
                                     pick_lease,
                                     timeout_ms.map(Duration::from_millis),
@@ -1349,6 +1357,10 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
             "ok": false,
             "error": "pick-color must be its own request",
         }),
+        Request::PickRegion { .. } => json!({
+            "ok": false,
+            "error": "pick-region must be its own request",
+        }),
         Request::Subscribe { .. } => json!({
             "ok": false,
             "error": "subscribe must be the first and only request on a fresh connection"
@@ -1434,6 +1446,9 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
         config::Action::OverviewClose => {
             state.close_overview();
             return Ok(());
+        }
+        config::Action::PickRegion => {
+            return state.begin_action_region_pick().map_err(str::to_string)
         }
         config::Action::ReloadConfig => {
             return state.try_reload_config().map_err(|e| e.to_string())

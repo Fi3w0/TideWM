@@ -69,6 +69,9 @@ pub(crate) use monitor_history::MonitorHistory;
 mod physics;
 mod physics_prune;
 mod placement_decoration;
+mod region_pick;
+mod region_pick_begin;
+mod region_pick_contact;
 mod render;
 #[cfg(test)]
 pub(crate) use render::RENDER_PLACEMENTS_CALLS;
@@ -314,6 +317,10 @@ pub struct Tide {
     pub spatial: SpatialState,
     /// Static title-card overlay for the currently open Classic deck.
     pub depth_deck_overlay: Option<crate::depth_deck::DepthDeckOverlay>,
+    /// A `pick-region` or Region card drag in progress, and the buffers
+    /// that draw it.
+    pub(crate) region_pick: Option<crate::tide_core::region_pick::RegionPick>,
+    pub(crate) region_overlay: crate::region_overlay::RegionOverlay,
     #[cfg(feature = "screencast")]
     pub(crate) screencast_picker: Option<crate::source_picker::SourcePicker>,
     /// An answered picker fading out, and when it was answered.

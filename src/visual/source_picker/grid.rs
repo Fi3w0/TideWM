@@ -1,13 +1,14 @@
 //! The content view of each picker tab: the Screens desk with its
-//! virtual screen button, and the Windows card grid, plus the parts of a
-//! card. Same coordinates as [`super::geometry`]: `x` panel-local, `y`
+//! region and virtual screen buttons, and the Windows card grid, plus the
+//! parts of a card. Same coordinates as [`super::geometry`]: `x` panel-local, `y`
 //! from the top of the content view before scrolling.
 
 use super::{
     desk,
     geometry::{
-        ItemKind, Rect, TabGrid, CARD_H, CARD_ICON, CARD_PAD, DESK_H, GAP, GRID_GAP, MAX_COLUMNS,
-        MIN_CARD_W, PAD, RING_ROOM, THUMB_H, VIRTUAL_H, VIRTUAL_LABEL, VIRTUAL_TEXT,
+        ItemKind, Rect, TabGrid, BUTTON_ROW_GAP, CARD_H, CARD_ICON, CARD_PAD, DESK_H, GAP,
+        GRID_GAP, MAX_COLUMNS, MIN_CARD_W, PAD, REGION_LABEL, RING_ROOM, THUMB_H, VIRTUAL_H,
+        VIRTUAL_LABEL, VIRTUAL_TEXT,
     },
 };
 
@@ -47,20 +48,56 @@ pub(super) fn columns_for(inner_w: i32) -> (i32, i32) {
     (columns, col_w)
 }
 
+/// The dashed buttons under the desk (region, then virtual screen), each
+/// with its label width.
+fn buttons(items: &[ItemKind], measure: &dyn Fn(&str, f32) -> i32) -> Vec<(ItemKind, i32)> {
+    [
+        (ItemKind::Region, REGION_LABEL),
+        (ItemKind::Virtual, VIRTUAL_LABEL),
+    ]
+    .into_iter()
+    .filter(|(kind, _)| items.contains(kind))
+    .map(|(kind, label)| (kind, 12 + 16 + 10 + measure(label, VIRTUAL_TEXT) + 16))
+    .collect()
+}
+
+/// Each button's place in rows under the desk, left to right, wrapping
+/// when the next one does not fit; the rows' total height.
+fn button_rows(widths: &[(ItemKind, i32)], inner_w: i32) -> (Vec<(ItemKind, i32, i32)>, i32) {
+    let (mut x, mut row, mut placed) = (0, 0, Vec::new());
+    for (kind, width) in widths {
+        let width = (*width).min(inner_w);
+        if x > 0 && x + width > inner_w {
+            (x, row) = (0, row + 1);
+        }
+        placed.push((*kind, x, row));
+        x += width + BUTTON_ROW_GAP;
+    }
+    let rows = if placed.is_empty() { 0 } else { row + 1 };
+    (
+        placed,
+        rows * VIRTUAL_H + (rows - 1).max(0) * BUTTON_ROW_GAP,
+    )
+}
+
 /// How tall a tab's content wants to be.
-pub(super) fn natural_height(items: &[ItemKind], inner_w: i32) -> i32 {
+pub(super) fn natural_height(
+    items: &[ItemKind],
+    inner_w: i32,
+    measure: &dyn Fn(&str, f32) -> i32,
+) -> i32 {
     let has_desk = items
         .iter()
         .any(|kind| matches!(kind, ItemKind::Monitor(_)));
-    let has_virtual = items.contains(&ItemKind::Virtual);
+    let (_, buttons_h) = button_rows(&buttons(items, measure), inner_w);
     let cards = items.iter().filter(|kind| **kind == ItemKind::Card).count() as i32;
     let mut h = 0;
     if has_desk {
         h += DESK_H;
     }
-    if has_virtual {
-        // Room for its ring below, and above too without a desk.
-        h += if has_desk { GAP } else { RING_ROOM } + VIRTUAL_H + RING_ROOM;
+    if buttons_h > 0 {
+        // Room for their rings below, and above too without a desk.
+        h += if has_desk { GAP } else { RING_ROOM } + buttons_h + RING_ROOM;
     }
     if cards > 0 {
         let (columns, _) = columns_for(inner_w);
@@ -70,8 +107,8 @@ pub(super) fn natural_height(items: &[ItemKind], inner_w: i32) -> i32 {
     h
 }
 
-/// The desk takes what the virtual button leaves of the content; cards
-/// fill the grid in rows.
+/// The desk takes what the buttons leave of the content; cards fill the
+/// grid in rows.
 pub(super) fn grid_for(
     items: &[ItemKind],
     inner_w: i32,
@@ -85,9 +122,10 @@ pub(super) fn grid_for(
             _ => None,
         })
         .collect();
-    let has_virtual = items.contains(&ItemKind::Virtual);
-    let below = if has_virtual {
-        GAP + VIRTUAL_H + RING_ROOM
+    let widths = buttons(items, measure);
+    let (rows, buttons_h) = button_rows(&widths, inner_w);
+    let below = if buttons_h > 0 {
+        GAP + buttons_h + RING_ROOM
     } else {
         0
     };
@@ -97,8 +135,16 @@ pub(super) fn grid_for(
         .map(|area| desk::arrange(area, &monitors))
         .unwrap_or_default()
         .into_iter();
-    let virtual_y = desk.map_or(RING_ROOM, |area| area.bottom() + GAP);
-    let virtual_w = 12 + 16 + 10 + measure(VIRTUAL_LABEL, VIRTUAL_TEXT) + 16;
+    let buttons_y = desk.map_or(RING_ROOM, |area| area.bottom() + GAP);
+    let button = |kind: ItemKind| {
+        let width = widths
+            .iter()
+            .find(|(each, _)| *each == kind)
+            .map_or(0, |b| b.1);
+        let (_, x, row) = rows.iter().find(|(each, ..)| *each == kind).copied()?;
+        let y = buttons_y + row * (VIRTUAL_H + BUTTON_ROW_GAP);
+        Some(Rect::new(PAD + x, y, width.min(inner_w), VIRTUAL_H))
+    };
 
     let (columns, col_w) = columns_for(inner_w);
     let mut card = 0;
@@ -110,10 +156,7 @@ pub(super) fn grid_for(
                 let (screen, label) = placed.next().unwrap_or_default();
                 (screen, Some(label))
             }
-            ItemKind::Virtual => (
-                Rect::new(PAD, virtual_y, virtual_w.min(inner_w), VIRTUAL_H),
-                None,
-            ),
+            ItemKind::Virtual | ItemKind::Region => (button(*kind).unwrap_or_default(), None),
             ItemKind::Card => {
                 let (row, column) = (card / columns, card % columns);
                 card += 1;

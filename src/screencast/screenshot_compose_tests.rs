@@ -134,3 +134,65 @@ fn fractional_scale_neighbours_abut_with_no_seam() {
     assert_eq!(pixel(&canvas, 2560, 0), [255, 0, 0]);
     assert_eq!(pixel(&canvas, 2561, 0), [0, 0, 255]);
 }
+
+#[test]
+fn a_crop_keeps_the_pixels_of_its_rectangle() {
+    // A 4x3 frame whose pixel (x, y) has blue `10 * y + x`.
+    let mut frame = solid(4, 3, [0, 0, 0, 255]);
+    for y in 0..3 {
+        for x in 0..4 {
+            frame.pixels[(y * 4 + x) * 4] = (10 * y + x) as u8;
+        }
+    }
+    let canvas = crop(
+        &frame,
+        Crop {
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 2,
+        },
+    )
+    .unwrap();
+    assert_eq!((canvas.width, canvas.height), (2, 2));
+    assert_eq!(pixel(&canvas, 0, 0), [0, 0, 11]);
+    assert_eq!(pixel(&canvas, 1, 1), [0, 0, 22]);
+}
+
+#[test]
+fn a_crop_outside_the_frame_fails() {
+    let frame = solid(4, 3, [0, 0, 0, 255]);
+    for (x, y, width, height) in [
+        (3, 0, 2, 1),
+        (0, 2, 1, 2),
+        (-1, 0, 1, 1),
+        (0, 0, 0, 1),
+        (0, 0, 1, 0),
+        (0, 0, 5, 1),
+        (i32::MAX, 0, 1, 1),
+    ] {
+        let region = Crop {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert!(crop(&frame, region).is_err(), "{region:?}");
+    }
+    // A padded stride is walked row by row.
+    let mut padded = solid(2, 2, [1, 2, 3, 255]);
+    padded.stride = 12;
+    padded.pixels = vec![9; 24];
+    padded.pixels[12..16].copy_from_slice(&[5, 6, 7, 255]);
+    let canvas = crop(
+        &padded,
+        Crop {
+            x: 0,
+            y: 1,
+            width: 1,
+            height: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(pixel(&canvas, 0, 0), [7, 6, 5]);
+}

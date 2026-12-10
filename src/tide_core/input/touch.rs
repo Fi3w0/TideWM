@@ -68,7 +68,7 @@ impl Tide {
     where
         I::Device: MappedInputDevice,
     {
-        if self.modal_swallows_contact() {
+        if self.modal_touch_motion::<I>(&event) {
             return;
         }
         let Some(touch) = self.seat.get_touch() else {
@@ -98,7 +98,7 @@ impl Tide {
     {
         // The slot ends here whether or not a modal swallows it.
         self.input.touch_slots.remove(&event.slot());
-        if self.modal_swallows_contact() {
+        if self.modal_touch_up(event.slot()) {
             return;
         }
         let Some(touch) = self.seat.get_touch() else {

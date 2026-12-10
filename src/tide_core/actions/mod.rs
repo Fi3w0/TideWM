@@ -302,6 +302,11 @@ impl Tide {
                 }
             }
             Action::OverviewClose => self.close_overview(),
+            Action::PickRegion => {
+                if let Err(reason) = self.begin_action_region_pick() {
+                    tracing::debug!(reason, "pick-region refused");
+                }
+            }
             Action::SinkWindow => self.run_sink_window(),
             Action::Dive => {
                 self.dive();
