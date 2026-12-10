@@ -9,6 +9,7 @@ mod engine_names;
 mod engine_retry;
 use engine_names::{engine_name, tide_workspace_value};
 mod cursor_redraw;
+mod depth_artwork;
 mod depth_sleep;
 mod dpms;
 mod ebb;

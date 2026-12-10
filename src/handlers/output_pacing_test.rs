@@ -723,3 +723,31 @@ fn border_only_output_wakes_the_timer_once_per_step() {
     }
     maintenance_wakes_once_per_border_step();
 }
+
+fn depth_artwork_names_only_the_sleeping_output() {
+    let (mut fixture, first, _, surface) = two_outputs();
+    fixture
+        .state
+        .focus_window(None, SERIAL_COUNTER.next_serial());
+    fixture.dispatch();
+    std::thread::sleep(TICK);
+    fixture.state.update_window_depths();
+    assert!(fixture.state.depth_asleep(&surface));
+    // A new artwork frame repaints these outputs, not every output.
+    assert_eq!(fixture.state.depth_artwork_outputs(), vec![first]);
+}
+
+#[test]
+fn depth_artwork_frames_repaint_only_outputs_with_a_sleeping_window() {
+    if run_isolated(
+        "TIDEWM_OUTPUT_PACING_DEPTH_ART_CHILD",
+        concat!(
+            module_path!(),
+            "::depth_artwork_frames_repaint_only_outputs_with_a_sleeping_window"
+        ),
+        "engine = classic\nwater_effects = true\nwelcome_hint = false\ngaps = 0\nanimations {\n enabled = false\n}\nborder {\n animate = false\n}\ndepth {\n enabled = true\n after = 0\n look = color\n}\nebb_advanced {\n toast = false\n}\n",
+    ) {
+        return;
+    }
+    depth_artwork_names_only_the_sleeping_output();
+}
