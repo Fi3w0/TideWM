@@ -160,7 +160,7 @@ impl Tide {
                 self.focus_urgent();
             }
             Action::ReloadConfig => self.reload_config(),
-            Action::LoadConfigFile(path) => self.load_config_file(&path),
+            Action::LoadConfigFile(path) => drop(self.load_config_file(&path)),
             Action::ToggleKeyboardShortcutsInhibit => self.toggle_keyboard_shortcuts_inhibit(),
             Action::ToggleTouchpad => self.toggle_touchpad(),
             Action::ToggleOutputShader(name) => self.toggle_output_shader(name.as_deref()),
