@@ -9,7 +9,7 @@
 use smithay::{
     desktop::{Window, WindowSurfaceType},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, Rectangle, Size},
+    utils::{Logical, Point, Size},
 };
 
 use super::Tide;
@@ -30,13 +30,20 @@ impl Tide {
         {
             return None;
         }
-        self.expected_tiled_size.get(surface).copied()
+        // A tile with no area promises the client nothing (a 0x0 configure
+        // would let it pick its own size), so it is never cut to.
+        self.expected_tiled_size
+            .get(surface)
+            .copied()
+            .filter(|tile| tile.w > 0 && tile.h > 0)
     }
 
     /// Whether a Classic tile takes pointer input at `pos`, given its window
-    /// and render location from `Space`: anywhere inside its tile, and on
-    /// its popups wherever they are. Windows that are not tiled take it
-    /// wherever their input region reaches.
+    /// and render location from `Space`. On an axis where the window draws
+    /// larger than its tile, input stops at the tile edge; on any other axis
+    /// it reaches wherever the input region does (shadows and margins
+    /// included). Popups take it wherever they are. Windows that are not
+    /// tiled take it wherever their input region reaches.
     fn tile_admits(
         &self,
         window: &Window,
@@ -50,11 +57,12 @@ impl Tide {
             return true;
         };
         let geometry = window.geometry();
-        let frame = Rectangle::new(
-            render_location + geometry.loc,
-            Size::from((geometry.size.w.min(tile.w), geometry.size.h.min(tile.h))),
-        );
-        frame.to_f64().contains(pos)
+        let origin = (render_location + geometry.loc).to_f64();
+        let within = |at: f64, start: f64, drawn: i32, tile: i32| {
+            drawn <= tile || (start..start + f64::from(tile)).contains(&at)
+        };
+        (within(pos.x, origin.x, geometry.size.w, tile.w)
+            && within(pos.y, origin.y, geometry.size.h, tile.h))
             || window
                 .surface_under(pos - render_location.to_f64(), WindowSurfaceType::POPUP)
                 .is_some()

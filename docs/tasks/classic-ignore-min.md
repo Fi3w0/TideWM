@@ -31,10 +31,22 @@ respecting minimums.
   (`state/tile_clip.rs::classic_tile_size`, Classic only, not floating or
   fullscreen). `frame_size` and `tile_crop` size the border, shadow, rounding
   and the surface crop (`window_surface.rs`) to the tile. Popups are exempt.
-  Resize animations still scale the whole content, no cut while they run.
+  The cut is per axis and holds during animations: an axis where the buffer
+  is larger than the tile is never rescaled, it is cropped to the animated
+  size, while the other axis scales as for any window. The close-fade
+  snapshot carries the same crop (`WindowFrameSnapshot::clip`, applied to
+  the damage when drawing). `placement_tile.rs` holds `TileFit`.
 - Input: `Tide::tiled_element_under` (via `WindowSpace::element_under_admitted`)
-  stops pointer input at the tile edge so excess content never takes clicks
-  from a neighbour. Popups still receive input anywhere.
+  stops pointer input at the tile edge, only on an axis where the window is
+  larger than its tile, so excess content never takes clicks from a
+  neighbour and a fitting window keeps input over its shadow and margins.
+  Popups still receive input anywhere.
+- Crowded tiles: the layout floors a tile at 1x1 and `retile.rs` clamps the
+  configure to at least 1x1 (0 would mean "client decides"). A tile with no
+  area is never cut to.
+- Window capture shows the whole window as the client drew it. A window cut
+  to its tile gets no glass layer in that capture (the layer would only cover
+  the tile, over a backdrop captured for the tile).
 - `retile.rs`: prunes `expected_tiled_size` for windows that left the layout
   and animates from the shown (clipped) rectangle, not the full buffer.
 
@@ -72,7 +84,9 @@ CHANGELOG.md:
 - Classic tiles no longer grow or reshuffle for a window's minimum size: every
   tile gets its fair share, as in sway, i3 and Hyprland.
 - A window that wants to be larger than its tile is clipped to the tile, so it
-  never covers its neighbours or steals their clicks.
+  never covers its neighbours or steals their clicks, also while it moves or
+  fades out.
+- Capturing or sharing a single window still shows the whole window.
 - Crowded workspaces stay calm: no more endless resizing with many windows.
 - Floating windows still respect their minimum size.
 
@@ -87,6 +101,14 @@ DEV_CHANGELOG.md:
   surfaces to its configured tile and size its border, shadow and rounding to
   it; `WindowSpace::element_under_admitted` and `Tide::tiled_element_under`
   cut pointer input at the tile edge (popups exempt).
+- Cut is per axis in `PlacedWindow::tile_fit` (animations crop the cut axis
+  instead of rescaling it); the close snapshot keeps a clip applied to the
+  damage in `WindowSnapshotElement::draw`; input admits a fitting axis
+  whole; `classic_tile_size` ignores empty tiles and `retile` clamps
+  configures to 1x1; window capture drops the tile-sized glass layer for a
+  clipped window. `close_snapshot_evictions` moved to
+  `window_animation_budget.rs` and `TileFit` to `placement_tile.rs` for the
+  archcheck ratchet.
 - `note_tiled_size_refusal` keeps never floating a window held at its client
   minimum, and no longer retiles.
 - Tests: `classic_ignore_min_test.rs` replaces `classic_min_settle_test.rs`;

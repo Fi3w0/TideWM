@@ -500,8 +500,16 @@ impl Tide {
                 // window's output-local rect, then moved onto this canvas at
                 // the window geometry's own origin, behind its surfaces.
                 let placements = self.render_placements(&output).unwrap_or_default();
+                // The capture shows the whole window as the client drew it. A
+                // Classic window cut to its tile has a glass layer only the
+                // size of the tile, over a backdrop captured for the tile, so
+                // it gets none rather than a layer covering part of the window.
+                let cut_to_tile = placements.iter().any(|placement| {
+                    placement.surface() == surface.as_ref() && placement.is_clipped()
+                });
                 if let Some(surface) = surface.as_ref().filter(|surface| {
-                    !self.backdrop_may_hold_blocked_content(&output, &placements, surface)
+                    !cut_to_tile
+                        && !self.backdrop_may_hold_blocked_content(&output, &placements, surface)
                 }) {
                     let glass_surfaces: Vec<WlSurface> = self
                         .glass_eligible_surfaces(&placements)

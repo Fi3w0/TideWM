@@ -7,12 +7,15 @@
 //! records from world rectangles and per-output cameras without teaching the
 //! renderer about reefs, bookmarks, or workspace ownership.
 
+#[path = "placement_tile.rs"]
+mod tile;
+
 use std::time::Duration;
 
 use smithay::{
     desktop::Window,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Physical, Point, Rectangle, Size},
+    utils::{Logical, Point, Rectangle, Size},
 };
 
 /// Whether a placement is part of the spatial engine's authoritative scene or
@@ -268,44 +271,6 @@ impl PlacedWindow {
     pub(crate) fn with_clip(mut self, clip: Option<Rectangle<i32, Logical>>) -> Self {
         self.clip = clip;
         self
-    }
-
-    pub(crate) fn with_tile(mut self, tile: Option<Size<i32, Logical>>) -> Self {
-        self.tile = tile;
-        self
-    }
-
-    /// The size the window is shown at. `animated` is the size an animation
-    /// scales its content to (a visual sample's size), shown whole and
-    /// rounded the way the sample rounds it. Otherwise the committed buffer
-    /// is shown, cut to the tile on any axis where it is larger.
-    pub(crate) fn frame_size(&self, animated: Option<Size<f64, Logical>>) -> Size<i32, Logical> {
-        let drawn = self.window.geometry().size;
-        match (animated, self.tile) {
-            (Some(size), _) => Size::from((
-                size.w.round().max(1.0) as i32,
-                size.h.round().max(1.0) as i32,
-            )),
-            (None, Some(tile)) => {
-                Size::from((drawn.w.min(tile.w.max(1)), drawn.h.min(tile.h.max(1))))
-            }
-            (None, None) => drawn,
-        }
-    }
-
-    /// The output-local physical rectangle the window's own surfaces are
-    /// cropped to when its tile cuts them, `None` when nothing is cut.
-    /// `origin` is the output-local logical point the window geometry is
-    /// drawn at; `animated` is as for `frame_size`.
-    pub(crate) fn tile_crop(
-        &self,
-        animated: Option<Size<f64, Logical>>,
-        origin: Point<i32, Logical>,
-        output_scale: f64,
-    ) -> Option<Rectangle<i32, Physical>> {
-        let frame = self.frame_size(animated);
-        (animated.is_none() && frame != self.window.geometry().size)
-            .then(|| Rectangle::new(origin, frame).to_physical_precise_round(output_scale))
     }
 
     /// The sides of this placement that its clip region cuts off.

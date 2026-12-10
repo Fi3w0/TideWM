@@ -169,6 +169,10 @@ impl Tide {
                         rect = self.group_tab_reserve(&surface, rect);
                     }
                 }
+                // A configure of 0 means "client decides"; a crowded tile is
+                // told one pixel at least (the layout already floors it).
+                rect.size.w = rect.size.w.max(1);
+                rect.size.h = rect.size.h.max(1);
                 tracing::trace!(?rect, output = output.name(), "Tiling window");
                 // The tile this window was shown cut to, before this retile
                 // promises it a new one.

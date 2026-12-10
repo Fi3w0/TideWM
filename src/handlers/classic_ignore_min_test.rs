@@ -132,15 +132,37 @@ fn an_oversized_client_is_cut_to_its_tile() {
         "frame at the tile"
     );
     let origin = Point::from((10, 20));
+    // Cut on the axis where it is larger (width), whole on the other.
+    let crop = oversized.tile_crop(still, origin, 1.5).unwrap();
+    assert_eq!(crop.loc.x, 15);
     assert_eq!(
-        oversized.tile_crop(still, origin, 1.5),
-        Some(Rectangle::new(origin, left_tile.size).to_physical_precise_round(1.5)),
-        "surfaces cropped to the tile"
+        crop.size.w,
+        (f64::from(left_tile.size.w) * 1.5).round() as i32
     );
-    // An animation scales the content to its own size: nothing to cut.
-    let resizing = Some(Size::from((950.0, 400.4)));
-    assert_eq!(oversized.frame_size(resizing), Size::from((950, 400)));
-    assert_eq!(oversized.tile_crop(resizing, origin, 1.0), None);
+    assert!(
+        crop.loc.y < -1_000_000 && crop.loc.y + crop.size.h > 1_000_000,
+        "no cut on a fitting axis: {crop:?}"
+    );
+    // An animation cuts the same way: the oversized axis is cropped to the
+    // animated size and never rescaled, the other axis scales as usual.
+    let drawn = window.geometry().size;
+    let resizing = Some(Size::from((700.4, 400.4)));
+    let fit = oversized.tile_fit(resizing);
+    assert_eq!(fit.frame, Size::from((700, 400)));
+    assert_eq!(fit.cut, (true, false));
+    assert_eq!(fit.scale.0, 1.0, "the cut axis is not squashed");
+    assert!((fit.scale.1 - 400.0 / f64::from(drawn.h)).abs() < 1e-9);
+    assert_eq!(fit.source, Size::from((700, drawn.h)));
+    let crop = oversized.tile_crop(resizing, origin, 1.0).unwrap();
+    assert_eq!((crop.loc.x, crop.size.w), (10, 700));
+    // An animated size past the buffer shows the buffer, not more.
+    let growing = Some(Size::from((1500.0, 400.0)));
+    assert_eq!(oversized.frame_size(growing).w, drawn.w);
+    // A window with an empty tile is not cut at all.
+    let mut degenerate = oversized.clone();
+    degenerate.tile = Some(Size::from((0, 0)));
+    assert_eq!(degenerate.frame_size(still), drawn);
+    assert_eq!(degenerate.tile_crop(still, origin, 1.0), None);
     assert_eq!(plain.tile, Some(right_tile.size));
     assert_eq!(plain.frame_size(still), right_tile.size);
     assert_eq!(
@@ -277,4 +299,96 @@ fn floating_windows_still_honour_client_minimums() {
         "floating keeps the minimum: {clamped:?}"
     );
     println!("floating minimums honoured");
+}
+
+#[test]
+fn a_fitting_window_keeps_input_over_its_margins() {
+    if run_isolated_in(
+        module_path!(),
+        "a_fitting_window_keeps_input_over_its_margins",
+        CLASSIC_CONFIG,
+        "margins keep input",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let client = map_min(&mut f, (0, 0));
+    let surface = f.surface(client.id);
+    let tile = f.state.expected_tiled_size[&surface];
+    // A surface the size of the tile whose window geometry leaves a 10 px
+    // margin all round (client-side shadow): the window fits its tile.
+    let (w, h) = (tile.w as u32, tile.h as u32);
+    f.request(client.id + 3, 2, &[w, h], &[]);
+    f.request(client.id + 1, 3, &[10, 10, w - 20, h - 20], &[]);
+    f.request(client.id, 6, &[], &[]);
+    f.request(client.id, 6, &[], &[]);
+    f.dispatch();
+    let window = f.state.mapped_toplevel_window(&surface).unwrap();
+    assert_eq!(
+        window.geometry().size,
+        Size::from((tile.w - 20, tile.h - 20))
+    );
+    let origin = f.state.space.element_location(&window).unwrap();
+    let hit = |f: &Fixture, pos: Point<f64, Logical>| {
+        f.state
+            .surface_under(pos)
+            .map(|(surface, _)| surface.id().protocol_id())
+    };
+    let y = f64::from(origin.y + 40);
+    for margin_x in [-5, tile.w - 20 + 5] {
+        let pos = Point::from((f64::from(origin.x + margin_x), y));
+        assert_eq!(hit(&f, pos), Some(client.id), "margin at {pos:?}");
+    }
+    let output = f.state.space.outputs().next().cloned().unwrap();
+    f.state.space.refresh();
+    let placements = f.state.render_placements(&output).unwrap();
+    let placement = placements
+        .iter()
+        .find(|placement| placement.surface() == Some(&surface))
+        .unwrap();
+    assert!(!placement.is_clipped());
+    assert_eq!(placement.tile_crop(None, Point::from((0, 0)), 1.0), None);
+    println!("margins keep input");
+}
+
+#[test]
+fn crowded_tiles_never_configure_zero() {
+    if run_isolated_in(
+        module_path!(),
+        "crowded_tiles_never_configure_zero",
+        SCALE_CONFIG,
+        "crowded configures stay positive",
+    ) {
+        return;
+    }
+    let mut f = two_output_fixture();
+    let clients: Vec<Client> = (0..300).map(|_| map_min(&mut f, (0, 0))).collect();
+    let events = f.dispatch();
+    settle(&mut f, &clients, events);
+    assert!(f.state.migrate_spatial_engine(SpatialEngine::Classic));
+    let events = f.dispatch();
+    settle(&mut f, &clients, events);
+    let mut smallest = i32::MAX;
+    for client in &clients {
+        let surface = f.surface(client.id);
+        let window = f.state.mapped_toplevel_window(&surface).unwrap();
+        let configured = window
+            .toplevel()
+            .unwrap()
+            .with_pending_state(|state| state.size)
+            .expect("a tile configures a size");
+        assert!(configured.w >= 1 && configured.h >= 1, "{configured:?}");
+        assert_eq!(configured, f.state.expected_tiled_size[&surface]);
+        smallest = smallest.min(configured.w.min(configured.h));
+    }
+    eprintln!("300 windows: smallest tile side {smallest}");
+
+    // A tile promising no area is not a tile to cut to: the client keeps
+    // what it drew instead of showing a one pixel sliver.
+    let surface = f.surface(clients[0].id);
+    f.state
+        .expected_tiled_size
+        .insert(surface.clone(), Size::from((0, 0)));
+    assert_eq!(f.state.classic_tile_size(&surface), None);
+    println!("crowded configures stay positive");
 }

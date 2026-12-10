@@ -43,12 +43,8 @@ impl Tide {
         let output_scale = output.current_scale().fractional_scale();
         let scale = Scale::from(output_scale);
         let physical_location = render_location.to_physical_precise_round(output_scale);
-        let natural_size = window.geometry().size;
-        let visual_size = visual.rounded_size_or(natural_size);
-        let resize_scale = Scale::from((
-            visual_size.w as f64 / natural_size.w.max(1) as f64,
-            visual_size.h as f64 / natural_size.h.max(1) as f64,
-        ));
+        let fit = placement.tile_fit(visual.size);
+        let resize_scale = Scale::from(fit.scale);
         let resize_active =
             (resize_scale.x - 1.0).abs() > 0.0001 || (resize_scale.y - 1.0).abs() > 0.0001;
         let physical_anchor =
@@ -87,16 +83,12 @@ impl Tide {
         let clip = self.rounding_applies(&rounding, floating, fullscreen);
         let origin = render_location + window.geometry().loc;
         // A client drawn larger than its Classic tile is cut to the tile and
-        // rounded at the tile's corners. The cut only happens with no resize
-        // animation running, so the content is not rescaled here.
+        // rounded at the tile's corners, also while an animation moves the
+        // tile: the cut axis is cropped to the animated rectangle and never
+        // rescaled.
         let tile_crop = placement.tile_crop(visual.size, origin, output_scale);
-        let shown_size = if tile_crop.is_some() {
-            placement.frame_size(visual.size)
-        } else {
-            natural_size
-        };
         let physical_rect =
-            Rectangle::new(origin, shown_size).to_physical_precise_round(output_scale);
+            Rectangle::new(origin, fit.source).to_physical_precise_round(output_scale);
         let radii = rounding.radii.map(|radius| radius * output_scale as f32);
         let raw_main = render_elements_from_surface_tree(
             renderer,
@@ -124,6 +116,7 @@ impl Tide {
                 scale,
                 resize_scale,
                 &raw_main,
+                tile_crop.map(|crop| Rectangle::new(crop.loc - physical_anchor, crop.size)),
             ) {
                 self.render
                     .gpu
