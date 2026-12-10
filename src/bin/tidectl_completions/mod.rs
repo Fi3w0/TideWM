@@ -58,6 +58,7 @@ pub const COMMANDS: &[&str] = &[
     "spawn",
     "mode",
     "ebb",
+    "shader",
     "perf",
     "subscribe",
     "doctor",
