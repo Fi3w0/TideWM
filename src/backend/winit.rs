@@ -25,6 +25,8 @@ use smithay::{
 use smithay::reexports::winit::{dpi::LogicalSize, window::WindowAttributes};
 
 use crate::{state::SessionLock, Tide};
+#[path = "winit_mirror.rs"]
+mod mirror_frame;
 
 /// Unknown monitor data must not overwrite a previously known rate. The
 /// initial fallback is used only until the host identifies the monitor.
@@ -161,13 +163,7 @@ pub fn init_winit(
             },
         );
         crate::state::output_heads::mark_serial_unknown(&output);
-        // Unlike udev.rs's per-connector globals (see `SurfaceData::global`
-        // there), discarding this `GlobalId` is fine: winit has exactly one
-        // simulated output that lives for the whole process and is never
-        // individually disconnected -- there is no runtime removal path to
-        // retract it from, only process exit tearing down the display
-        // (and every global on it) as a whole.
-        let _global = output.create_global::<Tide>(&state.display_handle);
+        state.create_output_global(&output);
         // Forwarding the host's real scale factor (fractional included)
         // means nested clients get told the truth about pixel density via
         // wl_output/fractional-scale instead of a hardcoded 1 -- a 125%
@@ -309,6 +305,10 @@ pub fn init_winit(
                     continue;
                 }
                 entry.dirty = false;
+                if state.is_mirror_target(&entry.output) {
+                    mirror_frame::render(state, entry);
+                    continue;
+                }
 
                 tracing::trace!(output = entry.output.name(), "Compositing frame");
                 let size = entry.backend.window_size();

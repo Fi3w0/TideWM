@@ -779,3 +779,6 @@ fn scroll_engine_preserves_column_order_and_widths_across_unplug_replug() {
         vec![f1]
     );
 }
+
+#[path = "mirror_test.rs"]
+mod mirror_test;

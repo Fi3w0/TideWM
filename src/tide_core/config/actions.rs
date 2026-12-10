@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "mirror_action.rs"]
+mod mirror_action;
 #[path = "screencast_action.rs"]
 pub(super) mod screencast_action;
 #[path = "virtual_output_action.rs"]
@@ -246,6 +248,14 @@ pub enum Action {
     },
     /// Remove a virtual output by name; real monitors are never removed.
     RemoveVirtualOutput(String),
+    /// `mirror-output:<target>:<source>`: show `source` on `target`, scaled
+    /// to fit with bars. The target leaves the desktop while it mirrors.
+    MirrorOutput {
+        target: String,
+        source: String,
+    },
+    /// `unmirror-output:<target>`: give the monitor back to the desktop.
+    UnmirrorOutput(String),
     /// Directional focus; at the end of the strip (or with nothing to
     /// focus) hand off to the monitor on that side, like niri's
     /// `focus-column-or-monitor-*`.
@@ -619,6 +629,12 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         let name = name.trim();
         return crate::config::valid_virtual_output_name(name)
             .then(|| Action::RemoveVirtualOutput(name.to_string()));
+    }
+    if let Some(rest) = action.strip_prefix("mirror-output:") {
+        return mirror_action::parse_mirror_output(rest);
+    }
+    if let Some(rest) = action.strip_prefix("unmirror-output:") {
+        return mirror_action::parse_unmirror_output(rest);
     }
     if let Some(name) = action.strip_prefix("focus-monitor:") {
         return (!name.trim().is_empty())

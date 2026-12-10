@@ -104,7 +104,6 @@ pub use workspace_rules::WorkspaceRule;
 mod devices;
 #[cfg(test)]
 use devices::apply_touchpad_block;
-pub(crate) use devices::valid_virtual_output_name;
 use devices::{
     apply_input_block, apply_switch_events_block, apply_xwayland_block, lower_output_block,
     lower_virtual_output_block, parse_adaptive_sync, parse_position, SwitchEventsRaw,
@@ -113,6 +112,7 @@ pub use devices::{
     parse_mode_str, AdaptiveSync, InputConfig, InputDeviceConfig, MouseConfig, OutputConfig,
     SwitchEventsConfig, TouchpadConfig, TrackLayout, VirtualOutputConfig, XwaylandConfig,
 };
+pub(crate) use devices::{valid_output_selector, valid_virtual_output_name};
 
 mod cursor;
 use cursor::{apply_cursor_block, CursorConfig};

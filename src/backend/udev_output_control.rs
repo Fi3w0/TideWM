@@ -14,9 +14,11 @@ use smithay::{
     reexports::drm::control::{connector, crtc, Mode as DrmMode},
 };
 
-use super::{connector_type_name, create_surface, publish_disabled_heads, DeviceData};
+use super::{
+    connector_head_modes, connector_type_name, create_surface, ConnectorIdentity, DeviceData,
+};
 use crate::state::{
-    output_heads::{OutputBackend, OutputSetup},
+    output_heads::{DisabledHead, OutputBackend, OutputSetup},
     Tide,
 };
 
@@ -146,7 +148,9 @@ impl OutputBackend for UdevOutputBackend {
             return Err(format!("{} has no scanout surface", output.name()));
         };
         state.disconnect_output(&surface.output);
-        state.retract_output_global(surface.global.clone());
+        if let Some(global) = state.take_output_global(&surface.output) {
+            state.retract_output_global(global);
+        }
         // Dropping the DRM surface clears the CRTC, as on unplug.
         drop(surface);
         publish_disabled_heads(dev, state);
@@ -176,4 +180,34 @@ pub(super) fn enable_connector(
     dev.surfaces.insert(crtc, surface);
     publish_disabled_heads(dev, state);
     Ok(())
+}
+
+/// Lists connected connectors that have no scanout surface as disabled
+/// heads, so output management can show and enable them.
+pub(super) fn publish_disabled_heads(dev: &DeviceData, state: &mut Tide) {
+    let mut heads: Vec<DisabledHead> = dev
+        .scanner
+        .crtcs()
+        .filter(|(connector, crtc)| {
+            connector.state() == connector::State::Connected && !dev.surfaces.contains_key(crtc)
+        })
+        .map(|(connector, _)| {
+            let name = connector_type_name(connector);
+            let identity = ConnectorIdentity::read(&dev.drm, connector, &name);
+            let (width, height) = connector.size().unwrap_or((0, 0));
+            DisabledHead {
+                name,
+                make: identity.make,
+                model: identity.model,
+                serial_number: identity.serial_number,
+                physical_size: (
+                    i32::try_from(width).unwrap_or(0),
+                    i32::try_from(height).unwrap_or(0),
+                ),
+                modes: connector_head_modes(connector, identity.preferred_timing),
+            }
+        })
+        .collect();
+    heads.sort_by(|a, b| a.name.cmp(&b.name));
+    state.set_disabled_heads(heads);
 }

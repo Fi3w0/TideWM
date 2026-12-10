@@ -23,12 +23,11 @@ use smithay::{
     utils::Transform,
 };
 
+#[path = "output_globals.rs"]
+mod output_globals;
+
 use super::Tide;
 use crate::output_layout::{logical_output_size, resolve_output_position};
-
-/// How long a removed output's disabled `wl_output` global stays bindable,
-/// so clients that raced a bind still find it (niri uses the same).
-const OUTPUT_GLOBAL_REMOVE_DELAY: Duration = Duration::from_secs(10);
 
 /// Frame callbacks for clients on an unwatched virtual output.
 const VIRTUAL_FRAME_THROTTLE: Duration = Duration::from_millis(995);
@@ -190,6 +189,7 @@ impl Tide {
         );
         self.recall_output_residents(&name);
         self.output_layout_changed();
+        self.reconcile_config_mirrors();
         tracing::info!(
             name,
             width,
@@ -285,6 +285,11 @@ impl Tide {
                 tracing::warn!(name = config.name, %error, "Could not create virtual output");
             }
         }
+        // Startup and config reload both end here, and a reload starts the
+        // mirrors over: a mirror undone by hand is asked for again.
+        self.output_heads.mirrors.suppressed.clear();
+        self.output_heads.mirrors.warned.clear();
+        self.reconcile_config_mirrors();
     }
 
     /// Publish an output set change to every consumer that lists outputs.
@@ -371,7 +376,7 @@ impl Tide {
         output: &Output,
         position: smithay::utils::Point<i32, smithay::utils::Logical>,
     ) -> GlobalId {
-        let global = output.create_global::<Tide>(&self.display_handle);
+        let global = self.create_output_global(output);
         self.space.map_output(output, position);
         self.refresh_input_device_outputs();
         self.adopt_orphaned_output_windows(&output.name());
@@ -382,6 +387,8 @@ impl Tide {
         }
         self.refresh_output_heads();
         self.refresh_ext_workspaces();
+        // A monitor or source that appeared can complete a configured mirror.
+        self.reconcile_config_mirrors();
         global
     }
 
@@ -389,6 +396,11 @@ impl Tide {
     /// desktop. Windows move to a monitor a person can see (any output only
     /// when none is left); the caller then retracts the `wl_output` global.
     pub(crate) fn disconnect_output(&mut self, output: &Output) {
+        if self.forget_mirror_target(output) {
+            // It left the desktop when it started mirroring.
+            return;
+        }
+        self.detach_mirrors_of(output);
         self.note_output_departing(output);
         let disconnected_name = output.name();
         self.remove_workspace_transition_output(&disconnected_name);
@@ -436,27 +448,5 @@ impl Tide {
             fallback.as_deref(),
             smithay::utils::SERIAL_COUNTER.next_serial(),
         );
-    }
-
-    /// Retracts a removed output's `wl_output` global. Must run after every
-    /// surface has left the output: a client that sees `global_remove`
-    /// destroys its proxy, and a later `wl_surface.leave` naming it reaches
-    /// the client as a null object (kitty/glfw segfaults on that). Disabling
-    /// stops new binds and tells clients now; removal follows after a delay.
-    pub(crate) fn retract_output_global(&mut self, global: GlobalId) {
-        self.display_handle.disable_global::<Tide>(global.clone());
-        let remover = self.display_handle.clone();
-        let delayed = global.clone();
-        let scheduled = self.loop_handle.insert_source(
-            Timer::from_duration(OUTPUT_GLOBAL_REMOVE_DELAY),
-            move |_, _, _| {
-                remover.remove_global::<Tide>(delayed.clone());
-                TimeoutAction::Drop
-            },
-        );
-        if let Err(err) = scheduled {
-            tracing::warn!(%err, "Failed to schedule wl_output global removal; removing now");
-            self.display_handle.remove_global::<Tide>(global);
-        }
     }
 }

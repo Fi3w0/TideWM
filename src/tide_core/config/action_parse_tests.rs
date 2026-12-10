@@ -392,6 +392,29 @@ fn parse_action_parses_virtual_output_actions() {
 }
 
 #[test]
+fn parse_action_parses_mirror_actions() {
+    assert_eq!(
+        parsed("mirror-output:HDMI-A-2:DP-4").as_deref(),
+        Some("MirrorOutput { target: \"HDMI-A-2\", source: \"DP-4\" }")
+    );
+    assert_eq!(
+        parsed("mirror-output: HDMI-A-2 : Acme Panel SN1 ").as_deref(),
+        Some("MirrorOutput { target: \"HDMI-A-2\", source: \"Acme Panel SN1\" }")
+    );
+    assert_eq!(parsed("mirror-output:HDMI-A-2"), None);
+    assert_eq!(parsed("mirror-output::DP-4"), None);
+    assert_eq!(parsed("mirror-output:HDMI-A-2:"), None);
+    assert_eq!(parsed("mirror-output:HDMI-A-2:DP\n4"), None);
+    let long = "x".repeat(129);
+    assert_eq!(parsed(&format!("mirror-output:{long}:DP-4")), None);
+    assert_eq!(
+        parsed("unmirror-output:HDMI-A-2").as_deref(),
+        Some("UnmirrorOutput(\"HDMI-A-2\")")
+    );
+    assert_eq!(parsed("unmirror-output:"), None);
+}
+
+#[test]
 fn parse_action_parses_config_and_layout_switches() {
     assert_eq!(
         parsed("load-config-file:/tmp/x.wave").as_deref(),

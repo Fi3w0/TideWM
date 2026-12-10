@@ -1571,10 +1571,15 @@ fn resolve_window_response(
 
 pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
     let ocean_engine = state.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean;
+    // A mirroring monitor is out of the space but still a monitor: listed
+    // after the others, with `mirror_of` naming what it shows.
     let outputs: Vec<_> = state
         .space
         .outputs()
+        .chain(state.mirrored_outputs().map(|(target, _)| target))
         .map(|output| {
+            let mirror_of = state.mirror_of_name(&output.name());
+            let in_layout = mirror_of.is_none();
             let loc = output.current_location();
             let mode = output.current_mode();
             let physical = output.physical_properties();
@@ -1590,13 +1595,14 @@ pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
                 "scale": output.current_scale().fractional_scale(),
                 "transform": format!("{:?}", output.current_transform()),
                 "virtual": state.is_virtual_output(output),
-                "active_workspace": if ocean_engine {
+                "mirror_of": mirror_of,
+                "active_workspace": if ocean_engine || !in_layout {
                     serde_json::Value::Null
                 } else {
                     json!(state.spatial.workspaces.layout.active_workspace(&output.name()))
                 },
             });
-            if state.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll) {
+            if in_layout && state.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll) {
                 let workspace = state.spatial.workspaces.layout.active_workspace(&output.name());
                 entry["scroll"] = json!({
                     "offset": state.spatial.workspaces.layout.scroll.offset(&output.name(), state.spatial.workspaces.layout.scroll_key(workspace)),
@@ -1604,7 +1610,7 @@ pub(crate) fn outputs_json(state: &Tide) -> serde_json::Value {
                     "workspaces": match state.config.scroll.workspaces { crate::scroll::WorkspaceMode::Separate => "separate", crate::scroll::WorkspaceMode::Sections => "sections" },
                 });
             }
-            if ocean_engine {
+            if ocean_engine && in_layout {
                 let camera = state.spatial.ocean.camera(&output.name()).origin;
                 entry["camera_origin"] = json!([camera.x, camera.y]);
                 entry["camera_zoom"] = json!(state.spatial.ocean.camera(&output.name()).zoom);

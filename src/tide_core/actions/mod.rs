@@ -221,6 +221,8 @@ impl Tide {
                     tracing::warn!(%error, "Could not remove virtual output");
                 }
             }
+            Action::MirrorOutput { target, source } => self.run_mirror_action(&target, &source),
+            Action::UnmirrorOutput(target) => self.run_unmirror_action(&target),
             Action::FocusDirectionOrMonitor(direction) => {
                 self.focus_direction_or_monitor(direction);
             }

@@ -74,7 +74,7 @@ use smithay::{
             linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags,
             presentation_time::server::wp_presentation_feedback,
         },
-        wayland_server::{backend::GlobalId, protocol::wl_surface::WlSurface},
+        wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::DeviceFd,
     wayland::{
@@ -92,9 +92,7 @@ use crate::{
     output_defaults::{auto_scale, ModeCandidate},
     output_layout::{logical_output_size, resolve_output_position},
     state::{
-        output_heads::{
-            head_modes, mark_serial_unknown, set_output_modes, DisabledHead, HeadMode, OutputSetup,
-        },
+        output_heads::{head_modes, mark_serial_unknown, set_output_modes, HeadMode, OutputSetup},
         LockRenderElement, SessionLock, Tide,
     },
 };
@@ -105,6 +103,8 @@ use super::animation_pacing;
 mod async_release;
 #[path = "udev_lid.rs"]
 mod lid;
+#[path = "udev_mirror.rs"]
+mod mirror_surface;
 #[path = "udev_output_control.rs"]
 mod output_control;
 #[path = "udev_scanout_label.rs"]
@@ -229,8 +229,6 @@ struct SurfaceData {
     dmabuf_feedback: Option<(DmabufFeedback, DmabufFeedback)>,
     compositor: GbmDrmCompositor,
     output: Output,
-    /// The `wl_output` global id, retracted when this surface disconnects.
-    global: GlobalId,
     /// A frame is queued and we're waiting for its VBlank; the KMS API
     /// doesn't allow submitting another one to the same CRTC until then.
     pending: bool,
@@ -763,7 +761,7 @@ pub fn init_udev(
 
     // wlr-output-management's backend: mode switches and enabling or
     // disabling connectors, plus the connected connectors left disabled.
-    publish_disabled_heads(&device.borrow(), state);
+    output_control::publish_disabled_heads(&device.borrow(), state);
     state.install_output_backend(Box::new(output_control::UdevOutputBackend {
         device: Rc::clone(&device),
         lid_disabled: Default::default(),
@@ -1631,36 +1629,6 @@ fn disabled_in_config(state: &Tide, identity: &ConnectorIdentity, connector_name
     .is_some_and(|config| !config.enabled)
 }
 
-/// Lists connected connectors that have no scanout surface as disabled
-/// heads, so output management can show and enable them.
-fn publish_disabled_heads(dev: &DeviceData, state: &mut Tide) {
-    let mut heads: Vec<DisabledHead> = dev
-        .scanner
-        .crtcs()
-        .filter(|(connector, crtc)| {
-            connector.state() == connector::State::Connected && !dev.surfaces.contains_key(crtc)
-        })
-        .map(|(connector, _)| {
-            let name = connector_type_name(connector);
-            let identity = ConnectorIdentity::read(&dev.drm, connector, &name);
-            let (width, height) = connector.size().unwrap_or((0, 0));
-            DisabledHead {
-                name,
-                make: identity.make,
-                model: identity.model,
-                serial_number: identity.serial_number,
-                physical_size: (
-                    i32::try_from(width).unwrap_or(0),
-                    i32::try_from(height).unwrap_or(0),
-                ),
-                modes: connector_head_modes(connector, identity.preferred_timing),
-            }
-        })
-        .collect();
-    heads.sort_by(|a, b| a.name.cmp(&b.name));
-    state.set_disabled_heads(heads);
-}
-
 /// Brings up scanout and an `Output` for `connector` on `crtc`. `setup`
 /// comes from an output transaction enabling a head; without it the mode,
 /// scale, transform and position come from the connector's config block,
@@ -1927,7 +1895,7 @@ fn create_surface_in_mode(
     // Publish the output only after every fallible DRM setup step succeeds.
     // A failed plane query or compositor construction must not leave a
     // mapped `wl_output` global that has no scanout surface behind it.
-    let global = state.connect_output(&output, position);
+    state.connect_output(&output, position);
 
     let async_state =
         super::async_flip::AsyncFlipState::new(compositor.surface(), gbm.clone(), render_node);
@@ -1935,7 +1903,6 @@ fn create_surface_in_mode(
         dmabuf_feedback: None,
         compositor,
         output,
-        global,
         pending: false,
         dirty: true,
         empty_frame_retry_pending: None,
@@ -2011,7 +1978,10 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
                     // neither tiled nor floating content becomes permanently
                     // unreachable. No-op if this was the only output.
                     state.disconnect_output(&surface.output);
-                    state.retract_output_global(surface.global);
+                    // A mirror target already left; its global is gone.
+                    if let Some(global) = state.take_output_global(&surface.output) {
+                        state.retract_output_global(global);
+                    }
                 }
             }
             DrmScanEvent::Changed {
@@ -2040,7 +2010,7 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
             _ => {}
         }
     }
-    publish_disabled_heads(dev, state);
+    output_control::publish_disabled_heads(dev, state);
     state.refresh_output_heads();
 }
 
@@ -2209,10 +2179,14 @@ fn render_surface(
     surface: &mut SurfaceData,
     renderer: &mut GlesRenderer,
 ) -> Option<Duration> {
+    if state.is_mirror_target(&surface.output) {
+        return mirror_surface::render(state, surface, renderer);
+    }
     let frame_start = Instant::now();
     let mut sample = super::perf::RenderSample::default();
     super::scene::prepare_render_scene(state);
     surface.dirty = false;
+    mirror_surface::feed_targets(state, &surface.output, renderer);
 
     let locked = !matches!(state.session_lock, SessionLock::Unlocked);
 

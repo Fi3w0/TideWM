@@ -2151,6 +2151,7 @@ Per-connector overrides, **udev backend only** — winit's single simulated outp
 | `gaps` | integer, optional | global `gaps` | Per-output gap override for every workspace shown on this connector. A `workspace_gaps` entry beats it. |
 | `adaptive_sync` (aliases `vrr`, `variable_refresh_rate`) | `off` \| `on` \| `on-demand`, optional | global `adaptive_sync` | Per-output override; see the global key above for DRM and `on-demand` behavior. |
 | `allow_tearing` | bool, optional | global `allow_tearing` | Per-output tearing override. Setting `false` disables tearing on this monitor even when a matching window rule sets `allow_tearing = true` or `force`. |
+| `mirror` | string, optional | none | Show another monitor's picture on this one, scaled to fit with black bars (aspect kept), like a presentation mirror. The value is a connector name or `make model serial`, as for the header. While mirrored the monitor is out of the desktop like an unplugged one: its workspaces and windows move to another monitor and come back when the mirror ends, layer surfaces on it are closed (a shell recreates them on return), the pointer cannot enter it, and it leaves wlr-output-management. A mirror target cannot also be a source, a monitor cannot mirror itself, and a virtual output can be a source but not a target. If the source is missing the mirror waits and attaches when it appears. Costs one extra render of the source per frame. See `mirror-output`. |
 
 ```
 output eDP-1 {
@@ -2191,7 +2192,7 @@ output TV {
 }
 ```
 
-Runtime outputs come from actions (see the action list): `create-virtual-output:1600x900`, `create-virtual-output:TV:1920x1080@60`, `remove-virtual-output:TV`. The `outputs` IPC query marks each entry with `"virtual": true|false`.
+Runtime outputs come from actions (see the action list): `create-virtual-output:1600x900`, `create-virtual-output:TV:1920x1080@60`, `remove-virtual-output:TV`. The `outputs` IPC query marks each entry with `"virtual": true|false` and `"mirror_of": "<source>"|null`.
 
 ### `gpu { }`
 
@@ -2623,6 +2624,8 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `focus-monitor:<name>` — the same focus and pointer handoff to a connected monitor by exact connector name; an unknown name does nothing. No shortcuts are added automatically
 - `create-virtual-output:<mode>` / `create-virtual-output:<name>:<mode>` — create a compositor-only monitor (see `virtual_output`), `<mode>` as `1920x1080` or `1920x1080@60`. Without a name it is called `VIRTUAL-1`, `VIRTUAL-2`, ... A taken name or an out-of-range mode is refused with a warning in the log. Lives until removed or TideWM exits
 - `remove-virtual-output:<name>` — remove a virtual output; its windows move to a monitor you can see. Real monitors are never removed. Removing a config-defined one lasts until the next config reload recreates it
+- `mirror-output:<target>:<source>`: show `<source>`'s picture on `<target>`, scaled to fit with black bars (see the `output` key `mirror`). Both are connector names or `make model serial`; the target is split from the source at the first colon, so a connector name with a colon cannot be a target. Refused with a warning when a name is unknown, both are the same monitor, the target is a virtual output, or either is already part of another mirror (a target cannot also be a source). Mirroring a target again with a different source switches it in place. Windows and workspaces on the target move away and return on `unmirror-output`; `tidectl outputs` shows `mirror_of=<source>` and emits an `output-changed` event
+- `unmirror-output:<target>`: end the mirror on `<target>` and bring its workspaces back. A mirror from the config stays off until the next config reload
 - `focus-column-or-monitor-left` / `focus-column-or-monitor-right` / `focus-window-or-monitor-up` / `focus-window-or-monitor-down` — the same as `focus-left/right/up/down`, but when focus cannot move that way (end of the Scroll strip, no neighbor, nothing focused) focus the monitor on that side as `focus-monitor-*` does. The side is measured from the focused window's monitor, or the pointer's monitor when nothing is focused. In Classic and Scroll the pointer also follows when ordinary directional focus lands on another monitor. Same no-op conditions as `focus-monitor-*`; no shortcuts are added automatically
 - `focus-urgent` — jump to whichever window is currently marked urgent, if any
 - `focus-window:<ID>` — activate the window whose numeric `window_id` the `windows` query reports, navigating to wherever it lives (another workspace or Scroll position included); a window is never moved to a different monitor. A non-numeric or zero id is not a valid action, and an id that matches no window does nothing. IDs last only for the current mapping of the window. `tidectl focus-window <ID>` is the shorthand
