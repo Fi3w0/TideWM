@@ -106,6 +106,7 @@ impl FrameProducer {
                 // consumer replaces the buffer once it renegotiates.
                 return;
             }
+            let requested_at = std::time::Instant::now();
             let (done_tx, done_rx) = mpsc::sync_channel(1);
             let sent = self
                 .compositor
@@ -123,6 +124,12 @@ impl FrameProducer {
             } else {
                 DmabufOutcome::Failed
             };
+            tracing::trace!(
+                target: "TideWM::screencast",
+                waited_us = requested_at.elapsed().as_micros() as u64,
+                ?outcome,
+                "Compositor answered a DMA-BUF frame request"
+            );
             let rendered = outcome == DmabufOutcome::Rendered;
             if rendered {
                 let planes = dmabuf.offsets().zip(dmabuf.strides());

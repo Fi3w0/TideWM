@@ -128,7 +128,11 @@ impl Tide {
 
     /// The gap that holds `surface` now: the longer of its rule cap and the
     /// placement's throttle. `None` is full rate.
-    fn frame_gap(&self, surface: &WlSurface, throttle: Option<Duration>) -> Option<Duration> {
+    pub(super) fn frame_gap(
+        &self,
+        surface: &WlSurface,
+        throttle: Option<Duration>,
+    ) -> Option<Duration> {
         let cap = self
             .frame_cap_in_use()
             .then(|| self.frame_cap_interval(surface))
@@ -258,15 +262,24 @@ impl Tide {
                     .is_some_and(|candidate| candidate == surface)
             })
         }) {
+            self.hidden_cast_forget(surface);
             return;
         }
-        if self.resolve_window_rules_for(surface).block_capture {
-            return;
-        }
-        if !matches!(self.session_lock, SessionLock::Unlocked) {
+        if self.resolve_window_rules_for(surface).block_capture
+            || !matches!(self.session_lock, SessionLock::Unlocked)
+        {
+            self.hidden_cast_forget(surface);
             return;
         }
         let gap = self.frame_gap(surface, None).unwrap_or(Duration::ZERO);
+        self.hidden_cast_note(&window, surface, output);
+        if tracing::enabled!(target: "TideWM::screencast", tracing::Level::TRACE) {
+            tracing::trace!(
+                target: "TideWM::screencast",
+                waiting = has_pending_callbacks(&window),
+                "Answering a hidden window's frame request for its capture"
+            );
+        }
         window.send_frame(output, self.start_time.elapsed(), Some(gap), |_, _| None);
     }
 
