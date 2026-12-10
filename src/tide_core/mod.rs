@@ -31,6 +31,9 @@ pub(crate) mod placement;
 pub(crate) mod redraw;
 pub(crate) mod redraw_sources;
 pub(crate) mod scroll;
+pub(crate) mod shader_presets;
+#[cfg(test)]
+mod shader_presets_tests;
 pub(crate) mod snap;
 pub(crate) mod split_ratio;
 pub(crate) mod state;

@@ -24,8 +24,8 @@ mod xwayland_settings;
 
 pub(crate) use tide_core::{
     classic_depth, config, ebb, ipc, layout, media_activity, ocean, output_defaults, output_layout,
-    placement, redraw, redraw_sources, scroll, snap, split_ratio, state, tools, wave, wave_timers,
-    waves, window_size, workspace_home,
+    placement, redraw, redraw_sources, scroll, shader_presets, snap, split_ratio, state, tools,
+    wave, wave_timers, waves, window_size, workspace_home,
 };
 #[cfg(feature = "screencast")]
 pub(crate) use visual::source_picker;

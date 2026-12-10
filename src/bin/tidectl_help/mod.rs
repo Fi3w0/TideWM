@@ -66,6 +66,11 @@ DIAGNOSTICS:
     ebb stats [--json]     show Ebb resource history and warnings
     ebb run [--deep]       queue a safe cache pass
     ebb init [--config <path>] create ebb.wave and add its include
+    shader new <name> [--from <preset>] [--config <path>]
+                        (experimental) write shaders/<name>.frag next to config.wave
+                        and print the shader { } and rule { } blocks to paste;
+                        never edits config.wave or overwrites a file
+    shader list         list the shader presets `--from` accepts
     perf [--window|-w <s>] sample the compositor's RAM/CPU and render state
                         over a window (default 3s); --json for raw output.
                         No GPU-busy% (not portable); use a vendor tool.

@@ -37,6 +37,7 @@ mod tidectl_overview;
 mod tidectl_parse_tests;
 mod tidectl_perf;
 mod tidectl_screencast;
+mod tidectl_shader;
 mod tidectl_shortcuts;
 
 use std::env;
@@ -164,6 +165,10 @@ fn main() {
             return cmd_doctor(json_output, socket_override.as_deref());
         }
         "report" => return cmd_report(&args[1..], socket_override.as_deref()),
+        "shader" => match tidectl_shader::run(&args[1..], json_output) {
+            Ok(text) => return println!("{text}"),
+            Err(message) => fail(&message),
+        },
         _ => {}
     }
 

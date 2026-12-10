@@ -253,6 +253,31 @@ new screencast streams offer shared memory (MemFd) only instead of DMA-BUF.
 Changes hot-reload and apply to the next cast. See the `screencast { }`
 section of [DOCUMENTATION.md](DOCUMENTATION.md).
 
+### Custom shader settings (experimental)
+
+```wave
+shaders {
+    enabled = true
+}
+
+shader soft {
+    stage {
+        file = "preset:blur-h.frag"
+        params {
+            radius = 3
+        }
+    }
+}
+```
+
+A stage `file` is a path next to `config.wave`, or `preset:<name>.frag` for a
+file embedded in TideWM (`acrylic`, `gradient-tint`, `prism`, `tint`, the blur
+pair and more). `tidectl shader new <name> [--from <preset>]` writes a
+starter file and prints the blocks to paste; it never edits the config. The
+feature is experimental and off by default. The ready-made blocks and their
+parameters are in the [shader presets](DOCUMENTATION.md#shader-presets-experimental)
+section of [DOCUMENTATION.md](DOCUMENTATION.md).
+
 ## The rules that keep it clean
 
 1. A line is a node opener, a leaf, or a statement. Nothing else exists.
