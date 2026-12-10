@@ -61,7 +61,11 @@ hunks in `handlers/xdg_shell.rs`, `config/spatial.rs`, `ocean.rs` (two `mod` lin
 
 ## Verification
 
-See the run report. Nested check: see "Try it nested".
+Automated: archcheck, fmt, clippy, all tests (2528 pass), release build and `cargo check` green.
+Nested (kitty, winit-0, `gaps = 12`): 10 kitty windows each opened free at their own size
+(569x401), 581 apart, none overlapping (checked from `tidectl windows --json`), the camera
+following the newest; a kdialog opened centred on its parent. No `WARN` in the trace log. Native:
+not run.
 
 ## Try it nested
 
@@ -88,9 +92,10 @@ grim -o winit-0 /tmp/tide-place/shot.png
 - A focused window that is out of view is ignored as an anchor (the window opens where the camera
   looks). The brief said "beside the focused window"; this is a deliberate reading, one condition
   in `beside_rect`.
-- The first window of an empty canvas is centred, so the second one usually lands partly off
-  screen and the camera pans to it. Preferring below or the other side when the right is off screen
-  already happens; if you want windows to stay in view by shrinking the gap to the edge, say so.
+- On a typical screen two windows never fit side by side or stacked in view, so every new window
+  goes to the right of the last one and the camera pans after it: a single row that grows right.
+  Wrapping into a second row, or preferring the side with the most free canvas, is a one-function
+  change in `place.rs`; it is your call.
 - New windows are now free windows, so `floating_only` borders and shadows, buoyancy and float
   physics apply to them. Check the look on a real session.
 - Smart tiling still snaps a free window released over a tile back into a reef.
