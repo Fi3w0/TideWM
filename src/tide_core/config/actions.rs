@@ -13,6 +13,8 @@ mod output_shader_action;
 pub(super) mod screencast_action;
 #[path = "virtual_output_action.rs"]
 mod virtual_output_action;
+#[path = "window_action.rs"]
+pub(super) mod window_action;
 
 /// A parsed, ready-to-match keybind: which modifiers must be held, which base
 /// (unshifted) key symbol triggers it, and what it does.
@@ -81,6 +83,18 @@ pub enum LayoutSwitch {
     Previous,
     Index(u32),
     Name(String),
+}
+
+/// Which monitor `focus-monitor-next`, `focus-monitor-previous` and
+/// `focus-monitor-last` pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonitorStep {
+    /// The next monitor in left-to-right, then top-to-bottom order, wrapping.
+    Next,
+    /// `Next` in the other direction.
+    Previous,
+    /// The monitor that had focus before this one, like `focus-workspace-previous`.
+    Last,
 }
 
 /// What a Scroll column action does to the focused window's column.
@@ -244,6 +258,8 @@ pub enum Action {
     FocusMonitor(Direction),
     /// Focus a monitor by its connector name.
     FocusMonitorNamed(String),
+    /// Focus the next, previous or last-used monitor; see `MonitorStep`.
+    FocusMonitorStep(MonitorStep),
     /// Create a compositor-only output: optional name, then
     /// `width x height [@ refresh Hz]` (see `virtual_output` blocks).
     CreateVirtualOutput {
@@ -321,6 +337,12 @@ pub enum Action {
     /// `Tide::focus_previous_workspace`.
     FocusWorkspacePrevious,
     MoveToWorkspace(WorkspaceRef),
+    /// `move-to-workspace-follow:<n|name>`: `MoveToWorkspace`, then switch to
+    /// that workspace and keep the window focused.
+    MoveToWorkspaceFollow(WorkspaceRef),
+    /// Dispatchers with arguments: exact floating move and resize, signals
+    /// to a window's client, urgency. See `window_action`.
+    Window(window_action::WindowAction),
     /// Moves the focused Scroll column, all its windows, to a workspace.
     MoveColumnToWorkspace(WorkspaceRef),
     /// Move the focused Scroll column to another monitor and follow it.
@@ -634,6 +656,12 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     if let Some(n) = action.strip_prefix("move-to-workspace:") {
         return Some(Action::MoveToWorkspace(parse_workspace_ref(n)));
     }
+    if let Some(n) = action.strip_prefix("move-to-workspace-follow:") {
+        return Some(Action::MoveToWorkspaceFollow(parse_workspace_ref(n)));
+    }
+    if let Some(parsed) = window_action::parse(action) {
+        return Some(parsed);
+    }
     if let Some(name) = action.strip_prefix("swap-workspaces:") {
         return Some(Action::SwapWorkspacesWithOutput(name.to_string()));
     }
@@ -746,6 +774,9 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "focus-monitor-right" => Some(Action::FocusMonitor(Direction::Right)),
         "focus-monitor-up" => Some(Action::FocusMonitor(Direction::Up)),
         "focus-monitor-down" => Some(Action::FocusMonitor(Direction::Down)),
+        "focus-monitor-next" => Some(Action::FocusMonitorStep(MonitorStep::Next)),
+        "focus-monitor-previous" => Some(Action::FocusMonitorStep(MonitorStep::Previous)),
+        "focus-monitor-last" => Some(Action::FocusMonitorStep(MonitorStep::Last)),
         "focus-column-or-monitor-left" => Some(Action::FocusDirectionOrMonitor(Direction::Left)),
         "focus-column-or-monitor-right" => Some(Action::FocusDirectionOrMonitor(Direction::Right)),
         "focus-window-or-monitor-up" => Some(Action::FocusDirectionOrMonitor(Direction::Up)),

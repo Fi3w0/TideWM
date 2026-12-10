@@ -134,6 +134,7 @@ fn kde_decoration_announces_server_side_once() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();

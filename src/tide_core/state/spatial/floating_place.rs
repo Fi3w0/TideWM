@@ -11,6 +11,7 @@ use crate::config::Direction;
 use super::super::{
     direction_delta, fit_floating_rect_visible, initial_floating_rect, saturating_translate, Tide,
 };
+use super::floating_exact::intended_size;
 
 impl Tide {
     /// Safe during a pointer grab: rules and committed hints require no
@@ -233,8 +234,10 @@ impl Tide {
             };
             let rect = Rectangle::new(
                 position.map(Point::from).unwrap_or(current.loc),
-                self.floating_size_constraints_for(surface)
-                    .clamp(size.map(Size::from).unwrap_or(current.size)),
+                self.floating_size_constraints_for(surface).clamp(
+                    size.map(Size::from)
+                        .unwrap_or_else(|| intended_size(&window, current.size)),
+                ),
             );
             let pending = window
                 .toplevel()
@@ -273,9 +276,12 @@ impl Tide {
             return;
         };
         let loc = position.map(Point::from).unwrap_or(current.loc);
-        let size = self
-            .floating_size_constraints_for(surface)
-            .clamp(size.map(Size::from).unwrap_or(current.size));
+        // A move alone keeps the size last asked for, not the committed one a
+        // client may still owe a resize to.
+        let size = self.floating_size_constraints_for(surface).clamp(
+            size.map(Size::from)
+                .unwrap_or_else(|| intended_size(&window, current.size)),
+        );
         let rect = Rectangle::new(loc, size);
         let pending = window
             .toplevel()
@@ -322,21 +328,9 @@ impl Tide {
         let Some(window) = self.mapped_toplevel_window(&surface) else {
             return;
         };
-        // A Scroll floater can overlap a neighboring monitor while still
-        // belonging to its own, which is the one that clips it when
-        // rendering. Center against the owner, not whichever output the
-        // rect overlaps most.
-        let owner = (self.spatial.engine.projection()
-            == Some(crate::config::WorkspaceProjection::Scroll))
-        .then(|| {
-            self.spatial
-                .workspaces
-                .floating_workspace
-                .get(&surface)
-                .and_then(|tag| self.output_by_name(&tag.output))
-        })
-        .flatten();
-        let Some(output) = owner.or_else(|| self.output_for_window(&window)) else {
+        // Center against the owning output (see `floating_owner_output`),
+        // not whichever output the rect overlaps most.
+        let Some(output) = self.floating_owner_output(&surface, &window) else {
             return;
         };
         let Some(area) = self.output_tiling_area(&output) else {

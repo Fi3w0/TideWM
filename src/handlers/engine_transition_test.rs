@@ -203,6 +203,7 @@ pub(super) fn two_output_fixture() -> Fixture {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();

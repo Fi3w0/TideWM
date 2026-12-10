@@ -303,6 +303,7 @@ rule {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -585,6 +586,7 @@ fn tiled_fullscreen_round_trip_does_not_relock_surface_state() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -768,6 +770,7 @@ fn unmapped_fullscreen_request_defers_eviction_until_map() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -999,6 +1002,7 @@ fn destroy_mapped_toplevel_refreshes_screencast_windows() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();

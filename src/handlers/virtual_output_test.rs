@@ -144,6 +144,7 @@ fn virtual_outputs_join_and_leave_the_desktop() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();

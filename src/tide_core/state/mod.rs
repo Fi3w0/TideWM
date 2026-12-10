@@ -27,8 +27,10 @@ mod client;
 mod group_tab_frost;
 mod group_tabs;
 mod groups_depth;
+pub(crate) mod peer_process;
 pub(crate) use client::trusted_client;
 pub use client::ClientState;
+pub use peer_process::PeerProcess;
 mod fractional_scale;
 mod init;
 mod ipc;
@@ -58,6 +60,8 @@ mod overview_scene;
 mod overview_spread;
 mod overview_titles;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
+mod monitor_history;
+pub(crate) use monitor_history::MonitorHistory;
 mod physics;
 mod physics_prune;
 mod placement_decoration;
@@ -67,8 +71,10 @@ pub(crate) use render::RENDER_PLACEMENTS_CALLS;
 mod scroll;
 mod session;
 mod spatial;
+mod urgent;
 mod visible_stack;
 mod wayland_socket;
+mod window_signal;
 mod window_surface;
 pub(crate) use visible_stack::VisibleSurface;
 mod workspace;
@@ -236,6 +242,8 @@ pub struct Tide {
     /// protocol marker to introspect instead. Cleared by SIGCHLD handling
     /// if the satellite exits.
     pub(crate) xwayland_satellite_pid: Option<i32>,
+    /// Last two monitors focus was on; see `focus_monitor_step`.
+    pub(crate) monitor_history: MonitorHistory,
     /// DISPLAY installed by the live satellite. Kept alongside its PID so
     /// child-exit cleanup removes only TideWM's own value.
     pub(crate) xwayland_display: Option<String>,

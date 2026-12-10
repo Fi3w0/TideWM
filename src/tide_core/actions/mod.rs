@@ -1,6 +1,7 @@
 //! Compositor actions shared by keybinds and `tidectl`.
 
 mod ocean;
+mod window;
 mod workspace;
 
 use ocean::OceanZoomStep;
@@ -220,6 +221,7 @@ impl Tide {
                     self.focus_monitor(&output);
                 }
             }
+            Action::FocusMonitorStep(step) => self.focus_monitor_step(step),
             Action::FocusMonitorNamed(name) => {
                 if let Some(output) = self.output_by_name(&name) {
                     self.focus_monitor(&output);
@@ -299,6 +301,8 @@ impl Tide {
             Action::WorkspaceStep(step) => self.workspace_step(step),
             Action::FocusWorkspacePrevious => self.focus_previous_workspace(),
             Action::MoveToWorkspace(workspace) => self.run_move_to_workspace(workspace),
+            Action::MoveToWorkspaceFollow(ws) => self.run_move_to_workspace_follow(ws),
+            Action::Window(action) => self.run_window_action(action),
             Action::MoveColumnToWorkspace(workspace) => {
                 let Some(workspace) = self.resolve_workspace_ref(&workspace) else {
                     return;
