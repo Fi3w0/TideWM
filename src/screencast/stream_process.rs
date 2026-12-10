@@ -18,11 +18,12 @@ use smithay::backend::allocator::Buffer;
 
 use super::{
     cursor_meta::{clear_cursor, CursorWriter},
+    dmabuf_outcome::buffer_usable,
     retarget::Retarget,
     shm_copy::copy_shm_frame,
     stream_buffers::BufferPool,
     stream_format::{self, StreamShape},
-    stream_pods, FrameTarget, ScreencastEvent, ScreencastSource,
+    stream_pods, DmabufOutcome, FrameTarget, ScreencastEvent, ScreencastSource,
 };
 
 pub(super) struct FrameProducer {
@@ -98,11 +99,11 @@ impl FrameProducer {
         let dmabuf = self.pool.borrow().dmabuf(fd).cloned();
         if let Some(dmabuf) = dmabuf {
             let buffer_size = dmabuf.size();
-            if (i64::from(buffer_size.w), i64::from(buffer_size.h))
-                != (i64::from(width), i64::from(height))
-            {
-                // Allocated for the size before a retarget; the consumer
-                // replaces it once the new format is negotiated.
+            let offered = !self.pool.borrow().modifiers().is_empty();
+            if !buffer_usable((buffer_size.w, buffer_size.h), (width, height), offered) {
+                // Allocated for the size before a retarget, or DMA-BUF was
+                // withdrawn (a `block_capture` layer on an output cast); the
+                // consumer replaces the buffer once it renegotiates.
                 return;
             }
             let (done_tx, done_rx) = mpsc::sync_channel(1);
@@ -115,7 +116,14 @@ impl FrameProducer {
                     done: done_tx,
                 })
                 .is_ok();
-            let rendered = sent && done_rx.recv_timeout(Duration::from_millis(100)) == Ok(true);
+            let outcome = if sent {
+                done_rx
+                    .recv_timeout(Duration::from_millis(100))
+                    .unwrap_or(DmabufOutcome::Failed)
+            } else {
+                DmabufOutcome::Failed
+            };
+            let rendered = outcome == DmabufOutcome::Rendered;
             if rendered {
                 let planes = dmabuf.offsets().zip(dmabuf.strides());
                 for (data, (offset, stride)) in datas.iter_mut().zip(planes) {
@@ -128,7 +136,10 @@ impl FrameProducer {
             }
             // Queue the buffer back before renegotiating.
             drop(buffer);
-            if self.pool.borrow_mut().note_dmabuf_render(rendered) {
+            let failed_too_often = outcome
+                .render_result()
+                .is_some_and(|rendered| self.pool.borrow_mut().note_dmabuf_render(rendered));
+            if failed_too_often {
                 stream_format::fall_back(
                     stream,
                     &self.pool,

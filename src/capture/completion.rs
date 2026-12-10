@@ -40,7 +40,7 @@ pub enum CaptureCompletion {
     #[cfg(feature = "screencast")]
     PipewireDmabuf {
         dmabuf: smithay::backend::allocator::dmabuf::Dmabuf,
-        done: std::sync::mpsc::SyncSender<bool>,
+        done: std::sync::mpsc::SyncSender<crate::screencast::DmabufOutcome>,
     },
     /// PipeWire monitor stream: the target is compositor-owned memory, not
     /// an untrusted Wayland buffer, but it intentionally shares the entire
@@ -65,7 +65,7 @@ impl CaptureCompletion {
             Self::WlrDmabuf { frame, .. } => frame.failed(),
             #[cfg(feature = "screencast")]
             Self::PipewireDmabuf { done, .. } => {
-                let _ = done.send(false);
+                let _ = done.send(crate::screencast::DmabufOutcome::Failed);
             }
             #[cfg(feature = "screencast")]
             Self::Screencast(targets) => {
@@ -87,7 +87,7 @@ impl CaptureCompletion {
             Self::WlrDmabuf { frame, .. } => frame.failed(),
             #[cfg(feature = "screencast")]
             Self::PipewireDmabuf { done, .. } => {
-                let _ = done.send(false);
+                let _ = done.send(crate::screencast::DmabufOutcome::Failed);
             }
             #[cfg(feature = "screencast")]
             Self::Screencast(targets) => {

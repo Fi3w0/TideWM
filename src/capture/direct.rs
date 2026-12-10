@@ -76,7 +76,7 @@ fn complete_dmabuf_capture(
         }
         #[cfg(feature = "screencast")]
         CaptureCompletion::PipewireDmabuf { done, .. } => {
-            let _ = done.send(true);
+            let _ = done.send(crate::screencast::DmabufOutcome::Rendered);
         }
         _ => unreachable!(),
     }

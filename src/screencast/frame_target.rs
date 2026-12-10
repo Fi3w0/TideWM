@@ -86,11 +86,15 @@ impl FrameTarget {
         if self.closed.load(Ordering::Acquire) {
             frame = None;
         }
-        if self.is_stale() {
-            self.pending.store(false, Ordering::Release);
-            return;
+        {
+            // The staleness check and the store share the frame lock that
+            // `switch_source` holds while it bumps the generation, so a
+            // frame of the old source cannot land after the switch.
+            let mut slot = self.frame.lock().unwrap();
+            if !self.is_stale() {
+                *slot = frame;
+            }
         }
-        *self.frame.lock().unwrap() = frame;
         self.pending.store(false, Ordering::Release);
     }
 
@@ -138,8 +142,9 @@ impl FrameTarget {
     /// Marks the source as changed: frames requested so far are dropped on
     /// completion and the held frame goes.
     pub(super) fn switch_source(&self) {
+        let mut slot = self.frame.lock().unwrap();
         self.generation.fetch_add(1, Ordering::AcqRel);
-        *self.frame.lock().unwrap() = None;
+        *slot = None;
     }
 }
 
