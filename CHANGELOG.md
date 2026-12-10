@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Window scopes: `on <criteria>: <action>` runs a window action on windows other than the focused one, from binds, `tidectl` and Wave alike, e.g. `on app=firefox: close-window` or `on app=mpv: focus-window`. Criteria: `id`, `app`, `app_regex`, `title`, `title_regex`, `tag`, `pid`, `output`, `workspace`, `focused`, `urgent`, `floating`, `tiled`, `xwayland`; `pick=recent` acts on the most recently used match only. A scoped move never steals focus from another monitor.
 - TideWM no longer runs out of file descriptors with around a hundred clients open (which dropped clients and disconnected the shell and wallpapers): it raises its open-file limit at startup, programs it starts keep the usual limit, and `tidectl perf` and `tidectl doctor` show descriptor usage.
 - Classic no longer keeps resizing windows forever when their minimum sizes cannot all fit on the workspace; crowded workspaces settle in a couple of rounds.
 - Idle Firefox tabs and the live overview no longer make TideWM draw empty frames, an animated border wakes TideWM once per border step instead of twice, and an animated Depth artwork repaints only the outputs that show it.
