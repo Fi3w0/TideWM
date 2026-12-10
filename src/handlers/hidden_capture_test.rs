@@ -167,8 +167,9 @@ fn hidden_window_gets_frame_callbacks_only_while_captured() {
     assert!(renders > 30, "{renders} renders");
     assert_eq!(hidden.dones, 0, "hidden window got frames without capture");
 
-    // Capturing at ~30 fps wakes the hidden window at that rate while leaving
-    // the visible window on its normal per-render cadence.
+    // Capturing at ~30 fps wakes the hidden window at least at that rate, and
+    // at most once per render like a visible one, while leaving the visible
+    // window on its normal per-render cadence.
     shown.dones = 0;
     hidden.dones = 0;
     let renders = run(
@@ -180,7 +181,7 @@ fn hidden_window_gets_frame_callbacks_only_while_captured() {
     );
     assert!(renders > 100, "{renders} renders");
     assert!(
-        (20..=40).contains(&hidden.dones),
+        (20..=renders).contains(&hidden.dones),
         "hidden window got {} callbacks in a second of {renders} renders",
         hidden.dones
     );
@@ -190,13 +191,13 @@ fn hidden_window_gets_frame_callbacks_only_while_captured() {
         shown.dones
     );
 
-    // Stopping capture lets any in-flight callback land, then the window
-    // falls silent again.
+    // Stopping capture lets any in-flight callback and the short linger
+    // after the last capture land, then the window falls silent again.
     run(
         &mut f,
         &mut [&mut shown, &mut hidden],
         &mut next,
-        Duration::from_millis(100),
+        Duration::from_millis(400),
         None,
     );
     hidden.dones = 0;
@@ -320,4 +321,89 @@ fn a_screencast_frame_request_for_a_hidden_window_wakes_it() {
         "queued screencast frame did not answer the hidden window's callback"
     );
     f.state.pending_captures.clear();
+}
+
+#[test]
+fn a_captured_hidden_window_is_answered_between_captures_and_released_after() {
+    if isolated(
+        "TIDEWM_HIDDEN_CAPTURE_TIMER_CHILD",
+        "a_captured_hidden_window_is_answered_between_captures_and_released_after",
+        CONFIG,
+    ) {
+        return;
+    }
+    use smithay::reexports::calloop::timer::TimeoutAction;
+    let (mut f, _) = Fixture::with_window();
+    let windows = populate(&mut f);
+    let output = f.state.space.outputs().next().unwrap().clone();
+    let mut next = NEXT_ID + 15;
+    let mut hidden = Painter::new(&windows[2]);
+    hidden.request(&mut f, &mut next);
+    f.dispatch();
+
+    // One capture starts the answers; the timer then answers the window on
+    // its own, without another capture.
+    f.state.send_hidden_capture_frame(&windows[2], &output);
+    let events = f.dispatch();
+    hidden.absorb(&mut f, &events, &mut next);
+    let first = hidden.dones;
+    assert_eq!(first, 1);
+    let mut now = Instant::now();
+    for _ in 0..5 {
+        now += Duration::from_millis(20);
+        let action = f.state.hidden_cast_tick(now);
+        assert!(matches!(action, TimeoutAction::ToDuration(_)));
+        let events = f.dispatch();
+        hidden.absorb(&mut f, &events, &mut next);
+        // The client's next request reaches the compositor.
+        f.dispatch();
+    }
+    assert!(
+        hidden.dones >= first + 4,
+        "timer answered {} frame requests",
+        hidden.dones - first
+    );
+
+    // No capture for longer than the linger: the window is let go.
+    now += Duration::from_secs(1);
+    assert!(matches!(f.state.hidden_cast_tick(now), TimeoutAction::Drop));
+    let before = hidden.dones;
+    now += Duration::from_millis(20);
+    f.state.hidden_cast_tick(now);
+    let events = f.dispatch();
+    hidden.absorb(&mut f, &events, &mut next);
+    assert_eq!(hidden.dones, before, "an idle hidden window was woken");
+}
+
+#[test]
+fn a_block_capture_window_never_enters_the_hidden_cast_timer() {
+    let config = format!("{CONFIG}rule {{\n app_id = \"blocked\"\n block_capture = true\n}}\n");
+    if isolated(
+        "TIDEWM_HIDDEN_CAPTURE_TIMER_BLOCKED_CHILD",
+        "a_block_capture_window_never_enters_the_hidden_cast_timer",
+        &config,
+    ) {
+        return;
+    }
+    use smithay::reexports::calloop::timer::TimeoutAction;
+    let (mut f, _) = Fixture::with_window();
+    action(&mut f, "workspace:2");
+    let blocked = add_window_with_app_id(&mut f, 0, Some("blocked"));
+    let _allowed = add_window_with_app_id(&mut f, 1, Some("allowed"));
+    action(&mut f, "workspace:1");
+    let output = f.state.space.outputs().next().unwrap().clone();
+    let mut next = NEXT_ID + 10;
+    let mut painter = Painter::new(&blocked);
+    painter.request(&mut f, &mut next);
+    f.dispatch();
+
+    f.state.send_hidden_capture_frame(&blocked, &output);
+    assert!(matches!(
+        f.state
+            .hidden_cast_tick(Instant::now() + Duration::from_millis(20)),
+        TimeoutAction::Drop
+    ));
+    let events = f.dispatch();
+    painter.absorb(&mut f, &events, &mut next);
+    assert_eq!(painter.dones, 0, "a block_capture window was answered");
 }

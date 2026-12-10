@@ -460,6 +460,7 @@ impl Tide {
             compositor_state,
             commit_timing: Default::default(),
             frame_cap: Default::default(),
+            hidden_casts: Default::default(),
             fifo: Default::default(),
             fixes_state,
             drm_syncobj_state: None,
