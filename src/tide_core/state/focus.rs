@@ -125,6 +125,8 @@ pub(crate) struct InputState {
     pub(crate) rescue_keybinds_active: bool,
     pub(crate) helper_keys_down: HashSet<Keysym>,
     pub(crate) hold: crate::tide_core::input::HoldRuntime,
+    /// Cooldowns, armed `:release` binds and the repeating key (see `input/key_flags.rs`).
+    pub(crate) key_flags: crate::tide_core::input::KeyFlagRuntime,
     /// The held pointer-button bind, if any (see `input/pointer_bind.rs`).
     pub(crate) pointer_bind: crate::tide_core::input::PointerBindRuntime,
     /// Device and keycode pairs whose press was consumed before XKB.
@@ -758,6 +760,7 @@ impl Tide {
                 self.input.focus_recent.insert(0, surface.clone());
                 if !self.input.cycling_focus {
                     self.input.focus_history.retain(|s| s != &surface);
+                    super::focus_stamp::note(&surface, self.start_time.elapsed());
                     self.input.focus_history.insert(0, surface);
                 }
             }

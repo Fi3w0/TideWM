@@ -2173,9 +2173,10 @@ fn window_json(
         "maximized": state.maximized.contains_key(surface)
             && !state.fullscreen.contains_key(surface),
         "focused": focused == Some(surface),
-        // Recent-use position for external switchers: 0 is the most recently
-        // focused window, null for one that never held focus.
+        // For external switchers: rank 0 is the most recently focused window;
+        // `focus_time_ms` is when it took focus (ms since start). Null: never.
         "focus_rank": state.input.focus_history.iter().position(|s| s == surface),
+        "focus_time_ms": state.focus_time_ms(surface),
         "content_type": smithay::wayland::compositor::with_states(surface, |states| {
             let mut guard = states
                 .cached_state
