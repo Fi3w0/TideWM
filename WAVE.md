@@ -293,6 +293,24 @@ a monitor: its requests then offer regions, and it is asked even when one
 monitor is the only source. Changes hot-reload and apply to the next cast. See the `screencast { }`
 section of [DOCUMENTATION.md](DOCUMENTATION.md).
 
+### Region picker settings
+
+```wave
+region_picker {
+    dim = 0.55
+    border_width = 2
+    border_color = #EDEDED
+    size_label = true
+}
+```
+
+The look of the rectangle drag that `tidectl pick-region` and the screencast
+picker's "Share part of a screen" button run. `dim` (0 to 1) darkens every
+output outside the rectangle, `border_width` (0 to 16 logical pixels, 0 for
+none) and `border_color` draw its outline, and `size_label` shows its logical
+size. The defaults match the screencast picker. Changes hot-reload. See the
+`Region picker` section of [DOCUMENTATION.md](DOCUMENTATION.md).
+
 ### Custom shader settings (experimental)
 
 ```wave

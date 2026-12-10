@@ -2233,7 +2233,7 @@ All keys hot-reload and apply to the next request (`max_fps` and `dmabuf` to the
 
 **Several sources.** An app can ask for more than one stream (the portal's `multiple` option). A chooser can then answer with several selections, and each becomes its own PipeWire stream in one portal session, listed separately by `tidectl screencasts`. The built-in picker still picks one source, which the portal spec allows. Stopping any one of them with `tidectl screencast stop` ends the whole portal session. Each stream reports its `source_type`, a `mapping_id` naming the source (`tidewm-DP-1`, `tidewm-window-12`, `tidewm-DP-1-800x600+100+50`, `tidewm-virtual`) and its `pipewire-serial` (the node's `object.serial`, which PipeWire never reuses, unlike the node id).
 
-**Regions.** A chooser that sets `chooser_regions = true` can share a rectangle of a monitor instead of the whole monitor (a `region` selection, below). Two selections that end up as the same rectangle after cutting are streamed once. The stream carries only that rectangle, at the monitor's pixel density: an 800x600 region on a 1.25 scale monitor streams 1000x750 pixels. A region that hangs over the monitor's edge is cut to the part on it. It is offered as part of the monitor source type, uses shared memory (MemFd) only because the frame is cropped on the CPU, and follows the monitor's mode and scale: a change renegotiates the stream like a window resize. `block_capture` layers are blacked out, the lock screen is shown instead of the desktop, and a `Metadata` cursor is reported inside the region. Any program that can draw a selection can feed it, for example `slurp` in a `chooser_cmd` script. TideWM itself has no region picker yet, and the built-in picker shares whole monitors and windows only.
+**Regions.** A chooser that sets `chooser_regions = true` can share a rectangle of a monitor instead of the whole monitor (a `region` selection, below). Two selections that end up as the same rectangle after cutting are streamed once. The stream carries only that rectangle, at the monitor's pixel density: an 800x600 region on a 1.25 scale monitor streams 1000x750 pixels. A region that hangs over the monitor's edge is cut to the part on it. It is offered as part of the monitor source type, uses shared memory (MemFd) only because the frame is cropped on the CPU, and follows the monitor's mode and scale: a change renegotiates the stream like a window resize. `block_capture` layers are blacked out, the lock screen is shown instead of the desktop, and a `Metadata` cursor is reported inside the region. Any program that can draw a selection can feed it, for example `slurp` in a `chooser_cmd` script. The built-in picker offers regions too, through its "Share part of a screen" button (below), whatever `chooser_regions` says.
 
 **Buffers.** Unless `dmabuf = false`, a cast offers DMA-BUF first, in the modifiers the rendering GPU can draw into, and shared memory (MemFd) second; the app picks. With DMA-BUF TideWM allocates the buffers on the rendering GPU and renders each frame straight into them, with no readback or copy. If the app cannot import DMA-BUF, an allocation fails, or TideWM cannot draw into the buffers (10 frames in a row fail, for example while the shown monitor is off), the cast switches to shared memory instead (one warning in the log). While any layer rule sets `block_capture`, monitor casts offer shared memory only, because blacking those layers out needs the CPU copy; a monitor cast that started on DMA-BUF ends when such a rule appears, and the app's next request gets shared memory.
 
@@ -2241,7 +2241,7 @@ All keys hot-reload and apply to the next request (`max_fps` and `dmabuf` to the
 
 **Forgetting remembered shares.** An app that persists its choice (Discord and other Electron apps, OBS) is restored silently on every later share and may have no button to pick again. `tidectl screencast forget` (or a bind with the action `screencast-forget`) invalidates every restore token issued so far, for all apps at once: their next restore request opens the picker, and if you tick Remember there, the app gets a fresh token that works again. Tokens carry the epoch they were issued in; the epoch is kept in `$XDG_STATE_HOME/tidewm/screencast-restore-epoch` (`~/.local/state/tidewm/` when unset), so a forget survives a relog. If that file cannot be written, the forget lasts until TideWM restarts and a warning is logged. Tokens from before the first forget keep working until then.
 
-**The built-in picker.** A centered panel on the focused output, about 920 px wide at scale 1 and narrower on small outputs, scaled with the output, over a dim on every output. The header names the app that asks ("OBS Studio wants to record your screen") with its icon. The name and icon come from the app's desktop entry and your icon theme. Only PNG icons are shown; an app without one gets a tile with its initials, and an app that sends no id is called "An app". The X at the top right cancels. When the request offers both monitors and windows, Screens and Windows tabs sit under the header, each with its count. The Screens tab draws your monitors in their real arrangement, each with a live preview, its make and model (or connector name) and its resolution and refresh rate, and a "Share a new virtual screen instead" button below them when the app allows virtual sources. The Windows tab shows up to three cards per row, each with a live preview, the app icon, the window title and the app name, and scrolls when there are more than fit. A preview that cannot be drawn shows "Preview unavailable", and the source can still be picked. The "Remember for <app>" switch shows only when the app asks to persist its choice; it starts as `remember_default` and decides whether a restore token is returned. The primary button names the selection ("Share DELL U2720Q", "Share <window title>" or "Share virtual screen"). Previews update only while the picker is open: windows are drawn live, and monitors are captured four times a second, with `block_capture` rules applied. With animations on, the picker fades in and out. Input goes only to the picker while it is open.
+**The built-in picker.** A centered panel on the focused output, about 920 px wide at scale 1 and narrower on small outputs, scaled with the output, over a dim on every output. The header names the app that asks ("OBS Studio wants to record your screen") with its icon. The name and icon come from the app's desktop entry and your icon theme. Only PNG icons are shown; an app without one gets a tile with its initials, and an app that sends no id is called "An app". The X at the top right cancels. When the request offers both monitors and windows, Screens and Windows tabs sit under the header, each with its count. The Screens tab draws your monitors in their real arrangement, each with a live preview, its make and model (or connector name) and its resolution and refresh rate, a "Share part of a screen" button below them, and next to it a "Share a new virtual screen instead" button when the app allows virtual sources. "Share part of a screen" hides the picker and runs the region drag of [`pick-region`](#pick-requests): drag a rectangle on any monitor and let go (or press Enter), Escape or another button goes back without one. The picker then comes back with the button selected, the chosen area outlined on that monitor's preview and the primary button reading "Share 320 × 200 region"; pressing the button again drags a new one. The region is shared like a chooser's region (the stream carries only that rectangle) and Remember returns a region restore token. A request with a single monitor and nothing else is still shared without the picker, so the button shows only when there is a choice to make. The Windows tab shows up to three cards per row, each with a live preview, the app icon, the window title and the app name, and scrolls when there are more than fit. A preview that cannot be drawn shows "Preview unavailable", and the source can still be picked. The "Remember for <app>" switch shows only when the app asks to persist its choice; it starts as `remember_default` and decides whether a restore token is returned. The primary button names the selection ("Share DELL U2720Q", "Share <window title>" or "Share virtual screen"). Previews update only while the picker is open: windows are drawn live, and monitors are captured four times a second, with `block_capture` rules applied. With animations on, the picker fades in and out. Input goes only to the picker while it is open.
 
 | Input | Does |
 | --- | --- |
@@ -2294,6 +2294,28 @@ Only one request is pending at a time: a newer portal request replaces the older
 **Testing a chooser.** `tidectl chooser-test [--request FILE] [--timeout SECONDS] PROGRAM [ARG...]` runs the program against the sample request (or yours) with the same limits and validation as the compositor and says what TideWM would do with the answer. It does not need a running compositor and exits 1 when TideWM would fall back.
 
 A chooser can take thumbnails with the `ext-image-capture-source` toplevel sources like any client. TideWM itself knows nothing about the program on the other end.
+
+### Region picker
+
+The rectangle drag behind `tidectl pick-region` and the screencast picker's "Share part of a screen" button. It looks like the screencast picker: the same dim, a 2 px outline in the picker's text colour and a size label in the picker's panel colours.
+
+```wave
+region_picker {
+    dim = 0.55
+    border_width = 2
+    border_color = #EDEDED
+    size_label = true
+}
+```
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `dim` | float | `0.55` | How dark every output gets outside the rectangle, 0 (no dim) to 1. |
+| `border_width` | integer | `2` | Outline around the rectangle in logical pixels, 0 to 16. `0` draws none. |
+| `border_color` | colour | `#ededed` | Outline colour, `#RRGGBB` or `#RRGGBBAA`. |
+| `size_label` | bool | `true` | Show the rectangle's logical size (`320 × 200`) under its bottom-right corner, or above it when there is no room below. |
+
+All keys hot-reload and apply from the next frame. Out-of-range numbers are clamped with a warning.
 
 ### Screenshot portal
 
@@ -3350,16 +3372,20 @@ a client can see:
 | `Ebb is off; monitoring remains active but trimming is disabled` | `ebb-run` while `ebb { mode = off }`. |
 | `engine switch refused: <reason>` | `action` or `batch` switches engines while the session is locked, an exclusive-keyboard layer is open, a drag or gesture runs, a pointer button or grab is held, or no output is live. The reason names which. |
 | `failed to schedule compositor shutdown: <error>` | `action:quit`, or a batch containing it, when the shutdown timer cannot be registered. |
-| `cancelled` | `pick-window` answered with Escape or a button other than left. `pick-color` answers `null` instead. |
+| `cancelled` | `pick-window` or `pick-region` answered with Escape or a button other than left. `pick-color` answers `null` instead. |
 | `screencast support not built` | `screencasts`, `screencast-stop`, `screencast-target` or `screencast-answer` on a build compiled without `--features screencast`. |
 | `unknown screencast id: <id>` | `screencast-stop` or `screencast-target` for an id that does not match any live screencast session. |
 | `unknown window id: <id>`, `unknown output: <name>`, `no focused window to cast`, `no focused output to cast`, `the window cannot be captured`, `the output has no mode to capture`, `screencast <id> cannot change its target`, `invalid output size` | `screencast-target` when the requested source cannot be resolved or captured, or the stream cannot retarget. |
 | `no chooser request <id> is waiting for an answer` | `screencast-answer` for an id that is unknown, expired, superseded or already answered. |
 | `invalid chooser answer: <reason>` | `screencast-answer` with a response that fails the chooser protocol checks. The built-in picker opens for the request. |
 | `timed out waiting for a click` | `pick-window` passed its timeout. `pick-color` answers `null` instead. |
+| `timed out waiting for a region` | `pick-region` passed its timeout. |
+| `the screencast picker is open` | `pick-region` while the built-in screencast picker is showing. |
+| `the output changed during the pick` | `pick-region` when the output under the drag went away, moved or shrank before the region was accepted. |
+| `pick-window must be its own request`, `pick-color must be its own request`, `pick-region must be its own request` | A pick inside a `batch`, or after another request on the same connection. |
 | `replaced by a newer pick request` | A newer pick of either kind replaced this one. |
 | `the session is locked` | A pick was requested while the session is locking or locked, or a `pick-color` click arrived after the session locked. |
-| `the session was locked` | The session began locking while a `pick-window` was waiting. `pick-color` answers `null` instead. |
+| `the session was locked` | The session began locking while a `pick-window` or `pick-region` was waiting. `pick-color` answers `null` instead. |
 | `client disconnected` | The pick's client closed its socket before the click. The compositor notices on the next click and has no peer left to receive the message, so a client rarely sees it. |
 | `could not start the pick timer` | The pick timer could not be registered. |
 | `could not read the pixel` | `pick-color` could not read the picked pixel back from the GPU. |
@@ -3373,13 +3399,15 @@ Limits:
 - At most 64 connections are open at once (`MAX_CONNECTIONS`); subscribers and waiting picks count against the limit.
 - A request line must complete within 10 seconds (`REQUEST_TIMEOUT`), and a one-shot reply gets the same 10 seconds to be written; otherwise the connection is dropped.
 - `batch` accepts 1 to 128 actions.
-- `pick-window` and `pick-color` default to 30 seconds (`PICK_DEFAULT_TIMEOUT`) and clamp `timeout_ms` to 1 through 120 seconds (`PICK_MAX_TIMEOUT`).
+- `pick-window`, `pick-color` and `pick-region` default to 30 seconds (`PICK_DEFAULT_TIMEOUT`) and clamp `timeout_ms` to 1 through 120 seconds (`PICK_MAX_TIMEOUT`).
 
 ### Pick requests
 
 `pick-window` (`tidectl pick-window [--timeout <seconds>]`, IPC `{"request":"pick-window","timeout_ms":30000}`) waits for the next left click and answers with that window's `windows` entry, or `null` over empty space. Escape or another mouse button answers `{"ok":false,"error":"cancelled"}`; the default timeout is 30 seconds (1–120). The click is consumed, one pick waits at a time (a newer one replaces it), and it is refused while the session is locked.
 
 `pick-color` (`tidectl pick-color [--timeout <seconds>]`, IPC `{"request":"pick-color","timeout_ms":30000}`) waits for the next left click the same way and answers with the pixel on screen under the pointer: `{"output":"HDMI-A-2","x":987.2,"y":453.6,"physical_x":1234,"physical_y":567,"r":30,"g":32,"b":48,"a":255,"hex":"#1e2030"}`. `x`/`y` are the global logical pointer position; `physical_x`/`physical_y` are the pixel on that output at its real (possibly fractional) scale, upright as a screenshot of the output shows it on a rotated monitor. The color is read from the same composited frame a screenshot renders (effects included, the cursor left out), and only that one pixel is read back from the GPU. A layer surface with `block_capture` reads as opaque black wherever it is drawn, as it does in captures. A window with `block_capture` reads as opaque black where it shows, unless a surface on top of it (a bar, a menu, another window) is opaque at that point; then that surface is what gets sampled. A translucent surface on top still reads black, since the window would show through it. Escape, another mouse button or the timeout answer `null`, as does a click off every output. Same timeout range, lock refusal and one-pick-at-a-time rule as `pick-window`. `tidectl pick-color` prints `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`; `--json`, before the command or after it, prints the reply.
+
+`pick-region` (`tidectl pick-region [--timeout <seconds>]`, IPC `{"request":"pick-region","timeout_ms":30000}`) lets the user drag a rectangle and answers with it: `{"output":"HDMI-A-2","x":40,"y":30,"width":320,"height":200,"layout_x":2600,"layout_y":30}`. Every output dims and the pointer turns into the pick cursor. Press the left button where the rectangle should start and drag; the rectangle stays on the output where the drag started (dragging past its edge stops at the edge), the area inside it is clear, and its logical size shows next to it. Releasing the button accepts it, as in slurp, and so does Enter while dragging. A click without a drag starts over. Escape, another mouse button or the timeout answer `{"ok":false,"error":"cancelled"}` (or the timeout error). `x`, `y`, `width` and `height` are logical pixels from the output's top-left corner, the region a screencast chooser answers with; `layout_x`/`layout_y` are the same corner in the global layout, which `grim -g` takes. No client sees the pointer, buttons or keys while it runs. Same timeout range, lock refusal and one-pick-at-a-time rule as `pick-window`, and it is refused while the built-in screencast picker is open (its "Share part of a screen" button runs the same drag). The look follows `region_picker { }` (see [Region picker](#region-picker)). `tidectl pick-region` prints `HDMI-A-2 40 30 320 200` and exits 1 when cancelled; `--json` prints the reply. Touch and pen input cannot drag a region yet.
 
 ### Other query notes
 
@@ -3409,6 +3437,7 @@ tidectl windows
 tidectl focused-window
 tidectl pick-window             # click a window to print it
 tidectl pick-color --json       # click to print the pixel color under it
+tidectl pick-region             # drag a rectangle: OUTPUT X Y W H
 tidectl workspace 3            # shorthand for action workspace:3
 tidectl move-to-workspace 2
 tidectl spawn kitty
