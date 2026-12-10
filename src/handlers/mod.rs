@@ -543,20 +543,20 @@ mod output_management_test;
 mod output_description_test;
 
 #[cfg(test)]
-#[path = "output_pacing_test.rs"]
 mod output_pacing_test;
 
 #[cfg(test)]
-#[path = "actions_small_test.rs"]
 mod actions_small_test;
 
 #[cfg(test)]
-#[path = "ipc_action_errors_test.rs"]
 mod ipc_action_errors_test;
 
 #[cfg(test)]
 #[path = "workspace_actions_test.rs"]
 mod workspace_actions_test;
+
+#[cfg(test)]
+mod workspace_home_test;
 
 #[cfg(test)]
 #[path = "pointer_fixture.rs"]
