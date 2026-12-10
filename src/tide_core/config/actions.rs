@@ -577,9 +577,11 @@ pub(super) fn parse_keybind(
 /// string syntax used in binds, so anything a keybind can trigger is
 /// IPC-addressable for free, including actions added by later phases.
 pub(crate) fn parse_action(action: &str) -> Option<Action> {
-    if let Some(parsed) = super::window_scope::parse_scoped(action)
-        .and_then(Result::ok)
-        .or_else(|| parse_workspace_action(action))
+    if let Some(scoped) = super::window_scope::parse_scoped(action) {
+        let warn = |reason| tracing::warn!(reason, action, "Invalid window scope, skipping");
+        return scoped.map_err(warn).ok();
+    }
+    if let Some(parsed) = parse_workspace_action(action)
         .or_else(|| crate::tide_core::global_shortcuts::ShortcutTarget::parse_action(action))
     {
         return Some(parsed);
