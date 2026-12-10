@@ -56,9 +56,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) struct ConnectionLease(Arc<AtomicUsize>);
 
-#[cfg(test)]
 impl ConnectionLease {
-    pub(crate) fn for_test() -> Self {
+    /// A lease no connection limit counts (the Screenshot portal, tests).
+    #[cfg(any(test, feature = "screencast"))]
+    pub(crate) fn detached() -> Self {
         Self(Arc::new(AtomicUsize::new(1)))
     }
 }
@@ -741,7 +742,7 @@ impl IpcSubscriber {
     #[cfg(all(test, feature = "screencast"))]
     pub(crate) fn for_test(stream: UnixStream, filter: HashSet<EventKind>) -> Self {
         Self {
-            _connection_lease: ConnectionLease::for_test(),
+            _connection_lease: ConnectionLease::detached(),
             stream,
             filter,
             pending: VecDeque::new(),

@@ -43,6 +43,11 @@ pub(crate) mod restore;
 mod restore_epoch;
 mod restore_resolve;
 pub(crate) mod retarget;
+mod screenshot_compose;
+mod screenshot_file;
+mod screenshot_pick;
+mod screenshot_portal;
+mod screenshot_request;
 mod shm_copy;
 mod stream_buffers;
 mod stream_cursor_meta;
@@ -159,6 +164,7 @@ pub enum ScreencastEvent {
         previous: ScreencastSource,
     },
     GlobalShortcuts(crate::tide_core::global_shortcuts::PortalRequest),
+    Screenshot(screenshot_request::ScreenshotRequest),
 }
 
 /// Screencast subsystem handle.
@@ -402,6 +408,7 @@ pub fn init<'a>(
             ScreencastEvent::GlobalShortcuts(request) => {
                 state.handle_global_shortcuts_request(request)
             }
+            ScreencastEvent::Screenshot(request) => state.handle_screenshot_request(request),
         }
     }) {
         tracing::warn!(%err, "Failed to register screencast compositor channel");
