@@ -4,6 +4,7 @@ What changed in TideWM, in plain words, newest first. Releases are grouped by th
 
 ## Unreleased
 
+- Switching to Classic with many windows (about 30 or more on one workspace) no longer freezes TideWM at 100% CPU. Found by the 2026-12-10 hardware audit at 100 windows.
 - A window share of a window blocked by `block_capture` is now opaque black instead of transparent, like blocked layers in a monitor share, so apps that ignore alpha or keep the last picture show nothing of the window.
 - Config Lua no longer has `loadfile` or `dofile`, matching the documented sandbox: config Lua has no file access.
 - `tidectl shader list --json` and `tidectl shader new ... --json` accept `--json` after the subcommand.
