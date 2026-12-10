@@ -961,13 +961,13 @@ pub(super) fn apply_animations_block(cfg: &mut WindowAnimationsConfig, body: &[w
                 }
                 warnings::match_names!(keyword.as_str(), "block", "animations", {
                     "open" | "window_open" | "window-open" => {
-                        apply_window_animation_block(&mut cfg.open, child)
+                        apply_window_animation_block(&mut cfg.open, "animations.open", child)
                     },
                     "close" | "window_close" | "window-close" => {
-                        apply_window_animation_block(&mut cfg.close, child)
+                        apply_window_animation_block(&mut cfg.close, "animations.close", child)
                     },
                     "move" | "movement" | "window_movement" | "window-movement" => {
-                        apply_window_animation_block(&mut cfg.movement, child)
+                        apply_window_animation_block(&mut cfg.movement, "animations.movement", child)
                     },
                     "workspace" | "workspaces" => {
                         apply_workspace_animation_block(&mut cfg.workspace, child)
@@ -1050,7 +1050,11 @@ fn apply_interactive_animation_block(cfg: &mut InteractiveAnimationConfig, body:
     }
 }
 
-fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::Entry]) {
+fn apply_window_animation_block(
+    cfg: &mut WindowAnimationConfig,
+    label: &str,
+    body: &[waves::Entry],
+) {
     for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
             tracing::warn!("Animation sub-blocks contain assignments only, ignoring entry");
@@ -1115,8 +1119,8 @@ fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::
                 Some(value) => cfg.offset = value,
                 None => tracing::warn!(value, "Expected animation offset as <x>x<y>, ignoring"),
             },
-            "from_opacity" | "opacity_from" => set_f32_clamped(&mut cfg.from_opacity, "animations.from_opacity", value, 0.0, 1.0),
-            "to_opacity" | "opacity_to" => set_f32_clamped(&mut cfg.to_opacity, "animations.to_opacity", value, 0.0, 1.0),
+            "from_opacity" | "opacity_from" => set_f32_clamped(&mut cfg.from_opacity, &format!("{label}.from_opacity"), value, 0.0, 1.0),
+            "to_opacity" | "opacity_to" => set_f32_clamped(&mut cfg.to_opacity, &format!("{label}.to_opacity"), value, 0.0, 1.0),
             "origin" | "slide_from" | "slide-from" | "direction" => {
                 match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
                     "offset" | "fixed" => cfg.origin = WindowAnimationOrigin::Offset,
@@ -1146,15 +1150,15 @@ fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::
             },
             "wave_amplitude" | "amplitude" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() => {
-                    cfg.wave_amplitude = clamp_f32_warn(value, 0.0, 512.0, "animations.wave_amplitude")
+                    cfg.wave_amplitude = clamp_f32_warn(value, 0.0, 512.0, &format!("{label}.wave_amplitude"))
                 }
                 _ => tracing::warn!(
                     value,
                     "Expected wave_amplitude from 0 to 512 logical pixels, ignoring"
                 ),
             },
-            "wave_cycles" | "cycles" | "frequency" => set_f32_clamped(&mut cfg.wave_cycles, "animations.wave_cycles", value, 0.0, 8.0),
-            "wave_decay" | "decay" => set_f32_clamped(&mut cfg.wave_decay, "animations.wave_decay", value, 0.0, 8.0),
+            "wave_cycles" | "cycles" | "frequency" => set_f32_clamped(&mut cfg.wave_cycles, &format!("{label}.wave_cycles"), value, 0.0, 8.0),
+            "wave_decay" | "decay" => set_f32_clamped(&mut cfg.wave_decay, &format!("{label}.wave_decay"), value, 0.0, 8.0),
         });
     }
 }
