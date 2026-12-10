@@ -48,6 +48,8 @@ pub(super) struct StreamHandle {
     stop: mpsc::Sender<()>,
     worker: Option<JoinHandle<()>>,
     alive: Arc<AtomicBool>,
+    /// The node's PipeWire `object.serial`, when the daemon reported one.
+    serial: Option<u64>,
 }
 
 impl Drop for StreamHandle {
@@ -66,6 +68,11 @@ impl StreamHandle {
 
     pub(super) fn alive_flag(&self) -> Arc<AtomicBool> {
         self.alive.clone()
+    }
+
+    /// Unlike the node id, a serial is never reused by the daemon.
+    pub(super) fn serial(&self) -> Option<u64> {
+        self.serial
     }
 }
 
@@ -86,10 +93,7 @@ pub(super) fn start(
     let target_for_worker = target.clone();
     on_exit.set_control(target);
     let on_resize = on_exit.clone();
-    let thread_name = match &source {
-        ScreencastSource::Output(output) => format!("screencast-pw-{output}"),
-        ScreencastSource::Window(id) => format!("screencast-pw-window-{id}"),
-    };
+    let thread_name = format!("screencast-pw-{}", source.tag());
     let worker = std::thread::Builder::new()
         .name(thread_name.clone())
         .spawn(move || {
@@ -125,11 +129,12 @@ pub(super) fn start(
         .map_err(|err| err.to_string())?;
 
     match started_rx.recv_timeout(Duration::from_secs(5)) {
-        Ok(Ok(node_id)) => Ok((
+        Ok(Ok((node_id, serial))) => Ok((
             StreamHandle {
                 stop,
                 worker: Some(worker),
                 alive,
+                serial,
             },
             node_id,
         )),
@@ -177,6 +182,9 @@ pub(super) fn start(
     }
 }
 
+/// A bound node: its id and, when reported, its `object.serial`.
+type StartedNode = (u32, Option<u64>);
+
 /// How one connection cycle ended. `DaemonLost` is retried with a fresh
 /// connection; `Stopped` is final.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -194,7 +202,7 @@ fn run(
     rate: StreamRate,
     compositor: smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     stop: mpsc::Receiver<()>,
-    started: mpsc::SyncSender<Result<u32, String>>,
+    started: mpsc::SyncSender<Result<StartedNode, String>>,
     target: FrameTarget,
     on_resize: super::ipc::ExitSlot,
 ) -> Result<(), String> {
@@ -235,16 +243,13 @@ fn run_connection(
     rate: StreamRate,
     compositor: &smithay::reexports::calloop::channel::Sender<ScreencastEvent>,
     stop: &mpsc::Receiver<()>,
-    started: &mpsc::SyncSender<Result<u32, String>>,
+    started: &mpsc::SyncSender<Result<StartedNode, String>>,
     target: FrameTarget,
     on_resize: super::ipc::ExitSlot,
 ) -> Result<ConnectionOutcome, String> {
     let context = pw::context::ContextRc::new(mainloop, None).map_err(|err| err.to_string())?;
     let core = context.connect_rc(None).map_err(|err| err.to_string())?;
-    let node_name = match &source {
-        ScreencastSource::Output(output) => format!("tidewm-screencast-{output}"),
-        ScreencastSource::Window(id) => format!("tidewm-screencast-window-{id}"),
-    };
+    let node_name = format!("tidewm-screencast-{}", source.tag());
 
     // A dead daemon surfaces as a core error event (fatal, non-recoverable
     // per the pw_core spec) or as the loop's own fd failing. Either one
@@ -282,7 +287,7 @@ fn run_connection(
         cursor_meta: cursor_mode == CursorMode::Metadata,
     }));
     let current_source = Rc::new(RefCell::new(source.clone()));
-    let export = dmabuf_caps::current(matches!(source, ScreencastSource::Window(_)));
+    let export = dmabuf_caps::for_source(&source);
     let pool = Rc::new(RefCell::new(BufferPool::new(
         export.as_deref(),
         width,
@@ -319,7 +324,16 @@ fn run_connection(
             pw::stream::StreamState::Paused | pw::stream::StreamState::Streaming => {
                 let node_id = stream.node_id();
                 if node_id != pw::constants::ID_ANY {
-                    let _ = started_for_listener.try_send(Ok(node_id));
+                    // PipeWire copies the bound global's properties, serial
+                    // included, onto the stream before it reports Paused.
+                    // `PW_KEY_OBJECT_SERIAL`, spelled out: the crate gates
+                    // its constant behind a newer feature than TideWM's.
+                    let serial = stream
+                        .properties()
+                        .get("object.serial")
+                        .and_then(|serial| serial.parse::<u64>().ok());
+                    tracing::debug!(node_id, ?serial, "Screencast PipeWire node bound");
+                    let _ = started_for_listener.try_send(Ok((node_id, serial)));
                 }
             }
             pw::stream::StreamState::Error(err) => {

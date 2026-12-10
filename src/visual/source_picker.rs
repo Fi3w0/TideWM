@@ -32,7 +32,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicU64, Ordering},
-        mpsc, Arc,
+        Arc,
     },
     time::Instant,
 };
@@ -55,7 +55,7 @@ use crate::{
     backend::udev::OutputRenderElements,
     screencast::{
         chooser::{MONITOR, VIRTUAL},
-        ScreencastFrame, ScreencastSource, SourceChoice,
+        PickResponse, ScreencastFrame, ScreencastSource, SourceChoice,
     },
 };
 use geometry::{ItemKind, Layout, Rect, TabSpec};
@@ -153,7 +153,7 @@ pub(crate) struct SourcePicker {
     /// Window cards' icon badges at `scale`, by choice.
     badges: HashMap<usize, Pixels>,
     dims: HashMap<String, SolidColorBuffer>,
-    response: Option<mpsc::SyncSender<Option<SourceChoice>>>,
+    response: Option<PickResponse>,
 }
 
 impl SourcePicker {
@@ -161,7 +161,7 @@ impl SourcePicker {
         setup: PickerSetup,
         choices: Vec<SourceChoice>,
         texts: Vec<CardText>,
-        response: mpsc::SyncSender<Option<SourceChoice>>,
+        response: PickResponse,
     ) -> Self {
         let tabs = build_tabs(&choices, texts);
         let app_name = crate::text::bounded_text(setup.app_name.trim(), MAX_NAME);
@@ -338,7 +338,7 @@ impl SourcePicker {
                 choice
             });
         if let Some(response) = self.response.take() {
-            let _ = response.send(choice);
+            let _ = response.send(choice.map(|choice| vec![choice]));
         }
     }
 
@@ -620,7 +620,7 @@ fn build_tabs(choices: &[SourceChoice], mut texts: Vec<CardText>) -> Vec<Tab> {
     // Windows come out of a hash map; keep their order stable.
     windows.sort_by_key(|entry| match choices[entry.choice].source {
         ScreencastSource::Window(id) => id,
-        ScreencastSource::Output(_) => u64::MAX,
+        _ => u64::MAX,
     });
     screens.extend(virtuals);
     [("Screens", screens), ("Windows", windows)]

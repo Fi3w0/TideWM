@@ -197,13 +197,11 @@ struct Mutter {
 
 #[interface(name = "org.gnome.Mutter.ScreenCast")]
 impl Mutter {
-    // Present mainly so a real portal client never sees `UnknownProperty`
-    // on a `Get` for it -- some clients read this before deciding whether
-    // to proceed at all, so an absent property risks rejecting the whole
-    // backend before `CreateSession` is ever tried, which is worse than
-    // reporting a best-effort number. The value itself (matching recent
-    // Mutter releases at the time of writing) is not cross-checked
-    // against Mutter's own source -- see the module doc's honesty note.
+    // Present so a real client never sees `UnknownProperty` on a `Get`: some
+    // read it before deciding whether to proceed, so an absent property risks
+    // rejecting the whole backend before `CreateSession` is tried. The value
+    // (recent Mutter releases at the time of writing) is best effort and not
+    // cross-checked against Mutter's own source.
     #[zbus(property)]
     fn version(&self) -> i32 {
         4
@@ -577,6 +575,7 @@ impl Session {
                 let dimensions = match &stream.source {
                     ScreencastSource::Output(connector) => output_sizes.get(connector).copied(),
                     ScreencastSource::Window(id) => window_sizes.get(id).copied(),
+                    ScreencastSource::Region { .. } => None,
                 };
                 let Some((width, height, refresh_mhz)) = dimensions else {
                     return Err(zbus::fdo::Error::Failed(

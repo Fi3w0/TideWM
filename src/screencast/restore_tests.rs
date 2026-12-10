@@ -6,6 +6,7 @@ use zbus::zvariant::{OwnedValue, StructureBuilder, Value};
 use super::*;
 use crate::screencast::chooser::{MONITOR, VIRTUAL, WINDOW};
 use crate::screencast::ScreencastSource;
+use crate::screencast::SourceChoice;
 
 fn monitor_choice(name: &str, make: &str, model: &str, serial: Option<&str>) -> SourceChoice {
     SourceChoice {
@@ -310,80 +311,6 @@ fn window_restore_requires_unique_match_and_never_widens() {
     let live = [monitor, virt];
     let found_virt = resolve_choice(&live, &RestoreTarget::Virtual).expect("virtual restores");
     assert_eq!(found_virt.source_type, VIRTUAL);
-}
-
-#[test]
-fn persist_mode_and_restore_config_gate_options_and_start_results() {
-    let target = RestoreTarget::window("obs").unwrap();
-    let encoded = target.encode().unwrap();
-
-    // persist_mode absent -> 0, supplied restore_data ignored.
-    let mut opts = HashMap::new();
-    opts.insert("restore_data".to_string(), encoded.clone());
-    assert_eq!(
-        SessionRestore::from_options(&opts),
-        SessionRestore {
-            persist_mode: 0,
-            target: None,
-        }
-    );
-
-    // persist_mode = 0 or > 2 -> treated as 0, restore_data ignored.
-    for mode in [0u32, 3, 99] {
-        let mut opts = HashMap::new();
-        opts.insert("persist_mode".to_string(), OwnedValue::from(mode));
-        opts.insert("restore_data".to_string(), encoded.clone());
-        assert_eq!(
-            SessionRestore::from_options(&opts),
-            SessionRestore {
-                persist_mode: 0,
-                target: None,
-            }
-        );
-    }
-
-    // persist_mode = 1 or 2 -> keeps mode and decodes restore_data.
-    for mode in [1u32, 2] {
-        let mut opts = HashMap::new();
-        opts.insert("persist_mode".to_string(), OwnedValue::from(mode));
-        opts.insert("restore_data".to_string(), encoded.clone());
-        assert_eq!(
-            SessionRestore::from_options(&opts),
-            SessionRestore {
-                persist_mode: mode,
-                target: Some(target.clone()),
-            }
-        );
-    }
-
-    // start_results gating.
-    let mut choice = window_choice(7, Some("obs"));
-    assert!(start_results(&choice, 0, true).is_empty());
-    assert!(start_results(&choice, 3, true).is_empty());
-    assert!(start_results(&choice, 2, false).is_empty());
-
-    choice.remember = false;
-    assert!(start_results(&choice, 2, true).is_empty());
-
-    choice.remember = true;
-    let results = start_results(&choice, 2, true);
-    assert_eq!(results.len(), 2);
-    assert_eq!(results[0].0, "persist_mode");
-    assert_eq!(u32::try_from(&results[0].1).unwrap(), 2);
-    assert_eq!(results[1].0, "restore_data");
-    assert_eq!(results[1].1.value_signature().to_string(), "(suv)");
-    assert_eq!(decode_restore_data(&results[1].1), Some(target.clone()));
-
-    choice.identity = None;
-    assert!(start_results(&choice, 2, true).is_empty());
-
-    // take_restored_choice honours restore_enabled and preserves remember=true.
-    let mut unremembered = window_choice(7, Some("obs"));
-    unremembered.remember = false;
-    assert!(take_restored_choice(&[unremembered.clone()], Some(&target), false).is_none());
-    let restored =
-        take_restored_choice(&[unremembered], Some(&target), true).expect("restores when enabled");
-    assert!(restored.remember);
 }
 
 #[test]

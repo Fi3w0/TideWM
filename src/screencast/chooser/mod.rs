@@ -27,7 +27,7 @@ mod runner;
 use std::{
     cell::{Cell, RefCell},
     process::Command,
-    sync::{atomic::Ordering, mpsc::SyncSender, Arc},
+    sync::{atomic::Ordering, Arc},
     time::Duration,
 };
 
@@ -35,10 +35,8 @@ pub(crate) use offer::{MONITOR, VIRTUAL, WINDOW};
 use protocol::{Verdict, MAX_RESPONSE_BYTES};
 use runner::{CancelFlag, Limits, RunError};
 
-use super::{ScreencastEvent, SourceChoice};
+use super::{PickResponse as Response, ScreencastEvent, SourceChoice};
 use crate::state::Tide;
-
-type Response = SyncSender<Option<SourceChoice>>;
 
 /// How a chooser run ended, as seen by the compositor thread.
 pub(crate) enum Finished {
@@ -130,12 +128,23 @@ impl Slot {
     }
 }
 
-/// What the portal request says besides its source types: who asks, and
-/// whether it wants a restore token. The built-in picker shows both.
+/// What the portal request says besides its source types: who asks,
+/// whether it wants a restore token, and whether it takes several sources.
+/// The built-in picker shows the first two and always picks one source.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PickerPrompt {
     pub(crate) app_id: Option<String>,
     pub(crate) persist: bool,
+    pub(crate) multiple: bool,
+}
+
+/// Whether a chooser request offers `region` selections: a chooser is
+/// configured and declared region support (`chooser_regions`), and the
+/// request allows monitors, since a region narrows one.
+pub(crate) fn offers_regions(state: &Tide, source_types: u32) -> bool {
+    let screencast = &state.config.screencast;
+    let configured = screencast.chooser_ipc || !screencast.chooser_cmd.trim().is_empty();
+    configured && screencast.chooser_regions && source_types & MONITOR != 0
 }
 
 /// The request and its response channel, handed back when no chooser took
@@ -207,7 +216,7 @@ impl Tide {
             });
         };
 
-        let mut request = offer::build_request(self, source_types, prompt.app_id.clone(), &choices);
+        let mut request = offer::build_request(self, source_types, &prompt, &choices);
         let bytes = request.encode();
         let limits = Limits {
             timeout: Duration::from_millis(u64::from(self.config.screencast.chooser_timeout_ms)),
@@ -271,22 +280,16 @@ impl Tide {
             Finished::Verdict(Verdict::Selected {
                 selections,
                 remember,
-            }) => {
-                let choice = selections
-                    .first()
-                    .and_then(|selection| offer::choice_for(&choices, selection))
-                    .cloned();
-                match choice {
-                    Some(mut choice) => {
-                        if let Some(remember) = remember {
-                            choice.remember = remember;
-                        }
-                        let _ = response.send(Some(choice));
-                        return;
+            }) => match offer::choices_for(self, &choices, &selections) {
+                Some(mut chosen) => {
+                    for choice in &mut chosen {
+                        choice.remember = remember.unwrap_or(choice.remember);
                     }
-                    None => "the chosen source is no longer available".to_string(),
+                    let _ = response.send(Some(chosen));
+                    return;
                 }
-            }
+                None => "a chosen source is no longer available".to_string(),
+            },
             Finished::Failed(reason) => reason,
         };
         tracing::warn!(
