@@ -27,6 +27,7 @@ mod ipc;
 mod layer_visibility;
 mod lid;
 mod lua_session;
+mod lua_timers;
 mod ocean;
 mod output_config;
 pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
@@ -250,9 +251,8 @@ pub struct Tide {
     pub(crate) ebb: crate::ebb::Ebb,
     /// Live-compositor facts exposed to config as the `tide` table.
     pub(crate) tide: crate::wave::TideInfo,
-    /// Nesting guard for `on "event"` handlers (an action queued by a
-    /// handler can emit another event, which runs handlers again).
-    handler_depth: u32,
+    /// Lua runtime state: the handler nesting guard and the timer source.
+    lua_runtime: lua_timers::LuaRuntime,
     /// Config parse/apply warnings from the last load or reload, kept so
     /// `tidectl report`'s quick check can show "config has N warnings"
     /// instead of the user having to reproduce them by saving the file.

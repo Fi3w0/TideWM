@@ -246,9 +246,9 @@ impl Tide {
 
         let socket_name = Self::init_wayland_listener(display, event_loop);
 
-        // Get the loop signal, used to stop the event loop
         let loop_handle = event_loop.handle();
         let loop_signal = event_loop.get_signal();
+        let lua_runtime = super::lua_timers::LuaRuntime::start(&config_lua, &loop_handle);
 
         let idle_inhibit_manager_state = IdleInhibitManagerState::new::<Self>(&dh);
         let content_type_state = ContentTypeState::new::<Self>(&dh);
@@ -310,7 +310,7 @@ impl Tide {
             config_lua,
             ebb: crate::ebb::Ebb::default(),
             tide,
-            handler_depth: 0,
+            lua_runtime,
             config_warnings: startup_config_warnings.clone(),
 
             spatial: SpatialState {

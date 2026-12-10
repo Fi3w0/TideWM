@@ -204,11 +204,11 @@ impl Tide {
         match Config::reload_staged(&self.tide) {
             Ok((staged_lua, mut new_config, mut warnings)) => {
                 let previous_input_device_rules = self.config.input.devices.clone();
-                // The staged runtime is complete and valid. Swap it in as
-                // one transaction so a failed parse/evaluation can never
-                // clear or partially replace the handlers and globals from
-                // the configuration that remains active.
+                // Swap the staged runtime in as one transaction: a failed
+                // reload must not clobber the active handlers or globals.
                 self.config_lua = staged_lua;
+                // The old Lua state took every timer with it; arm the new config's.
+                self.sync_lua_timers();
                 let had_error_overlay = self.config_error_overlay.take().is_some();
                 let diff = crate::config::diff_entries(
                     &self.config.loaded_entries,

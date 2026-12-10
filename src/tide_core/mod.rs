@@ -42,6 +42,9 @@ pub(crate) mod wave_strings;
 mod wave_strings_diff_tests;
 #[cfg(test)]
 mod wave_strings_tests;
+pub(crate) mod wave_timers;
+#[cfg(test)]
+mod wave_timers_tests;
 pub(crate) mod waves;
 pub(crate) mod window_size;
 pub(crate) mod window_space;

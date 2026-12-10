@@ -24,7 +24,9 @@ use super::waves::Entry;
 
 mod entry_source;
 mod error_lines;
+mod tide_table;
 use entry_source::{Emitter, EntryStack, HandlerSources};
+pub(crate) use tide_table::build_tide_table;
 
 type ResolveResult = (Vec<Entry>, Vec<String>, Vec<PathBuf>);
 
@@ -1491,8 +1493,8 @@ fn serialize_value_at(value: Value, depth: usize) -> Result<String, String> {
 /// Internal storage is milliseconds; the literal's own unit is kept so a
 /// value that never left its unit serializes as the user wrote it.
 #[derive(Clone, Copy, Debug)]
-struct DurationValue {
-    ms: f64,
+pub(crate) struct DurationValue {
+    pub(crate) ms: f64,
     unit: &'static str,
 }
 
@@ -2121,26 +2123,6 @@ fn install_env(
     Ok(collect)
 }
 
-/// Builds the `tide` table from the caller's live-compositor facts.
-pub(crate) fn build_tide_table(lua: &Lua, tide: &TideInfo) -> Result<mlua::Table, mlua::Error> {
-    let table = lua.create_table()?;
-    table.set("backend", tide.backend)?;
-    let gpu = lua.create_table()?;
-    gpu.set("vendor", tide.gpu_vendor)?;
-    table.set("gpu", gpu)?;
-    let outputs = lua.create_table()?;
-    for (i, (name, width, height)) in tide.outputs.iter().enumerate() {
-        let output = lua.create_table()?;
-        output.set("name", name.as_str())?;
-        output.set("width", *width)?;
-        output.set("height", *height)?;
-        outputs.set(i + 1, output)?;
-    }
-    table.set("outputs", outputs)?;
-    table.set("workspace", tide.workspace)?;
-    Ok(table)
-}
-
 /// The three untrusted Wave execution contexts have deliberately separate
 /// limits: loading may legitimately do more work, while handlers and IPC eval
 /// share the compositor thread with interactive input and rendering.
@@ -2601,6 +2583,7 @@ pub(crate) fn resolve_with_lua(
     // removed `@name` or `name { }` block cannot keep answering evals.
     stack.clear_sources();
     collect.set(false);
+    crate::wave_timers::clear(lua);
     clear_user_globals(lua).map_err(|e| format!("in file {}: {e}", path.display()))?;
     sym.lenient = false;
     sym.statics = statics_out.borrow().clone();

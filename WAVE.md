@@ -245,7 +245,36 @@ section of [DOCUMENTATION.md](DOCUMENTATION.md).
 - **One palette.** Colors are values: `primary.darken(0.35)` and `primary.lighten(0.15)` derive a whole theme from one line.
 - **Loops and macros.** Nine workspace binds in three lines. Your own bind groups as `fn`.
 - **Reactive config.** Wave runs handlers such as `on "workspace-changed" { }` from the same events as IPC subscriptions. The udev backend also fires `device-added` and `device-removed`. Use `tidectl devices --json` to inspect current input devices.
+- **Timers.** `tide.after(delay, fn)` runs `fn` once after `delay`, `tide.every(interval, fn)` runs it repeatedly, and both return an id that `tide.cancel(id)` takes (it answers `true` if the timer was still live). `delay` and `interval` are a number of milliseconds or a duration variable such as `@delay = 500ms`. See [Timers](#timers).
 - **Live everything.** Hot reload with a diff: the new file evaluates, only the changed sections apply, and a broken edit shows the error while the old config keeps running. `tidectl eval "tide.workspace"` evaluates an expression against the live session.
+
+## Timers
+
+```wave
+script {
+    -- Every 30 seconds, ask a script to refresh the bar.
+    tide.every(30000, function() spawn("refresh-bar") end)
+}
+
+@settle = 2s
+
+on "window-opened" {
+    -- One-shot: act two seconds after a window opens.
+    local id = tide.after(settle, function() action("focus-left") end)
+    -- tide.cancel(id) would stop it before it fires.
+}
+```
+
+- `delay` and `interval` are a plain number of milliseconds, or a duration value. Lua inside `script { }` and handler bodies is raw, so a `2s` literal does not parse there; write `2000`, or define `@settle = 2s` and pass `settle`.
+- `tide.after(delay, fn)` returns an id. `fn` runs once, `delay` later. `delay` is `0` to `24h`; `0` runs on the next turn of the event loop.
+- `tide.every(interval, fn)` returns an id. `fn` first runs `interval` later, then again every `interval`. `interval` is `16ms` to `24h`. A stalled compositor skips the ticks it missed instead of running them back to back.
+- `tide.cancel(id)` stops a timer and answers `true`, or `false` if the id is unknown or already finished. A timer can cancel itself from inside its own callback.
+- A callback has the same powers as an `on "event"` handler: `spawn(cmd)` and `action(str)` queue actions through the same path as keybinds and `tidectl`, the `tide` table is refreshed first, and it runs on the compositor thread with the handler instruction and time budget and the `lua_memory_limit` heap cap. The callbacks never run on another thread.
+- Limits. At most 64 timers live at once. An out-of-range or non-numeric delay, a missing function, or a 65th timer is an ordinary Lua error at the call, not a crash. When several callbacks are due at once, TideWM stops after about 25 ms and runs the rest on the next loop turn.
+- A callback that errors is logged as a warning (at most one every 5 seconds) and the timer stays. A repeating timer whose callback fails three times in a row is stopped, and that is logged once. One that succeeds in between starts the count again.
+- Reloading the config drops every timer, including the ones made with `tidectl eval`. Timers the new config creates (in a `script { }` block, for example) start with it. A reload that fails keeps the old timers running.
+- Timers keep running while the session is locked, like `on` handlers; the lock screen gates keys and pointer input, not actions, so an action queued by a callback runs as it would from `tidectl`. Nothing is saved: a restart starts from the config.
+- The `tide` table lists only facts: the timer functions are not keys of it, so `tidectl eval "tide"` still answers.
 
 ## Rough edges (honest notes)
 

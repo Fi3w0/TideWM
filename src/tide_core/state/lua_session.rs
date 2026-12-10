@@ -24,11 +24,11 @@ impl Tide {
         if !registered {
             return;
         }
-        if self.handler_depth >= 16 {
+        if self.lua_runtime.handler_depth >= 16 {
             tracing::warn!("Wave event handler nesting cap reached, skipping");
             return;
         }
-        self.handler_depth += 1;
+        self.lua_runtime.handler_depth += 1;
         self.sync_tide();
         let name = event.event_name();
         let run_result = (|| -> Result<(), mlua::Error> {
@@ -55,6 +55,14 @@ impl Tide {
         if let Err(e) = run_result {
             tracing::warn!(event = name, error = %e, "Wave event handlers could not run");
         }
+        self.drain_lua_actions();
+        self.lua_runtime.handler_depth -= 1;
+        self.sync_lua_timers();
+    }
+
+    /// Drains actions queued by Lua callbacks (`spawn(...)`/`action(...)`)
+    /// from `_actions` and runs them through `parse_action`.
+    pub(super) fn drain_lua_actions(&mut self) {
         let queued: Vec<String> = self
             .config_lua
             .globals()
@@ -88,7 +96,6 @@ impl Tide {
                 None => tracing::warn!(action, "Wave handler queued an unknown action"),
             }
         }
-        self.handler_depth -= 1;
     }
 
     /// Refreshes the `tide` table's live facts (outputs and, for Classic,
@@ -131,12 +138,13 @@ impl Tide {
         self.sync_tide();
         let lua_expr = crate::wave::compile_eval_expression(expression)?;
         let chunk = self.config_lua.load(&lua_expr).set_name("eval");
-        let value: mlua::Value = crate::wave::with_execution_budget(
+        let value = crate::wave::with_execution_budget(
             &self.config_lua,
             crate::wave::ExecutionBudget::Eval,
-            || chunk.eval(),
-        )
-        .map_err(|e| e.to_string())?;
+            || chunk.eval::<mlua::Value>(),
+        );
+        self.sync_lua_timers();
+        let value = value.map_err(|e| e.to_string())?;
         crate::wave::lua_value_to_json(value)
     }
 }
