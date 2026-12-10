@@ -436,6 +436,10 @@ pub enum Action {
     FocusApp(String),
     /// Reveals and activates one exact live window, including hidden owners.
     FocusWindow(u64),
+    /// `focus-window` with no id: activates the scope's window (`on app=x: focus-window`).
+    FocusSubject,
+    /// `on <criteria>: <action>`: a window action on the windows the criteria pick.
+    Scoped(Box<super::ScopedAction>),
     SetEngine(SpatialEngine),
     ScrollView(Direction),
     /// Scroll column editing (niri's consume/expel family). No-op outside
@@ -538,8 +542,8 @@ pub(super) fn parse_keybind(
 
     let action_text = action.to_string();
     let Some(action) = parse_action(action) else {
-        return skip(format!(
-            "Unknown action \"{action}\" for keybind \"{combo}\", skipped"
+        return skip(super::window_scope::unparsed_bind_warning(
+            "keybind", action, combo,
         ));
     };
 
@@ -549,7 +553,7 @@ pub(super) fn parse_keybind(
         && !mods.shift
         && !mods.logo
         && held_keysyms.is_empty()
-        && is_typing_key(&key_name)
+        && super::chord::is_typing_key(&key_name)
     {
         tracing::debug!(
             combo,
@@ -569,22 +573,14 @@ pub(super) fn parse_keybind(
     })
 }
 
-/// Keys almost never meant to be bound bare (no modifier) in the base
-/// keybind table: doing so steals that key from every focused client,
-/// including plain typing. Single ASCII letters/digits plus the common
-/// editing keys. Deliberately excludes F-keys, media keys, and arrows,
-/// which are commonly and safely bound bare.
-fn is_typing_key(key_name: &str) -> bool {
-    match key_name.to_lowercase().as_str() {
-        "return" | "enter" | "kp_enter" | "tab" | "space" | "backspace" | "escape" => true,
-        name => name.chars().count() == 1 && name.chars().next().unwrap().is_ascii_alphanumeric(),
-    }
-}
-
 /// Also the entry point for `ipc.rs`'s `action` request -- the exact same
 /// string syntax used in binds, so anything a keybind can trigger is
 /// IPC-addressable for free, including actions added by later phases.
 pub(crate) fn parse_action(action: &str) -> Option<Action> {
+    if let Some(scoped) = super::window_scope::parse_scoped(action) {
+        let warn = |reason| tracing::warn!(reason, action, "Invalid window scope, skipping");
+        return scoped.map_err(warn).ok();
+    }
     if let Some(parsed) = parse_workspace_action(action)
         .or_else(|| crate::tide_core::global_shortcuts::ShortcutTarget::parse_action(action))
     {
