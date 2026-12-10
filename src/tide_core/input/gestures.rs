@@ -127,6 +127,9 @@ impl Tide {
             });
             return;
         }
+        if self.ocean_swipe_begin(fingers) {
+            return;
+        }
         let pointer = self.seat.get_pointer().unwrap();
         pointer.gesture_swipe_begin(
             self,
@@ -167,6 +170,13 @@ impl Tide {
                 },
             );
             pointer.frame(self);
+            return;
+        }
+        if matches!(
+            self.input.compositor_gesture,
+            Some(CompositorGesture::CanvasPan { .. })
+        ) {
+            self.ocean_swipe_update(delta, Event::time(&event));
             return;
         }
         if let Some(CompositorGesture::Scroll {
@@ -241,6 +251,13 @@ impl Tide {
             self.dispatch_ending_pointer_grab(&pointer, |state| {
                 pointer.unset_grab(state, SERIAL_COUNTER.next_serial(), time);
             });
+            return;
+        }
+        if matches!(
+            self.input.compositor_gesture,
+            Some(CompositorGesture::CanvasPan { .. })
+        ) {
+            self.ocean_swipe_end(GestureEndEvent::cancelled(&event));
             return;
         }
         if matches!(

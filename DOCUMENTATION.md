@@ -139,7 +139,7 @@ Numeric settings with a documented range are clamped to it. A number outside the
 | --- | --- | --- | --- |
 | `terminal` | string | unset | What `spawn-terminal` (the shipped `$mod+Return` bind) opens. Unset, TideWM uses the first installed of `kitty`, `alacritty`, `foot`, `wezterm`, `ghostty`, `konsole`, `gnome-terminal`, `xterm`, checked when the config loads. Set it to a program or command to override that, for example `terminal = foot` or `terminal = wave(foot, kitty)`. Also shown on the welcome card. |
 | `engine` | `classic` \| `ocean` \| `scroll` | `classic` | Selects one of TideWM's three spatial engines (see [SPATIAL_MODEL.md](SPATIAL_MODEL.md)). Classic keeps numbered workspaces. Ocean has no workspaces: outputs are cameras into one continuous 2D world. Scroll gives each output a scrolling strip. Hot-reloadable: every reload migrates every live window in place to the file's engine, including after a live `tidectl engine` switch (if a switch is temporarily blocked by a lock, exclusive layer, drag, gesture or pointer grab, TideWM shows a toast naming the reason and retries every 250 ms for up to 60 seconds). Classic→Ocean turns each output's populated workspace trees into reefs on the lateral line at `X = (N-1) * (output width + 128)` with the camera at the previously-active workspace; depth-deck windows are recalled to their tiles, floating windows translate to world coordinates around their workspace's reef, and pinned windows become Ocean screen pins. Ocean→Classic turns reefs sorted left-to-right into workspaces `1..N` on the output whose camera is nearest, selects the active workspace from each camera, clamps floating windows into the visible area, and restores pins. Tab groups and fullscreen/maximized entries carry across both directions; Ocean bookmarks and camera history are dropped (no Classic counterpart). |
-| `drag_modifier` | modifier or `+`-joined modifiers | `super` | Modifier physically held for compositor mouse actions: left-drag moves floating windows or drags tiles (cross-monitor drops insert into the destination active layout in Classic/Ocean; cancellation restores the source); right-drag resizes floating or tiled windows; also anchors Ocean's pointer zoom and pan. Accepts `super`/`logo`/`mod4`, `alt`/`mod1`, `ctrl`/`control`, and `shift`, joined with `+`. Independent of `@mod`: the shipped config sets `drag_modifier = mod` so it follows `@mod`, but a config without the key keeps Super. |
+| `drag_modifier` | modifier or `+`-joined modifiers | `super` | Modifier physically held for compositor mouse actions: left-drag moves floating windows or drags tiles (cross-monitor drops insert into the destination active layout in Classic/Ocean; cancellation restores the source); right-drag resizes floating or tiled windows; also anchors Ocean's pointer zoom and pan. Under Ocean, `ocean { modifier_drag_pans }` (default on) makes the left-drag pan the canvas instead, and Shift added moves the window. Accepts `super`/`logo`/`mod4`, `alt`/`mod1`, `ctrl`/`control`, and `shift`, joined with `+`. Independent of `@mod`: the shipped config sets `drag_modifier = mod` so it follows `@mod`, but a config without the key keeps Super. |
 | `welcome_hint` | bool | `false` | Shows a persistent empty-desktop card: your live keys for a terminal and the app launcher (with the tool TideWM found, or what to install when none is), the main window and workspace keys, screenshot/volume/brightness keys whose tools are installed, the docs link and a four-step first config edit. Every key is read from your binds. The card shrinks or drops its key lists to fit small outputs. Disappears when a real window maps; delete this key (or set it `false`) to stop it returning. The shipped `config.wave` writes `welcome_hint = true`, so a fresh install shows the card; a config that does not contain the key keeps it off. |
 | `reload_toast` | bool | `true` | Shows the short compositor card after a successful hot reload. `false` hides that confirmation only; parse errors and configuration warnings remain visible so a bad config cannot silently lock itself in. |
 | `water_effects` | bool | `true` | Master toggle for TideWM's water/aqua render identity. When `false` these are bypassed: water glass, frost, glass backdrop capture (custom shaders keep theirs under `shaders { enabled }`), impulse ripples (including repeated urgent pulses), caustics, wave workspace transitions, Cascade pour/drain, `depth { }` (windows never fall asleep), `buoyancy { }`, floating physics (`physics { }`), floating sway, Ocean currents, the Ocean compass, swim, the top-level `viscosity` key, and connected-vessel resize. Not bypassed: shadows, borders, rounding, tabs, the Ocean minimap and canvas guides, `animations { }` window motion, the non-water animation packs, `animations { interactive { } }`, and `toggle-float-ambient`. |
@@ -847,7 +847,17 @@ ocean {
     canvas_pan_requires_modifier = false
     camera_step = 480
     camera_animation_ms = 260
-    camera_sway = 18
+    camera_speed = 12
+    drift = 0.5
+    scroll_pan = true
+    touchpad_pan_speed = 1.5
+    swipe_pan_fingers = 3
+    pinch_zoom = true
+    modifier_drag_pans = true
+    edge_pan = true
+    edge_pan_zone = 80
+    edge_pan_speed = 900
+    fit_padding = 80
     canvas_guides = true
     canvas_grid_size = 240
     canvas_grid_alpha = 0.10
@@ -855,8 +865,8 @@ ocean {
     canvas_marker_fade_ms = 4200
     zoom_enabled = true
     modifier_zoom = true
-    min_zoom = 0.25
-    max_zoom = 2.0
+    min_zoom = 0.1
+    max_zoom = 4.0
     zoom_step = 1.2
     depth_enabled = true
     overview {
@@ -890,16 +900,27 @@ ocean {
 | `canvas_pan_button` | `left` \| `middle` \| `right` \| `none` | `left` | Button that directly drags genuinely empty Ocean canvas. `none` disables mouse camera grabbing and reserves no button. Layer surfaces and windows keep their clicks. |
 | `canvas_pan_requires_modifier` | boolean | `false` | When true, empty-canvas dragging also requires the currently configured `drag_modifier`; false gives direct Drift-style canvas movement. |
 | `camera_step` | integer, `32`–`8192` | `480` | Logical pixels moved by an `ocean-pan-*` keyboard action. Hot-reloadable. |
-| `camera_animation_ms` | integer, `0`–`5000` | `260` | Smooth pan/zoom/bookmark travel duration. `0` makes camera actions immediate. |
-| `camera_sway` | float, `0`–`256` | `18` | Small perpendicular arc, in screen pixels, during keyboard camera travel. `0` keeps a straight path. |
+| `camera_animation_ms` | integer, `0`–`5000` | `260` | Any value but `0` lets the camera ease toward its target (see `camera_speed`); `0` makes every camera move jump straight there. `animations { enabled = false }` jumps too. The number itself no longer sets a duration. |
+| `camera_sway` | float, `0`–`256` | `18` | Retired with the fixed-duration camera tween. Accepted so old configs load, and ignored. |
+| `camera_speed` | float, `1`–`60` | `12` | How fast the camera chases its target, per second: input moves a target and every frame the camera closes that share of the gap, whatever the frame rate. About 12 is a quarter second to settle. New input never restarts the motion, so held keys, wheel bursts and touchpad scrolls never stall or lose steps. |
+| `drift` | float, `0`–`5` | `0.5` | Pan momentum: seconds for a released pan to lose half its speed. Touchpad swipes, two-finger scrolls and mouse drags that end mid-flick keep gliding at the speed they had (taken from the last 80 ms of motion). `0` stops dead on release. |
+| `scroll_pan` | boolean | `true` | Two-finger touchpad scroll pans the canvas over empty space, and with `drag_modifier` held anywhere, windows included. Plain scroll over a window still goes to the window. Off, `drag_modifier`+scroll zooms again (see `modifier_zoom`). |
+| `touchpad_pan_speed` | float, `0.1`–`10` | `1.5` | Gain on touchpad swipes and scrolls that pan the canvas. A mouse drag stays 1:1 with the pointer. |
+| `swipe_pan_fingers` | `0`, `3` or `4` | `3` | A swipe with this many fingers pans the canvas anywhere, over windows too. `0` hands every swipe back to clients. A `gesture_swipe_fingers`/`workspace_swipe_fingers` swipe with the same count wins. |
+| `pinch_zoom` | boolean | `true` | Pinch zooms around the pointer over empty space, and with `drag_modifier` held anywhere. Needs `zoom_enabled`. A pinch with `gesture_pinch_fingers` set and `pinch_in`/`pinch_out` bound still runs those actions. |
+| `modifier_drag_pans` | boolean | `true` | `drag_modifier`+left-drag pans the canvas, over windows too. Add Shift to move the window instead (`drag_modifier`+Shift+left-drag); `drag_modifier`+right-drag still resizes. `false` gives `drag_modifier`+left-drag back to moving windows. |
+| `edge_pan` | boolean | `true` | Dragging a free window into the edge band of an output pans the canvas that way and the window goes with it. An edge shared with another monitor never pans. |
+| `edge_pan_zone` | integer, `10`–`400` | `80` | Width in pixels of the edge band. The outer fifth of it is a dead zone and the speed ramps up linearly toward the edge. |
+| `edge_pan_speed` | float, `50`–`6000` | `900` | Pan speed in screen pixels per second at the very edge. |
+| `fit_padding` | integer, `0`–`400` | `80` | Screen pixels left around the windows by `ocean-fit-all` and `ocean-frame-window`. |
 | `canvas_guides` | boolean | `true` | Draw the world-anchored adaptive reference grid behind windows. Independent from water effects and depth. |
 | `canvas_grid_size` | integer, `32`–`8192` | `240` | Logical world units between guide lines; density adapts as the camera zooms out. |
 | `canvas_grid_alpha` | float, `0`–`1` | `0.10` | Guide visibility. `0` is also a complete visual bypass. |
 | `canvas_marker` | boolean | `true` | Show a small point at the viewport center only after the Ocean camera moves. Independent from the grid. |
 | `canvas_marker_fade_ms` | integer, `0`–`30000` | `4200` | Inactivity fade duration for the center point. `0` disables it. |
 | `zoom_enabled` | boolean | `true` | Enables all Ocean zoom actions and the modifier-wheel gesture. When disabled the live camera is held at `1.0`. Zoom scales both rendering and pointer coordinates to the client surface. |
-| `modifier_zoom` | boolean | `true` | With zoom enabled, physically holding `drag_modifier` while scrolling zooms around the pointer. |
-| `min_zoom` / `max_zoom` | float, `0.05`–`8` | `0.25` / `2.0` | Camera scale limits. |
+| `modifier_zoom` | boolean | `true` | With zoom enabled, physically holding `drag_modifier` while turning a mouse wheel zooms around the pointer. Wheel notches build on where the zoom is heading, so a burst adds up. A touchpad two-finger scroll with the modifier pans instead while `scroll_pan` is on. |
+| `min_zoom` / `max_zoom` | float, `0.05`–`8` | `0.1` / `4.0` | Camera scale limits, magnifying above `1.0` included. A value outside `0.05`–`8` is clamped with a config warning. |
 | `zoom_step` | float, `1.01`–`3` | `1.2` | Multiplicative keyboard/wheel zoom step. |
 | `depth_enabled` | boolean | `true` | Enables Ocean sink/dredge/surface and Depth Up/Down. Does not affect the 2D camera or zoom. |
 | `overview { }` | nested block | see below | The zoomed-out find-a-window overview (`ocean-overview`). |
@@ -2925,7 +2946,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `toggle-touchpad` — disable or re-enable every touchpad (physical touchpads only; the choice survives hotplug and config reloads, not a restart). A touchpad whose `input { device "<name>" { } }` block sets `enabled` is skipped, since that value always wins
 - `load-config-file:<path>`: switch this session to another config file and reload it (`tidectl load-config <file>` resolves a relative path first). If the file does not exist, the current config stays and the IPC call returns an error (without changing `config_error` or showing the error overlay). If the file exists but fails to load, the current config stays, the error overlay says why, `config_error` records it, and the IPC call returns the error. Session-only: nothing is written, and a restart goes back to the normal path (or `-c`). It is as powerful as editing your config, so keep the IPC socket private
 - `reload-config` — re-read the config files now (what the file watcher does automatically); `tidectl reload` is the shorthand. A reload that fails (a syntax error, a missing include) keeps the previous config, shows the on-screen error panel, and also answers the request with an error: `tidectl reload` prints `tidectl: in file <path> at line <n>: <message>` and exits 1 (so scripts and keybind wrappers can tell), and the same holds for `load-config-file` and `batch`. The failure stays in `tidectl diagnostics` as `config_error` until a later reload succeeds
-- `focus-left` / `focus-right` / `focus-up` / `focus-down` — Classic selects by live screen geometry. Ocean compares the current camera projection, keeps the camera still for a visible neighbor, and glides it to an off-camera neighbor using `ocean.camera_animation_ms`/`camera_sway`; screen pins use their viewport position.
+- `focus-left` / `focus-right` / `focus-up` / `focus-down` — Classic selects by live screen geometry. Ocean compares the current camera projection and keeps the camera still for a neighbor that is fully on screen. A neighbor clipped by the screen edge scrolls into view by the smallest move, and an off-camera one is centred; the camera chases it at `ocean.camera_speed`. Screen pins use their viewport position.
 - `swap-left` / `swap-right` / `swap-up` / `swap-down` — in Scroll, along the strip moves the whole column, across it reorders inside the column
 - `consume-or-expel-left` / `consume-or-expel-right` — Scroll only: a window alone joins the neighbor column on that side; a window sharing a column leaves it for a new column on that side
 - `consume-into-column` — Scroll only: pull the next column's first window into the focused column
@@ -2987,11 +3008,13 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `move-workspace-up` / `move-workspace-down` / `move-workspace-to-index:<n>` (or `move-workspace-to-index <n>`) - Classic and Scroll only: swap the active workspace's contents and number with its neighbor or 1-based target index on the same output. Windows (tiled, floating, grouped, parked Depth Deck entries), workspace names, layout overrides, master ratios, cascade state and independent Scroll strip offsets move together, and active focus follows the moved workspace. Emits `workspace-changed` and `window-changed` events and re-advertises `ext-workspace-v1`. Clamps at workspace 1 and ignores scratchpads. In Ocean, IPC returns `"Ocean has no workspaces"`
 - `hide-layer <namespace> [output]` / `show-layer <namespace> [output]` / `toggle-layer <namespace> [output]` (also `hide-layer:<namespace>`) - hide or show every layer-shell surface with that namespace (what `layers` reports), on one output by connector name or on all outputs when none is given. A hidden layer is not drawn, takes no pointer or keyboard input or focus, and releases its exclusive zone, so windows tile into the space; showing it restores all of that without the client having to remap. A surface created later with a hidden namespace (a shell restarting) starts hidden. The state lives for the session only and is never written to the config. A namespace is 1 to 128 bytes and an output 1 to 64 bytes, without spaces or control characters. `show-layer` without an output clears the namespace on every output; after a hide on all outputs, showing it for one output is refused. An unknown output is refused over IPC. Hiding a namespace nothing uses yet is allowed and applies when one appears
 
-**Ocean camera.** The `ocean-*` camera binds (pan, zoom, center-focused, bookmark, save-bookmark, dredge and surface) are skipped while Classic or Scroll is live. Key matching then continues, so another bind can still take the press, and otherwise it goes to the focused client unless a helper key consumes it. `resize-to-monitor` is not skipped, so its bind can match outside Ocean even though the action does nothing there. `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
+**Ocean camera.** The `ocean-*` camera binds (pan, zoom, center-focused, fit-all, frame-window, bookmark, save-bookmark, dredge and surface) are skipped while Classic or Scroll is live. Key matching then continues, so another bind can still take the press, and otherwise it goes to the focused client unless a helper key consumes it. `resize-to-monitor` is not skipped, so its bind can match outside Ocean even though the action does nothing there. `depth-down`/`depth-up`/`sink-window` are engine-scoped: each is one action string dispatched on whichever engine is live, so the same bind means this section's behavior under Ocean and the Classic Depth Deck section's behavior under Classic — see that section below, not two separately named actions.
 - `ocean-pan-left` / `ocean-pan-right` / `ocean-pan-up` / `ocean-pan-down` — glide only the current output camera by `ocean.camera_step` screen pixels
-- `ocean-zoom-in` / `ocean-zoom-out` / `ocean-zoom-reset` — scale the continuous world around the output center
+- `ocean-zoom-in` / `ocean-zoom-out` / `ocean-zoom-reset` — scale the continuous world around the output center. Steps add up from where the zoom is heading, so a held key never stalls
 - `ocean-center-focused` — center the camera on the focused window without moving that window in world space
 - `ocean-overview` — toggle the zoomed-out find-a-window overview described under `ocean { overview { } }`; an error under Classic and Scroll
+- `ocean-fit-all` — frame every window on this output's canvas (screen pins excluded) with `ocean.fit_padding` to spare. Shrinks to fit but never magnifies past 1:1, and stays inside `min_zoom`/`max_zoom`. Does nothing on an empty canvas
+- `ocean-frame-window` — frame the focused window the same way, centred
 - `resize-to-monitor` — size the focused Ocean floater to its current logical output minus gaps, bounded by client hints and floating rules, while preserving its world-space center. Sizing is independent of camera zoom; fullscreen/maximized windows are unchanged.
 - `ocean-bookmark:<name>` — glide the current output camera to a configured or runtime bookmark
 - `ocean-save-bookmark:<name>` — store the current camera position for this session without rewriting config
@@ -3000,11 +3023,27 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `ocean-dredge-window` (alias `dredge-window`) — pull the nearest window below the viewport into the center of the view. Any ordinary window counts, tiled or floating, if it is visible on this output and not screen-pinned; a tiled one becomes a floater. "Nearest" is the smallest vertical gap below the view's bottom edge, then the smallest horizontal distance from its center. Does nothing when no window lies below the viewport, and needs `ocean.depth_enabled`
 - `ocean-surface-window` (alias `surface-window`) — place the focused window at world Y=0 and center the camera on it; a tiled window becomes a floater first and a screen pin is removed. Does nothing without a focused window, and needs `ocean.depth_enabled`
 
-The generated example uses `$move = CTRL` for camera arrows and keyboard zoom,
-while pointer-anchored wheel zoom uses `drag_modifier`. Depth examples use
-the main `$mod` layer. These are ordinary explicit `bind` lines: TideWM never
-synthesizes Ocean or Depth bindings behind the config, and deleting or
-rewriting a line removes or changes it completely.
+The shipped `keybinds.wave` binds the camera on `$mod+Alt`: the arrows pan,
+`Equal` (also `plus` and `KP_Add`) zooms in, `Minus` (also `KP_Subtract`) out and `0` resets, `A` runs `ocean-fit-all`, `F`
+`ocean-frame-window` and `C` `ocean-center-focused`. Outside Ocean they match nothing, so the key reaches the focused window as usual. They clash with no other shipped bind. Pointer-anchored wheel zoom and
+canvas drag use `drag_modifier`. The depth examples stay commented out. These
+are ordinary explicit `bind` lines: TideWM never synthesizes Ocean or Depth
+bindings behind the config, and deleting or rewriting a line removes or
+changes it completely.
+
+**Ocean navigation without binds** (all on by default, each with its own
+`ocean { }` key):
+
+| Input | Does |
+| --- | --- |
+| 3-finger swipe, anywhere | Pans the canvas and keeps gliding on release (`swipe_pan_fingers`, `drift`) |
+| Two-finger scroll over empty canvas | Pans (`scroll_pan`); over a window it scrolls the window |
+| `drag_modifier` + two-finger scroll | Pans, over windows too |
+| `drag_modifier` + left-drag | Pans, over windows too; add Shift to move the window (`modifier_drag_pans`) |
+| Left-drag on empty canvas | Pans (`canvas_pan_button`) |
+| Pinch over empty canvas, or with `drag_modifier` | Zooms around the pointer (`pinch_zoom`) |
+| `drag_modifier` + mouse wheel | Zooms around the pointer (`modifier_zoom`) |
+| Dragging a window into an output's edge band | Pans toward that edge (`edge_pan`) |
 
 **Modes**
 - `mode:<name>` — enter a `mode <name> { }` block. An unknown name warns and does nothing from a keybind; over IPC it answers with an error

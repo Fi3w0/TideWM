@@ -2,9 +2,9 @@
 //! overview.
 //!
 //! The overview zooms the camera out to every window, then back to where it
-//! was or onto a window it picked. It needs the camera's target (not the
-//! middle of a motion) and a way to send origin and zoom together. Both
-//! stay small and local here; the camera model itself lives in the parent.
+//! was or onto a window it picked. It needs a way to send origin and zoom
+//! together, kept small and local here; the camera model and its
+//! `camera_target` live in the parent.
 
 use std::time::Duration;
 
@@ -17,19 +17,10 @@ use super::{OceanCamera, OceanSpace};
 use crate::config::SplitBias;
 
 impl OceanSpace {
-    /// Where `output`'s camera is heading: its target when a motion is in
-    /// flight, its resting view otherwise.
-    pub(crate) fn camera_target(&self, output: &str) -> OceanCamera {
-        self.cameras
-            .get(output)
-            .copied()
-            .unwrap_or_else(|| self.camera(output))
-    }
-
-    /// Sends the camera to `view`, over `duration` (zero is at once), along
-    /// a straight path.
+    /// Sends the camera to `view`; a zero `duration` jumps, otherwise it chases at
+    /// the configured camera pace.
     pub(crate) fn set_view(&mut self, output: &str, view: OceanCamera, duration: Duration) {
-        self.set_camera(output, view, duration, 0.0, None);
+        self.set_camera(output, view, duration, None);
     }
 
     /// Every window `output` shows, front to back, with its world rectangle.

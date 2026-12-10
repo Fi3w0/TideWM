@@ -376,6 +376,32 @@ feature is experimental and off by default. The ready-made blocks and their
 parameters are in the [shader presets](DOCUMENTATION.md#shader-presets-experimental)
 section of [DOCUMENTATION.md](DOCUMENTATION.md).
 
+### Ocean navigation settings
+
+```wave
+engine = ocean
+
+ocean {
+    camera_speed = 12        # how fast the camera chases its target (1 to 60)
+    drift = 0.5              # pan momentum half-life in seconds; 0 stops dead
+    swipe_pan_fingers = 3    # this many fingers pan anywhere; 0 turns it off
+    modifier_drag_pans = true
+    edge_pan = true
+    min_zoom = 0.1
+    max_zoom = 4
+}
+
+bind $mod+Alt+A { ocean-fit-all }
+bind $mod+Alt+F { ocean-frame-window }
+```
+
+The camera, momentum, touchpad, wheel and edge-pan keys all have defaults that
+work as shipped; nothing here needs setting. The two framing actions
+(`ocean-fit-all`, `ocean-frame-window`) are ordinary actions: a bind and
+`tidectl action ocean-fit-all` run the same code. Zoom limits outside 0.05 to 8
+are clamped with a config warning. Every key is in the `ocean { }` section of
+[DOCUMENTATION.md](DOCUMENTATION.md#ocean--).
+
 ## The rules that keep it clean
 
 1. A line is a node opener, a leaf, or a statement. Nothing else exists.

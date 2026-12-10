@@ -1086,6 +1086,7 @@ impl Tide {
     pub fn has_active_animation(&mut self) -> bool {
         self.tick_live_overview();
         self.tick_ocean_overview();
+        self.tick_ocean_navigation();
         let tab_switch_active = self.prune_tab_switches();
         // Completion cleanup must not depend on an output actually being
         // rendered. A DPMS-off/minimized output can skip its frame path;
@@ -1212,6 +1213,7 @@ impl Tide {
             || !self.render.motion.workspace_scroll_cameras.is_empty()
             || self.live_overview_needs_frame()
             || self.spatial.ocean.has_active_camera_motion()
+            || self.input.ocean_nav.active()
             || self.render.motion.compasses.values().any(|compass| compass.pulsing)
             || (self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
                 && self.config.ocean.canvas_marker

@@ -1,6 +1,7 @@
 //! Compositor actions shared by keybinds and `tidectl`.
 
 mod ocean;
+mod ocean_frame;
 mod subject;
 mod window;
 mod workspace;
@@ -335,6 +336,8 @@ impl Tide {
                     tracing::debug!(reason, "ocean-overview refused");
                 }
             }
+            Action::OceanFitAll => self.run_ocean_fit_all(),
+            Action::OceanFrameWindow => self.run_ocean_frame_window(),
             Action::OceanDredgeWindow => self.run_ocean_dredge_window(),
             Action::OceanSurfaceWindow => self.run_ocean_surface_window(),
             Action::OceanBookmark(name) => self.run_ocean_bookmark(&name),

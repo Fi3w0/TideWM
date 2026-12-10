@@ -425,6 +425,8 @@ pub enum Action {
     /// Zooms the camera out to every window and finds one by typing, or
     /// closes that overview. Ocean only.
     OceanOverview,
+    OceanFitAll,
+    OceanFrameWindow,
     OceanDredgeWindow,
     OceanSurfaceWindow,
     /// Jumps the current output camera to a named world point.
@@ -809,6 +811,8 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "ocean-zoom-reset" => Some(Action::OceanZoomReset),
         "ocean-center-focused" => Some(Action::OceanCenterFocused),
         "ocean-overview" => Some(Action::OceanOverview),
+        "ocean-fit-all" => Some(Action::OceanFitAll),
+        "ocean-frame-window" => Some(Action::OceanFrameWindow),
         "ocean-dredge-window" | "dredge-window" => Some(Action::OceanDredgeWindow),
         "ocean-surface-window" | "surface-window" => Some(Action::OceanSurfaceWindow),
         "spawn-terminal" => Some(Action::SpawnTerminal),

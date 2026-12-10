@@ -64,7 +64,17 @@ impl PointerGrab<Tide> for MoveSurfaceGrab {
         let view_delta = event.location - self.start_data.location;
         let scale = self.view_scale.max(0.05);
         let delta = Point::from((view_delta.x / scale, view_delta.y / scale));
-        let new_location = self.initial_window_location.to_f64() + delta;
+        // The camera may move under a held drag (edge panning): the window
+        // keeps its place under the pointer by following it.
+        let follows_camera = data.spatial.ocean.floating_rect(surface).is_some()
+            && !data.spatial.ocean.is_screen_pinned(surface);
+        let camera_follow = if follows_camera {
+            data.ocean_drag_camera_delta(event.location)
+        } else {
+            (0.0, 0.0)
+        };
+        let new_location =
+            self.initial_window_location.to_f64() + delta + Point::from(camera_follow);
         let new_location = new_location.to_i32_round();
         let previous_location = data.space.element_location(&self.window);
         data.retarget_window_viscosity(
@@ -128,6 +138,9 @@ impl PointerGrab<Tide> for MoveSurfaceGrab {
                 data.sway_kick(surface, delta.0);
             }
         }
+        if follows_camera {
+            data.ocean_edge_pan_update(event.location);
+        }
         data.request_redraw();
     }
 
@@ -167,6 +180,7 @@ impl PointerGrab<Tide> for MoveSurfaceGrab {
             None
         };
         data.set_snap_preview(None);
+        data.ocean_drag_end();
         if let Some(surface) = surface.as_ref() {
             data.set_floating_dragging(surface, false);
         }
