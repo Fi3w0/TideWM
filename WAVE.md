@@ -329,6 +329,28 @@ reports `region-picked` or `region-pick-cancelled` on the event stream
 (`tidectl subscribe region-pick`), and `on "region-picked" { }` handlers run
 too. See the `Region picker` section of [DOCUMENTATION.md](DOCUMENTATION.md).
 
+### Ocean overview settings
+
+```wave
+ocean {
+    overview {
+        dim = 0.6
+        padding = 64
+    }
+}
+bind $mod+Ctrl+G { ocean-overview }
+```
+
+`ocean-overview` zooms an Ocean output's camera out to every window on it, live,
+and lets you type to find one: the best match by title or app id is selected,
+the rest dim, arrow keys move among the matches, Enter focuses and frames the
+window, Escape returns the camera. `dim` (0 to 1) is how dark the misses get
+(`0` turns it off) and `padding` (0 to 512 logical pixels) is the margin around
+the windows. The zoom is instant with animations off. Under Classic or Scroll
+the action answers an error. It reports through `tidectl overview` and the
+`overview-changed` event with `mode` `ocean`. See the `ocean { overview { } }`
+section of [DOCUMENTATION.md](DOCUMENTATION.md).
+
 ### Custom shader settings (experimental)
 
 ```wave
