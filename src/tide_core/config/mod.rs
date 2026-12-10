@@ -225,6 +225,8 @@ pub struct Config {
     /// broken configuration harder to repair.
     pub show_config_reload_toast: bool,
     pub water_effects: bool,
+    /// Serves `ext-background-effect-v1` blur with the frost look (default on).
+    pub background_effect: bool,
     /// Classic floating-window edge/corner snap behavior and preview.
     pub snap: SnapConfig,
     /// Embedded aqua fallback wallpaper on/off. See `RawConfig::builtin_wallpaper`.
@@ -876,6 +878,7 @@ impl Config {
             show_welcome_hint: raw.show_welcome_hint,
             show_config_reload_toast: raw.show_config_reload_toast,
             water_effects: raw.water_effects,
+            background_effect: raw.background_effect,
             snap: raw.snap,
             builtin_wallpaper: raw.builtin_wallpaper,
             viscosity: raw.viscosity.clamp(0.0, 4.0),
@@ -1256,6 +1259,7 @@ struct RawConfig {
     show_welcome_hint: bool,
     show_config_reload_toast: bool,
     water_effects: bool,
+    background_effect: bool,
     snap: SnapConfig,
     /// Whether the embedded 4K aqua fallback wallpaper is decoded and drawn.
     /// Default true (the water identity's backdrop); false skips the decode
@@ -1453,6 +1457,7 @@ impl Default for RawConfig {
             show_welcome_hint: false,
             show_config_reload_toast: true,
             water_effects: true,
+            background_effect: true,
             snap: SnapConfig::default(),
             builtin_wallpaper: true,
             viscosity: 1.0,

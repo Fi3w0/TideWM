@@ -294,7 +294,7 @@ impl Tide {
                 if self.backend_name == "udev" {
                     crate::export_env_change(env_change);
                 }
-                self.config = new_config;
+                self.replace_config(new_config);
                 #[cfg(feature = "screencast")]
                 {
                     crate::screencast::set_configured_max_fps(self.config.screencast.max_fps);

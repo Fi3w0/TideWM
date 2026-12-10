@@ -49,6 +49,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "welcome_hint",
     "reload_toast",
     "water_effects",
+    "background_effect",
     "builtin_wallpaper",
     "viscosity",
     "backdrop_capture_scale",
@@ -147,6 +148,7 @@ pub(super) fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str
         "welcome_hint" => set_bool(&mut raw.show_welcome_hint, key, value),
         "reload_toast" => set_bool(&mut raw.show_config_reload_toast, key, value),
         "water_effects" => set_bool(&mut raw.water_effects, key, value),
+        "background_effect" => set_bool(&mut raw.background_effect, key, value),
         "builtin_wallpaper" => set_bool(&mut raw.builtin_wallpaper, key, value),
         "viscosity" => match parse_viscosity(value) {
             Some(value) => raw.viscosity = value,
