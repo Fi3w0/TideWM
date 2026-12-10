@@ -564,42 +564,7 @@ impl Tide {
         }
         match self.spatial.engine.ownership() {
             crate::config::SpatialOwnership::Workspaces => self.classic_render_placements(output),
-            crate::config::SpatialOwnership::Ocean => {
-                let output_geo = self.space.output_geometry(output)?;
-                let mut placements = self.spatial.ocean.placements(
-                    &output.name(),
-                    output_geo,
-                    self.config.gaps,
-                    self.config.bsp_split_bias,
-                );
-                placements.retain_mut(|placement| {
-                    let Some(surface) = placement.surface() else {
-                        return true;
-                    };
-                    if let Some(fullscreen) = self.fullscreen.get(surface) {
-                        if fullscreen.output != output.name() {
-                            return false;
-                        }
-                        placement.rect = output_geo;
-                        placement.view_offset = Point::from((0.0, 0.0));
-                        placement.view_scale = 1.0;
-                        placement.stack = crate::placement::PlacementStack::Fullscreen;
-                        return true;
-                    }
-                    if self
-                        .maximized
-                        .get(surface)
-                        .is_some_and(|entry| entry.output == output.name())
-                    {
-                        let area = self.output_tiling_area(output).unwrap_or(output_geo);
-                        placement.rect = crate::layout::inset(area, self.config.gaps);
-                        placement.view_offset = Point::from((0.0, 0.0));
-                        placement.view_scale = 1.0;
-                    }
-                    true
-                });
-                Some(placements)
-            }
+            crate::config::SpatialOwnership::Ocean => self.ocean_render_placements(output),
         }
     }
 

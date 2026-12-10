@@ -39,6 +39,7 @@ impl Tide {
         if let Some(block) = self.engine_switch_blocker() {
             return Err(block);
         }
+        self.close_ocean_overview_at_once();
         tracing::info!(
             from = ?self.spatial.engine,
             to = ?target,

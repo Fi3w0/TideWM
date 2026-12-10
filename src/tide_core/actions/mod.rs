@@ -331,6 +331,11 @@ impl Tide {
             Action::OceanZoomOut => self.run_ocean_zoom(OceanZoomStep::Out),
             Action::OceanZoomReset => self.run_ocean_zoom(OceanZoomStep::Reset),
             Action::OceanCenterFocused => self.run_ocean_center_focused(),
+            Action::OceanOverview => {
+                if let Err(reason) = self.toggle_ocean_overview() {
+                    tracing::debug!(reason, "ocean-overview refused");
+                }
+            }
             Action::OceanFitAll => self.run_ocean_fit_all(),
             Action::OceanFrameWindow => self.run_ocean_frame_window(),
             Action::OceanDredgeWindow => self.run_ocean_dredge_window(),

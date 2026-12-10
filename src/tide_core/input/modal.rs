@@ -1,12 +1,12 @@
 //! Compositor-owned modal UI as one input intercept.
 //!
-//! The region drag, the screencast picker, the live overview and the
-//! minimap peek are drawn and driven by the compositor, so while one is open
+//! The region drag, the screencast picker, the live overview, the Ocean
+//! overview and the minimap peek are drawn and driven by the compositor, so while one is open
 //! no client may see the pointer, wheel, touch or (for the drag, the picker
 //! and the overview) plain keys. Each input handler asks this module once
 //! instead of checking every modal itself. When several are open the
 //! precedence is fixed: region drag (the picker's Region card hides the
-//! picker under it), picker, overview, minimap peek. A session lock and a
+//! picker under it), picker, overview, Ocean overview, minimap peek. A session lock and a
 //! client's shortcuts inhibitor are decided by the handlers before they ask.
 
 use smithay::{
@@ -36,17 +36,19 @@ pub(super) enum ModalOwner {
     #[cfg(feature = "screencast")]
     ScreencastPicker,
     Overview,
+    OceanOverview,
     MinimapPeek,
 }
 
 impl ModalOwner {
     /// Picks the owner when several modals are open: region drag, picker,
-    /// overview, then minimap peek.
+    /// overview, Ocean overview, then minimap peek.
     #[cfg_attr(not(feature = "screencast"), allow(unused_variables))]
     pub(super) fn resolve(
         region: bool,
         picker: bool,
         overview: bool,
+        ocean_overview: bool,
         minimap: bool,
     ) -> Option<Self> {
         if region {
@@ -58,6 +60,8 @@ impl ModalOwner {
         }
         if overview {
             Some(Self::Overview)
+        } else if ocean_overview {
+            Some(Self::OceanOverview)
         } else if minimap {
             Some(Self::MinimapPeek)
         } else {
@@ -76,6 +80,7 @@ impl Tide {
             self.region_pick.is_some(),
             picker,
             self.live_overview.is_some(),
+            self.ocean_overview.is_some(),
             self.minimap_peek.is_some(),
         )
     }
@@ -107,6 +112,7 @@ impl Tide {
             #[cfg(feature = "screencast")]
             ModalOwner::ScreencastPicker => self.screencast_picker_pointer_to(location, time),
             ModalOwner::Overview => self.overview_pointer_motion(location, time),
+            ModalOwner::OceanOverview => self.ocean_overview_pointer_motion(location, time),
             ModalOwner::MinimapPeek => {
                 // Skips relative-motion delivery, surface-under hit testing
                 // and pointer-constraint handling entirely. Still moves the
@@ -168,6 +174,14 @@ impl Tide {
                 }
                 true
             }
+            Some(ModalOwner::OceanOverview) => {
+                if button_state == ButtonState::Pressed {
+                    self.input.suppressed_pointer_buttons.insert(button);
+                    let location = self.seat.get_pointer().unwrap().current_location();
+                    self.ocean_overview_button(button, location);
+                }
+                true
+            }
             Some(ModalOwner::MinimapPeek) => {
                 if button_state == ButtonState::Pressed {
                     self.input.suppressed_pointer_buttons.insert(button);
@@ -193,7 +207,7 @@ impl Tide {
     /// minimap peek does not take the wheel. Returns `true` when consumed.
     pub(super) fn modal_wheel<I: InputBackend>(&mut self, event: &I::PointerAxisEvent) -> bool {
         match self.modal_owner() {
-            Some(ModalOwner::RegionPick) => true,
+            Some(ModalOwner::RegionPick | ModalOwner::OceanOverview) => true,
             #[cfg(feature = "screencast")]
             Some(ModalOwner::ScreencastPicker) => {
                 self.handle_screencast_picker_wheel(event);
@@ -227,6 +241,12 @@ impl Tide {
             Some(ModalOwner::Overview) => {
                 if let Some(location) = self.touch_location(event) {
                     self.overview_click(location);
+                }
+                true
+            }
+            Some(ModalOwner::OceanOverview) => {
+                if let Some(location) = self.touch_location(event) {
+                    self.ocean_overview_touch(location);
                 }
                 true
             }
@@ -286,72 +306,60 @@ impl Tide {
         }
     }
 
-    /// A key press the picker or the overview may take. The picker gets every
+    /// A key press the picker or an overview may take. The picker gets every
     /// key (arrows and Tab move, Enter and Escape accept or cancel); the
     /// overview takes plain keys and lets chords with Ctrl, Alt or Logo fall
     /// through to the keybind table. The picker is asked first, and when it
     /// does not take the key the overview is still asked. Returns `true`
     /// when the key was consumed.
-    pub(super) fn modal_key(&mut self, keysym: Keysym, modifiers: &ModifiersState) -> bool {
+    pub(super) fn modal_key(
+        &mut self,
+        code: u32,
+        keysym: Keysym,
+        latin: Option<Keysym>,
+        modifiers: &ModifiersState,
+    ) -> bool {
         #[cfg(feature = "screencast")]
         if self.screencast_picker.is_some() && self.handle_screencast_picker_key(keysym) {
             return true;
         }
+        if self.ocean_overview.is_some() {
+            let taken = self.ocean_overview_key(keysym, latin, modifiers);
+            // A modifier's release always goes on: clients track those.
+            if taken && !super::keybind_match::is_modifier_keysym(keysym) {
+                self.swallow_release(code);
+            }
+            return taken;
+        }
         self.live_overview.is_some() && self.handle_overview_key(keysym, *modifiers)
+    }
+
+    /// A key while the Ocean overview is up. It types into the query, and a
+    /// chord is taken too, so no bind moves the camera under it, except the
+    /// one that toggles the overview itself.
+    fn ocean_overview_key(
+        &mut self,
+        keysym: Keysym,
+        latin: Option<Keysym>,
+        modifiers: &ModifiersState,
+    ) -> bool {
+        if !(modifiers.ctrl || modifiers.alt || modifiers.logo) {
+            return self.handle_ocean_overview_key(keysym);
+        }
+        let toggle = super::keybind_match::matching_keybind(
+            self.keybind_table(),
+            keysym,
+            latin,
+            modifiers,
+            &self.input.helper_keys_down,
+            true,
+            false,
+        )
+        .is_some_and(|bind| matches!(bind.action, crate::config::Action::OceanOverview));
+        !toggle
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::ModalOwner;
-
-    #[test]
-    fn nothing_open_means_no_owner() {
-        assert_eq!(ModalOwner::resolve(false, false, false, false), None);
-    }
-
-    #[test]
-    fn overview_beats_minimap_peek() {
-        assert_eq!(
-            ModalOwner::resolve(false, false, true, true),
-            Some(ModalOwner::Overview)
-        );
-        assert_eq!(
-            ModalOwner::resolve(false, false, true, false),
-            Some(ModalOwner::Overview)
-        );
-        assert_eq!(
-            ModalOwner::resolve(false, false, false, true),
-            Some(ModalOwner::MinimapPeek)
-        );
-    }
-
-    #[test]
-    fn the_region_drag_beats_everything_else() {
-        assert_eq!(
-            ModalOwner::resolve(true, true, true, true),
-            Some(ModalOwner::RegionPick)
-        );
-        assert_eq!(
-            ModalOwner::resolve(true, false, false, false),
-            Some(ModalOwner::RegionPick)
-        );
-    }
-
-    #[cfg(feature = "screencast")]
-    #[test]
-    fn picker_beats_everything_else() {
-        assert_eq!(
-            ModalOwner::resolve(false, true, true, true),
-            Some(ModalOwner::ScreencastPicker)
-        );
-        assert_eq!(
-            ModalOwner::resolve(false, true, false, true),
-            Some(ModalOwner::ScreencastPicker)
-        );
-        assert_eq!(
-            ModalOwner::resolve(false, true, true, false),
-            Some(ModalOwner::ScreencastPicker)
-        );
-    }
-}
+#[path = "modal_tests.rs"]
+mod tests;

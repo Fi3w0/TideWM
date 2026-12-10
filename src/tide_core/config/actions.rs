@@ -411,25 +411,24 @@ pub enum Action {
     DepthPrevious,
     DepthSelect,
     DepthCancel,
-    /// Direct workspace-like rotation through the focused tile's Classic
-    /// deck, without opening the picker.
+    /// Rotates the focused tile through its Classic deck, no picker.
     DepthDown,
     DepthUp,
-    /// Moves one output's Ocean camera without moving any window. These are
-    /// harmless no-ops under Classic.
+    /// Moves one output's Ocean camera, not any window; no-ops elsewhere.
     OceanPan(Direction),
     OceanZoomIn,
     OceanZoomOut,
     OceanZoomReset,
     OceanCenterFocused,
+    /// Toggles the Ocean find-a-window overview. Ocean only.
+    OceanOverview,
     OceanFitAll,
     OceanFrameWindow,
     OceanDredgeWindow,
     OceanSurfaceWindow,
     /// Jumps the current output camera to a named world point.
     OceanBookmark(String),
-    /// Stores the current output camera as a runtime bookmark. Configured
-    /// bookmarks remain the startup baseline; this does not rewrite config.
+    /// Stores the current output camera as a runtime bookmark (not config).
     OceanSaveBookmark(String),
     /// Focuses the most recently used mapped window of the given app_id
     /// including hidden workspace windows, switching
@@ -807,6 +806,7 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "ocean-zoom-out" => Some(Action::OceanZoomOut),
         "ocean-zoom-reset" => Some(Action::OceanZoomReset),
         "ocean-center-focused" => Some(Action::OceanCenterFocused),
+        "ocean-overview" => Some(Action::OceanOverview),
         "ocean-fit-all" => Some(Action::OceanFitAll),
         "ocean-frame-window" => Some(Action::OceanFrameWindow),
         "ocean-dredge-window" | "dredge-window" => Some(Action::OceanDredgeWindow),

@@ -870,6 +870,10 @@ ocean {
     max_zoom = 4.0
     zoom_step = 1.2
     depth_enabled = true
+    overview {
+        dim = 0.6
+        padding = 64
+    }
     reef main {
         x = 0
         y = 0
@@ -921,8 +925,55 @@ ocean {
 | `min_zoom` / `max_zoom` | float, `0.05`–`8` | `0.1` / `4.0` | Camera scale limits, magnifying above `1.0` included. A value outside `0.05`–`8` is clamped with a config warning. |
 | `zoom_step` | float, `1.01`–`3` | `1.2` | Multiplicative keyboard/wheel zoom step. |
 | `depth_enabled` | boolean | `true` | Enables Ocean sink/dredge/surface and Depth Up/Down. Does not affect the 2D camera or zoom. |
+| `overview { }` | nested block | see below | The zoomed-out find-a-window overview (`ocean-overview`). |
 | `reef <name> { x, y, width?, height? }` | nested block | implicit `main` | Local tiling zone in world coordinates. Omitted dimensions follow actual output geometry. `x` and `y` are limited to +/-1073741824 and `width`/`height` to 1048576; out-of-range values are ignored with a warning. |
 | `bookmark <name> { x, y }` | nested block | `home = 0x0` | Named camera top-left position. Each reef also gets a bookmark named by its number (declaration order) and one named by the reef, reachable with `ocean-bookmark:<N>` and `ocean-bookmark:<name>`. |
+
+#### `ocean { overview { } }`
+
+`ocean-overview` zooms the output's camera out until every window on it is in
+view, windows still live, and lets you type to find one. Bind it like any
+action (`bind $mod+Ctrl+G { ocean-overview }`) or run `tidectl action
+ocean-overview`. Ocean only: under Classic or Scroll the action answers an
+error naming the engine. It is also refused while the session is locked, while
+the region pick or the screen share picker is up, and with `zoom_enabled =
+false`, which turns off the zoom it needs. With animations off the zoom is
+instant, with them on it takes `camera_animation_ms`.
+
+While it is open it owns the keyboard and pointer, so clients get none of
+either, and a layer surface that held the keyboard lets go of it.
+
+| Input | Does |
+| --- | --- |
+| Typing | Edits the query. A window matches when each word of the query is a case-insensitive part of its title or app id. The best match (a name that starts with the word beats one that merely contains it, a title beats an app id) is selected. Windows that do not match dim, matches wear a faint active border and the selection the active border. |
+| Backspace | Removes the last character. |
+| Arrow keys | Move the selection to the nearest matching window in that direction on the canvas. |
+| Tab / Shift+Tab | Next / previous match, best first. |
+| Enter, or a left click on a window | Focuses it, closes the overview and frames the window in the middle at the zoom the camera had before. |
+| Escape, or a click on empty canvas | Closes the overview and returns the camera to where it was. |
+| A chord (Ctrl, Alt or Logo held) | Does nothing, except the bind of `ocean-overview` itself, which closes it. |
+
+A small chip near the top of the output shows the query, in the same style as
+the screen share picker's labels. It is not part of screen captures, like the
+other compositor UI.
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `dim` | float, `0`–`1` | `0.6` | How dark a window that does not match the typed query is drawn. `0` turns the dimming off. Nothing is dimmed while no query is typed. |
+| `padding` | integer, `0`–`512` | `64` | Margin kept clear around the windows when the camera zooms out, in logical pixels. |
+
+The zoom-out never goes in: it stops at the zoom the camera already had. It
+may go below `min_zoom` to fit a very wide canvas (down to the renderer's
+`0.05`). A screen-pinned window is drawn where it is pinned and can be found
+and picked, but arrow keys never move to it. A window that is fullscreen or
+maximized is drawn at its world rectangle while the overview is up. The
+overview closes by itself when its output goes away, the engine changes or the
+session locks; the camera goes back where it was unless the output or the
+engine is gone.
+
+`tidectl overview` and the `overview-changed` event report it with `mode`
+`ocean`, plus `query` and `matches` (the `window_id`s that match). Shells can
+use these to show their own search chrome.
 
 ### `compass { }`
 
@@ -2963,6 +3014,7 @@ The same set of strings works after `bind ... { }` at the top level or inside a 
 - `ocean-pan-left` / `ocean-pan-right` / `ocean-pan-up` / `ocean-pan-down` — glide only the current output camera by `ocean.camera_step` screen pixels
 - `ocean-zoom-in` / `ocean-zoom-out` / `ocean-zoom-reset` — scale the continuous world around the output center. Steps add up from where the zoom is heading, so a held key never stalls
 - `ocean-center-focused` — center the camera on the focused window without moving that window in world space
+- `ocean-overview` — toggle the zoomed-out find-a-window overview described under `ocean { overview { } }`; an error under Classic and Scroll
 - `ocean-fit-all` — frame every window on this output's canvas (screen pins excluded) with `ocean.fit_padding` to spare. Shrinks to fit but never magnifies past 1:1, and stays inside `min_zoom`/`max_zoom`. Does nothing on an empty canvas
 - `ocean-frame-window` — frame the focused window the same way, centred
 - `resize-to-monitor` — size the focused Ocean floater to its current logical output minus gaps, bounded by client hints and floating rules, while preserving its world-space center. Sizing is independent of camera zoom; fullscreen/maximized windows are unchanged.
@@ -3386,10 +3438,12 @@ The live overview's state, also the payload of `overview-changed`. `tidectl over
 | --- | --- | --- |
 | `open` | bool | True from the moment the overview opens until its close zoom has landed on the desktop. |
 | `phase` | string | `closed`, `opening`, `open` or `closing`. |
-| `mode` | string or null | `rows` or `spread`; `null` when the overview is closed. |
+| `mode` | string or null | `rows`, `spread` or `ocean`; `null` when the overview is closed. |
 | `output` | string or null | The output the overview is on. |
 | `workspace` | integer or null | The workspace the selection sits in. |
 | `selected` | integer or null | The `window_id` Enter would pick. `null` when the selected row has no window. |
+| `query` | string | `ocean` mode only: what was typed. |
+| `matches` | array | `ocean` mode only: the `window_id`s that match the query, every window while nothing is typed. |
 | `rows` | array | One `{workspace, windows: [window_id...], parked: [window_id...]}` per row, top to bottom, in the order the rows are drawn. `parked` lists the Depth Deck windows of that row, which `windows` includes too. |
 | `live` | bool | Whether `overview { live = true }` is set. |
 | `supported` | bool | False under Ocean, which keeps the schematic overview. |
@@ -3435,7 +3489,7 @@ channel except `screencast-choose`, which only a subscriber that names it receiv
 | `screencast-choose-closed` | `screencast-choose` | `{id, reason}`: that request ended without the shell's answer. `reason` is `superseded`, `timeout` or `rejected`. |
 | `region-picked` | `region-pick` | The `pick-region` reply (`{output, x, y, width, height, layout_x, layout_y}`) for a drag the `pick-region` action started. |
 | `region-pick-cancelled` | `region-pick` | `{reason}`: that drag ended without a rectangle. |
-| `overview-changed` | `overview` | The `overview` query object. Sent when the overview opens, when its selection moves to another window, when it starts to close and when the close zoom has landed (`open` false, `phase` `closed`). |
+| `overview-changed` | `overview` | The `overview` query object. Sent when the overview opens, when its selection moves to another window, when it starts to close and when the close zoom has landed (`open` false, `phase` `closed`). The Ocean overview (`mode` `ocean`) has no closing phase: it sends one when it opens, one for each change of query or selection, and one when it closes. |
 
 `output-changed`, `mode-changed`, `engine-changed` and `scroll-changed` are
 detected once per event-loop dispatch, so every path that changes the state

@@ -48,6 +48,11 @@ pub(crate) mod ocean_nav;
 mod ocean_place;
 mod output_config;
 pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
+mod ocean_overview;
+mod ocean_overview_input;
+mod ocean_overview_report;
+mod ocean_overview_scene;
+mod ocean_placements;
 pub(crate) mod output_heads;
 mod output_lifecycle;
 pub(crate) mod output_modes;
@@ -310,6 +315,12 @@ pub struct Tide {
     /// The live workspace overview (`overview { live = true }`), `Some`
     /// from the moment it opens until its close zoom has landed.
     pub(crate) live_overview: Option<crate::tide_core::overview::session::LiveOverview>,
+    /// The Ocean overview (`ocean-overview`): `Some` while the camera is
+    /// zoomed out to every window and a query can be typed. Never with
+    /// `live_overview`, which Ocean does not run.
+    pub(crate) ocean_overview: Option<crate::tide_core::ocean_overview::session::OceanOverview>,
+    /// The overview's query chip, kept between frames.
+    pub(crate) ocean_overview_chip: crate::ocean_chip::OverviewChip,
     /// `Some` while the whole-world minimap (`minimap.rs`) is being held
     /// open on the output that triggered it. Built once at peek-open, not
     /// rebuilt per frame -- see `open_minimap_peek`/`close_minimap_peek`.
@@ -1362,7 +1373,7 @@ fn swapped_group_owner(
     }
 }
 
-fn directional_score(
+pub(crate) fn directional_score(
     from: Rectangle<i32, Logical>,
     candidate: Rectangle<i32, Logical>,
     direction: Direction,

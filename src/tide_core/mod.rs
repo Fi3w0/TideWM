@@ -29,6 +29,7 @@ pub(crate) mod media_activity;
 pub(crate) mod ocean;
 pub(crate) mod ocean_edge_pan;
 pub(crate) mod ocean_momentum;
+pub(crate) mod ocean_overview;
 mod ocean_view;
 pub(crate) mod output_defaults;
 pub(crate) mod output_layout;

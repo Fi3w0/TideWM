@@ -361,6 +361,8 @@ impl Tide {
             builtin_wallpaper: crate::wallpaper::BuiltinWallpaper::build(),
             overview: None,
             live_overview: None,
+            ocean_overview: None,
+            ocean_overview_chip: Default::default(),
             minimap_peek: None,
             depth_deck_overlay: None,
             region_pick: None,

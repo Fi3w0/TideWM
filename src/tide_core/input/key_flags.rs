@@ -2,7 +2,10 @@
 //! `:cooldown=<ms>`. Matching lives in `keybind_match.rs`; `hold.rs` calls in
 //! here while it resolves a press.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use smithay::{
     input::keyboard::{FilterResult, KeysymHandle, ModifiersState},
@@ -63,6 +66,9 @@ struct ActiveRepeat {
 pub(crate) struct KeyFlagRuntime {
     cooldowns: Cooldowns,
     releases: HashMap<u32, ArmedRelease>,
+    /// Keys whose press a modal took: their release is the modal's too, so
+    /// no client sees a key come up that it never saw go down.
+    swallowed: HashSet<u32>,
     repeat: Option<ActiveRepeat>,
     /// Step accumulator of the wheel binds (see `wheel_bind.rs`).
     pub(super) wheel: super::wheel_bind_state::WheelSteps,
@@ -144,6 +150,7 @@ impl Tide {
     /// The key came up. Fires its armed `:release` bind and stops its repeat.
     /// Returns `true` when the release must not reach clients.
     pub(super) fn key_release_bind(&mut self, code: u32) -> bool {
+        let swallowed = self.input.key_flags.swallowed.remove(&code);
         if self
             .input
             .key_flags
@@ -154,14 +161,19 @@ impl Tide {
             self.stop_repeat();
         }
         let Some(armed) = self.input.key_flags.releases.remove(&code) else {
-            return false;
+            return swallowed;
         };
         let allowed = armed.locked || matches!(self.session_lock, SessionLock::Unlocked);
         if allowed && self.cooldown_ready(armed.cooldown.as_ref()) {
             tracing::trace!(code, "Firing release keybind action");
             self.run_action(armed.action);
         }
-        armed.intercept
+        armed.intercept || swallowed
+    }
+
+    /// A modal took the press of `code`: its release stays from clients.
+    pub(super) fn swallow_release(&mut self, code: u32) {
+        self.input.key_flags.swallowed.insert(code);
     }
 
     /// A modifier came up: a repeat whose chord is no longer held ends.
