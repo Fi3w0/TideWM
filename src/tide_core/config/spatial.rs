@@ -900,10 +900,7 @@ pub(super) fn apply_snap_block(cfg: &mut SnapConfig, body: &[waves::Entry]) {
                     "Expected snap preview_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
-            "preview_opacity" | "opacity" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.preview_opacity = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected snap preview_opacity from 0 to 1, ignoring"),
-            },
+            "preview_opacity" | "opacity" => set_f32_clamped(&mut cfg.preview_opacity, "snap.preview_opacity", value, 0.0, 1.0),
         });
     }
 }
@@ -916,10 +913,7 @@ pub(super) fn apply_connected_vessels_block(cfg: &mut VesselsConfig, body: &[wav
         };
         warnings::match_names!(key.as_str(), "key", "vessels", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "falloff" | "damping" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.falloff = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected vessels.falloff from 0 to 1, ignoring"),
-            },
+            "falloff" | "damping" => set_f32_clamped(&mut cfg.falloff, "vessels.falloff", value, 0.0, 1.0),
             "max_splits" | "depth" => match value.parse::<u8>() {
                 Ok(value) if (1..=8).contains(&value) => cfg.max_splits = value,
                 _ => tracing::warn!(value, "Expected vessels.max_splits from 1 to 8, ignoring"),
@@ -936,22 +930,10 @@ pub(super) fn apply_sway_block(cfg: &mut SwayConfig, body: &[waves::Entry]) {
         };
         warnings::match_names!(key.as_str(), "key", "sway", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "response" | "gain" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.response = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected sway.response from 0 to 1, ignoring"),
-            },
-            "max_offset" | "amplitude" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.max_offset = value.clamp(0.0, 128.0),
-                _ => tracing::warn!(value, "Expected sway.max_offset from 0 to 128, ignoring"),
-            },
-            "frequency" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.frequency = value.clamp(0.1, 10.0),
-                _ => tracing::warn!(value, "Expected sway.frequency from 0.1 to 10, ignoring"),
-            },
-            "damping" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.damping = value.clamp(0.1, 20.0),
-                _ => tracing::warn!(value, "Expected sway.damping from 0.1 to 20, ignoring"),
-            },
+            "response" | "gain" => set_f32_clamped(&mut cfg.response, "sway.response", value, 0.0, 1.0),
+            "max_offset" | "amplitude" => set_f32_clamped(&mut cfg.max_offset, "sway.max_offset", value, 0.0, 128.0),
+            "frequency" => set_f32_clamped(&mut cfg.frequency, "sway.frequency", value, 0.1, 10.0),
+            "damping" => set_f32_clamped(&mut cfg.damping, "sway.damping", value, 0.1, 20.0),
         });
     }
 }
@@ -970,71 +952,15 @@ pub(super) fn apply_float_physics_block(cfg: &mut FloatPhysicsConfig, body: &[wa
                             "Expected float_physics.tier: off light full, ignoring"
                         ),
                     },
-                    "response" | "gain" => match value.parse::<f32>() {
-                        Ok(value) if value.is_finite() => cfg.response = value.clamp(0.0, 1.0),
-                        _ => {
-                            tracing::warn!(
-                                value,
-                                "Expected float_physics.response from 0 to 1, ignoring"
-                            )
-                        }
-                    },
-                    "max_offset" | "amplitude" => match value.parse::<f32>() {
-                        Ok(value) if value.is_finite() => cfg.max_offset = value.clamp(0.0, 128.0),
-                        _ => tracing::warn!(
-                            value,
-                            "Expected float_physics.max_offset from 0 to 128, ignoring"
-                        ),
-                    },
-                    "frequency" => match value.parse::<f32>() {
-                        Ok(value) if value.is_finite() => cfg.frequency = value.clamp(0.1, 10.0),
-                        _ => tracing::warn!(
-                            value,
-                            "Expected float_physics.frequency from 0.1 to 10, ignoring"
-                        ),
-                    },
-                    "damping" => match value.parse::<f32>() {
-                        Ok(value) if value.is_finite() => cfg.damping = value.clamp(0.1, 20.0),
-                        _ => {
-                            tracing::warn!(
-                                value,
-                                "Expected float_physics.damping from 0.1 to 20, ignoring"
-                            )
-                        }
-                    },
-                    "bob_ratio" => match value.parse::<f32>() {
-                        Ok(value) if value.is_finite() => cfg.bob_ratio = value.clamp(0.0, 2.0),
-                        _ => {
-                            tracing::warn!(
-                                value,
-                                "Expected float_physics.bob_ratio from 0 to 2, ignoring"
-                            )
-                        }
-                    },
-                    "radius" => match value.parse::<f32>() {
-                        Ok(value) if value.is_finite() => cfg.radius = value.clamp(0.0, 2048.0),
-                        _ => {
-                            tracing::warn!(
-                                value,
-                                "Expected float_physics.radius from 0 to 2048, ignoring"
-                            )
-                        }
-                    },
+                    "response" | "gain" => set_f32_clamped(&mut cfg.response, "float_physics.response", value, 0.0, 1.0),
+                    "max_offset" | "amplitude" => set_f32_clamped(&mut cfg.max_offset, "float_physics.max_offset", value, 0.0, 128.0),
+                    "frequency" => set_f32_clamped(&mut cfg.frequency, "float_physics.frequency", value, 0.1, 10.0),
+                    "damping" => set_f32_clamped(&mut cfg.damping, "float_physics.damping", value, 0.1, 20.0),
+                    "bob_ratio" => set_f32_clamped(&mut cfg.bob_ratio, "float_physics.bob_ratio", value, 0.0, 2.0),
+                    "radius" => set_f32_clamped(&mut cfg.radius, "float_physics.radius", value, 0.0, 2048.0),
                     "falloff" => set_bool(&mut cfg.falloff, key, value),
-                    "ambient_period_s" => match value.parse::<f32>() {
-                        Ok(value) if value.is_finite() => cfg.ambient_period_s = value.clamp(0.5, 60.0),
-                        _ => tracing::warn!(
-                            value,
-                            "Expected float_physics.ambient_period_s from 0.5 to 60, ignoring"
-                        ),
-                    },
-                    "restitution" | "bounciness" => match value.parse::<f32>() {
-                        Ok(value) if value.is_finite() => cfg.restitution = value.clamp(0.0, 1.0),
-                        _ => tracing::warn!(
-                            value,
-                            "Expected float_physics.restitution from 0 to 1, ignoring"
-                        ),
-                    },
+                    "ambient_period_s" => set_f32_clamped(&mut cfg.ambient_period_s, "float_physics.ambient_period_s", value, 0.5, 60.0),
+                    "restitution" | "bounciness" => set_f32_clamped(&mut cfg.restitution, "float_physics.restitution", value, 0.0, 1.0),
                     "bounce_off_edges" => set_bool(&mut cfg.bounce_off_edges, key, value),
                 })
             }
@@ -1057,29 +983,18 @@ fn apply_float_physics_wave_block(cfg: &mut FloatPhysicsWaveConfig, body: &[wave
         };
         warnings::match_names!(key.as_str(), "key", "physics.wave", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "amplitude" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.amplitude = value.clamp(0.0, 128.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected float_physics.wave.amplitude from 0 to 128, ignoring"
-                ),
-            },
+            "amplitude" => set_f32_clamped(&mut cfg.amplitude, "float_physics.wave.amplitude", value, 0.0, 128.0),
             "wavelength" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() && value > 0.0 => {
-                    cfg.wavelength = value.clamp(10.0, 4096.0)
+                    cfg.wavelength =
+                        clamp_f32_warn(value, 10.0, 4096.0, "float_physics.wave.wavelength")
                 }
                 _ => tracing::warn!(
                     value,
                     "Expected float_physics.wave.wavelength from 10 to 4096, ignoring"
                 ),
             },
-            "speed" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.speed = value.clamp(-2000.0, 2000.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected float_physics.wave.speed from -2000 to 2000, ignoring"
-                ),
-            },
+            "speed" => set_f32_clamped(&mut cfg.speed, "float_physics.wave.speed", value, -2000.0, 2000.0),
         });
     }
 }
@@ -1108,10 +1023,7 @@ pub(super) fn apply_currents_block(cfg: &mut CurrentsConfig, body: &[waves::Entr
                     ),
                 }
             },
-            "strength" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.strength = value.clamp(0.0, 64.0),
-                _ => tracing::warn!(value, "Expected currents.strength from 0 to 64, ignoring"),
-            },
+            "strength" => set_f32_clamped(&mut cfg.strength, "currents.strength", value, 0.0, 64.0),
             "period" => match parse_duration_ms(value) {
                 Some(value) if (1_000..=120_000).contains(&value) => cfg.period_ms = value,
                 _ => tracing::warn!(value, "Expected currents.period from 1s to 120s, ignoring"),
@@ -1128,28 +1040,13 @@ pub(super) fn apply_buoyancy_block(cfg: &mut BuoyancyConfig, body: &[waves::Entr
         };
         warnings::match_names!(key.as_str(), "key", "buoyancy", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "default_weight" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.default_weight = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected buoyancy.default_weight from 0 to 1, ignoring"
-                ),
-            },
-            "max_sink" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.max_sink = value.clamp(0.0, 64.0),
-                _ => tracing::warn!(value, "Expected buoyancy.max_sink from 0 to 64, ignoring"),
-            },
+            "default_weight" => set_f32_clamped(&mut cfg.default_weight, "buoyancy.default_weight", value, 0.0, 1.0),
+            "max_sink" => set_f32_clamped(&mut cfg.max_sink, "buoyancy.max_sink", value, 0.0, 64.0),
             "settle" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 5_000 => cfg.settle_ms = value,
                 _ => tracing::warn!(value, "Expected buoyancy.settle from 0ms to 5s, ignoring"),
             },
-            "flow_reduction" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.flow_reduction = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected buoyancy.flow_reduction from 0 to 1, ignoring"
-                ),
-            },
+            "flow_reduction" => set_f32_clamped(&mut cfg.flow_reduction, "buoyancy.flow_reduction", value, 0.0, 1.0),
         });
     }
 }
@@ -1163,15 +1060,14 @@ pub(super) fn apply_swim_block(cfg: &mut SwimConfig, body: &[waves::Entry]) {
         warnings::match_names!(key.as_str(), "key", "swim", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "neighbors" | "window" => match value.parse::<u8>() {
-                Ok(value) => cfg.neighbors = value.clamp(1, 4),
+                Ok(value) => cfg.neighbors = clamp_warn(value, 1, 4, "swim.neighbors"),
                 _ => tracing::warn!(value, "Expected swim.neighbors from 1 to 4, ignoring"),
             },
-            "response" | "gain" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.response = value.clamp(0.1, 4.0),
-                _ => tracing::warn!(value, "Expected swim.response from 0.1 to 4, ignoring"),
-            },
+            "response" | "gain" => set_f32_clamped(&mut cfg.response, "swim.response", value, 0.1, 4.0),
             "snap_duration_ms" | "snap_ms" => match parse_duration_ms_including_zero(value) {
-                Some(value) => cfg.snap_duration_ms = value.min(2000),
+                Some(value) => {
+                    cfg.snap_duration_ms = clamp_warn(value, 0, 2000, "swim.snap_duration_ms")
+                }
                 _ => tracing::warn!(
                     value,
                     "Expected swim.snap_duration from 0 to 2000ms, ignoring"
@@ -1211,20 +1107,17 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
             },
             "max_distance" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() && value > 0.0 => {
-                    cfg.max_distance = value.min(50_000.0)
+                    cfg.max_distance = clamp_f32_warn(value, 0.0, 50_000.0, "compass.max_distance")
                 }
                 _ => tracing::warn!(value, "Expected compass.max_distance > 0, ignoring"),
             },
             "size" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() && value > 0.0 => {
-                    cfg.size = value.clamp(8.0, 1024.0)
+                    cfg.size = clamp_f32_warn(value, 8.0, 1024.0, "compass.size")
                 }
                 _ => tracing::warn!(value, "Expected compass.size from 8 to 1024, ignoring"),
             },
-            "alpha" | "peak_alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.alpha = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected compass.alpha from 0 to 1, ignoring"),
-            },
+            "alpha" | "peak_alpha" => set_f32_clamped(&mut cfg.alpha, "compass.alpha", value, 0.0, 1.0),
             "shape" => match crate::compass::CompassShape::parse(value) {
                 Some(shape) => cfg.shape = shape,
                 None => tracing::warn!(
@@ -1255,7 +1148,10 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
                 }
             },
             "max_cues" => match value.trim().parse::<usize>() {
-                Ok(n) => cfg.max_cues = n.clamp(1, crate::compass::MAX_CUES_LIMIT),
+                Ok(n) => {
+                    cfg.max_cues =
+                        clamp_warn(n, 1, crate::compass::MAX_CUES_LIMIT, "compass.max_cues")
+                }
                 Err(_) => tracing::warn!(value, "Expected compass.max_cues as a count, ignoring"),
             },
             "pulse" => {
@@ -1510,13 +1406,7 @@ pub(super) fn apply_classic_depth_block(cfg: &mut ClassicDepthConfig, body: &[wa
                     "Expected a hex color for classic_depth.wave_color, ignoring"
                 ),
             },
-            "wave_alpha" | "alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.wave_alpha = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected classic_depth.wave_alpha from 0 to 1, ignoring"
-                ),
-            },
+            "wave_alpha" | "alpha" => set_f32_clamped(&mut cfg.wave_alpha, "classic_depth.wave_alpha", value, 0.0, 1.0),
         });
     }
 }

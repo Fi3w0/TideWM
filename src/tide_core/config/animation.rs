@@ -928,7 +928,7 @@ pub(super) fn apply_animations_block(cfg: &mut WindowAnimationsConfig, body: &[w
                     },
                     "slowdown" | "speed_scale" => match value.parse::<f32>() {
                         Ok(value) if value.is_finite() && value > 0.0 => {
-                            cfg.slowdown = value.clamp(0.1, 10.0)
+                            cfg.slowdown = clamp_f32_warn(value, 0.1, 10.0, "animations.slowdown")
                         }
                         _ => tracing::warn!(
                             value,
@@ -1115,14 +1115,8 @@ fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::
                 Some(value) => cfg.offset = value,
                 None => tracing::warn!(value, "Expected animation offset as <x>x<y>, ignoring"),
             },
-            "from_opacity" | "opacity_from" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.from_opacity = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected from_opacity from 0 to 1, ignoring"),
-            },
-            "to_opacity" | "opacity_to" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.to_opacity = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected to_opacity from 0 to 1, ignoring"),
-            },
+            "from_opacity" | "opacity_from" => set_f32_clamped(&mut cfg.from_opacity, "animations.from_opacity", value, 0.0, 1.0),
+            "to_opacity" | "opacity_to" => set_f32_clamped(&mut cfg.to_opacity, "animations.to_opacity", value, 0.0, 1.0),
             "origin" | "slide_from" | "slide-from" | "direction" => {
                 match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
                     "offset" | "fixed" => cfg.origin = WindowAnimationOrigin::Offset,
@@ -1151,20 +1145,16 @@ fn apply_window_animation_block(cfg: &mut WindowAnimationConfig, body: &[waves::
                 }
             },
             "wave_amplitude" | "amplitude" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.wave_amplitude = value.clamp(0.0, 512.0),
+                Ok(value) if value.is_finite() => {
+                    cfg.wave_amplitude = clamp_f32_warn(value, 0.0, 512.0, "animations.wave_amplitude")
+                }
                 _ => tracing::warn!(
                     value,
                     "Expected wave_amplitude from 0 to 512 logical pixels, ignoring"
                 ),
             },
-            "wave_cycles" | "cycles" | "frequency" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.wave_cycles = value.clamp(0.0, 8.0),
-                _ => tracing::warn!(value, "Expected wave_cycles from 0 to 8, ignoring"),
-            },
-            "wave_decay" | "decay" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.wave_decay = value.clamp(0.0, 8.0),
-                _ => tracing::warn!(value, "Expected wave_decay from 0 to 8, ignoring"),
-            },
+            "wave_cycles" | "cycles" | "frequency" => set_f32_clamped(&mut cfg.wave_cycles, "animations.wave_cycles", value, 0.0, 8.0),
+            "wave_decay" | "decay" => set_f32_clamped(&mut cfg.wave_decay, "animations.wave_decay", value, 0.0, 8.0),
         });
     }
 }
@@ -1547,7 +1537,10 @@ pub(super) fn apply_ripple_block(cfg: &mut RippleConfig, body: &[waves::Entry]) 
             },
             "urgent_repeat_interval_ms" | "urgent_interval_ms" | "urgent_interval" => {
                 match parse_duration_ms(value) {
-                    Some(v) if v > 0 => cfg.urgent_repeat_interval_ms = Some(v.clamp(100, 60_000)),
+                    Some(v) if v > 0 => {
+                        cfg.urgent_repeat_interval_ms =
+                            Some(clamp_warn(v, 100, 60_000, "ripple.urgent_repeat_interval_ms"))
+                    }
                     _ => tracing::warn!(
                         value,
                         "Expected a positive integer for ripple.urgent_repeat_interval_ms, ignoring"
@@ -1589,19 +1582,19 @@ pub(super) fn apply_ripple_block(cfg: &mut RippleConfig, body: &[waves::Entry]) 
             },
             "size_scale" | "radius_scale" | "window_scale" => match value.parse::<f32>() {
                 Ok(v) if v.is_finite() && v > 0.0 => {
-                    cfg.size_scale = Some(v.clamp(0.01, 8.0))
+                    cfg.size_scale = Some(clamp_f32_warn(v, 0.01, 8.0, "ripple.size_scale"))
                 }
                 _ => tracing::warn!(value, "Expected ripple.size_scale from 0.01 to 8, ignoring"),
             },
             "min_radius" | "minimum_radius" => match value.parse::<f32>() {
                 Ok(v) if v.is_finite() && v >= 0.0 => {
-                    cfg.min_radius = Some(v.clamp(0.0, 8192.0))
+                    cfg.min_radius = Some(clamp_f32_warn(v, 0.0, 8192.0, "ripple.min_radius"))
                 }
                 _ => tracing::warn!(value, "Expected ripple.min_radius from 0 to 8192, ignoring"),
             },
             "max_radius" | "maximum_radius" => match value.parse::<f32>() {
                 Ok(v) if v.is_finite() && v > 0.0 => {
-                    cfg.max_radius = Some(v.clamp(1.0, 8192.0))
+                    cfg.max_radius = Some(clamp_f32_warn(v, 1.0, 8192.0, "ripple.max_radius"))
                 }
                 _ => tracing::warn!(value, "Expected ripple.max_radius from 1 to 8192, ignoring"),
             },
@@ -1613,22 +1606,10 @@ pub(super) fn apply_ripple_block(cfg: &mut RippleConfig, body: &[waves::Entry]) 
                 Some(v) if v > 0 => cfg.duration_ms = Some(v),
                 _ => tracing::warn!(value, "Expected a positive integer for ripple.duration_ms, ignoring"),
             },
-            "peak_alpha" | "alpha" => match value.parse::<f32>() {
-                Ok(v) if v.is_finite() => cfg.peak_alpha = Some(v.clamp(0.0, 1.0)),
-                _ => tracing::warn!(value, "Expected a number from 0.0 to 1.0 for ripple.peak_alpha, ignoring"),
-            },
-            "glow" | "glow_strength" => match value.parse::<f32>() {
-                Ok(v) if v.is_finite() => cfg.glow = Some(v.clamp(0.0, 2.0)),
-                _ => tracing::warn!(value, "Expected ripple.glow from 0 to 2, ignoring"),
-            },
-            "wobble" | "jiggle" | "distortion" => match value.parse::<f32>() {
-                Ok(v) if v.is_finite() => cfg.wobble = Some(v.clamp(0.0, 2.0)),
-                _ => tracing::warn!(value, "Expected ripple.wobble from 0 to 2, ignoring"),
-            },
-            "detail" | "complexity" => match value.parse::<f32>() {
-                Ok(v) if v.is_finite() => cfg.detail = Some(v.clamp(0.0, 2.0)),
-                _ => tracing::warn!(value, "Expected ripple.detail from 0 to 2, ignoring"),
-            },
+            "peak_alpha" | "alpha" => set_opt_f32_clamped(&mut cfg.peak_alpha, "ripple.peak_alpha", value, 0.0, 1.0),
+            "glow" | "glow_strength" => set_opt_f32_clamped(&mut cfg.glow, "ripple.glow", value, 0.0, 2.0),
+            "wobble" | "jiggle" | "distortion" => set_opt_f32_clamped(&mut cfg.wobble, "ripple.wobble", value, 0.0, 2.0),
+            "detail" | "complexity" => set_opt_f32_clamped(&mut cfg.detail, "ripple.detail", value, 0.0, 2.0),
             "ease" => match parse_ease(value) {
                 Some(e) => cfg.ease = Some(e),
                 None => tracing::warn!(value, "Expected one of: linear cubic-out cubic-in-out quad-out exp-out, ignoring"),
@@ -1637,13 +1618,10 @@ pub(super) fn apply_ripple_block(cfg: &mut RippleConfig, body: &[waves::Entry]) 
                 Some(a) => cfg.anchor = Some(a),
                 None => tracing::warn!(value, "Expected center, cursor, a side, nearest-edge, or a corner for ripple.anchor, ignoring"),
             },
-            "edge_position" | "edge_pos" => match value.parse::<f32>() {
-                Ok(v) if v.is_finite() => cfg.edge_position = Some(v.clamp(0.0, 1.0)),
-                _ => tracing::warn!(value, "Expected ripple.edge_position from 0 to 1, ignoring"),
-            },
+            "edge_position" | "edge_pos" => set_opt_f32_clamped(&mut cfg.edge_position, "ripple.edge_position", value, 0.0, 1.0),
             "edge_offset" | "edge_distance" => match value.parse::<f32>() {
                 Ok(v) if v.is_finite() => {
-                    cfg.edge_offset = Some(v.clamp(-4096.0, 4096.0))
+                    cfg.edge_offset = Some(clamp_f32_warn(v, -4096.0, 4096.0, "ripple.edge_offset"))
                 }
                 _ => tracing::warn!(value, "Expected a number for ripple.edge_offset, ignoring"),
             },

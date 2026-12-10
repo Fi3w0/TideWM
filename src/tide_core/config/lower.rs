@@ -209,7 +209,7 @@ pub(super) fn apply_top_level_assign(raw: &mut RawConfig, key: &str, value: &str
         "split_bias" => raw.bsp_split_bias = value.to_string(),
         "workspace_name" => raw.workspace_names.push(value.to_string()),
         "workspace_gaps" => raw.workspace_gaps.push(value.to_string()),
-        "pseudo_tile_scale" => set_f64(&mut raw.pseudo_tile_scale, key, value),
+        "pseudo_tile_scale" => set_f64_clamped(&mut raw.pseudo_tile_scale, key, value, 0.05, 1.0),
         // List-shaped, not scalar -- accumulates because `waves::merge_into`
         // already let every occurrence of this one key through instead of
         // deduping to the last (see `waves::assign_is_multi`).

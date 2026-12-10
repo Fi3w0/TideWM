@@ -15,5 +15,10 @@ pub(super) fn parse_shadow_offset(value: &str) -> Option<(f32, f32)> {
     }
     let x = parts[0].trim().parse::<f32>().ok()?;
     let y = parts[1].trim().parse::<f32>().ok()?;
-    (x.is_finite() && y.is_finite()).then_some((x.clamp(-512.0, 512.0), y.clamp(-512.0, 512.0)))
+    (x.is_finite() && y.is_finite()).then(|| {
+        (
+            super::clamp_f32_warn(x, -512.0, 512.0, "shadow.offset_x"),
+            super::clamp_f32_warn(y, -512.0, 512.0, "shadow.offset_y"),
+        )
+    })
 }

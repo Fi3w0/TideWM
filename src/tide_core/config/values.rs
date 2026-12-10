@@ -198,45 +198,51 @@ fn decode_hex_rgba(hex: &str) -> Option<[f32; 4]> {
 }
 
 pub(super) fn parse_f32_clamped(value: &str, min: f32, max: f32, key: &str) -> Option<f32> {
-    match value.parse::<f32>() {
+    match value.trim().parse::<f32>() {
         Ok(parsed) if parsed.is_finite() => Some(clamp_f32_warn(parsed, min, max, key)),
         _ => {
-            tracing::warn!(value, key, "Expected a finite numeric value, ignoring");
+            tracing::warn!(
+                value,
+                key,
+                "Expected a finite number from {min} to {max}, ignoring"
+            );
             None
         }
     }
 }
 
 /// Clamps `value` into `min..=max` and says so, so an out-of-range number
-/// is a visible config warning and not a silent rewrite. `value` must be
-/// finite; callers reject NaN and infinity first.
-pub(super) fn clamp_f32_warn(value: f32, min: f32, max: f32, key: &str) -> f32 {
-    let clamped = value.clamp(min, max);
-    if clamped != value {
-        tracing::warn!(
-            key,
-            value,
-            min,
-            max,
-            "Value is outside the supported range, using {clamped}"
-        );
-    }
+/// is a visible config warning and not a silent rewrite. The warning names
+/// the key, the given value and the value used. `value` must be finite;
+/// callers reject NaN and infinity first.
+pub(super) fn clamp_warn<T>(value: T, min: T, max: T, key: &str) -> T
+where
+    T: PartialOrd + Copy + std::fmt::Display,
+{
+    let clamped = if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        return value;
+    };
+    tracing::warn!(
+        key,
+        value = %value,
+        min = %min,
+        max = %max,
+        "Value is outside the supported range, using {clamped}"
+    );
     clamped
+}
+
+pub(super) fn clamp_f32_warn(value: f32, min: f32, max: f32, key: &str) -> f32 {
+    clamp_warn(value, min, max, key)
 }
 
 /// [`clamp_f32_warn`] for whole numbers (pixel gaps, counts).
 pub(super) fn clamp_i32_warn(value: i32, min: i32, max: i32, key: &str) -> i32 {
-    let clamped = value.clamp(min, max);
-    if clamped != value {
-        tracing::warn!(
-            key,
-            value,
-            min,
-            max,
-            "Value is outside the supported range, using {clamped}"
-        );
-    }
-    clamped
+    clamp_warn(value, min, max, key)
 }
 
 /// Parses an integer and clamps it into `min..=max`, warning when it had
@@ -311,9 +317,44 @@ pub(super) fn set_i32_clamped(field: &mut i32, key: &str, value: &str, min: i32,
     }
 }
 
+#[cfg(test)]
 pub(super) fn set_f64(field: &mut f64, key: &str, value: &str) {
     match value.parse::<f64>() {
         Ok(n) if n.is_finite() => *field = n,
         _ => tracing::warn!(key, value, "Expected a finite number, ignoring"),
+    }
+}
+
+/// [`set_f32_clamped`] for `f64` fields.
+pub(super) fn set_f64_clamped(field: &mut f64, key: &str, value: &str, min: f64, max: f64) {
+    match value.trim().parse::<f64>() {
+        Ok(n) if n.is_finite() => *field = clamp_warn(n, min, max, key),
+        _ => tracing::warn!(
+            key,
+            value,
+            "Expected a finite number from {min} to {max}, ignoring"
+        ),
+    }
+}
+
+/// [`set_i32_clamped`] for `f32` fields: a finite number clamped into
+/// `min..=max` with a warning when it had to move; anything else warns and
+/// leaves the field alone.
+pub(super) fn set_f32_clamped(field: &mut f32, key: &str, value: &str, min: f32, max: f32) {
+    if let Some(n) = parse_f32_clamped(value, min, max, key) {
+        *field = n;
+    }
+}
+
+/// [`set_f32_clamped`] for an optional override field.
+pub(super) fn set_opt_f32_clamped(
+    field: &mut Option<f32>,
+    key: &str,
+    value: &str,
+    min: f32,
+    max: f32,
+) {
+    if let Some(n) = parse_f32_clamped(value, min, max, key) {
+        *field = Some(n);
     }
 }

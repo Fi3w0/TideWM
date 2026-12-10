@@ -131,6 +131,8 @@ For water glass that moves continuously, select `glass { animation = ambient }` 
 
 ## Config reference
 
+Numeric settings with a documented range are clamped to it. A number outside the range is not an error: TideWM moves it to the nearest bound and adds a config warning naming the key, the value you gave and the value it used (`tidectl diagnostics`, the warning panel and the reload toast show it). A value inside the range gives no warning, and a non-number is ignored with its own warning. Ranges below are the clamp ranges.
+
 ### Top-level keys
 
 | Key | Type | Default | Notes |

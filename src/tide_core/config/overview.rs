@@ -180,11 +180,11 @@ pub(super) fn apply_overview_block(cfg: &mut OverviewConfig, body: &[waves::Entr
                 }
             },
             "live_fps" => match value.parse::<u32>() {
-                Ok(fps) => cfg.live_fps = fps.min(240),
+                Ok(fps) => cfg.live_fps = clamp_warn(fps, 0, 240, "overview.live_fps"),
                 Err(_) => tracing::warn!(value, "Expected overview.live_fps as a number, ignoring"),
             },
             "max_live_cards" => match value.parse::<u32>() {
-                Ok(count) => cfg.max_live_cards = count.clamp(1, 256),
+                Ok(count) => cfg.max_live_cards = clamp_warn(count, 1, 256, "overview.max_live_cards"),
                 Err(_) => tracing::warn!(value, "Expected overview.max_live_cards, ignoring"),
             },
             "selection_ring" => set_bool(&mut cfg.selection_ring, key, value),

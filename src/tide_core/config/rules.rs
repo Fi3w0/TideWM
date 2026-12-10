@@ -89,6 +89,8 @@ pub(super) fn rule_warn(warnings: &mut Vec<String>, block: &str, message: String
 }
 
 mod cast;
+mod clamp;
+pub(super) use clamp::{rule_clamp, rule_unit};
 mod tearing;
 pub(super) use tearing::parse_tearing_policy;
 pub use tearing::TearingPolicy;
@@ -982,50 +984,26 @@ pub(super) fn lower_window_rule_block_with(
                 "fullscreen" => set_bool(&mut rule.fullscreen, key, value),
                 "block_capture" => set_bool(&mut rule.block_capture, key, value),
                 "swallow" => set_bool(&mut rule.swallow, key, value),
-                "opacity" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => rule.opacity = Some(value.clamp(0.0, 1.0)),
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!("opacity {value:?} is not a number from 0.0 to 1.0; ignored"),
-                    ),
-                },
-                "active_opacity" | "focused_opacity" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => {
-                        rule.active_opacity = Some(value.clamp(0.0, 1.0))
+                "opacity" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "opacity", value) {
+                        rule.opacity = Some(v);
                     }
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!(
-                            "active_opacity {value:?} is not a number from 0.0 to 1.0; ignored"
-                        ),
-                    ),
-                },
-                "inactive_opacity" | "unfocused_opacity" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => {
-                        rule.inactive_opacity = Some(value.clamp(0.0, 1.0))
+                }
+                "active_opacity" | "focused_opacity" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "active_opacity", value) {
+                        rule.active_opacity = Some(v);
                     }
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!(
-                            "inactive_opacity {value:?} is not a number from 0.0 to 1.0; ignored"
-                        ),
-                    ),
-                },
-                "fullscreen_opacity" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => {
-                        rule.fullscreen_opacity = Some(value.clamp(0.0, 1.0))
+                }
+                "inactive_opacity" | "unfocused_opacity" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "inactive_opacity", value) {
+                        rule.inactive_opacity = Some(v);
                     }
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!(
-                            "fullscreen_opacity {value:?} is not a number from 0.0 to 1.0; ignored"
-                        ),
-                    ),
-                },
+                }
+                "fullscreen_opacity" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "fullscreen_opacity", value) {
+                        rule.fullscreen_opacity = Some(v);
+                    }
+                }
                 "glass" | "glass_mode" => match value.as_str() {
                     "water" => rule.glass = Some(GlassMode::Water),
                     "frost" => rule.glass = Some(GlassMode::Frost),
@@ -1044,9 +1022,12 @@ pub(super) fn lower_window_rule_block_with(
                         format!("shader {value:?} is not a definition name or none; ignored"),
                     ),
                 },
-                "viscosity" => match parse_viscosity(value) {
-                    Some(value) => rule.viscosity = Some(value),
-                    None => rule_warn(
+                "viscosity" => match value.parse::<f64>() {
+                    Ok(value) if value.is_finite() => {
+                        rule.viscosity =
+                            Some(rule_clamp(warnings, "rule", "viscosity", value, (0.0, 4.0)))
+                    }
+                    _ => rule_warn(
                         warnings,
                         "rule",
                         format!("viscosity {value:?} is not a number from 0.0 to 4.0; ignored"),
@@ -1063,14 +1044,11 @@ pub(super) fn lower_window_rule_block_with(
                         format!("float_physics {value:?} is not off/light/full; ignored"),
                     ),
                 },
-                "weight" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => rule.weight = Some(value.clamp(0.0, 1.0)),
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!("weight {value:?} is not a number from 0.0 to 1.0; ignored"),
-                    ),
-                },
+                "weight" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "weight", value) {
+                        rule.weight = Some(v);
+                    }
+                }
                 "ebb" => match value.as_str() {
                     "off" => rule.ebb = Some(super::EbbMode::Off),
                     "low" => rule.ebb = Some(super::EbbMode::Low),
@@ -1334,14 +1312,11 @@ pub(super) fn lower_layer_rule_block_with(
                 ),
             },
             "dim_around" => set_bool(&mut rule.dim_around, key, value),
-            "dim_amount" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => rule.dim_amount = Some(value.clamp(0.0, 1.0)),
-                _ => rule_warn(
-                    warnings,
-                    "layer_rule",
-                    format!("dim_amount {value:?} is not a number from 0.0 to 1.0; ignored"),
-                ),
-            },
+            "dim_amount" => {
+                if let Some(v) = rule_unit(warnings, "layer_rule", "dim_amount", value) {
+                    rule.dim_amount = Some(v);
+                }
+            }
             "above_lock_screen" => set_bool(&mut rule.above_lock_screen, key, value),
             "blur" => set_bool(&mut rule.blur, key, value),
             "shader" => match ShaderAssignment::parse(value) {
@@ -1352,16 +1327,11 @@ pub(super) fn lower_layer_rule_block_with(
                     format!("shader {value:?} is not a definition name or none; ignored"),
                 ),
             },
-            "ignore_alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => {
-                    rule.ignore_alpha = Some(value.clamp(0.0, 1.0));
+            "ignore_alpha" => {
+                if let Some(v) = rule_unit(warnings, "layer_rule", "ignore_alpha", value) {
+                    rule.ignore_alpha = Some(v);
                 }
-                _ => rule_warn(
-                    warnings,
-                    "layer_rule",
-                    format!("ignore_alpha {value:?} is not a number from 0.0 to 1.0; ignored"),
-                ),
-            },
+            }
             other => {
                 let hint = warnings::suggestion(other, LAYER_RULE_KEYS);
                 rule_warn(
