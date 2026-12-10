@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use smithay::{
@@ -365,9 +365,7 @@ impl Tide {
             #[cfg(feature = "screencast")]
             screencast_picker_closing: None,
             welcome_hint: None,
-            last_config_event: Instant::now() - Duration::from_secs(1),
-            last_config_reload: Instant::now() - Duration::from_secs(1),
-            config_reload_timer_armed: false,
+            config_debounce: Default::default(),
             engine_retry: None,
             last_bell: None,
 
