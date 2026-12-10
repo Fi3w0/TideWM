@@ -8,6 +8,7 @@
 
 use image::{imageops, ImageBuffer, Rgba};
 
+use super::screenshot_request::Crop;
 use super::ScreencastFrame;
 
 /// Longest edge of the picture, in pixels. Matches the window capture cap.
@@ -65,6 +66,42 @@ fn frame_rgba(frame: &ScreencastFrame) -> Vec<u8> {
         }
     }
     rgba
+}
+
+/// The part `region` names of one output's frame, as a picture of its own
+/// with the frame's pixels untouched. Fails when the frame is unusable or
+/// does not hold the whole region (the output's mode changed meanwhile).
+pub(super) fn crop(frame: &ScreencastFrame, region: Crop) -> Result<Canvas, String> {
+    let (x, y) = (u64::try_from(region.x), u64::try_from(region.y));
+    let (width, height) = (u64::try_from(region.width), u64::try_from(region.height));
+    let (Ok(x), Ok(y), Ok(width), Ok(height)) = (x, y, width, height) else {
+        return Err("the region is not inside the frame".into());
+    };
+    if !frame_is_whole(frame)
+        || width == 0
+        || height == 0
+        || x + width > u64::from(frame.width)
+        || y + height > u64::from(frame.height)
+        || width > MAX_EDGE
+        || height > MAX_EDGE
+        || width * height > MAX_PIXELS
+    {
+        return Err("the region is not inside the frame".into());
+    }
+    let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+    for row in y..y + height {
+        let start = (row * u64::from(frame.stride) + x * 4) as usize;
+        let line = &frame.pixels[start..start + width as usize * 4];
+        for pixel in line.as_chunks::<4>().0 {
+            // Argb8888 is B, G, R, A in memory.
+            rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
+        }
+    }
+    Ok(Canvas {
+        width: width as u32,
+        height: height as u32,
+        rgb,
+    })
 }
 
 /// Lays `shots` out into one picture, or says why that cannot be done.

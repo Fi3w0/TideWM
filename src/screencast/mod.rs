@@ -52,6 +52,7 @@ mod screenshot_compose;
 mod screenshot_file;
 mod screenshot_pick;
 mod screenshot_portal;
+mod screenshot_region;
 mod screenshot_request;
 mod shm_copy;
 mod stream_buffers;
