@@ -212,6 +212,11 @@ impl Tide {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         let mut slot: Option<(Output, Duration, Duration)> = None;
         for output in outputs {
+            // A dark output (DPMS off, VT switched away) renders nothing and
+            // answered no callbacks before; it answers none here either.
+            if !self.output_shows_frames(&output) {
+                continue;
+            }
             let Some(placements) = self.render_placements(&output) else {
                 continue;
             };

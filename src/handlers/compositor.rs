@@ -241,6 +241,7 @@ impl CompositorHandler for Tide {
         super::explicit_sync::release_cancelled(surface);
         self.forget_fifo_barrier(surface);
         self.cancel_commit_timestamps(surface);
+        self.frame_cap_forget(surface);
         self.remove_surface_buffer_blockers(surface);
         if self.input.classic_tile_drag.as_ref() == Some(surface) {
             self.input.classic_tile_drag = None;

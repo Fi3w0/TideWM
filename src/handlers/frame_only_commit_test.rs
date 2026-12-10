@@ -188,3 +188,110 @@ fn a_static_overview_card_asks_for_no_frames() {
     }
     overview_card_ticks_at_its_slot();
 }
+
+/// Starts a ticking client that the desktop answers once per retrace.
+fn ticking(f: &mut Fixture) -> Ticker {
+    f.dispatch();
+    render(f);
+    f.state.take_redraw_requests();
+    let mut ticker = Ticker::new();
+    ticker.request(f, true);
+    f.dispatch();
+    let output = f.state.space.outputs().next().unwrap().clone();
+    assert!(f.state.take_redraw_requests().includes(&output));
+    render(f);
+    let events = f.dispatch();
+    assert!(ticker.absorb(f, &events));
+    assert!(tick_for(f, &mut ticker, Duration::from_millis(200)) > 5);
+    ticker
+}
+
+fn dark_outputs_answer_nothing() {
+    let (mut f, _) = Fixture::with_window();
+    let output = f.state.space.outputs().next().unwrap().clone();
+    let mut ticker = ticking(&mut f);
+
+    // DPMS off: no render answered callbacks before, and the timer does not
+    // either, so an idle Firefox does not wake TideWM all night.
+    f.state
+        .wlr_output_power_management_state
+        .set(&output, false);
+    tick_for(&mut f, &mut ticker, Duration::from_millis(100));
+    assert_eq!(tick_for(&mut f, &mut ticker, Duration::from_millis(300)), 0);
+    // Powering on renders a frame, which answers the waiting request.
+    f.state.wlr_output_power_management_state.set(&output, true);
+    render(&mut f);
+    let events = f.dispatch();
+    assert!(
+        ticker.absorb(&mut f, &events),
+        "the first frame answered it"
+    );
+    assert!(tick_for(&mut f, &mut ticker, Duration::from_millis(300)) > 5);
+
+    // The same while the session is switched away.
+    f.state.set_frames_paused(true);
+    tick_for(&mut f, &mut ticker, Duration::from_millis(100));
+    assert_eq!(tick_for(&mut f, &mut ticker, Duration::from_millis(300)), 0);
+    f.state.set_frames_paused(false);
+    render(&mut f);
+    let events = f.dispatch();
+    assert!(
+        ticker.absorb(&mut f, &events),
+        "the resume frame answered it"
+    );
+    assert!(tick_for(&mut f, &mut ticker, Duration::from_millis(300)) > 5);
+}
+
+#[test]
+fn dark_outputs_and_a_paused_session_answer_no_frame_only_commits() {
+    if run_isolated(
+        "TIDEWM_FRAME_ONLY_COMMIT_DARK_CHILD",
+        concat!(
+            module_path!(),
+            "::dark_outputs_and_a_paused_session_answer_no_frame_only_commits"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    dark_outputs_answer_nothing();
+}
+
+fn destroyed_window_leaves_no_entry() {
+    let (mut f, _) = Fixture::with_window();
+    let surface = f
+        .state
+        .space
+        .elements()
+        .next()
+        .and_then(|window| window.toplevel().map(|t| t.wl_surface().clone()))
+        .unwrap();
+    let _ticker = ticking(&mut f);
+    assert!(f.state.frame_cap_tracks(&surface));
+
+    // xdg_toplevel, xdg_surface, then wl_surface.destroy.
+    f.request(SURFACE + 2, 0, &[], &[]);
+    f.request(SURFACE + 1, 0, &[], &[]);
+    f.request(SURFACE, 0, &[], &[]);
+    f.dispatch();
+    assert!(!surface.is_alive());
+    assert!(
+        !f.state.frame_cap_tracks(&surface),
+        "a destroyed window is still tracked by the frame cap"
+    );
+}
+
+#[test]
+fn a_destroyed_window_leaves_no_frame_cap_entry() {
+    if run_isolated(
+        "TIDEWM_FRAME_ONLY_COMMIT_DESTROY_CHILD",
+        concat!(
+            module_path!(),
+            "::a_destroyed_window_leaves_no_frame_cap_entry"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    destroyed_window_leaves_no_entry();
+}
