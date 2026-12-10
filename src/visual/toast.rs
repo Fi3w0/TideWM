@@ -165,7 +165,7 @@ impl Toast {
 
     /// Text and urgency retained alongside the render buffer so optional
     /// accessibility support can expose the same notification to AT-SPI.
-    #[cfg(feature = "accessibility")]
+    #[cfg(any(feature = "accessibility", test))]
     pub(crate) fn message(&self) -> &str {
         &self.message
     }
