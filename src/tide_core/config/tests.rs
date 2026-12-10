@@ -752,6 +752,31 @@ fn display_power_options_default_on_and_accept_false() {
 }
 
 #[test]
+fn output_mirror_key_names_a_source_and_rejects_junk() {
+    let entries = wave_entries(
+        r#"
+        output HDMI-A-2 {
+            mirror = DP-4
+        }
+        output "Acme Panel SN1" {
+            mirror = "Other Display 7"
+        }
+        output DP-4 {
+            scale = 1
+        }
+        output DP-5 {
+            mirror = ""
+        }
+        "#,
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert_eq!(config.outputs[0].mirror.as_deref(), Some("DP-4"));
+    assert_eq!(config.outputs[1].mirror.as_deref(), Some("Other Display 7"));
+    assert_eq!(config.outputs[2].mirror, None);
+    assert_eq!(config.outputs[3].mirror, None);
+}
+
+#[test]
 fn allow_tearing_parses_global_output_and_rule_policies() {
     let default = parse_default_config();
     assert!(!default.allow_tearing);
