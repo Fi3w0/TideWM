@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 
 const TOPLEVEL: u32 = SURFACE + 2;
 const XDG_TOPLEVEL_SET_APP_ID: u16 = 3;
+const WL_SURFACE_ATTACH: u16 = 1;
 const WL_SURFACE_DAMAGE: u16 = 2;
+/// The fixture window's single-pixel buffer.
+const WINDOW_BUFFER: u32 = SURFACE + 4;
 const WL_SURFACE_COMMIT: u16 = 6;
 
 fn sources(fixture: &Fixture) -> BTreeMap<String, u64> {
@@ -43,6 +46,15 @@ fn commit_with_damage(fixture: &mut Fixture, surface: u32) {
     fixture.dispatch();
 }
 
+/// New content for the fixture window: its buffer again, damaged. Damage
+/// without a buffer changes nothing on screen and asks for no frame.
+fn commit_window_content(fixture: &mut Fixture) {
+    fixture.request(SURFACE, WL_SURFACE_ATTACH, &[WINDOW_BUFFER, 0, 0], &[]);
+    fixture.request(SURFACE, WL_SURFACE_DAMAGE, &[0, 0, 1, 1], &[]);
+    fixture.request(SURFACE, WL_SURFACE_COMMIT, &[], &[]);
+    fixture.dispatch();
+}
+
 #[test]
 fn window_commits_are_counted_under_the_app_id() {
     let (mut fixture, _) = Fixture::with_window();
@@ -56,7 +68,7 @@ fn window_commits_are_counted_under_the_app_id() {
     settle(&mut fixture);
 
     for _ in 0..5 {
-        commit_with_damage(&mut fixture, SURFACE);
+        commit_window_content(&mut fixture);
     }
     let counts = sources(&fixture);
     // One count per commit, not per damage pass of that commit.
@@ -67,7 +79,7 @@ fn window_commits_are_counted_under_the_app_id() {
 fn a_window_without_app_id_or_title_is_unknown() {
     let (mut fixture, _) = Fixture::with_window();
     settle(&mut fixture);
-    commit_with_damage(&mut fixture, SURFACE);
+    commit_window_content(&mut fixture);
     let counts = sources(&fixture);
     assert_eq!(counts.get("unknown"), Some(&1), "{counts:?}");
 }

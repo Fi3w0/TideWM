@@ -181,7 +181,12 @@ impl CompositorHandler for Tide {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        self.request_surface_commit_predamage(&root);
+        // A commit that changed nothing on screen only wants its frame
+        // callbacks answered (`frame_only_commit`).
+        let frame_only = self.commit_is_frame_only(&root);
+        if !frame_only {
+            self.request_surface_commit_predamage(&root);
+        }
         let committed_window = if !is_sync_subsurface(surface) {
             self.mapped_toplevel_window(&root)
         } else {
@@ -225,7 +230,11 @@ impl CompositorHandler for Tide {
                 self.enforce_floating_size_constraints(surface);
             }
         }
-        self.request_surface_commit_redraw(&root);
+        if frame_only {
+            self.hold_frame_only_commit(&root);
+        } else {
+            self.request_surface_commit_redraw(&root);
+        }
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {

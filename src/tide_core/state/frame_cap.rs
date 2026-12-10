@@ -73,6 +73,9 @@ struct Waiting {
     /// The placement's own throttle when it was held, so the timer answers
     /// on the same slot the render path used.
     throttle: Option<Duration>,
+    /// Compositor time before which the timer does not answer, even when
+    /// another window's slot fires it first.
+    not_before: Duration,
 }
 
 #[derive(Default)]
@@ -203,6 +206,13 @@ impl Tide {
         throttle: Option<Duration>,
     ) -> bool {
         if !self.frame_cap_in_use() && throttle.is_none() {
+            // A held frame-only commit is answered here instead.
+            let mut state = self.frame_cap.borrow_mut();
+            if let Some(surface) = window.wl_surface().filter(|_| !state.waiting.is_empty()) {
+                if state.waiting.remove(&*surface).is_some() {
+                    state.last_sent.insert(surface.into_owned(), time);
+                }
+            }
             return true;
         }
         let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else {
@@ -229,6 +239,7 @@ impl Tide {
                 window: window.clone(),
                 output: output.clone(),
                 throttle,
+                not_before: Duration::ZERO,
             },
         );
         drop(state);
@@ -320,14 +331,16 @@ impl Tide {
         for (surface, held) in waiting {
             // Windows that died or left the screen never got callbacks to
             // answer; the same rule the Depth trickle follows.
-            if !self.frame_cap_wanted(&surface) {
+            // Answered meanwhile by a frame, the Depth trickle or a capture.
+            if !self.frame_cap_wanted(&surface) || !has_pending_callbacks(&held.window) {
                 continue;
             }
             let due = self
                 .frame_gap(&surface, held.throttle)
                 .map_or(Duration::ZERO, |interval| {
                     self.frame_cap_due(&surface, interval, false)
-                });
+                })
+                .max(held.not_before);
             if due > now {
                 next = Some(next.map_or(due, |n| n.min(due)));
                 self.frame_cap.borrow_mut().waiting.insert(surface, held);
@@ -343,6 +356,37 @@ impl Tide {
         if let Some(due) = next {
             self.arm_frame_cap_timer(self.start_time + due);
         }
+    }
+
+    /// Holds `window`'s frame request until one `gap` after its last answer
+    /// and one `period` from now: how `frame_only_commit` answers a commit
+    /// that changed nothing, once per slot and without a redraw.
+    pub(super) fn hold_frame_request(
+        &self,
+        window: &Window,
+        output: &Output,
+        gap: Duration,
+        period: Duration,
+    ) {
+        let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else {
+            return;
+        };
+        if !has_pending_callbacks(window) {
+            return;
+        }
+        let mut state = self.frame_cap.borrow_mut();
+        let last = state.last_sent.get(&surface).copied();
+        let not_before = (last.unwrap_or_default() + gap).max(self.start_time.elapsed() + period);
+        let (window, output, throttle) = (window.clone(), output.clone(), Some(gap));
+        let held = Waiting {
+            window,
+            output,
+            throttle,
+            not_before,
+        };
+        state.waiting.insert(surface, held);
+        drop(state);
+        self.arm_frame_cap_timer(self.start_time + not_before);
     }
 
     /// A config reload may add, change or remove caps: forget every

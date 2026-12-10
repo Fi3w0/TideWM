@@ -16,6 +16,7 @@ mod ebb_trim;
 mod effects;
 mod focus;
 mod frame_cap;
+mod frame_only_commit;
 mod frame_tick;
 mod hidden_cast;
 #[cfg(test)]
