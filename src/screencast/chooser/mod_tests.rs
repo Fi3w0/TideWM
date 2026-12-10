@@ -583,6 +583,35 @@ fn a_lone_monitor_opens_the_built_in_picker() {
     println!("lone monitor picker checked");
 }
 
+/// A newer request replaces the picker, and the region drag it started
+/// has nobody to answer: it ends with the picker.
+#[test]
+fn replacing_the_picker_ends_its_region_drag() {
+    if run_isolated(
+        "TIDEWM_PICKER_REPLACE_DRAG_CHILD",
+        concat!(
+            module_path!(),
+            "::replacing_the_picker_ends_its_region_drag"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let mut harness = Harness::new();
+    let (tx, _first) = mpsc::sync_channel(1);
+    let state = &mut harness.fixture.state;
+    state.open_screencast_picker(MONITOR, Default::default(), Vec::new(), tx);
+    assert!(state.screencast_picker.is_some());
+    assert!(state.begin_picker_region_pick());
+    assert!(state.region_pick.is_some());
+
+    let (tx, _second) = mpsc::sync_channel(1);
+    state.open_screencast_picker(MONITOR, Default::default(), Vec::new(), tx);
+    assert!(state.screencast_picker.is_some(), "the new picker shows");
+    assert!(state.region_pick.is_none(), "the old drag is gone");
+    println!("replaced picker drag checked");
+}
+
 #[test]
 fn a_lone_monitor_asks_the_chooser_only_when_it_picks_regions() {
     if run_isolated(

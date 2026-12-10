@@ -49,6 +49,7 @@ impl Tide {
     ) {
         // Replacing a stale picker cancels its pending portal request.
         self.screencast_picker.take();
+        self.cancel_picker_region_pick();
         self.cancel_screencast_chooser();
         if !matches!(self.session_lock, SessionLock::Unlocked) {
             let _ = response.send(None);
@@ -115,6 +116,7 @@ impl Tide {
         prompt: PickerPrompt,
     ) {
         self.screencast_picker.take();
+        self.cancel_picker_region_pick();
         let ui_output = self
             .primary_output()
             .filter(|_| matches!(self.session_lock, SessionLock::Unlocked));

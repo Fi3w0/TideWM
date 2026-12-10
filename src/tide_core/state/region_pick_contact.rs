@@ -12,7 +12,7 @@ use smithay::{
 };
 
 use super::Tide;
-use crate::tide_core::region_pick::{DragSource, RegionDrag};
+use crate::tide_core::region_pick::{DragSource, OutputLook, RegionDrag};
 
 impl Tide {
     /// Starts the drag on the output under `location`, unless a contact
@@ -30,10 +30,19 @@ impl Tide {
         let output = self
             .space
             .outputs()
-            .filter_map(|output| Some((output.name(), self.space.output_geometry(output)?)))
-            .find(|(_, geometry)| geometry.to_f64().contains(location));
-        if let (Some((name, bounds)), Some(pick)) = (output, self.region_pick.as_mut()) {
-            pick.drag = Some(RegionDrag::start(name, bounds, location));
+            .filter_map(|output| Some((output, self.space.output_geometry(output)?)))
+            .find(|(_, geometry)| geometry.to_f64().contains(location))
+            .map(|(output, bounds)| {
+                let look = OutputLook {
+                    scale: output.current_scale().fractional_scale(),
+                    transform: output.current_transform(),
+                };
+                (output.name(), bounds, look)
+            });
+        if let (Some((name, bounds, look)), Some(pick)) = (output, self.region_pick.as_mut()) {
+            let mut drag = RegionDrag::start(name, bounds, location);
+            drag.look = Some(look);
+            pick.drag = Some(drag);
             pick.source = source;
         }
     }

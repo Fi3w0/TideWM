@@ -48,6 +48,7 @@ impl Tide {
                 scale: output.current_scale().fractional_scale(),
                 selection,
                 stream,
+                caption: pick.caption.clone(),
             };
             return self
                 .region_overlay

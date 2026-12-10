@@ -296,6 +296,7 @@ impl Tide {
                 configured_keymap: None,
                 minimap_trigger_down: false,
                 compositor_gesture: None,
+                gesture_swallowed: false,
                 suppressed_pointer_buttons: HashSet::new(),
                 touch_slots: HashMap::new(),
                 classic_tile_drag: None,

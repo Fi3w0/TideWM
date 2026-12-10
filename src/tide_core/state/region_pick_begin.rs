@@ -36,6 +36,39 @@ impl Tide {
         ));
     }
 
+    /// Starts the drag for the Screenshot portal. A sandboxed app must not
+    /// take the pointer from a pick the user started, so a running pick
+    /// refuses it instead of being replaced. `caption` is shown on every
+    /// output to say who asked.
+    #[cfg(feature = "screencast")]
+    pub(crate) fn begin_portal_region_pick(
+        &mut self,
+        mut stream: std::os::unix::net::UnixStream,
+        caption: String,
+    ) {
+        if let Some(reason) = self.region_pick_refusal() {
+            crate::ipc::reply_once(&mut stream, Err(reason));
+            return;
+        }
+        if self.region_pick_alive() || self.pick_waiting() {
+            crate::ipc::reply_once(&mut stream, Err("another pick is running"));
+            return;
+        }
+        let Some(timer) = self.replace_picks_with_timer(None) else {
+            crate::ipc::reply_once(&mut stream, Err("could not start the pick timer"));
+            return;
+        };
+        let mut pick = RegionPick::new(
+            RegionRequester::Ipc {
+                stream,
+                _lease: crate::ipc::ConnectionLease::detached(),
+            },
+            Some(timer),
+        );
+        pick.caption = Some(caption);
+        self.start_region_pick(pick);
+    }
+
     /// Starts the `pick-region` action. Nobody waits for the answer: it
     /// goes out as a `region-picked` or `region-pick-cancelled` event.
     pub(crate) fn begin_action_region_pick(&mut self) -> Result<(), &'static str> {
@@ -105,6 +138,19 @@ impl Tide {
     }
 
     fn start_region_pick(&mut self, pick: RegionPick) {
+        // A move, resize or held button grab would keep the pointer: its
+        // release must not be the modal's to eat.
+        if let Some(pointer) = self
+            .seat
+            .get_pointer()
+            .filter(|pointer| pointer.is_grabbed())
+        {
+            pointer.unset_grab(
+                self,
+                smithay::utils::SERIAL_COUNTER.next_serial(),
+                smithay::backend::input::InputTime::now(),
+            );
+        }
         self.region_pick = Some(pick);
         // Touches and pen tips go nowhere from here on, and no client keeps
         // the pointer under the overlay.

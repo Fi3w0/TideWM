@@ -10,6 +10,8 @@ use super::pointer_fixture::{
 use smithay::backend::input::{ButtonState, InputEvent, KeyState};
 #[path = "pick_region_contact_test.rs"]
 mod pick_region_contact_test;
+#[path = "pick_region_guard_test.rs"]
+mod pick_region_guard_test;
 
 use std::{io::Read, os::unix::net::UnixStream, time::Duration};
 
