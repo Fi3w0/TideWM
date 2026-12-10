@@ -39,11 +39,15 @@ impl Tide {
                 .filter(|drag| drag.output == output.name())
                 .map(|drag| drag.rect())
                 .filter(|rect| rect.size.w > 0 && rect.size.h > 0);
+            let stream = selection
+                .and_then(|rect| crate::capture::output_capture_rect(output, Some(rect)))
+                .map(|rect| (rect.size.w, rect.size.h));
             let view = crate::region_overlay::RegionView {
                 output: output.name(),
                 size: (geometry.size.w, geometry.size.h),
                 scale: output.current_scale().fractional_scale(),
                 selection,
+                stream,
             };
             return self
                 .region_overlay

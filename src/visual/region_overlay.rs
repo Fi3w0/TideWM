@@ -1,6 +1,6 @@
 //! Draws the region drag: a dim over every output with a clear hole where
 //! the rectangle is, an outline around it, and a small label with its
-//! logical size next to it.
+//! logical size and its stream's pixels next to it.
 //!
 //! The look is the screencast picker's: the same dim, the same 2 px
 //! selection ring in the panel's text colour, and the label is a small
@@ -56,7 +56,7 @@ const LABEL_RADIUS: f32 = 8.0;
 /// Gap between the rectangle and its label.
 const LABEL_GAP: i32 = 8;
 /// Widest label text kept, in logical pixels.
-const LABEL_MAX_TEXT: i32 = 240;
+const LABEL_MAX_TEXT: i32 = 320;
 
 /// What one output shows of the drag.
 pub(crate) struct RegionView {
@@ -66,6 +66,18 @@ pub(crate) struct RegionView {
     pub(crate) scale: f64,
     /// The rectangle, output local, when it is on this output.
     pub(crate) selection: Option<Rectangle<i32, Logical>>,
+    /// Its size in the pixels a capture of it would have, as the picked
+    /// region's stream gets them.
+    pub(crate) stream: Option<(i32, i32)>,
+}
+
+/// The label's text: the logical size, then the stream's pixels.
+/// `464 × 288 (580 × 360 px)`.
+fn label_text(logical: Size<i32, Logical>, stream: Option<(i32, i32)>) -> String {
+    match stream {
+        Some((w, h)) => format!("{} \u{d7} {} ({w} \u{d7} {h} px)", logical.w, logical.h),
+        None => format!("{} \u{d7} {}", logical.w, logical.h),
+    }
 }
 
 /// The label drawn for one text at one scale.
@@ -156,7 +168,7 @@ impl RegionOverlay {
         view: &RegionView,
         rect: Rectangle<i32, Logical>,
     ) -> Option<OutputRenderElements> {
-        let text = format!("{} \u{d7} {}", rect.size.w, rect.size.h);
+        let text = label_text(rect.size, view.stream);
         let fresh = self
             .label
             .as_ref()
