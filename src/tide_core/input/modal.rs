@@ -21,6 +21,14 @@ use smithay::{
 use super::MappedInputDevice;
 use crate::state::Tide;
 
+/// Where a touchpad gesture event sits in its gesture.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum GesturePhase {
+    Begin,
+    Update,
+    End,
+}
+
 /// The modal that owns pointer, touch and wheel input right now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum ModalOwner {
@@ -258,6 +266,23 @@ impl Tide {
             }
             Some(_) => true,
             None => false,
+        }
+    }
+
+    /// Whether the region drag keeps this touchpad gesture event from every
+    /// other handler: a swipe, pinch or hold that begins during the drag is
+    /// dropped whole, so no client or gesture bind sees a gesture whose
+    /// start it never saw. A gesture that began before the drag still ends
+    /// normally.
+    pub(super) fn region_pick_swallows_gesture(&mut self, phase: GesturePhase) -> bool {
+        match phase {
+            GesturePhase::Begin if self.region_pick.is_some() => {
+                self.input.gesture_swallowed = true;
+                true
+            }
+            GesturePhase::Begin => false,
+            GesturePhase::Update => self.input.gesture_swallowed || self.region_pick.is_some(),
+            GesturePhase::End => std::mem::take(&mut self.input.gesture_swallowed),
         }
     }
 

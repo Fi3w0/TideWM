@@ -16,7 +16,7 @@ use std::os::unix::net::UnixStream;
 use smithay::{
     backend::input::TouchSlot,
     reexports::calloop::RegistrationToken,
-    utils::{Logical, Point, Rectangle},
+    utils::{Logical, Point, Rectangle, Transform},
 };
 
 use crate::ipc::ConnectionLease;
@@ -56,6 +56,9 @@ pub(crate) struct RegionPick {
     pub(crate) source: DragSource,
     /// The timeout that cancels the pick, when it has one.
     pub(crate) timer: Option<RegistrationToken>,
+    /// A line the overlay shows on every output to say who asked, for a
+    /// request that comes from a sandboxed app (the Screenshot portal).
+    pub(crate) caption: Option<String>,
 }
 
 impl RegionPick {
@@ -65,8 +68,17 @@ impl RegionPick {
             drag: None,
             source: DragSource::Pointer,
             timer,
+            caption: None,
         }
     }
+}
+
+/// The scale and transform an output had when a drag began on it. The
+/// picked rectangle means nothing once either changed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct OutputLook {
+    pub(crate) scale: f64,
+    pub(crate) transform: Transform,
 }
 
 /// The rectangle being dragged, in global logical coordinates.
@@ -78,15 +90,19 @@ pub(crate) struct RegionDrag {
     pub(crate) bounds: Rectangle<i32, Logical>,
     pub(crate) anchor: Point<f64, Logical>,
     pub(crate) cursor: Point<f64, Logical>,
+    /// The output's scale and transform at the start, once known.
+    pub(crate) look: Option<OutputLook>,
 }
 
 /// An accepted region: `rect` is in logical pixels from the top-left
 /// corner of `output`, which sits at `origin` in the global layout.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PickedRegion {
     pub(crate) output: String,
     pub(crate) origin: Point<i32, Logical>,
     pub(crate) rect: Rectangle<i32, Logical>,
+    /// The output's scale and transform when the drag began.
+    pub(crate) look: Option<OutputLook>,
 }
 
 impl PickedRegion {
@@ -129,6 +145,7 @@ impl RegionDrag {
             bounds,
             anchor,
             cursor: anchor,
+            look: None,
         }
     }
 
@@ -164,6 +181,7 @@ impl RegionDrag {
             output: self.output.clone(),
             origin: self.bounds.loc,
             rect,
+            look: self.look,
         })
     }
 }

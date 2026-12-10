@@ -151,6 +151,9 @@ pub(crate) struct InputState {
     pub(crate) compositor_gesture: Option<CompositorGesture>,
     /// Ocean canvas navigation in flight: scroll pans, edge pans, drag origin.
     pub(crate) ocean_nav: crate::state::ocean_nav::OceanNavState,
+    /// A touchpad gesture began while the region drag ran and was kept from
+    /// clients; its update and end must not reach one that never saw it begin.
+    pub(crate) gesture_swallowed: bool,
     /// Mouse presses consumed by compositor-owned modal UI whose matching
     /// release must not be delivered to a client after that UI closes and
     /// pointer focus is restored. Entries are button codes, not device-

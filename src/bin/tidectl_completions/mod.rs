@@ -88,6 +88,7 @@ pub const EVENTS: &[&str] = &[
     "screencast",
     "screencast-choose",
     "overview",
+    "region-pick",
 ];
 
 /// Completion script for `shell`, or `None` when the shell is unknown.

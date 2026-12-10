@@ -53,7 +53,8 @@ STREAMING:
                         ({"event": "...", "data": ...}) until TideWM exits.
                         Channel names: window, workspace, focus, urgent,
                         depth, config, layout, device, output, mode, engine,
-                        scroll, ebb, bell, screencast, screencast-choose, overview. No names
+                        scroll, ebb, bell, screencast, screencast-choose, overview,
+                        region-pick. No names
                         subscribes to all except screencast-choose, which only a named
                         subscription receives. Use --socket to point at a specific compositor.
 
@@ -202,9 +203,9 @@ mod tests {
     fn help_lists_every_subscribe_channel() {
         let help = help_text();
         assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
-        assert!(
-            help.contains("scroll, ebb, bell, screencast, screencast-choose, overview. No names")
-        );
+        assert!(help.contains(
+            "screencast-choose, overview,\n                        region-pick. No names"
+        ));
         assert!(!help.contains("Event names:"));
         let listed = help
             .split("Channel names:")
@@ -229,6 +230,7 @@ mod tests {
             "screencast",
             "screencast-choose",
             "overview",
+            "region-pick",
         ] {
             assert!(listed.contains(name), "{name}");
         }
