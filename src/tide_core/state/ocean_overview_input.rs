@@ -20,6 +20,9 @@ use crate::{
 
 const BTN_LEFT: u32 = 0x110;
 
+/// Windows, their entries, their ranks and the selected index.
+type Ranked = (Vec<WlSurface>, Vec<Entry>, Vec<Option<u32>>, Option<usize>);
+
 impl Tide {
     /// Handles one plain key press (no Ctrl, Alt or Logo). Every such key is
     /// taken: the overview owns the keyboard while it is up.
@@ -64,9 +67,7 @@ impl Tide {
 
     /// The windows, their ranks for the typed query, and the index of the
     /// selected one among them.
-    fn ocean_overview_ranked(
-        &self,
-    ) -> Option<(Vec<WlSurface>, Vec<Entry>, Vec<Option<u32>>, Option<usize>)> {
+    fn ocean_overview_ranked(&self) -> Option<Ranked> {
         let overview = self.ocean_overview.as_ref()?;
         let (surfaces, entries) = self.ocean_overview_entries(&overview.output);
         let ranks = find::ranks(&overview.query, &entries);
