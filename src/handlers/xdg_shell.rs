@@ -1146,10 +1146,10 @@ impl Tide {
             self.flutter_floated.remove(surface);
             let grew = self.make_room_for_client_minimum(
                 surface,
+                min_size,
                 actual,
                 expected,
-                width_at_min,
-                height_at_min,
+                (width_at_min, height_at_min),
             );
             tracing::debug!(
                 expected = ?expected,

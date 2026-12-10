@@ -81,6 +81,32 @@ to [classic-switch-stall](classic-switch-stall.md).
   Classic workspace is the native check: it should stop flickering and stay
   put.
 
+## Review fixes
+
+- Trimmed tiles: `promised` is the size after retile's trims (outside tab
+  band for the active tab of a group, pseudo-tile scale), so shortfall and
+  the catch-up check now judge the same trimmed rectangle. `MinimumRefusal`
+  carries a `present` closure built by `Tide::tile_presentation`, which
+  mirrors retile (fullscreen tiles are skipped). Before, an active tab whose
+  minimum fit the raw slot but not slot minus band retiled on every commit.
+- Cost per commit: a refusal that changed nothing is remembered per surface
+  in `Layouts::minimum_refusals`, keyed by a hash of every decision input
+  (output, workspace, area, gap, client minimum, actual and promised size,
+  constrained axes, engine, split bias, algorithm, and the tree's shape,
+  windows and ratios). An identical later commit returns before any layout
+  work; the entry goes when the surface leaves the layout. Not in the key:
+  a neighbour joining a group or becoming a pseudo-tile without changing
+  this tile, which at worst skips one possible grow until something else
+  changes.
+- Hidden workspaces: a refusal from a window on a workspace that is not
+  shown does nothing in Classic; the workspace is laid out when shown.
+  Scroll keeps the old path (sections can show several workspaces).
+- Tests: `trimmed_tiles_compare_like_retile_trims_them` (group tab and lone
+  pseudo-tile), `a_hidden_workspace_waits_until_shown`,
+  `an_identical_refusal_does_no_layout_work`,
+  `shortfall_is_judged_on_the_trimmed_tile`. With the trim made identity
+  and the hidden skip removed, the two handler tests fail.
+
 ## Open questions for Fi3w0
 
 - Tiles without a declared minimum can still be squeezed to a few pixels by
@@ -103,7 +129,10 @@ fixture windows reconfigured every round). `Layouts::grow_for_client_minimum`
 (`layout_min_grow.rs`) now grows from the ratio the layout actually uses and
 keeps a grow only when the workspace's total squared shortfall below client
 minimums drops, so grows end and never crush a neighbour;
-`tile_nearer_minimum` still retiles for a raised minimum. Crowded workspaces
+`tile_nearer_minimum` still retiles for a raised minimum. Both judge the
+tile as retile trims it (tab band, pseudo-tile scale); a refusal that changed
+nothing is cached per surface so identical commits skip layout work, and
+refusals from hidden Classic workspaces wait until the workspace is shown. Crowded workspaces
 settle in 2 to 3 rounds. `Minimums` now borrows its tree (`PhantomData`) and
 debug-asserts on a memo miss. Pure layouts are unchanged (48k-answer golden
 comparison).

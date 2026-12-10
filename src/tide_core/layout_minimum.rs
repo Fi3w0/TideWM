@@ -10,6 +10,12 @@ thread_local! {
     static LEAF_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Client minimum reads so far on this thread.
+#[cfg(test)]
+pub(super) fn leaf_reads() -> usize {
+    LEAF_READS.with(std::cell::Cell::get)
+}
+
 /// A leaf's client-declared minimum footprint. Zero-sized minima are not a
 /// constraint; use one pixel so arithmetic stays well-formed.
 pub(super) fn leaf_minimum(window: &Window) -> (i32, i32) {

@@ -39,6 +39,7 @@ mod scroll_policy;
 mod swap;
 
 use self::fit::fits_node;
+pub(crate) use self::min_grow::MinimumRefusal;
 #[cfg(test)]
 use self::minimum::leaf_minimum;
 use self::minimum::Minimums;
@@ -419,6 +420,10 @@ pub struct Layouts {
     /// removal, leaf swap, or workspace-content swap cannot make an old
     /// split path silently address an unrelated node.
     topology_revision: u64,
+    /// Last minimum-size refusal per surface that changed nothing (see
+    /// `make_room_for_minimum`), so identical commits skip the layout work.
+    #[allow(clippy::mutable_key_type)]
+    minimum_refusals: HashMap<WlSurface, u64>,
 }
 
 impl Layouts {
@@ -593,6 +598,7 @@ impl Layouts {
             .is_some_and(|layout| layout.remove(surface));
         debug_assert!(removed, "layout owner index must point at the owning tree");
         self.owners.remove(surface);
+        self.minimum_refusals.remove(surface);
         self.scroll.forget(surface);
         if !removed {
             return;
