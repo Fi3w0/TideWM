@@ -837,6 +837,9 @@ pub fn init(event_loop: &mut EventLoop<Tide>) -> std::io::Result<SocketGuard> {
                         }
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(err) if crate::fd_limit::is_fd_exhaustion(&err) => {
+                        crate::fd_limit::note_if_exhausted("IPC accept", &err);
+                    }
                     Err(err) => tracing::warn!(%err, "Failed to accept IPC connection"),
                 }
                 // Never propagate an Err here: that would tear down the
@@ -1962,6 +1965,7 @@ fn perf_snapshot_json(state: &mut Tide) -> serde_json::Value {
         },
         "pss_bytes": pss_kib * 1024,
         "rss_bytes": rss_kib * 1024,
+        "fds": crate::fd_limit::snapshot_json(),
         "cpu_user_us": cpu_user_us,
         "cpu_system_us": cpu_system_us,
         "threads": threads,

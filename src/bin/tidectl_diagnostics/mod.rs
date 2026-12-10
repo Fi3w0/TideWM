@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 mod config_check;
+mod fd_check;
 mod nvidia_profile;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -505,6 +506,11 @@ pub fn run_checks(socket_override: Option<&Path>) -> (Vec<Check>, Option<Diagnos
                 "could not find compositor process for PSS".to_string(),
             )),
         }
+    }
+
+    // --- File descriptors ---------------------------------------------------------------
+    if let Some(diag) = &diagnostics {
+        checks.push(fd_check::check(&diag.socket));
     }
 
     (checks, diagnostics)
