@@ -128,6 +128,29 @@ impl WindowSpace {
             .map(|(element, location)| (&element.0, location))
     }
 
+    /// `element_under`, also asking `admits` whether the topmost window
+    /// whose input region holds `point` takes it there; a window that
+    /// declines lets the windows below it answer. `admits` gets the window
+    /// and its render location, the same pair `element_under` returns.
+    pub fn element_under_admitted<P: Into<Point<f64, Logical>>>(
+        &self,
+        point: P,
+        admits: impl Fn(&Window, Point<i32, Logical>) -> bool,
+    ) -> Option<(&Window, Point<i32, Logical>)> {
+        let point = point.into();
+        self.0.elements().rev().find_map(|element| {
+            let bbox = self.0.element_bbox(element)?;
+            if !bbox.to_f64().contains(point) {
+                return None;
+            }
+            let render_location =
+                self.0.element_location(element)? - SpaceElement::geometry(element).loc;
+            (element.is_in_input_region(&(point - render_location.to_f64()))
+                && admits(&element.0, render_location))
+            .then_some((&element.0, render_location))
+        })
+    }
+
     pub fn element_location(&self, window: &Window) -> Option<Point<i32, Logical>> {
         self.0.element_location(&OwnedWindow(window.clone()))
     }

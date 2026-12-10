@@ -75,6 +75,7 @@ pub(crate) use render::RENDER_PLACEMENTS_CALLS;
 mod scroll;
 mod session;
 mod spatial;
+mod tile_clip;
 mod urgent;
 mod visible_stack;
 mod wayland_socket;

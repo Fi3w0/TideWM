@@ -254,7 +254,7 @@ impl Tide {
                     .map(|toplevel| toplevel.wl_surface().clone())
             });
         }
-        let live = self.space.element_under(pos).and_then(|(window, _)| {
+        let live = self.tiled_element_under(pos).and_then(|(window, _)| {
             window
                 .toplevel()
                 .map(|toplevel| toplevel.wl_surface().clone())

@@ -40,7 +40,6 @@ impl Tide {
         program: GlesPixelProgram,
         visual: crate::window_animation::VisualSample,
     ) -> Option<OutputRenderElements> {
-        let window = &placement.window;
         let floating = placement.is_floating();
         let fullscreen = placement.is_fullscreen();
         let mut border = self.border_config_for_surface(surface);
@@ -78,7 +77,7 @@ impl Tide {
             visual.offset.x.round() as i32,
             visual.offset.y.round() as i32,
         ));
-        let visual_size = visual.rounded_size_or(window.geometry().size);
+        let visual_size = placement.frame_size(visual.size);
         let logical_rect = Rectangle::new(
             placement.rect.loc - output_geo.loc + visual_offset,
             visual_size,
@@ -119,7 +118,6 @@ impl Tide {
         program: GlesPixelProgram,
         visual: crate::window_animation::VisualSample,
     ) -> Option<OutputRenderElements> {
-        let window = &placement.window;
         let floating = placement.is_floating();
         let fullscreen = placement.is_fullscreen();
         let mut config = self.shadow_config_for_surface(surface);
@@ -148,7 +146,7 @@ impl Tide {
             visual.offset.x.round() as i32,
             visual.offset.y.round() as i32,
         ));
-        let visual_size = visual.rounded_size_or(window.geometry().size);
+        let visual_size = placement.frame_size(visual.size);
         let logical_rect = Rectangle::new(
             placement.rect.loc - output_geo.loc + visual_offset,
             visual_size,

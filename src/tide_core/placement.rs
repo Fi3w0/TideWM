@@ -12,7 +12,7 @@ use std::time::Duration;
 use smithay::{
     desktop::Window,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, Rectangle, Size},
+    utils::{Logical, Physical, Point, Rectangle, Size},
 };
 
 /// Whether a placement is part of the spatial engine's authoritative scene or
@@ -125,6 +125,12 @@ pub(crate) struct PlacedWindow {
     /// window keeps the rounding it would have uncropped, except on the
     /// sides the region cuts (see `overview::crop::Cut`).
     pub(crate) clip: Option<Rectangle<i32, Logical>>,
+    /// Size of the Classic tile this window was configured to. Classic
+    /// ignores client minimum sizes, so a client may draw larger than its
+    /// tile; the excess is cut off and the border, rounding and shadow
+    /// follow the tile (sway's convention). Popups stay whole. `None`
+    /// leaves the window whole.
+    pub(crate) tile: Option<Size<i32, Logical>>,
     /// Draw the overview's pin mark on this window's card.
     pub(crate) pin_mark: bool,
     /// The window is parked in the Depth Deck. Only the overview draws such
@@ -155,6 +161,7 @@ impl PlacedWindow {
             animate_lifecycle: true,
             emphasis: None,
             clip: None,
+            tile: None,
             pin_mark: false,
             parked: false,
             dim: 0.0,
@@ -177,6 +184,7 @@ impl PlacedWindow {
             animate_lifecycle: true,
             emphasis: None,
             clip: None,
+            tile: None,
             pin_mark: false,
             parked: false,
             dim: 0.0,
@@ -260,6 +268,44 @@ impl PlacedWindow {
     pub(crate) fn with_clip(mut self, clip: Option<Rectangle<i32, Logical>>) -> Self {
         self.clip = clip;
         self
+    }
+
+    pub(crate) fn with_tile(mut self, tile: Option<Size<i32, Logical>>) -> Self {
+        self.tile = tile;
+        self
+    }
+
+    /// The size the window is shown at. `animated` is the size an animation
+    /// scales its content to (a visual sample's size), shown whole and
+    /// rounded the way the sample rounds it. Otherwise the committed buffer
+    /// is shown, cut to the tile on any axis where it is larger.
+    pub(crate) fn frame_size(&self, animated: Option<Size<f64, Logical>>) -> Size<i32, Logical> {
+        let drawn = self.window.geometry().size;
+        match (animated, self.tile) {
+            (Some(size), _) => Size::from((
+                size.w.round().max(1.0) as i32,
+                size.h.round().max(1.0) as i32,
+            )),
+            (None, Some(tile)) => {
+                Size::from((drawn.w.min(tile.w.max(1)), drawn.h.min(tile.h.max(1))))
+            }
+            (None, None) => drawn,
+        }
+    }
+
+    /// The output-local physical rectangle the window's own surfaces are
+    /// cropped to when its tile cuts them, `None` when nothing is cut.
+    /// `origin` is the output-local logical point the window geometry is
+    /// drawn at; `animated` is as for `frame_size`.
+    pub(crate) fn tile_crop(
+        &self,
+        animated: Option<Size<f64, Logical>>,
+        origin: Point<i32, Logical>,
+        output_scale: f64,
+    ) -> Option<Rectangle<i32, Physical>> {
+        let frame = self.frame_size(animated);
+        (animated.is_none() && frame != self.window.geometry().size)
+            .then(|| Rectangle::new(origin, frame).to_physical_precise_round(output_scale))
     }
 
     /// The sides of this placement that its clip region cuts off.
