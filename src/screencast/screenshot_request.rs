@@ -57,8 +57,10 @@ pub(crate) enum ScreenshotRequest {
         reply: mpsc::SyncSender<Result<Vec<Shot>, &'static str>>,
     },
     /// Run the `pick-region` drag and write its reply line, the IPC one, to
-    /// `stream`. The drag is the user's consent to the screenshot.
-    PickRegion { stream: UnixStream },
+    /// `stream`. The drag is the user's consent to the screenshot, so it
+    /// never replaces a pick that runs, and `caption` is shown on every
+    /// output to say which app asked.
+    PickRegion { stream: UnixStream, caption: String },
     /// Wait for a click and write the pixel under it, as an IPC `pick-color`
     /// reply line, to `stream`.
     PickColor { stream: UnixStream },
@@ -79,8 +81,8 @@ impl Tide {
             } => {
                 let _ = reply.send(self.queue_region_capture(&output, region));
             }
-            ScreenshotRequest::PickRegion { stream } => {
-                self.begin_ipc_region_pick(stream, crate::ipc::ConnectionLease::detached(), None);
+            ScreenshotRequest::PickRegion { stream, caption } => {
+                self.begin_portal_region_pick(stream, caption);
                 // Closed before this event ran: its `PickClosed` found nothing.
                 self.region_pick_alive();
             }

@@ -30,6 +30,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use super::portal::sender_of;
 use super::screenshot_compose::{compose, Placement};
 use super::screenshot_file::{file_uri, save_png, screenshot_dir};
+use super::screenshot_region::Cooldown;
 use super::screenshot_request::{Crop, ScreenshotRequest, Shot};
 use super::{ScreencastEvent, ScreencastFrame};
 use crate::tide_core::global_shortcuts::valid_app_id;
@@ -110,6 +111,8 @@ pub(super) fn serve(
 struct ScreenshotPortal {
     compositor: Sender<ScreencastEvent>,
     running: Arc<AtomicUsize>,
+    /// Apps that cancelled an interactive screenshot lately.
+    cooldown: Arc<Mutex<Cooldown>>,
 }
 
 impl ScreenshotPortal {
@@ -117,6 +120,7 @@ impl ScreenshotPortal {
         Self {
             compositor,
             running: Arc::new(AtomicUsize::new(0)),
+            cooldown: Arc::default(),
         }
     }
 
@@ -219,15 +223,44 @@ impl ScreenshotPortal {
             );
             return failed();
         }
+        if interactive
+            && self
+                .cooldown
+                .lock()
+                .unwrap()
+                .active(&app_id, Instant::now())
+        {
+            tracing::debug!(
+                app_id,
+                "Refusing an interactive screenshot right after a cancel"
+            );
+            return failed();
+        }
         let compositor = self.compositor.clone();
-        self.request(&handle, &app_id, &header, &emitter, |cancel| async move {
-            let _slot = slot;
-            if interactive {
-                super::screenshot_region::interactive_screenshot(compositor, cancel).await
-            } else {
-                take_screenshot(compositor, cancel).await
-            }
-        })
+        let cooldown = self.cooldown.clone();
+        self.request(
+            &handle,
+            &app_id.clone(),
+            &header,
+            &emitter,
+            |cancel| async move {
+                let _slot = slot;
+                if interactive {
+                    let results = super::screenshot_region::interactive_screenshot(
+                        compositor,
+                        cancel,
+                        app_id.clone(),
+                    )
+                    .await;
+                    if results.0 == RESPONSE_CANCELLED {
+                        cooldown.lock().unwrap().start(&app_id, Instant::now());
+                    }
+                    results
+                } else {
+                    take_screenshot(compositor, cancel).await
+                }
+            },
+        )
         .await
     }
 

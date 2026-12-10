@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use smithay::{
     reexports::calloop::channel::Sender,
@@ -29,6 +30,64 @@ const MAX_OUTPUT_NAME: usize = 255;
 /// Largest coordinate or size accepted from the reply, in logical pixels.
 const MAX_EXTENT: i64 = 100_000;
 
+/// How long an app that cancelled an interactive screenshot waits before it
+/// may ask again. The drag takes the pointer and keyboard from the user, so
+/// an app that opens and closes it over and over must not keep them.
+const COOLDOWN: Duration = Duration::from_secs(5);
+/// Apps remembered at once; the oldest goes first.
+const MAX_COOLDOWN_APPS: usize = 64;
+/// Longest app name shown on the overlay, in characters.
+const MAX_CAPTION_NAME: usize = 48;
+
+/// Apps that cancelled lately and until when they must wait. The empty
+/// string is every host application.
+#[derive(Default)]
+pub(super) struct Cooldown {
+    until: HashMap<String, Instant>,
+}
+
+impl Cooldown {
+    pub(super) fn active(&mut self, app_id: &str, now: Instant) -> bool {
+        self.until.retain(|_, until| *until > now);
+        self.until.contains_key(app_id)
+    }
+
+    pub(super) fn start(&mut self, app_id: &str, now: Instant) {
+        self.until.retain(|_, until| *until > now);
+        if self.until.len() >= MAX_COOLDOWN_APPS && !self.until.contains_key(app_id) {
+            if let Some(oldest) = self
+                .until
+                .iter()
+                .min_by_key(|(_, until)| **until)
+                .map(|(app, _)| app.clone())
+            {
+                self.until.remove(&oldest);
+            }
+        }
+        self.until.insert(app_id.to_string(), now + COOLDOWN);
+    }
+}
+
+/// The overlay line that says who asked: `Screenshot requested by Firefox`.
+/// The name is the desktop entry's, else the app id, else "An app", with
+/// control characters dropped and the length bounded.
+fn requested_by(name: Option<&str>, app_id: &str) -> String {
+    let clean = |text: &str| {
+        let text: String = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_CAPTION_NAME)
+            .collect();
+        text.trim().to_string()
+    };
+    let who = [name.unwrap_or_default(), app_id]
+        .into_iter()
+        .map(clean)
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| "An app".to_string());
+    format!("Screenshot requested by {who}")
+}
+
 /// How the drag ended.
 #[derive(Debug, PartialEq, Eq)]
 enum Picked {
@@ -44,9 +103,15 @@ enum Picked {
 pub(super) async fn interactive_screenshot(
     compositor: Sender<ScreencastEvent>,
     cancel: Arc<Cancel>,
+    app_id: String,
 ) -> Results {
+    let caption = blocking::unblock(move || {
+        let name = super::app_info::AppDirectory::new(0).name_of(&app_id);
+        requested_by(name.as_deref(), &app_id)
+    })
+    .await;
     let line = match pick_reply(compositor.clone(), &cancel, |stream| {
-        ScreenshotRequest::PickRegion { stream }
+        ScreenshotRequest::PickRegion { stream, caption }
     })
     .await
     {
