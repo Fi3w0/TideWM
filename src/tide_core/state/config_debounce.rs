@@ -107,7 +107,7 @@ mod tests {
         // 1. A burst of events 100ms apart is one reload, after the last.
         let before = state.last_config_reload;
         state.note_config_event();
-        run_for(&mut event_loop, &mut state, Duration::from_millis(100));
+        run_for(&mut event_loop, &mut state, Duration::from_millis(40));
         assert_eq!(state.last_config_reload, before, "reloaded mid-burst");
         state.note_config_event();
         let second_event = state.last_config_event;
@@ -138,6 +138,25 @@ mod tests {
         assert!(
             state.last_config_reload > explicit,
             "the new event was lost"
+        );
+
+        // 4. A failed explicit reload (`load-config-file` of a broken file)
+        // applied nothing, so it must not cancel the pending watcher reload.
+        let broken = std::env::temp_dir().join(format!(
+            "tidewm-debounce-broken-{}.wave",
+            std::process::id()
+        ));
+        std::fs::write(&broken, "gaps = {\n").unwrap();
+        let settled = state.last_config_reload;
+        state.note_config_event();
+        let result = state.load_config_file(broken.to_str().unwrap());
+        std::fs::remove_file(&broken).unwrap();
+        assert!(result.is_err(), "the broken file must fail to load");
+        assert_eq!(state.last_config_reload, settled, "a failure stamped");
+        run_for(&mut event_loop, &mut state, settle);
+        assert!(
+            state.last_config_reload > settled,
+            "the failed reload swallowed the watcher reload"
         );
     }
 }
