@@ -1,5 +1,11 @@
 use super::*;
 
+#[path = "ocean_nav.rs"]
+mod ocean_nav;
+use super::values::set_f64_clamped;
+use ocean_nav::apply_nav_key;
+pub use ocean_nav::OceanNavConfig;
+
 /// Which tiling geometry a workspace uses (see `layout::Layouts::layout`).
 /// Not `Deserialize` -- like `Action`, this is resolved from the same
 /// string syntax binds/the `default_layout` config key use (see
@@ -668,9 +674,11 @@ pub struct OceanConfig {
     pub zoom_step: f64,
     /// Zero makes keyboard/bookmark camera movement immediate.
     pub camera_animation_ms: u64,
-    /// Screen-pixel arc applied perpendicular to an animated camera move.
-    /// Zero keeps a straight path.
+    /// Retired with the fixed-duration camera tween: accepted so old configs
+    /// load, and ignored.
     pub camera_sway: f64,
+    /// Camera speed, momentum, gestures, edge panning and framing.
+    pub nav: OceanNavConfig,
     /// World-anchored reference field behind windows. This can be disabled
     /// independently from camera movement, zoom, depth, and water effects.
     pub canvas_guides: bool,
@@ -696,11 +704,12 @@ impl Default for OceanConfig {
             depth_enabled: true,
             zoom_enabled: true,
             modifier_zoom: true,
-            min_zoom: 0.25,
-            max_zoom: 2.0,
+            min_zoom: 0.1,
+            max_zoom: 4.0,
             zoom_step: 1.2,
             camera_animation_ms: 260,
             camera_sway: 18.0,
+            nav: OceanNavConfig::default(),
             canvas_guides: true,
             canvas_grid_size: 240,
             canvas_grid_alpha: 0.10,
@@ -1516,7 +1525,15 @@ pub(super) fn apply_ocean_block(cfg: &mut OceanConfig, body: &[waves::Entry]) {
     for (entry, _source) in warnings::located(body) {
         match entry {
             waves::Entry::Assign(key, value) => {
+                if apply_nav_key(&mut cfg.nav, key, value) {
+                    continue;
+                }
                 warnings::match_names!(key.as_str(), "key", "ocean", {
+                    // Handled by `apply_nav_key` above; listed so a typo of
+                    // one of them still gets a did-you-mean suggestion.
+                    "camera_speed" | "drift" | "scroll_pan" | "touchpad_pan_speed"
+                    | "swipe_pan_fingers" | "pinch_zoom" | "modifier_drag_pans" | "edge_pan"
+                    | "edge_pan_zone" | "edge_pan_speed" | "fit_padding" => {},
                     "shared_canvas" => {
                         set_bool(&mut cfg.shared_canvas, "ocean.shared_canvas", value)
                     },
@@ -1569,17 +1586,11 @@ pub(super) fn apply_ocean_block(cfg: &mut OceanConfig, body: &[waves::Entry]) {
                     "modifier_zoom" => {
                         set_bool(&mut cfg.modifier_zoom, "ocean.modifier_zoom", value)
                     },
-                    "min_zoom" => match value.parse::<f64>() {
-                        Ok(value) if value.is_finite() && (0.05..=8.0).contains(&value) => {
-                            cfg.min_zoom = value
-                        }
-                        _ => tracing::warn!(value, "Expected ocean.min_zoom from 0.05 to 8.0, ignoring"),
+                    "min_zoom" => {
+                        set_f64_clamped(&mut cfg.min_zoom, "ocean.min_zoom", value, 0.05, 8.0)
                     },
-                    "max_zoom" => match value.parse::<f64>() {
-                        Ok(value) if value.is_finite() && (0.05..=8.0).contains(&value) => {
-                            cfg.max_zoom = value
-                        }
-                        _ => tracing::warn!(value, "Expected ocean.max_zoom from 0.05 to 8.0, ignoring"),
+                    "max_zoom" => {
+                        set_f64_clamped(&mut cfg.max_zoom, "ocean.max_zoom", value, 0.05, 8.0)
                     },
                     "zoom_step" => match value.parse::<f64>() {
                         Ok(value) if value.is_finite() && (1.01..=3.0).contains(&value) => {

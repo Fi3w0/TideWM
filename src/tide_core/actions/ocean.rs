@@ -130,7 +130,9 @@ impl Tide {
         let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size) else {
             return;
         };
-        let current = self.spatial.ocean.camera(&output.name()).zoom;
+        self.spatial.ocean.ensure_camera(&output.name());
+        // From where the camera is heading, so held keys keep adding steps.
+        let current = self.spatial.ocean.camera_target(&output.name()).zoom;
         let target = match step {
             OceanZoomStep::In => current * self.config.ocean.zoom_step,
             OceanZoomStep::Out => current / self.config.ocean.zoom_step,

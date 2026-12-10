@@ -24,6 +24,15 @@ use crate::{
     placement::{PlacedWindow, PlacementKind},
 };
 
+#[path = "ocean_camera_ops.rs"]
+mod camera_ops;
+#[path = "ocean_chase.rs"]
+pub(crate) mod chase;
+#[path = "ocean_framing.rs"]
+pub(crate) mod framing;
+
+use chase::{AnchoredZoom, CameraFeel, OceanCameraMotion};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct OceanPoint {
     pub x: f64,
@@ -53,94 +62,6 @@ impl Default for OceanCamera {
             origin: OceanPoint::default(),
             zoom: 1.0,
         }
-    }
-}
-
-struct OceanCameraMotion {
-    from: OceanCamera,
-    to: OceanCamera,
-    started: Instant,
-    duration: Duration,
-    sway_screen: f64,
-    /// When set, this motion is an anchored zoom: the world point under
-    /// `viewport_anchor` stays fixed for *every* sample, not just at the
-    /// endpoints. `origin` is derived from the interpolated zoom via the
-    /// anchor rather than interpolated independently -- interpolating
-    /// origin linearly while zoom interpolates geometrically makes the
-    /// anchor drift toward smaller world coordinates mid-flight (AM >= GM
-    /// on the inverse zooms), and a wheel event sampled mid-animation
-    /// bakes that transient bias into the next motion's endpoints,
-    /// accumulating drift on every rapid zoom step.
-    anchored: Option<AnchoredZoom>,
-}
-
-/// The anchor invariant an anchored zoom motion must preserve at all times:
-/// `origin + viewport_anchor / zoom == world_anchor`.
-struct AnchoredZoom {
-    world_anchor: OceanPoint,
-    viewport_anchor: Point<f64, Logical>,
-}
-
-impl OceanCameraMotion {
-    fn sample(&self) -> OceanCamera {
-        if self.duration.is_zero() {
-            return self.to;
-        }
-        let linear =
-            (self.started.elapsed().as_secs_f64() / self.duration.as_secs_f64()).clamp(0.0, 1.0);
-        let eased = linear * linear * (3.0 - 2.0 * linear);
-        let zoom = if self.from.zoom > 0.0 && self.to.zoom > 0.0 {
-            self.from.zoom * (self.to.zoom / self.from.zoom).powf(eased)
-        } else {
-            self.to.zoom
-        };
-        if let Some(anchored) = &self.anchored {
-            return self.sample_anchored(zoom, anchored);
-        }
-        let dx = self.to.origin.x - self.from.origin.x;
-        let dy = self.to.origin.y - self.from.origin.y;
-        let distance = dx.hypot(dy);
-        let arc = if distance > f64::EPSILON {
-            (std::f64::consts::PI * linear).sin() * self.sway_screen / zoom.max(0.05)
-        } else {
-            0.0
-        };
-        let normal_x = if distance > f64::EPSILON {
-            -dy / distance
-        } else {
-            0.0
-        };
-        let normal_y = if distance > f64::EPSILON {
-            dx / distance
-        } else {
-            0.0
-        };
-        OceanCamera {
-            origin: OceanPoint {
-                x: self.from.origin.x + dx * eased + normal_x * arc,
-                y: self.from.origin.y + dy * eased + normal_y * arc,
-            },
-            zoom,
-        }
-    }
-
-    /// The anchored-zoom variant of `sample`: zoom interpolates exactly as
-    /// above, but the origin is *derived* from the anchor invariant instead
-    /// of interpolated, so the world point under the viewport anchor never
-    /// drifts mid-flight. See `AnchoredZoom`'s doc comment for why this
-    /// matters when rapid wheel events retarget an in-flight motion.
-    fn sample_anchored(&self, zoom: f64, anchored: &AnchoredZoom) -> OceanCamera {
-        OceanCamera {
-            origin: OceanPoint {
-                x: anchored.world_anchor.x - anchored.viewport_anchor.x / zoom,
-                y: anchored.world_anchor.y - anchored.viewport_anchor.y / zoom,
-            },
-            zoom,
-        }
-    }
-
-    fn active(&self) -> bool {
-        self.started.elapsed() < self.duration
     }
 }
 
@@ -204,6 +125,8 @@ pub struct OceanSpace {
     reefs: Vec<OceanReef>,
     cameras: HashMap<String, OceanCamera>,
     camera_motions: HashMap<String, OceanCameraMotion>,
+    /// How camera moves ease (see `chase`); set from the Ocean config.
+    feel: CameraFeel,
     /// Monotonic invalidation marker for consumers caching visible camera
     /// contents. Animation progress is tracked separately because it does
     /// not mutate this value each frame.
@@ -325,6 +248,7 @@ impl OceanSpace {
             reefs,
             cameras: HashMap::new(),
             camera_motions: HashMap::new(),
+            feel: CameraFeel::from_config(config),
             camera_revision: 0,
             bookmarks,
             runtime_bookmarks: HashSet::new(),
@@ -434,30 +358,27 @@ impl OceanSpace {
         })
     }
 
+    /// Points `output`'s camera at `target`. `duration` only says whether to
+    /// animate (zero jumps); the pace is the configured chase rate, so a
+    /// retarget in flight continues from the sampled camera and never
+    /// restarts. `anchored` keeps one world point fixed under a viewport
+    /// point for the whole approach (zoom around the pointer).
     fn set_camera(
         &mut self,
         output: &str,
         target: OceanCamera,
         duration: Duration,
-        sway_screen: f64,
         anchored: Option<AnchoredZoom>,
     ) {
         self.camera_revision = self.camera_revision.wrapping_add(1);
         let current = self.ensure_camera(output);
         self.cameras.insert(output.to_string(), target);
-        if duration.is_zero() || current == target {
+        if duration.is_zero() || !self.feel.animate || current == target {
             self.camera_motions.remove(output);
         } else {
             self.camera_motions.insert(
                 output.to_string(),
-                OceanCameraMotion {
-                    from: current,
-                    to: target,
-                    started: Instant::now(),
-                    duration,
-                    sway_screen,
-                    anchored,
-                },
+                OceanCameraMotion::chase(current, target, Instant::now(), self.feel.rate, anchored),
             );
         }
     }
@@ -476,7 +397,21 @@ impl OceanSpace {
     /// motion's target, so removing a finished record preserves the sampled
     /// camera while keeping the auxiliary map bounded to active work.
     pub fn prune_completed_camera_motions(&mut self) {
-        self.camera_motions.retain(|_, motion| motion.active());
+        let finished: Vec<String> = self
+            .camera_motions
+            .iter()
+            .filter(|(_, motion)| !motion.active())
+            .map(|(output, _)| output.clone())
+            .collect();
+        for output in finished {
+            if let Some(motion) = self.camera_motions.remove(&output) {
+                // A glide stops short of its nominal target; keep where it
+                // actually came to rest.
+                if motion.glide {
+                    self.cameras.insert(output, motion.sample());
+                }
+            }
+        }
     }
 
     pub fn camera_revision(&self) -> u64 {
@@ -499,28 +434,31 @@ impl OceanSpace {
                 zoom: current.zoom,
             },
             Duration::ZERO,
-            0.0,
             None,
         );
     }
 
+    /// Moves the camera target by `(dx, dy)` world pixels from where it is
+    /// already heading, so repeated calls add up instead of replacing each
+    /// other. `_sway_screen` is retired with the fixed-duration tween and is
+    /// kept only so callers stay unchanged.
     pub fn animate_pan(
         &mut self,
         output: &str,
         dx: f64,
         dy: f64,
         duration: Duration,
-        sway_screen: f64,
+        _sway_screen: f64,
     ) {
-        let current = self.ensure_camera(output);
+        self.ensure_camera(output);
+        let target = self.camera_target(output);
         self.set_camera(
             output,
             OceanCamera {
-                origin: current.origin.translated(dx, dy),
-                zoom: current.zoom,
+                origin: target.origin.translated(dx, dy),
+                zoom: target.zoom,
             },
             duration,
-            sway_screen,
             None,
         );
     }
@@ -552,20 +490,20 @@ impl OceanSpace {
         output: &str,
         name: &str,
         duration: Duration,
-        sway_screen: f64,
+        _sway_screen: f64,
     ) -> bool {
         let Some(origin) = self.bookmarks.get(name).copied() else {
             return false;
         };
-        let current = self.ensure_camera(output);
+        self.ensure_camera(output);
+        let target = self.camera_target(output);
         self.set_camera(
             output,
             OceanCamera {
                 origin,
-                zoom: current.zoom,
+                zoom: target.zoom,
             },
             duration,
-            sway_screen,
             None,
         );
         true
@@ -580,17 +518,17 @@ impl OceanSpace {
         output: &str,
         origin: OceanPoint,
         duration: Duration,
-        sway_screen: f64,
+        _sway_screen: f64,
     ) {
-        let current = self.ensure_camera(output);
+        self.ensure_camera(output);
+        let target = self.camera_target(output);
         self.set_camera(
             output,
             OceanCamera {
                 origin,
-                zoom: current.zoom,
+                zoom: target.zoom,
             },
             duration,
-            sway_screen,
             None,
         );
     }
@@ -622,7 +560,6 @@ impl OceanSpace {
                 zoom: target_zoom,
             },
             duration,
-            0.0,
             Some(anchored),
         );
     }
@@ -633,9 +570,10 @@ impl OceanSpace {
         viewport: Size<i32, Logical>,
         rect: Rectangle<i32, Logical>,
         duration: Duration,
-        sway_screen: f64,
+        _sway_screen: f64,
     ) {
-        let current = self.ensure_camera(output);
+        self.ensure_camera(output);
+        let current = self.camera_target(output);
         let visible_world_w = viewport.w as f64 / current.zoom;
         let visible_world_h = viewport.h as f64 / current.zoom;
         let center: Point<f64, Logical> = Point::from((
@@ -652,7 +590,6 @@ impl OceanSpace {
                 zoom: current.zoom,
             },
             duration,
-            sway_screen,
             None,
         );
     }
@@ -705,7 +642,6 @@ impl OceanSpace {
                 zoom: current.zoom,
             },
             motion.0,
-            motion.1,
             None,
         );
         true
@@ -2510,21 +2446,19 @@ mod tests {
                 zoom: 1.0,
             },
             Duration::from_secs(1),
-            0.0,
             None,
         );
         assert!(ocean.has_active_camera_motion());
         assert!(ocean.has_active_camera_motion_on("moving"));
         assert!(!ocean.has_active_camera_motion_on("idle"));
+        let settle = ocean.camera_motions.get("moving").unwrap().settle_time();
         ocean.camera_motions.get_mut("moving").unwrap().started =
-            Instant::now() - Duration::from_secs(2);
+            Instant::now() - settle - Duration::from_secs(1);
         assert!(!ocean.has_active_camera_motion_on("moving"));
         ocean.prune_completed_camera_motions();
         assert!(ocean.camera_motions.is_empty());
-        assert_eq!(
-            ocean.camera("moving").origin,
-            OceanPoint { x: 300.0, y: 40.0 }
-        );
+        let camera = ocean.camera("moving");
+        assert!((camera.origin.x - 300.0).abs() < 1e-9 && (camera.origin.y - 40.0).abs() < 1e-9);
     }
 
     #[test]
@@ -2799,7 +2733,8 @@ mod tests {
     fn completed_camera_motion_prunes_without_changing_the_target_camera() {
         let mut ocean = OceanSpace::from_config(&OceanConfig::default());
         ocean.animate_pan("main", 80.0, 40.0, Duration::from_millis(1), 0.0);
-        ocean.camera_motions.get_mut("main").unwrap().started -= Duration::from_millis(2);
+        let settle = ocean.camera_motions.get("main").unwrap().settle_time();
+        ocean.camera_motions.get_mut("main").unwrap().started -= settle + Duration::from_millis(2);
         let completed = ocean.camera("main");
 
         ocean.prune_completed_camera_motions();
@@ -2810,15 +2745,11 @@ mod tests {
 
     #[test]
     fn zoom_motion_keeps_the_anchor_invariant_mid_animation() {
-        // The regression this guards: interpolating origin linearly while
-        // zoom interpolates geometrically makes the world point under the
-        // viewport anchor drift toward smaller world coordinates mid-
-        // flight (AM >= GM on the inverse zooms). A rapid wheel event that
-        // samples the camera mid-animation would bake that transient bias
-        // into the next motion's endpoints, accumulating drift. The
-        // anchored-zoom motion derives origin from the anchor + interpolated
-        // zoom, so the invariant holds at every instant, not just at t=0
-        // and t=duration.
+        // Interpolating origin linearly while zoom eases on a log scale makes
+        // the world point under the anchor drift mid-flight, and a wheel
+        // event sampled mid-animation would bake that bias into the next
+        // target. The anchored motion derives origin from the anchor and
+        // the sampled zoom, so the invariant holds at every instant.
         let mut ocean = OceanSpace::from_config(&OceanConfig::default());
         ocean.pan("main", 100.0, 200.0);
         let anchor = Point::from((400.0, 300.0));
@@ -2828,15 +2759,11 @@ mod tests {
             x: start.origin.x + anchor.x / start.zoom,
             y: start.origin.y + anchor.y / start.zoom,
         };
-        // Sample the in-flight motion at several instants directly from the
-        // motion state (no sleeping -- deterministic by constructing the
-        // motion and advancing its clock via the private fields).
-        let Some(motion) = ocean.camera_motions.get_mut("main") else {
+        let Some(motion) = ocean.camera_motions.get("main").copied() else {
             panic!("zoom_at with a non-zero duration must create a motion");
         };
-        for fraction in [0.1, 0.25, 0.5, 0.75, 0.9] {
-            motion.started = Instant::now() - Duration::from_secs_f64(1.0 * fraction);
-            let sampled = motion.sample();
+        for millis in [10u64, 40, 90, 160, 300, 600] {
+            let sampled = motion.sample_at(motion.started + Duration::from_millis(millis));
             let under = OceanPoint {
                 x: sampled.origin.x + anchor.x / sampled.zoom,
                 y: sampled.origin.y + anchor.y / sampled.zoom,
@@ -2844,7 +2771,7 @@ mod tests {
             assert!(
                 (under.x - world_under_anchor.x).abs() < 1e-9
                     && (under.y - world_under_anchor.y).abs() < 1e-9,
-                "anchor drifted mid-animation at t={fraction}: \
+                "anchor drifted mid-animation at {millis} ms: \
                  expected {world_under_anchor:?}, got {under:?}"
             );
         }

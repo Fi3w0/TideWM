@@ -27,6 +27,8 @@ mod ipc_snapshots;
 pub(crate) mod layout;
 pub(crate) mod media_activity;
 pub(crate) mod ocean;
+pub(crate) mod ocean_edge_pan;
+pub(crate) mod ocean_momentum;
 mod ocean_view;
 pub(crate) mod output_defaults;
 pub(crate) mod output_layout;

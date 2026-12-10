@@ -181,16 +181,20 @@ mode nav {
 
 # ~~~~~~~~~~~~~~~~~ ocean's camera ~~~~~~~~~~~~~~~~~
 
-# Off by default: these chords are ones apps use themselves (Ctrl+arrows
-# is word-jump in every editor), and the actions only do anything once
-# engine = ocean in config.wave anyway. Uncomment when you switch.
-# bind Ctrl+Left { ocean-pan-left }
-# bind Ctrl+Right { ocean-pan-right }
-# bind Ctrl+Up { ocean-pan-up }
-# bind Ctrl+Down { ocean-pan-down }
-# bind Ctrl+I { ocean-zoom-in }
-# bind Ctrl+O { ocean-zoom-out }
-# bind Ctrl+0 { ocean-zoom-reset }
+# These only do anything with engine = ocean. They use $mod+Alt so they
+# never take a chord an app or another bind uses. With the mouse, $mod+drag
+# pans the canvas and $mod+wheel zooms; on a touchpad, 3-finger swipe and
+# two-finger scroll pan and pinch zooms (see `ocean { }` in the docs).
+bind $mod+Alt+Left  { ocean-pan-left }
+bind $mod+Alt+Right  { ocean-pan-right }
+bind $mod+Alt+Up  { ocean-pan-up }
+bind $mod+Alt+Down  { ocean-pan-down }
+bind $mod+Alt+Equal  { ocean-zoom-in }
+bind $mod+Alt+Minus  { ocean-zoom-out }
+bind $mod+Alt+0  { ocean-zoom-reset }
+bind $mod+Alt+A  { ocean-fit-all }
+bind $mod+Alt+F  { ocean-frame-window }
+bind $mod+Alt+C  { ocean-center-focused }
 # bind $mod+Ctrl+D  { sink-window }
 # bind $mod+Ctrl+Shift+D  { ocean-dredge-window }
 # bind $mod+Ctrl+Shift+U  { ocean-surface-window }

@@ -59,6 +59,8 @@ fn parse_action_accepts_every_simple_name() {
         ("move-to-scratchpad", "MoveToScratchpad(None)"),
         ("ocean-center-focused", "OceanCenterFocused"),
         ("ocean-dredge-window", "OceanDredgeWindow"),
+        ("ocean-fit-all", "OceanFitAll"),
+        ("ocean-frame-window", "OceanFrameWindow"),
         ("ocean-pan-down", "OceanPan(Down)"),
         ("ocean-pan-left", "OceanPan(Left)"),
         ("ocean-pan-right", "OceanPan(Right)"),
