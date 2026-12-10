@@ -44,3 +44,41 @@ impl Tide {
         false
     }
 }
+
+impl Tide {
+    /// The pointer modifier and a left press pan the canvas wherever the
+    /// pointer is, windows included (`ocean { modifier_drag_pans }`). With
+    /// Shift also held the press is left to the window move instead.
+    pub(super) fn try_modifier_canvas_pan(
+        &mut self,
+        pointer: &PointerHandle<Tide>,
+        button: u32,
+        serial: Serial,
+    ) -> bool {
+        let modifier = self.config.pointer_modifier;
+        let held = self.held_modifiers();
+        if !self.ocean_navigation_enabled()
+            || !self.config.ocean.nav.modifier_drag_pans
+            || button != super::BTN_LEFT
+            || !modifier.is_held_by(held)
+            || (held.shift && !modifier.shift)
+        {
+            return false;
+        }
+        let Some(output) = self.output_for_point(pointer.current_location()) else {
+            return false;
+        };
+        let start_data = PointerGrabStartData {
+            focus: None,
+            button,
+            location: pointer.current_location(),
+        };
+        pointer.set_grab(
+            self,
+            OceanPanGrab::start(start_data, output.name()),
+            serial,
+            Focus::Clear,
+        );
+        true
+    }
+}

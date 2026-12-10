@@ -591,6 +591,9 @@ impl Tide {
         self.spatial
             .ocean
             .set_shared_canvas(self.config.ocean.shared_canvas);
+        self.spatial
+            .ocean
+            .set_camera_feel(&self.config.ocean, self.config.animations.enabled);
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         let Some(seed_output) = outputs.first() else {
             return;
@@ -1167,7 +1170,7 @@ impl Tide {
         focused: &WlSurface,
         output: &Output,
         direction: Direction,
-    ) -> Option<(Window, Rectangle<i32, Logical>, bool)> {
+    ) -> Option<(Window, Rectangle<i32, Logical>)> {
         let output_geo = self.space.output_geometry(output)?;
         let visible = self.render_placements(output)?;
         let layouts = self
@@ -1214,10 +1217,6 @@ impl Tide {
                 Some((window.clone(), *rect, score))
             })
             .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))?;
-        let surface = window.toplevel()?.wl_surface();
-        let already_visible = visible
-            .iter()
-            .any(|placement| placement.surface() == Some(surface));
-        Some((window, rect, already_visible))
+        Some((window, rect))
     }
 }
