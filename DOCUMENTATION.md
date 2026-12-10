@@ -1828,91 +1828,89 @@ Porting a Hyprland `screen_shader` usually means deleting its `precision` line a
 
 ##### Shader presets (experimental)
 
-A few ready-made window shaders ship with TideWM so you can play with glass-like materials without writing GLSL. They are experimental: the look, the parameters and the names may change, and they are separate from the water glass and frost. Nothing uses them until you turn on `shaders { enabled = true }` and assign one with `rule { shader = <name> }` (see above). They cost more GPU than `glass = frost`: each stage is one more pass over the window's backdrop, and a window with an effect keeps its backdrop captured. The blur presets set `render_scale = 4`, so their passes run at a quarter of the window's size (which also keeps the blur smooth); `prism` keeps the default half size. Measure with `tidectl perf` before leaving one on every window.
+A few ready-made window shaders ship with TideWM so you can play with glass-like materials without writing GLSL. They are experimental: the look, the parameters and the names may change, and they are separate from the water glass and frost. Nothing uses them until you turn on `shaders { enabled = true }` and assign one with `rule { shader = <name> }` (see above). They cost more GPU than `glass = frost`: each stage is one more pass over the window's backdrop, and a window with an effect keeps its backdrop captured. The blur presets run their passes at half the window's size (`tinted-frost` at a third), and the blur is a smooth Gaussian whose taps sit a texel apart, so it shows no streaks or ghosted lines. A quarter-size capture (`render_scale = 4`) can skip thin lines in the backdrop, which is why the presets stay at 2 or 3. Measure with `tidectl perf` before leaving one on every window.
 
-The files are embedded in the binary, so nothing needs copying: `file = "preset:acrylic.frag"` names a file shipped in `share/shaders/` (`acrylic`, `blur-h`, `blur-v`, `crt`, `edge-mix`, `gradient-tint`, `grayscale`, `prism`, `template`, `tint`; the `.frag` is optional). Embedded files are not watched for edits. To change one, copy it next to your config, or use `tidectl shader new` (below).
+The files are embedded in the binary, so nothing needs copying: `file = "preset:acrylic.frag"` names a file shipped in `share/shaders/` (`acrylic`, `blur-h`, `blur-v`, `crt`, `edge-mix`, `gauss-h`, `gauss-v`, `gradient-tint`, `grayscale`, `prism`, `template`, `tint`; the `.frag` is optional). Embedded files are not watched for edits. To change one, copy it next to your config, or use `tidectl shader new` (below).
 
 Paste one block into `config.wave`, together with `shaders { enabled = true }` and a rule:
 
-**`acrylic`**. A frosted, slightly tinted pane with fine grain, like acrylic material. Three stages, so it costs the most. `tint_strength` (0 to 1) and `tint_color` set the tint, `saturation` boosts (above 1) or drains (below 1) the blurred colors, and `grain` (0 to 0.2) is the noise strength. `radius` in the two blur stages sets how soft the blur is.
+**`acrylic`**. A light, soft blur with a faint neutral tint and fine grain, so the desktop stays easy to see through it. `tint_strength` (0 to 1) and `tint_color` set the tint, `saturation` boosts (above 1) or drains (below 1) the blurred colors, and `grain` (0 to 0.2) is the noise strength. `sigma` in the two blur stages (0.5 to 3, in texels of the stage texture) sets how soft the blur is. Three stages.
 
 ```wave
 shader acrylic {
-    render_scale = 4
     stage {
-        file = "preset:blur-h.frag"
+        file = "preset:gauss-h.frag"
         params {
-            radius = 3
+            sigma = 2.0
         }
     }
     stage {
-        file = "preset:blur-v.frag"
+        file = "preset:gauss-v.frag"
         params {
-            radius = 3
+            sigma = 2.0
         }
     }
     stage {
         file = "preset:acrylic.frag"
         params {
-            tint_color = "#1B2433"
-            tint_strength = 0.25
-            saturation = 1.25
-            grain = 0.04
+            tint_color = "#20262E"
+            tint_strength = 0.10
+            saturation = 1.15
+            grain = 0.03
         }
     }
 }
 ```
 
-**`tinted-frost`**. The same blur as `acrylic`, pulled toward one color. `strength` (0 to 1) and `tint_color`. Three stages.
+**`tinted-frost`**. A stronger frosted blur (a third-size capture) pulled toward one color, still translucent. `strength` (0 to 1) and `tint_color`. Three stages.
 
 ```wave
 shader tinted-frost {
-    render_scale = 4
+    render_scale = 3
     stage {
-        file = "preset:blur-h.frag"
+        file = "preset:gauss-h.frag"
         params {
-            radius = 3
+            sigma = 2.5
         }
     }
     stage {
-        file = "preset:blur-v.frag"
+        file = "preset:gauss-v.frag"
         params {
-            radius = 3
+            sigma = 2.5
         }
     }
     stage {
         file = "preset:tint.frag"
         params {
-            strength = 0.3
-            tint_color = "#88CCFF"
+            strength = 0.28
+            tint_color = "#6FD6C0"
         }
     }
 }
 ```
 
-**`gradient-tint`**. A light blur under a color that fades from `top_color` to `bottom_color`. `strength` (0 to 1) scales the wash, `angle` turns it (0 runs top to bottom, 90 left to right), and each color's alpha weights its end. Three stages.
+**`gradient-tint`**. An almost sharp backdrop under a color that fades from `top_color` to `bottom_color`. `strength` (0 to 1) scales the wash, `angle` turns it (0 runs top to bottom, 90 left to right), and each color's alpha weights its end. Three stages.
 
 ```wave
 shader gradient-tint {
-    render_scale = 4
     stage {
-        file = "preset:blur-h.frag"
+        file = "preset:gauss-h.frag"
         params {
-            radius = 2
+            sigma = 1.0
         }
     }
     stage {
-        file = "preset:blur-v.frag"
+        file = "preset:gauss-v.frag"
         params {
-            radius = 2
+            sigma = 1.0
         }
     }
     stage {
         file = "preset:gradient-tint.frag"
         params {
-            top_color = "#5AA9FF"
-            bottom_color = "#B86CFF"
-            strength = 0.35
+            top_color = "#FF5FA8"
+            bottom_color = "#3F8CFF"
+            strength = 0.34
             angle = 0
         }
     }
