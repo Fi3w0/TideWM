@@ -44,6 +44,7 @@ mod lid;
 mod lua_session;
 mod lua_timers;
 mod ocean;
+pub(crate) mod ocean_nav;
 mod output_config;
 pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
 pub(crate) mod output_heads;
@@ -1100,6 +1101,17 @@ pub(crate) enum CompositorGesture {
     },
     Pinch {
         scale: f64,
+    },
+    /// A swipe that pans the Ocean canvas (`ocean { swipe_pan_fingers }`),
+    /// with the motion samples that give its release a glide.
+    CanvasPan {
+        output: String,
+        tracker: crate::tide_core::ocean_momentum::PanTracker,
+    },
+    /// A pinch that zooms the Ocean canvas around the pointer.
+    CanvasPinch {
+        output: String,
+        start_zoom: f64,
     },
     /// `pointer_modifier` + `modifier_pan_fingers` touchpad swipe: a real
     /// `PointerGrab` (the same types the mouse move/pan path uses) is

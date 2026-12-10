@@ -178,6 +178,9 @@ impl Tide {
             // state, which can include latched, locked, or stale host
             // state. TileMoveGrab retains pointer motion internally and
             // must not re-lock the pointer from its button callback.
+            if self.try_modifier_canvas_pan(&pointer, button, serial) {
+                return;
+            }
             let modifier_drag = self
                 .config
                 .pointer_modifier

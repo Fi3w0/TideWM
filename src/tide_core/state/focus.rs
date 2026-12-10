@@ -149,6 +149,8 @@ pub(crate) struct InputState {
     /// Active compositor-consumed touchpad gesture. `None` means gesture
     /// events continue through the ordinary client protocol path.
     pub(crate) compositor_gesture: Option<CompositorGesture>,
+    /// Ocean canvas navigation in flight: scroll pans, edge pans, drag origin.
+    pub(crate) ocean_nav: crate::state::ocean_nav::OceanNavState,
     /// Mouse presses consumed by compositor-owned modal UI whose matching
     /// release must not be delivered to a client after that UI closes and
     /// pointer focus is restored. Entries are button codes, not device-
@@ -1867,14 +1869,10 @@ impl Tide {
                         self.config.bsp_split_bias,
                     ),
                 ) {
+                    // A window that is already fully on screen stays put;
+                    // only a clipped or hidden one moves the camera.
                     if !self.spatial.ocean.is_screen_pinned(&target) {
-                        self.spatial.ocean.center_on_rect(
-                            &output.name(),
-                            viewport,
-                            rect,
-                            Duration::from_millis(self.config.ocean.camera_animation_ms),
-                            self.config.ocean.camera_sway,
-                        );
+                        self.ocean_reveal_rect(&output.name(), viewport, rect);
                     }
                 }
             }
@@ -2228,8 +2226,7 @@ impl Tide {
             let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size) else {
                 return;
             };
-            let Some((next, target_rect, already_visible)) =
-                self.ocean_focus_target(&focused, &output, direction)
+            let Some((next, target_rect)) = self.ocean_focus_target(&focused, &output, direction)
             else {
                 return;
             };
@@ -2237,15 +2234,10 @@ impl Tide {
                 return;
             };
 
-            if !already_visible {
-                self.spatial.ocean.center_on_rect(
-                    &output.name(),
-                    viewport,
-                    target_rect,
-                    Duration::from_millis(self.config.ocean.camera_animation_ms),
-                    self.config.ocean.camera_sway,
-                );
-                self.request_redraw();
+            // Only a window that is not fully on screen moves the camera:
+            // a partly clipped one scrolls into view, a hidden one is centred.
+            if !self.spatial.ocean.is_screen_pinned(&next_surface) {
+                self.ocean_reveal_rect(&output.name(), viewport, target_rect);
             }
             if !self.spatial_is_tiled(&next_surface) {
                 self.space.raise_element(&next, false);

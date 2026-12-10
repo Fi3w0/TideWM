@@ -2,6 +2,7 @@
 
 mod axis;
 mod button;
+mod canvas_nav;
 mod canvas_pan;
 mod cooldown;
 mod device_config;
