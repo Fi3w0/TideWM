@@ -28,22 +28,14 @@ impl Tide {
         true
     }
 
-    /// Applies `change` to the window with numeric id `window`, or to the
-    /// focused window when `None`. Setting or toggling on the focused window
-    /// is refused: focus clears urgency, so the mark could not last.
+    /// Applies `change` to `surface`. Setting or toggling on the focused
+    /// window is refused: focus clears urgency, so the mark could not last.
     pub(crate) fn change_urgency(
         &mut self,
         change: UrgentChange,
-        window: Option<u64>,
+        surface: &WlSurface,
     ) -> Result<(), String> {
-        let surface = match window {
-            Some(id) => self
-                .window_surface_by_id(id)
-                .ok_or_else(|| format!("no live window with id {id}"))?,
-            None => self
-                .focused_window_surface()
-                .ok_or_else(|| "no focused window".to_string())?,
-        };
+        let surface = surface.clone();
         let urgent = self.urgent.contains(&surface);
         let want = match change {
             UrgentChange::Set => true,

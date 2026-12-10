@@ -1,6 +1,7 @@
 //! Compositor actions shared by keybinds and `tidectl`.
 
 mod ocean;
+mod subject;
 mod window;
 mod workspace;
 
@@ -43,11 +44,26 @@ impl Tide {
                     self.request_redraw();
                 }
             }
-            Action::CloseWindow => {
-                if let Some(surface) = self.focused_window_surface() {
-                    self.close_window_surface(&surface);
-                }
-            }
+            action @ (Action::CloseWindow
+            | Action::ToggleFloating
+            | Action::ToggleFullscreen
+            | Action::ToggleWindowedFullscreen
+            | Action::ToggleBorderFullscreen
+            | Action::TogglePin
+            | Action::ToggleOutputPin
+            | Action::TogglePseudoTile
+            | Action::ToggleFloatAmbient
+            | Action::RaiseWindow
+            | Action::LowerWindow
+            | Action::TagWindow(_)
+            | Action::UntagWindow(_)
+            | Action::MoveToScratchpad(_)
+            | Action::Ungroup
+            | Action::CenterWindow
+            | Action::MoveToWorkspace(_)
+            | Action::MoveToWorkspaceFollow(_)
+            | Action::FocusSubject) => self.run_focused_subject_action(action),
+            Action::Scoped(scoped) => self.run_scoped_action(&scoped),
             Action::FocusApp(app_id) => {
                 if let Some(surface) = self.app_activation_target(&app_id) {
                     self.activate_toplevel(&surface);
@@ -111,61 +127,10 @@ impl Tide {
                     }
                 }
             }
-            Action::ToggleFloating => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.toggle_floating(&surface);
-                }
-            }
-            Action::ToggleFullscreen => {
-                self.toggle_fullscreen();
-            }
-            Action::ToggleWindowedFullscreen => {
-                self.toggle_windowed_fullscreen();
-            }
-            Action::ToggleBorderFullscreen => {
-                self.toggle_maximize();
-            }
             Action::ResizeToMonitor => {
                 self.resize_to_monitor();
             }
-            Action::TogglePin => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.toggle_pin(&surface);
-                }
-            }
-            Action::ToggleOutputPin => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.toggle_output_pin(&surface);
-                }
-            }
-            Action::TogglePseudoTile => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.toggle_pseudo_tile(&surface);
-                }
-            }
-            Action::ToggleFloatAmbient => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.toggle_float_ambient(&surface);
-                }
-            }
             Action::ToggleFloatAnchor => self.toggle_float_anchor(),
-            Action::RaiseWindow => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.raise_window(&surface);
-                }
-            }
-            Action::LowerWindow => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.lower_window(&surface);
-                }
-            }
             Action::FocusUrgent => {
                 self.focus_urgent();
             }
@@ -177,18 +142,6 @@ impl Tide {
             Action::FocusFloating => self.focus_window_kind(true),
             Action::FocusTiling => self.focus_window_kind(false),
             Action::SwitchFocusFloatingTiling => self.switch_focus_floating_tiling(),
-            Action::TagWindow(tag) => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.tag_window(&surface, &tag);
-                }
-            }
-            Action::UntagWindow(tag) => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.untag_window(&surface, &tag);
-                }
-            }
             Action::ToggleTag(tag) => {
                 self.toggle_tag(&tag);
             }
@@ -201,12 +154,6 @@ impl Tide {
             Action::ToggleScratchpad(name) => {
                 if let Some(output) = self.primary_output() {
                     self.toggle_scratchpad(&output, name.as_deref());
-                }
-            }
-            Action::MoveToScratchpad(name) => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.move_to_scratchpad(&surface, name.as_deref());
                 }
             }
             Action::CycleFocus => {
@@ -281,15 +228,8 @@ impl Tide {
             Action::Snap(zone) => {
                 self.keyboard_snap(zone);
             }
-            Action::CenterWindow => self.center_floating_window(),
             Action::GroupDirection(direction) => {
                 self.group_direction(direction);
-            }
-            Action::Ungroup => {
-                let focused = self.focused_window_surface();
-                if let Some(surface) = focused {
-                    self.ungroup(&surface);
-                }
             }
             Action::CycleTabForward => {
                 self.cycle_tab(true);
@@ -300,8 +240,6 @@ impl Tide {
             Action::SwitchWorkspace(workspace) => self.run_switch_workspace(workspace),
             Action::WorkspaceStep(step) => self.workspace_step(step),
             Action::FocusWorkspacePrevious => self.focus_previous_workspace(),
-            Action::MoveToWorkspace(workspace) => self.run_move_to_workspace(workspace),
-            Action::MoveToWorkspaceFollow(ws) => self.run_move_to_workspace_follow(ws),
             Action::Window(action) => self.run_window_action(action),
             Action::MoveColumnToWorkspace(workspace) => {
                 let Some(workspace) = self.resolve_workspace_ref(&workspace) else {

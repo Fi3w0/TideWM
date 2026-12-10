@@ -431,7 +431,7 @@ impl Tide {
     /// while the borrowed identity strings are still alive. A closure keeps
     /// the owned app id/title (and the spawn-time snapshot) in scope without
     /// cloning them per rule, unlike returning the facts by value.
-    fn with_rule_facts<R>(
+    pub(super) fn with_rule_facts<R>(
         &self,
         surface: &WlSurface,
         on_workspace: Option<u32>,

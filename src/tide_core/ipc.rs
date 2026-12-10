@@ -1393,6 +1393,10 @@ fn handle_request(state: &mut Tide, request: Request) -> serde_json::Value {
 /// client first; other actions run synchronously in batch order. Not
 /// lock-gated on purpose: the 0600 socket means the session owner, as in niri.
 fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String> {
+    if let config::Action::Scoped(scoped) = &action {
+        return unresolved_action_target(state, &scoped.action)
+            .map_or_else(|| state.try_scoped_action(scoped), Err);
+    }
     if let Some(err) = unresolved_action_target(state, &action) {
         return Err(err);
     }

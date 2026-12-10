@@ -202,6 +202,22 @@ fn unknown_first_word_is_forwarded_as_an_action() {
 }
 
 #[test]
+fn a_scope_reaches_the_compositor_as_one_action_string() {
+    assert_eq!(
+        action_of(&["on", "app=firefox:", "close-window"]),
+        "on app=firefox: close-window"
+    );
+    assert_eq!(
+        action_of(&["on title=\"Inbox: Mail\": focus-window"]),
+        "on title=\"Inbox: Mail\": focus-window"
+    );
+    assert_eq!(
+        action_of(&["action", "on id=4: toggle-floating"]),
+        "on id=4: toggle-floating"
+    );
+}
+
+#[test]
 fn focus_window_requires_a_positive_number() {
     for words in [&["focus-window", "0"][..], &["focus-window", "abc"][..]] {
         assert!(

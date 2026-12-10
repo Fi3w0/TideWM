@@ -1759,7 +1759,7 @@ impl Tide {
     /// ownership (Classic and Scroll); `None` in Ocean or for an unowned
     /// surface. A parked group member isn't in any tree under its own
     /// surface, so the group's slot answers for it.
-    fn workspace_owner(&self, surface: &WlSurface) -> Option<(String, u32)> {
+    pub(super) fn workspace_owner(&self, surface: &WlSurface) -> Option<(String, u32)> {
         if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Workspaces {
             return None;
         }

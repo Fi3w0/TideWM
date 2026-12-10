@@ -132,6 +132,7 @@ mod hold_suffix;
 mod layer_queries;
 mod pointer_bind;
 mod wheel_bind;
+mod window_scope;
 mod workspace_actions;
 mod workspace_rules;
 #[cfg(test)]
@@ -161,6 +162,7 @@ use pointer_bind::{
 use wheel_bind::parse_wheel_bind;
 use wheel_bind::{is_wheel_combo, lower_wheel_binds, reject_wheel_bind_in_mode};
 pub use wheel_bind::{WheelBind, WheelDirection};
+pub use window_scope::{ScopeKind, ScopedAction, WindowScope};
 #[cfg(test)]
 use workspace_actions::MAX_WORKSPACE_NAME_BYTES;
 use workspace_actions::{
@@ -1579,6 +1581,8 @@ mod keybind_parse_tests;
 mod parse_helper_tests;
 #[cfg(test)]
 mod window_action_tests;
+#[cfg(test)]
+mod window_scope_tests;
 
 #[cfg(test)]
 mod tests;
