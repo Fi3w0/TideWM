@@ -3461,7 +3461,7 @@ fn a_later_shader_definition_replaces_the_earlier_one_whole() {
     // earlier, different effect around under it.
     let entries = wave_entries(
         "shader glass {\n stage {\n file = \"first.frag\"\n }\n }\n\
-             shader glass {\n scope = output\n stage {\n file = \"first.frag\"\n }\n }\n",
+             shader glass {\n scope = desktop\n stage {\n file = \"first.frag\"\n }\n }\n",
     );
     assert!(Config::from_raw(lower_entries(&entries))
         .0

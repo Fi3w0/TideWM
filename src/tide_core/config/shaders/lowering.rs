@@ -66,14 +66,38 @@ fn parse_shader_definition(
         ));
     }
     let mut definition = ShaderDefinition {
+        scope: ShaderScope::Window,
         render_scale: 2,
         source: None,
         stages: Vec::new(),
     };
+    let mut output_scope = false;
+    let mut output_matcher = None;
+    let mut output_enabled = None;
+    let mut render_scale_written = false;
     for (entry, _source) in warnings::located(body) {
         match entry {
             waves::Entry::Assign(key, value) => match (key.as_str(), value.trim()) {
-                ("scope", "window") | ("source", "backdrop") | ("invalidate", "damage-box") => {}
+                ("source", "backdrop") | ("invalidate", "damage-box") => {}
+                ("scope", "window") => output_scope = false,
+                ("scope", "output") => output_scope = true,
+                ("scope", other) => {
+                    return Err(ShaderError::new(format!(
+                        "scope = {other} is not supported, use window or output"
+                    )));
+                }
+                ("output", _) => {
+                    output_matcher = Some(valid_output_matcher(value).ok_or_else(|| {
+                        ShaderError::new(format!(
+                            "output must name a connector or monitor in at most {MAX_OUTPUT_MATCHER_BYTES} bytes"
+                        ))
+                    })?);
+                }
+                ("enabled", value) => {
+                    output_enabled = Some(parse_bool(value).ok_or_else(|| {
+                        ShaderError::new(format!("enabled must be true or false, got {value}"))
+                    })?);
+                }
                 ("source", value) if value.starts_with("shader:") => {
                     let source = value["shader:".len()..].trim().to_lowercase();
                     if !valid_ripple_preset_name(&source) {
@@ -83,13 +107,16 @@ fn parse_shader_definition(
                     }
                     definition.source = Some(source);
                 }
-                ("scope" | "source" | "invalidate", other) => {
+                ("source" | "invalidate", other) => {
                     return Err(ShaderError::new(format!(
                         "{key} = {other} is not supported yet"
                     )));
                 }
                 ("render_scale", value) => match value.parse::<i32>() {
-                    Ok(scale @ 1..=4) => definition.render_scale = scale,
+                    Ok(scale @ 1..=4) => {
+                        definition.render_scale = scale;
+                        render_scale_written = true;
+                    }
                     _ => {
                         return Err(ShaderError::new(format!(
                             "render_scale must be an integer from 1 to 4, got {value}"
@@ -99,7 +126,14 @@ fn parse_shader_definition(
                 (other, _) => {
                     return Err(ShaderError::unknown(
                         other,
-                        &["scope", "source", "invalidate", "render_scale"],
+                        &[
+                            "scope",
+                            "output",
+                            "enabled",
+                            "source",
+                            "invalidate",
+                            "render_scale",
+                        ],
                         "key",
                     ))
                 }
@@ -122,6 +156,21 @@ fn parse_shader_definition(
                 ))
             }
         }
+    }
+    if output_scope {
+        if render_scale_written {
+            return Err(ShaderError::new(
+                "render_scale does not apply to scope = output, which runs at the output's size",
+            ));
+        }
+        definition.scope = ShaderScope::Output(OutputShaderScope {
+            output: output_matcher,
+            enabled: output_enabled.unwrap_or(true),
+        });
+    } else if output_matcher.is_some() || output_enabled.is_some() {
+        return Err(ShaderError::new(
+            "`output` and `enabled` need scope = output",
+        ));
     }
     let Some(last) = definition.stages.len().checked_sub(1) else {
         return Err(ShaderError::new("needs a `stage { file = \"...\" }` block"));
@@ -284,6 +333,7 @@ fn parse_shader_stage(body: &[waves::Entry]) -> Result<ShaderStage, ShaderError>
         save,
         textures: textures.into(),
         source: None,
+        reads_clock: false,
     })
 }
 

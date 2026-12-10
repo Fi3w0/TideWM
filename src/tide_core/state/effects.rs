@@ -252,7 +252,7 @@ impl Tide {
     /// Deferred to idle: the panel reserves tiling space, so it must not
     /// appear while a frame is being assembled. A hard config error on the
     /// panel stays in front.
-    pub(super) fn queue_shader_failure(&mut self, message: String) {
+    pub(crate) fn queue_shader_failure(&mut self, message: String) {
         tracing::warn!(%message, "Custom shader unavailable");
         self.loop_handle.insert_idle(move |state| {
             if state.config_warnings.contains(&message) {

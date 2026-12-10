@@ -36,6 +36,7 @@ pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
 pub(crate) mod output_heads;
 mod output_lifecycle;
 pub(crate) mod output_modes;
+mod output_shader;
 mod overview_action;
 mod overview_cards;
 mod overview_decoration;
@@ -622,6 +623,8 @@ pub struct Tide {
     /// for focus and commit transitions.
     pub unmapped_layer_surfaces: HashSet<WlSurface>,
     pub(crate) layer_visibility: layer_visibility::LayerVisibility,
+    /// Session toggles of the `scope = output` shaders.
+    pub(crate) output_shaders: output_shader::OutputShaders,
     /// `wp_viewporter`: no handler logic of our own (`on_commit_buffer_handler`,
     /// already wired into `handlers/compositor.rs`, validates viewport state on
     /// every commit for us), but `xwayland-satellite` hard-requires the global

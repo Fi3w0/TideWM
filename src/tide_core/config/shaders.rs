@@ -1,5 +1,10 @@
 mod lowering;
 pub(super) use lowering::lower_shader_block;
+mod scope;
+pub(crate) use scope::{valid_output_matcher, MAX_OUTPUT_MATCHER_BYTES};
+pub(crate) use scope::{OutputShaderScope, ShaderScope};
+#[cfg(test)]
+mod output_scope_tests;
 
 use super::*;
 
@@ -48,6 +53,18 @@ pub struct ShaderStage {
     /// Host-wrapped GLSL once `path` passed the fragment contract. `None`
     /// before loading and after a read or contract failure.
     pub source: Option<Arc<str>>,
+    /// Whether the file reads `u_time` or `u_delta`, so its output changes
+    /// with the clock alone. Set with `source`; an output-scope effect that
+    /// reads the clock redraws its output every frame.
+    pub reads_clock: bool,
+}
+
+impl ShaderStage {
+    /// Stores a loaded file's wrapped source and what it says about the clock.
+    pub(crate) fn set_source(&mut self, wrapped: String) {
+        self.reads_clock = scope::source_reads_clock(&wrapped);
+        self.source = Some(Arc::from(wrapped));
+    }
 }
 
 /// A named custom effect (`shader "name" { }`), selected per window with
@@ -56,7 +73,10 @@ pub struct ShaderStage {
 /// the last renders offscreen; the last draws in the window's glass slot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShaderDefinition {
-    /// Processing divisor for the effect's own capture, `1..=4`.
+    /// Window effect or output post-process.
+    pub scope: ShaderScope,
+    /// Processing divisor for the effect's own capture, `1..=4`. An output
+    /// effect always runs at the output's own size and keeps the default.
     pub render_scale: i32,
     /// `source = "shader:<name>"`: another definition whose output stands in
     /// for the backdrop. Its stages are spliced in front of this one's at
@@ -69,6 +89,11 @@ impl ShaderDefinition {
     /// Whether every stage's file loaded and passed the contract.
     pub fn fully_loaded(&self) -> bool {
         self.stages.iter().all(|stage| stage.source.is_some())
+    }
+
+    /// Whether any stage reads the clock.
+    pub fn reads_clock(&self) -> bool {
+        self.stages.iter().any(|stage| stage.reads_clock)
     }
 }
 
@@ -114,6 +139,18 @@ pub(crate) fn expand_shader_sources(
         let definition = definitions
             .get(name)
             .ok_or_else(|| format!("its source {name:?} is not a loaded definition"))?;
+        if let Some(source) = definition
+            .source
+            .as_ref()
+            .and_then(|source| definitions.get(source))
+        {
+            if source.scope.is_output() != definition.scope.is_output() {
+                return Err(format!(
+                    "it and its source {:?} must both be window or both be output shaders",
+                    definition.source.as_deref().unwrap_or_default()
+                ));
+            }
+        }
         let Some(source) = &definition.source else {
             return Ok(definition.stages.clone());
         };

@@ -897,7 +897,7 @@ fn compile_failure_message(label: &str, reason: &str, has_previous: bool) -> Str
         if has_previous {
             "keeping the previous program"
         } else {
-            "rendering the window without it"
+            "drawing without it"
         }
     )
 }
@@ -998,8 +998,14 @@ pub struct ShaderInstance {
 
 impl ShaderInstance {
     pub fn new() -> Self {
+        Self::with_epoch(Instant::now())
+    }
+
+    /// An instance whose `u_time` counts from `epoch`, so effects sharing one
+    /// clock (an output's live frame and its captures) agree on the time.
+    pub fn with_epoch(epoch: Instant) -> Self {
         Self {
-            epoch: Instant::now(),
+            epoch,
             last_update: None,
             commit: None,
             time: 0.0,
@@ -1265,7 +1271,7 @@ pub fn run_chain(
             });
         if let Err(err) = rendered {
             outcome.failures.push(format!(
-                "{} could not render ({err}); rendering the window without it",
+                "{} could not render ({err}); drawing without it",
                 stage_label(name, index, count)
             ));
             return outcome;

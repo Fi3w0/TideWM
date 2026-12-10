@@ -158,6 +158,7 @@ impl Tide {
             Action::LoadConfigFile(path) => self.load_config_file(&path),
             Action::ToggleKeyboardShortcutsInhibit => self.toggle_keyboard_shortcuts_inhibit(),
             Action::ToggleTouchpad => self.toggle_touchpad(),
+            Action::ToggleOutputShader(name) => self.toggle_output_shader(name.as_deref()),
             Action::FocusFloating => self.focus_window_kind(true),
             Action::FocusTiling => self.focus_window_kind(false),
             Action::SwitchFocusFloatingTiling => self.switch_focus_floating_tiling(),

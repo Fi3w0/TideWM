@@ -281,6 +281,7 @@ fn stage(
 ) -> crate::config::ShaderStage {
     validate_fragment_contract(user_source).expect("fixture passes the contract");
     crate::config::ShaderStage {
+        reads_clock: false,
         file: String::new(),
         path: Default::default(),
         params: params.to_vec().into(),
@@ -494,6 +495,7 @@ const INVERT: &str =
 /// stage the way `glass_layer_elements` does.
 fn render_chain(renderer: &mut GlesRenderer, stages: Vec<crate::config::ShaderStage>) -> Vec<u8> {
     let definition = crate::config::ShaderDefinition {
+        scope: Default::default(),
         render_scale: 1,
         source: None,
         stages,
@@ -576,6 +578,7 @@ fn a_sourced_definition_reads_its_sources_output_as_the_backdrop() {
         (
             "inverse".to_string(),
             crate::config::ShaderDefinition {
+                scope: Default::default(),
                 render_scale: 1,
                 source: None,
                 stages: vec![stage(INVERT, &[], &[], None, None)],
@@ -584,6 +587,7 @@ fn a_sourced_definition_reads_its_sources_output_as_the_backdrop() {
         (
             "picked".to_string(),
             crate::config::ShaderDefinition {
+                scope: Default::default(),
                 render_scale: 1,
                 source: Some("inverse".to_string()),
                 stages: vec![stage(
@@ -682,6 +686,7 @@ fn rewiring_bindings_or_a_new_capture_counts_as_a_change() {
     let pick = "vec4 tide_effect(vec2 uv) {\n    return texture2D(other, uv);\n}\n";
     let definition =
         |binding: StageTexture, input: Option<StageTexture>| crate::config::ShaderDefinition {
+            scope: Default::default(),
             render_scale: 1,
             source: None,
             stages: vec![
