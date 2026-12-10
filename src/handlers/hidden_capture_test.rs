@@ -407,3 +407,104 @@ fn a_block_capture_window_never_enters_the_hidden_cast_timer() {
     painter.absorb(&mut f, &events, &mut next);
     assert_eq!(painter.dones, 0, "a block_capture window was answered");
 }
+
+/// Captures a hidden window until its client paints, within a quarter of a
+/// second (the answers are throttled to the output's refresh).
+fn wake(
+    f: &mut Fixture,
+    painter: &mut Painter,
+    window: &WlSurface,
+    output: &Output,
+    next: &mut u32,
+) {
+    let before = painter.dones;
+    let end = Instant::now() + Duration::from_millis(250);
+    while painter.dones == before && Instant::now() < end {
+        std::thread::sleep(TICK);
+        f.state.send_hidden_capture_frame(window, output);
+        let events = f.dispatch();
+        painter.absorb(f, &events, next);
+    }
+}
+
+/// Rewrites the child's config file and reloads it, as a hot reload does.
+fn rewrite_config(f: &mut Fixture, text: &str) -> Vec<(u32, u16, Vec<u8>)> {
+    let path = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap())
+        .join("tidewm/config.wave");
+    std::fs::write(path, text).unwrap();
+    f.state.reload_config();
+    f.dispatch()
+}
+
+/// A `block_capture` rule added or removed by a live reload decides the very
+/// next capture of a window that is already mapped and already being read:
+/// the window capture render and the hidden-window wake both resolve the rule
+/// per request, never from a flag kept since the window mapped.
+#[test]
+fn block_capture_follows_a_live_reload_for_a_mapped_window() {
+    if isolated(
+        "TIDEWM_HIDDEN_CAPTURE_RELOAD_CHILD",
+        "block_capture_follows_a_live_reload_for_a_mapped_window",
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut f, _) = Fixture::with_window();
+    action(&mut f, "workspace:2");
+    let window = add_window_with_app_id(&mut f, 0, Some("casttest"));
+    action(&mut f, "workspace:1");
+    let toplevel = window.id().protocol_id() + 2;
+    f.request(
+        toplevel,
+        2,
+        &[],
+        &crate::handlers::pointer_fixture::string("casttest (Claude)"),
+    ); // xdg_toplevel.set_title
+    f.request(window.id().protocol_id(), 6, &[], &[]);
+    f.dispatch();
+    let output = f.state.space.outputs().next().unwrap().clone();
+    let mut next = NEXT_ID + 5;
+    let mut painter = Painter::new(&window);
+    painter.request(&mut f, &mut next);
+    f.dispatch();
+
+    // Hidden on workspace 2 and read by a cast: answered, not blocked.
+    assert!(!f.state.resolve_window_rules_for(&window).block_capture);
+    f.state.send_hidden_capture_frame(&window, &output);
+    let events = f.dispatch();
+    painter.absorb(&mut f, &events, &mut next);
+    assert_eq!(painter.dones, 1, "the unblocked window was not answered");
+    wake(&mut f, &mut painter, &window, &output, &mut next);
+    assert_eq!(
+        painter.dones, 2,
+        "the unblocked window stopped being answered"
+    );
+
+    let rule = "rule { title = \"casttest (Claude)\" block_capture = true }\n";
+    let events = rewrite_config(&mut f, &format!("{CONFIG}{rule}"));
+    painter.absorb(&mut f, &events, &mut next);
+    let answered = painter.dones;
+    assert!(
+        f.state.resolve_window_rules_for(&window).block_capture,
+        "a reload that adds the rule did not block the mapped window"
+    );
+    for _ in 0..5 {
+        f.state.send_hidden_capture_frame(&window, &output);
+        let events = f.dispatch();
+        painter.absorb(&mut f, &events, &mut next);
+    }
+    assert_eq!(painter.dones, answered, "a blocked window was answered");
+
+    let events = rewrite_config(&mut f, CONFIG);
+    painter.absorb(&mut f, &events, &mut next);
+    let answered = painter.dones;
+    assert!(
+        !f.state.resolve_window_rules_for(&window).block_capture,
+        "a reload that removes the rule left the window blocked"
+    );
+    wake(&mut f, &mut painter, &window, &output, &mut next);
+    assert!(
+        painter.dones > answered,
+        "the unblocked window was not answered"
+    );
+}
