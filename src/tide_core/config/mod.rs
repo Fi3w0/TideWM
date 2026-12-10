@@ -182,17 +182,12 @@ mod warnings;
 #[cfg(test)]
 use lower::apply_top_level_assign;
 use lower::lower_entries;
-#[cfg(test)]
-use values::set_f64;
 pub(crate) use values::validate_env_entry;
 use values::{
-    clamp_f32_warn, clamp_i32_warn, clamp_warn, set_f32_clamped, set_f64_clamped,
-    set_opt_f32_clamped,
-};
-use values::{
-    closest_match, decode_hex_rgb, list_items, parse_bool, parse_duration_list, parse_duration_ms,
-    parse_duration_ms_including_zero, parse_f32_clamped, parse_list_value, parse_rgba_color,
-    parse_u32_list, set_bool, set_i32, set_i32_clamped, set_opt_bool, GAP_RANGE,
+    clamp_f32_warn, clamp_i32_warn, clamp_warn, closest_match, decode_hex_rgb, list_items,
+    parse_bool, parse_duration_list, parse_duration_ms, parse_duration_ms_including_zero,
+    parse_f32_clamped, parse_list_value, parse_rgba_color, parse_u32_list, set_bool,
+    set_f32_clamped, set_i32, set_i32_clamped, set_opt_bool, set_opt_f32_clamped, GAP_RANGE,
 };
 
 mod files;

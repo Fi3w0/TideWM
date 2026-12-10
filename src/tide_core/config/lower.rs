@@ -1,3 +1,4 @@
+use super::values::set_f64_clamped;
 use super::*;
 
 /// Lowers a fully-merged Waves entry list into a `RawConfig`, starting
