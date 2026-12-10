@@ -1946,6 +1946,7 @@ impl OceanSpace {
                 visible_through_camera(rect, camera, output_geo.size).then(|| {
                     let view_rect = world_to_view_rect(rect, camera, output_geo.loc);
                     PlacedWindow::authoritative(window, view_rect)
+                        .with_view_offset(world_to_view_residual(rect, camera))
                         .with_view_scale(camera.zoom)
                         .fit_content_to_placement()
                         .with_kind(kind)
@@ -1955,26 +1956,7 @@ impl OceanSpace {
     }
 }
 
-/// World-space rect -> view-space rect for one output's camera:
-/// `output_loc + (rect - camera.origin) * zoom`. Shared by the placement
-/// builder and ripple anchoring, so ripples land on the same rendered
-/// window the camera actually shows.
-pub(crate) fn world_to_view_rect(
-    rect: Rectangle<i32, Logical>,
-    camera: OceanCamera,
-    output_loc: Point<i32, Logical>,
-) -> Rectangle<i32, Logical> {
-    Rectangle::new(
-        Point::from((
-            output_loc.x + ((rect.loc.x as f64 - camera.origin.x) * camera.zoom).round() as i32,
-            output_loc.y + ((rect.loc.y as f64 - camera.origin.y) * camera.zoom).round() as i32,
-        )),
-        Size::from((
-            (rect.size.w as f64 * camera.zoom).round().max(1.0) as i32,
-            (rect.size.h as f64 * camera.zoom).round().max(1.0) as i32,
-        )),
-    )
-}
+pub(crate) use super::ocean_view::{world_to_view_rect, world_to_view_residual};
 
 fn nearest_reef(reefs: &[OceanReef], point: OceanPoint) -> Option<usize> {
     reefs
