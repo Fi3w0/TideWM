@@ -30,14 +30,17 @@ impl Tide {
     }
 
     /// Runs `scoped` on the windows its scope picks: all of them for
-    /// `ScopeKind::Every`, the most recently focused one for `ScopeKind::One`.
+    /// `ScopeKind::Every`, the most recently focused one for `ScopeKind::One`
+    /// or with `pick=recent`.
     /// When some windows refuse, the others still run and the error counts
     /// the refusals. No match is an error.
     pub(crate) fn try_scoped_action(&mut self, scoped: &ScopedAction) -> Result<(), String> {
         let matches = self.scope_matches(&scoped.scope);
-        let mut subjects: Vec<WlSurface> = match scoped.kind {
-            ScopeKind::Every => matches,
-            ScopeKind::One => self.most_recent_of(&matches).into_iter().collect(),
+        let one = scoped.kind == ScopeKind::One || scoped.scope.pick_recent;
+        let mut subjects: Vec<WlSurface> = if one {
+            self.most_recent_of(&matches).into_iter().collect()
+        } else {
+            matches
         };
         // A signal goes to a whole client process: send it once per client,
         // so a second window of an already killed process is no refusal.
@@ -85,6 +88,23 @@ impl Tide {
         match action {
             Action::CloseWindow => self.close_window_surface(surface),
             Action::ToggleFloating => self.toggle_floating(surface),
+            Action::ToggleFullscreen
+            | Action::ToggleWindowedFullscreen
+            | Action::ToggleBorderFullscreen
+                if self.exclusive_layer().is_some() =>
+            {
+                return Err("an exclusive layer (such as a lock screen) holds the seat".to_string())
+            }
+            Action::ToggleFullscreen
+            | Action::ToggleWindowedFullscreen
+            | Action::ToggleBorderFullscreen
+                if !self.shown(surface) =>
+            {
+                return Err(
+                    "the window is not on screen (hidden workspace, parked tab or deck); fullscreen and maximize need it shown"
+                        .to_string(),
+                )
+            }
             Action::ToggleFullscreen => self.toggle_fullscreen(surface.clone()),
             Action::ToggleWindowedFullscreen => self.toggle_windowed_fullscreen(surface.clone()),
             Action::ToggleBorderFullscreen => self.toggle_maximize(surface.clone()),
@@ -113,5 +133,15 @@ impl Tide {
             other => return Err(format!("{other:?} does not act on a chosen window")),
         };
         Ok(())
+    }
+
+    /// On screen: in the scene and not on a workspace its monitor is not
+    /// showing (Scroll keeps those mapped).
+    fn shown(&self, surface: &WlSurface) -> bool {
+        self.space.elements().any(|window| {
+            window
+                .toplevel()
+                .is_some_and(|toplevel| toplevel.wl_surface() == surface)
+        }) && !self.on_hidden_workspace(surface)
     }
 }
