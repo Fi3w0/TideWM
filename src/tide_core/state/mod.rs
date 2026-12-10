@@ -2,6 +2,7 @@
 
 mod background_effect;
 mod border_pacing;
+pub(crate) use border_pacing::BorderWake;
 mod config_error;
 mod config_reload;
 mod engine_names;

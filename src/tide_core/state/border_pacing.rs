@@ -79,6 +79,17 @@ impl StepDeadline {
     }
 }
 
+/// When a paced border wants the maintenance timer, as seen at one wake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BorderWake {
+    /// Time until the step the output waits for; `ZERO` when it is due.
+    pub delay: Duration,
+    /// Time until the border step after now. Once a due step is asked for,
+    /// the frame that draws it waits for exactly this step, so the timer
+    /// sleeps until then instead of polling every retrace.
+    pub next_step: Duration,
+}
+
 /// What the render paths remember about border steps.
 #[derive(Default)]
 pub(crate) struct BorderPacing {
@@ -174,11 +185,18 @@ impl Tide {
 
     /// Whether this animated border needs another frame on `output` now:
     /// always when it follows the refresh rate, otherwise once its next step
-    /// is due. A border drawn on no frame yet is due.
-    pub(super) fn border_frame_due(&self, surface: &WlSurface, output_name: &str) -> bool {
+    /// is due (only counted when `paced` is set). A border drawn on no frame
+    /// yet is due.
+    pub(super) fn border_frame_due(
+        &self,
+        surface: &WlSurface,
+        output_name: &str,
+        paced: bool,
+    ) -> bool {
         match self.animated_border_fps(surface) {
             None => false,
             Some(0) => true,
+            Some(_) if !paced => false,
             Some(_) => self
                 .render
                 .motion
@@ -192,28 +210,55 @@ impl Tide {
         }
     }
 
-    /// Time until `output`'s next border step, when its scene holds a border
-    /// paced below the refresh rate. `ZERO` when the step is due.
+    /// When `output`'s border wants the next wake, when its scene holds a
+    /// border paced below the refresh rate.
     pub(crate) fn border_step_delay(
         &self,
         output: &Output,
         placements: &[crate::placement::PlacedWindow],
-    ) -> Option<Duration> {
-        let paced = placements
+    ) -> Option<BorderWake> {
+        let elapsed = self.start_time.elapsed();
+        let next_step = placements
             .iter()
             .filter_map(|placed| placed.surface())
-            .any(|surface| self.animated_border_fps(surface).is_some_and(|fps| fps > 0));
-        paced.then(|| {
-            self.render
-                .motion
-                .border_pacing
-                .deadlines
-                .get(&output.name())
-                .map_or(Duration::ZERO, |deadline| {
-                    let now = Instant::now();
-                    deadline.wake_at(now).saturating_duration_since(now)
-                })
+            .filter_map(|surface| self.animated_border_fps(surface))
+            .filter(|fps| *fps > 0)
+            .map(|fps| next_border_step(elapsed, fps))
+            .min()?;
+        let now = Instant::now();
+        let delay = self
+            .render
+            .motion
+            .border_pacing
+            .deadlines
+            .get(&output.name())
+            .map_or(Duration::ZERO, |deadline| {
+                deadline.wake_at(now).saturating_duration_since(now)
+            });
+        Some(BorderWake {
+            delay,
+            next_step: next_step.saturating_sub(elapsed),
         })
+    }
+
+    /// Whether `output`'s scene animates, a due paced border step included.
+    pub(crate) fn output_has_active_animation(
+        &self,
+        output: &Output,
+        placements: &[crate::placement::PlacedWindow],
+    ) -> bool {
+        self.output_animates(output, placements, true)
+    }
+
+    /// Whether `output`'s scene animates apart from paced border steps, so
+    /// its own frame chain runs at the refresh rate. A due step alone is the
+    /// maintenance timer's to pace (`border_step_delay`).
+    pub(crate) fn output_animates_besides_paced_borders(
+        &self,
+        output: &Output,
+        placements: &[crate::placement::PlacedWindow],
+    ) -> bool {
+        self.output_animates(output, placements, false)
     }
 
     /// End of a frame on `output`: notes its border step, then reports

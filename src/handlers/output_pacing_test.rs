@@ -83,9 +83,13 @@ fn animated_border_paces_only_its_output() {
         .into_iter()
         .map(|output| OutputPacing::sample(&fixture.state, output, period(output), true))
         .collect();
-    assert!(pacing[0].animating && !pacing[1].animating);
+    // The paced border is the only animation, so the timer paces it.
+    assert!(!pacing[0].animating && !pacing[1].animating);
     // A border not drawn yet is due: the first output draws it itself.
-    assert_eq!(pacing[0].border, Some(Duration::ZERO));
+    assert_eq!(
+        pacing[0].border.map(|border| border.delay),
+        Some(Duration::ZERO)
+    );
     assert_eq!(pacing[1].border, None);
 
     // After its frame the border waits for its next step, below the
@@ -97,7 +101,7 @@ fn animated_border_paces_only_its_output() {
         .map(|output| OutputPacing::sample(&fixture.state, output, period(output), true))
         .collect();
     assert!(!pacing[0].animating && !pacing[1].animating);
-    let step = pacing[0].border.expect("paced border");
+    let step = pacing[0].border.expect("paced border").delay;
     assert!(step > Duration::ZERO && step <= Duration::from_micros(16_667));
     assert_eq!(pacing[1].border, None);
     assert_eq!(maintenance_delay(true, &pacing), step);
@@ -653,4 +657,69 @@ fn border_rides_along_on_frames_other_damage_draws() {
         return;
     }
     border_rides_along_with_other_damage();
+}
+
+/// The native maintenance timer pacing a border-only output: each wake
+/// samples the output, asks for a frame when a step is due (drawn at the
+/// next retrace), and sleeps for `maintenance_delay`. Returns the timer's
+/// wakes and the frames drawn over `duration`.
+fn run_maintenance(fixture: &mut Fixture, output: &Output, duration: Duration) -> (u32, u32) {
+    let start = Instant::now();
+    let mut wake_at = start;
+    let mut frame_at: Option<Instant> = None;
+    let (mut wakes, mut frames) = (0, 0);
+    while start.elapsed() < duration {
+        if let Some(at) = frame_at.filter(|at| *at <= wake_at) {
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            let state = &mut fixture.state;
+            let placements = state.render_placements(output).unwrap();
+            state.border_time_secs(&state.config.border);
+            state.output_rearms_frame(output, &placements);
+            frames += 1;
+            frame_at = None;
+            continue;
+        }
+        std::thread::sleep(wake_at.saturating_duration_since(Instant::now()));
+        wakes += 1;
+        let active = fixture.state.has_active_animation();
+        let sample = OutputPacing::sample(&fixture.state, output, RETRACE, active);
+        if frame_at.is_none() && sample.needs_wake(true) {
+            let retraces = start.elapsed().as_nanos() / RETRACE.as_nanos() + 1;
+            frame_at = Some(start + RETRACE * retraces as u32);
+        }
+        wake_at = Instant::now() + maintenance_delay(active, &[sample]);
+    }
+    (wakes, frames)
+}
+
+fn maintenance_wakes_once_per_border_step() {
+    let (mut fixture, output) = settled_border_fixture();
+    assert_eq!(fixture.state.config.border.animation_fps, 60);
+    run_maintenance(&mut fixture, &output, Duration::from_millis(100));
+    let (wakes, frames) = run_maintenance(&mut fixture, &output, Duration::from_secs(1));
+    assert!(
+        (50..=66).contains(&frames),
+        "{frames} border frames at a cap of 60"
+    );
+    // One wake per step. Waking a retrace after each due step to learn the
+    // next deadline made it two (the 2026-12-10 audit saw ~100 wakes/s).
+    assert!(
+        wakes <= frames + frames / 10 + 3,
+        "{wakes} timer wakes for {frames} border frames"
+    );
+}
+
+#[test]
+fn border_only_output_wakes_the_timer_once_per_step() {
+    if run_isolated(
+        "TIDEWM_BORDER_PACING_TIMER_CHILD",
+        concat!(
+            module_path!(),
+            "::border_only_output_wakes_the_timer_once_per_step"
+        ),
+        &border_cap_config(false, 60),
+    ) {
+        return;
+    }
+    maintenance_wakes_once_per_border_step();
 }
