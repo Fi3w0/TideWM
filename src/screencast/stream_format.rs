@@ -101,6 +101,17 @@ pub(super) fn fall_back(
     update_params(stream, shape.offered_formats(&[]));
 }
 
+/// Offers the formats of `shape` again, in `modifiers` (none for shared
+/// memory only). A new size or a lost DMA-BUF path makes the consumer pick a
+/// format again, and the stream reallocates its buffers for it.
+pub(super) fn offer_again(
+    stream: &Stream,
+    shape: StreamShape,
+    modifiers: &[smithay::backend::allocator::Modifier],
+) {
+    update_params(stream, shape.offered_formats(modifiers));
+}
+
 fn update_params(stream: &Stream, params: Vec<pipewire::spa::pod::Object>) {
     let bytes = stream_pods::serialize_all(params);
     let mut pods = stream_pods::as_pods(&bytes);

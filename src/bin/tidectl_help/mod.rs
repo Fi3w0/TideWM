@@ -119,6 +119,10 @@ ACTIONS:
         tidectl spawn <cmd...>             same as "spawn:<cmd...>"
         tidectl mode <name>                same as "mode:<name>"
         tidectl screencast stop <ID>       same as "screencast-stop:<ID>"
+        tidectl screencast target <ID> window <WINDOW-ID|focused>
+        tidectl screencast target <ID> output <NAME|focused>
+                                           same as "screencast-target <ID> ...": point a live
+                                           cast at another window or output, same stream
         tidectl global-shortcut <app>:<id> fire a portal shortcut once (press and release),
                                            same as "global-shortcut:<app>:<id>"
         tidectl screencast answer <ID> <JSON>

@@ -6,15 +6,19 @@
 //! cast down through the same stop path a client disconnect or Close uses.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use smithay::reexports::calloop::channel;
 
-use super::{ScreencastEvent, ScreencastSource};
+use super::{FrameTarget, ScreencastEvent, ScreencastSource};
 use crate::state::Tide;
+
+#[path = "ipc_changes.rs"]
+mod changes;
+pub(crate) use changes::handle_session_changed;
 
 type StopCallback = Box<dyn FnOnce() + Send + 'static>;
 
@@ -37,6 +41,8 @@ pub(crate) struct ScreencastSessionInfo {
 struct ActiveEntry {
     info: ScreencastSessionInfo,
     stop: Option<StopCallback>,
+    /// The stream's frame handle, through which it is retargeted.
+    control: Option<FrameTarget>,
 }
 
 /// Drops its registry entry when the backing PipeWire worker exits.
@@ -52,6 +58,12 @@ impl SessionRegistration {
     }
 }
 
+impl SessionRegistration {
+    fn resized(&self, width: u32, height: u32) {
+        self.registry.resized(self.id, width, height);
+    }
+}
+
 impl Drop for SessionRegistration {
     fn drop(&mut self) {
         self.registry.unregister(self.id);
@@ -59,18 +71,35 @@ impl Drop for SessionRegistration {
 }
 
 /// Holds a stream's `SessionRegistration` so the PipeWire worker's exit hook
-/// drops it as soon as the stream ends on its own.
+/// drops it as soon as the stream ends on its own, and the stream's frame
+/// handle, which the registry retargets it through.
 #[derive(Clone, Default)]
-pub(crate) struct ExitSlot(Arc<Mutex<Option<SessionRegistration>>>);
+pub(crate) struct ExitSlot(
+    Arc<Mutex<Option<SessionRegistration>>>,
+    Arc<Mutex<Option<FrameTarget>>>,
+);
 
 impl ExitSlot {
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
+    /// Where the stream's frame handle is published by `pipewire_thread`.
+    pub(crate) fn set_control(&self, control: FrameTarget) {
+        *self.1.lock().unwrap() = Some(control);
+    }
+
     pub(crate) fn arm(&self, registration: SessionRegistration) {
         let previous = self.0.lock().unwrap().replace(registration);
         drop(previous);
+    }
+
+    /// The stream renegotiated at a new size on its own (its window was
+    /// resized, its output changed mode): `tidectl screencasts` shows it.
+    pub(crate) fn notify_resized(&self, width: u32, height: u32) {
+        if let Some(registration) = self.0.lock().unwrap().as_ref() {
+            registration.resized(width, height);
+        }
     }
 
     pub(crate) fn clear(&self) {
@@ -84,6 +113,9 @@ impl ExitSlot {
 pub(crate) struct ScreencastRegistry {
     next_id: AtomicU64,
     entries: Mutex<BTreeMap<u64, ActiveEntry>>,
+    /// How many entries capture a window, for the rule match that asks on
+    /// every rule resolve whether any window is being cast.
+    window_casts: AtomicUsize,
     compositor: channel::Sender<ScreencastEvent>,
 }
 
@@ -92,14 +124,26 @@ impl ScreencastRegistry {
         Self {
             next_id: AtomicU64::new(1),
             entries: Mutex::new(BTreeMap::new()),
+            window_casts: AtomicUsize::new(0),
             compositor,
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn register(
+        self: &Arc<Self>,
+        info: ScreencastSessionInfo,
+        stop: StopCallback,
+    ) -> SessionRegistration {
+        self.register_controlled(info, stop, None)
+    }
+
+    /// `register` for a stream that can be retargeted through `control`.
+    pub(crate) fn register_controlled(
         self: &Arc<Self>,
         mut info: ScreencastSessionInfo,
         stop: StopCallback,
+        control: Option<FrameTarget>,
     ) -> SessionRegistration {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         info.id = id;
@@ -107,13 +151,18 @@ impl ScreencastRegistry {
             info.started_at = now_unix_secs();
         }
         let snapshot = info.clone();
-        self.entries.lock().unwrap().insert(
-            id,
-            ActiveEntry {
-                info,
-                stop: Some(stop),
-            },
-        );
+        {
+            let mut entries = self.entries.lock().unwrap();
+            entries.insert(
+                id,
+                ActiveEntry {
+                    info,
+                    stop: Some(stop),
+                    control,
+                },
+            );
+            self.count_window_casts(&entries);
+        }
         let _ = self
             .compositor
             .send(ScreencastEvent::SessionStarted(snapshot));
@@ -124,7 +173,12 @@ impl ScreencastRegistry {
     }
 
     pub(crate) fn unregister(&self, id: u64) {
-        let removed = self.entries.lock().unwrap().remove(&id);
+        let removed = {
+            let mut entries = self.entries.lock().unwrap();
+            let removed = entries.remove(&id);
+            self.count_window_casts(&entries);
+            removed
+        };
         if let Some(entry) = removed {
             let _ = self
                 .compositor
@@ -133,7 +187,12 @@ impl ScreencastRegistry {
     }
 
     pub(crate) fn stop(&self, id: u64) -> Result<ScreencastSessionInfo, String> {
-        let removed = self.entries.lock().unwrap().remove(&id);
+        let removed = {
+            let mut entries = self.entries.lock().unwrap();
+            let removed = entries.remove(&id);
+            self.count_window_casts(&entries);
+            removed
+        };
         let Some(entry) = removed else {
             return Err(format!("unknown screencast id: {id}"));
         };
@@ -170,7 +229,8 @@ impl ScreencastRegistry {
         if !alive.load(Ordering::SeqCst) {
             return;
         }
-        let registration = self.register(info, stop);
+        let control = exit_slot.1.lock().unwrap().clone();
+        let registration = self.register_controlled(info, stop, control);
         exit_slot.arm(registration);
         if !alive.load(Ordering::SeqCst) {
             exit_slot.clear();
@@ -269,11 +329,13 @@ pub(crate) fn handle_session_started(state: &mut Tide, mut info: ScreencastSessi
     }
     let data = session_json(state, &info);
     state.emit_ipc_event(crate::ipc::IpcEvent::ScreencastStarted { data });
+    state.refresh_cast_target_rules(&[&info.source]);
 }
 
 pub(crate) fn handle_session_stopped(state: &mut Tide, info: ScreencastSessionInfo) {
     let data = session_json(state, &info);
     state.emit_ipc_event(crate::ipc::IpcEvent::ScreencastStopped { data });
+    state.refresh_cast_target_rules(&[&info.source]);
 }
 
 impl Tide {
@@ -284,6 +346,7 @@ impl Tide {
         let info = screencast.registry().stop(id)?;
         let data = session_json(self, &info);
         self.emit_ipc_event(crate::ipc::IpcEvent::ScreencastStopped { data });
+        self.refresh_cast_target_rules(&[&info.source]);
         Ok(())
     }
 }

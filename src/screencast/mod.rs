@@ -40,6 +40,7 @@ mod portal;
 mod portal_session;
 pub(crate) mod restore;
 mod restore_resolve;
+pub(crate) mod retarget;
 mod shm_copy;
 mod stream_buffers;
 mod stream_cursor_meta;
@@ -49,6 +50,8 @@ mod stream_pods;
 mod stream_process;
 mod stream_rate;
 mod stream_rate_pod;
+mod stream_retarget;
+mod target_action;
 
 pub(crate) use cursor_mode::CursorMode;
 pub(crate) use dmabuf_caps::{publish_renderer, set_capture_exclusions, set_dmabuf_enabled};
@@ -146,6 +149,12 @@ pub enum ScreencastEvent {
     },
     SessionStarted(ipc::ScreencastSessionInfo),
     SessionStopped(ipc::ScreencastSessionInfo),
+    /// A live stream now captures another source or size. `previous` is the
+    /// source it captured before.
+    SessionChanged {
+        info: ipc::ScreencastSessionInfo,
+        previous: ScreencastSource,
+    },
     GlobalShortcuts(crate::tide_core::global_shortcuts::PortalRequest),
 }
 
@@ -384,6 +393,9 @@ pub fn init<'a>(
             } => state.queue_screencast_dmabuf(source, dmabuf, target, done),
             ScreencastEvent::SessionStarted(info) => ipc::handle_session_started(state, info),
             ScreencastEvent::SessionStopped(info) => ipc::handle_session_stopped(state, info),
+            ScreencastEvent::SessionChanged { info, previous } => {
+                ipc::handle_session_changed(state, info, previous)
+            }
             ScreencastEvent::GlobalShortcuts(request) => {
                 state.handle_global_shortcuts_request(request)
             }

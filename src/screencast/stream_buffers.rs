@@ -100,6 +100,14 @@ impl BufferPool {
         &self.modifiers
     }
 
+    /// Moves the pool to a new frame size. Buffers of the old size stay until
+    /// the consumer's new format replaces them; `add` makes the new ones.
+    pub(super) fn resize(&mut self, width: u32, height: u32) {
+        self.width = width;
+        self.height = height;
+        self.fixated = None;
+    }
+
     pub(super) fn negotiate(&mut self, negotiated: Negotiated) {
         tracing::debug!(?negotiated, "Screencast buffer type negotiated");
         self.negotiated = Some(negotiated);
@@ -260,6 +268,11 @@ impl BufferPool {
     /// the consumer negotiated one.
     pub(super) fn cursor_meta_mut(&mut self, fd: i64) -> Option<&mut [u8]> {
         self.cursor_metas.get_mut(fd)
+    }
+
+    /// The length of the memfd buffer `fd`, in bytes.
+    pub(super) fn memfd_len(&self, fd: i64) -> Option<usize> {
+        self.memfds.get(&fd).map(|memfd| memfd.len)
     }
 
     /// The mapped memory behind the memfd buffer `fd`.

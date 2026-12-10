@@ -3,15 +3,20 @@
 //! is still wanted.
 
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     Arc, Mutex,
 };
 
 use smithay::reexports::calloop::channel;
 
 use super::{
-    cursor_slot::CursorSlot, CursorMode, ScreencastEvent, ScreencastFrame, ScreencastSource,
+    cursor_slot::CursorSlot,
+    retarget::{Change, Retarget, RetargetSlot},
+    CursorMode, ScreencastEvent, ScreencastFrame, ScreencastSource,
 };
+
+/// The `request_gen` of a handle no request was made through: never stale.
+const UNVERSIONED: u32 = u32::MAX;
 
 #[derive(Clone)]
 pub struct FrameTarget {
@@ -21,6 +26,13 @@ pub struct FrameTarget {
     pub(crate) cursor: Option<Arc<CursorSlot>>,
     pub(super) pending: Arc<AtomicBool>,
     pub(super) closed: Arc<AtomicBool>,
+    /// Requests to change what the stream captures; see `retarget`.
+    retarget: Arc<Mutex<RetargetSlot>>,
+    /// Counts retargets. A frame requested before the latest one belongs to
+    /// the old source and is dropped when it completes.
+    generation: Arc<AtomicU32>,
+    /// The generation this copy was requested in.
+    request_gen: u32,
 }
 
 impl FrameTarget {
@@ -31,7 +43,25 @@ impl FrameTarget {
             cursor: (mode == CursorMode::Metadata).then(|| Arc::new(CursorSlot::new())),
             pending: Arc::new(AtomicBool::new(false)),
             closed: Arc::new(AtomicBool::new(false)),
+            retarget: Arc::default(),
+            generation: Arc::default(),
+            request_gen: UNVERSIONED,
         }
+    }
+
+    /// A copy for one request, stamped with the current source generation so
+    /// its completion is dropped if the stream was retargeted meanwhile.
+    pub(super) fn for_request(&self) -> Self {
+        Self {
+            request_gen: self.generation.load(Ordering::Acquire),
+            ..self.clone()
+        }
+    }
+
+    /// Whether this copy was requested from a source the stream has left.
+    fn is_stale(&self) -> bool {
+        self.request_gen != UNVERSIONED
+            && self.request_gen != self.generation.load(Ordering::Acquire)
     }
 
     pub(crate) fn request(
@@ -44,7 +74,7 @@ impl FrameTarget {
             && sender
                 .send(ScreencastEvent::FrameRequested {
                     source: source.clone(),
-                    target: self.clone(),
+                    target: self.for_request(),
                 })
                 .is_err()
         {
@@ -55,6 +85,10 @@ impl FrameTarget {
     pub(crate) fn complete(&self, mut frame: Option<Arc<ScreencastFrame>>) {
         if self.closed.load(Ordering::Acquire) {
             frame = None;
+        }
+        if self.is_stale() {
+            self.pending.store(false, Ordering::Release);
+            return;
         }
         *self.frame.lock().unwrap() = frame;
         self.pending.store(false, Ordering::Release);
@@ -67,6 +101,12 @@ impl FrameTarget {
     }
 
     pub(crate) fn close(&self) {
+        if self.is_stale() {
+            // The source this request was made for is gone, the stream's
+            // current one is not.
+            self.pending.store(false, Ordering::Release);
+            return;
+        }
         self.closed.store(true, Ordering::Release);
         self.complete(None);
     }
@@ -74,4 +114,35 @@ impl FrameTarget {
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
+
+    /// Asks the stream to capture `request.source` at the given size,
+    /// renegotiating its format when the size differs.
+    pub(crate) fn post_retarget(&self, request: Retarget) {
+        self.retarget.lock().unwrap().post_retarget(request);
+    }
+
+    /// Reports that `request.source` now produces frames of another size.
+    pub(crate) fn post_resize(&self, request: Retarget) {
+        self.retarget.lock().unwrap().post_resize(request);
+    }
+
+    /// The worker's next change for a stream capturing `current`.
+    pub(crate) fn take_change(
+        &self,
+        current: &ScreencastSource,
+        allow_resize: bool,
+    ) -> Option<Change> {
+        self.retarget.lock().unwrap().take(current, allow_resize)
+    }
+
+    /// Marks the source as changed: frames requested so far are dropped on
+    /// completion and the held frame goes.
+    pub(super) fn switch_source(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        *self.frame.lock().unwrap() = None;
+    }
 }
+
+#[cfg(test)]
+#[path = "frame_target_tests.rs"]
+mod tests;

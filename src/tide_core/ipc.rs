@@ -324,7 +324,7 @@ pub(crate) enum EventKind {
     Ebb,
     /// `system-bell`: a client rang the system bell.
     Bell,
-    /// `screencast-started`, `screencast-stopped`.
+    /// `screencast-started`, `screencast-stopped`, `screencast-changed`.
     Screencast,
     /// `screencast-choose`, `screencast-choose-closed`: a portal screencast
     /// request waiting for a shell's picker (`screencast { chooser_ipc }`).
@@ -498,6 +498,12 @@ pub(crate) enum IpcEvent {
     ScreencastStopped {
         data: serde_json::Value,
     },
+    /// A live screencast now captures another window or output, or renegotiated
+    /// at another size. Same payload as `ScreencastStarted`.
+    #[cfg_attr(not(feature = "screencast"), allow(dead_code))]
+    ScreencastChanged {
+        data: serde_json::Value,
+    },
     /// A portal screencast request is waiting for a shell's picker. The
     /// payload is `{ "id", "request" }`; see `screencast::chooser`.
     #[cfg_attr(not(feature = "screencast"), allow(dead_code))]
@@ -539,9 +545,9 @@ impl IpcEvent {
             IpcEvent::EngineChanged { .. } => EventKind::Engine,
             IpcEvent::ScrollChanged { .. } => EventKind::Scroll,
             IpcEvent::SystemBell { .. } => EventKind::Bell,
-            IpcEvent::ScreencastStarted { .. } | IpcEvent::ScreencastStopped { .. } => {
-                EventKind::Screencast
-            }
+            IpcEvent::ScreencastStarted { .. }
+            | IpcEvent::ScreencastStopped { .. }
+            | IpcEvent::ScreencastChanged { .. } => EventKind::Screencast,
             IpcEvent::ScreencastChoose { .. } | IpcEvent::ScreencastChooseClosed { .. } => {
                 EventKind::ScreencastChoose
             }
@@ -577,6 +583,7 @@ impl IpcEvent {
             IpcEvent::SystemBell { .. } => "system-bell",
             IpcEvent::ScreencastStarted { .. } => "screencast-started",
             IpcEvent::ScreencastStopped { .. } => "screencast-stopped",
+            IpcEvent::ScreencastChanged { .. } => "screencast-changed",
             IpcEvent::ScreencastChoose { .. } => "screencast-choose",
             IpcEvent::ScreencastChooseClosed { .. } => "screencast-choose-closed",
             IpcEvent::OverviewChanged => "overview-changed",
@@ -664,9 +671,9 @@ impl IpcEvent {
                 "pressure_some_avg10": pressure_some_avg10,
             }),
             IpcEvent::ConfigReloaded => serde_json::Value::Null,
-            IpcEvent::ScreencastStarted { data } | IpcEvent::ScreencastStopped { data } => {
-                data.clone()
-            }
+            IpcEvent::ScreencastStarted { data }
+            | IpcEvent::ScreencastStopped { data }
+            | IpcEvent::ScreencastChanged { data } => data.clone(),
             IpcEvent::ScreencastChoose { data } | IpcEvent::ScreencastChooseClosed { data } => {
                 data.clone()
             }
@@ -1389,6 +1396,9 @@ fn run_ipc_action(state: &mut Tide, action: config::Action) -> Result<(), String
     }
     if let config::Action::ScreencastStop(id) = action {
         return state.stop_screencast(id);
+    }
+    if let config::Action::ScreencastTarget(target) = &action {
+        return state.retarget_screencast(target.id, &target.spec);
     }
     if let config::Action::ScreencastAnswer(answer) = action {
         return state.answer_screencast_chooser(answer.id, &answer.response);
@@ -2375,6 +2385,18 @@ fn screencasts_response(_state: &Tide) -> serde_json::Value {
 impl Tide {
     pub(crate) fn stop_screencast(&mut self, _id: u64) -> Result<(), String> {
         Err("screencast support not built".into())
+    }
+
+    pub(crate) fn retarget_screencast(
+        &mut self,
+        _id: u64,
+        _spec: &config::ScreencastTargetSpec,
+    ) -> Result<(), String> {
+        Err("screencast support not built".into())
+    }
+
+    pub(crate) fn is_cast_target(&self, _surface: &WlSurface) -> bool {
+        false
     }
 
     pub(crate) fn answer_screencast_chooser(
