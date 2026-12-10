@@ -338,7 +338,8 @@ fn event_kind_deserializes_from_kebab_case() {
 
 #[test]
 fn event_kind_all_lists_every_channel_once() {
-    assert_eq!(EventKind::ALL.len(), 17);
+    assert_eq!(EventKind::ALL.len(), 18);
+    assert!(EventKind::ALL.contains(&EventKind::RegionPick));
     assert!(EventKind::ALL.contains(&EventKind::ScreencastChoose));
     assert!(EventKind::ALL.contains(&EventKind::Bell));
     // A duplicate or missing entry would make the subscribe ack lie
