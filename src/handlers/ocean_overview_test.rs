@@ -15,7 +15,7 @@ use smithay::{
 };
 
 const CONFIG: &str = "engine = ocean\nwelcome_hint = false\nwater_effects = false\ngaps = 0\n\
-animations {\n enabled = false\n}\nocean {\n camera_animation_ms = 0\n}\n\
+animations {\n enabled = false\n}\nocean {\n camera_animation_ms = 0\n placement = reef\n}\n\
 bind Super+F9 { ocean-overview }\nbind Super+F10 { ocean-pan-left }\n";
 
 const KEY_A: u32 = 30;
