@@ -38,9 +38,7 @@ fontdue = "0.9.3"
 # for the system-font fallback without parsing a whole CJK font.
 ttf-parser = { version = "0.21", default-features = false, features = ["opentype-layout"] }
 png = "0.18"
-# Pinned while the floor was Rust 1.86 (0.25.10 requires 1.88); unpinning is
-# now possible but is a separate change.
-image = { version = "=0.25.9", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 regex = "1"
 xcursor = "0.3"
 wayland-protocols-wlr = "0.3.12"

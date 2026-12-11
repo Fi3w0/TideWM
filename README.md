@@ -4,6 +4,8 @@
 
 ### A modular Wayland window manager that stays out of your way.
 
+**Documentation, guides and a live config sandbox: [tidewm.fiwlabs.dev](https://tidewm.fiwlabs.dev)**
+
 [![License](https://img.shields.io/badge/license-GPL--3.0-5685bd?style=flat-square)](LICENSE)
 ![Status](https://img.shields.io/badge/status-beta-607cbb?style=flat-square)
 ![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20Smithay-3a5ca9?style=flat-square)
@@ -12,7 +14,7 @@
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/ZhkxA83cKk)
 [![Discussions](https://img.shields.io/github/discussions/Fi3w0/TideWM?style=flat-square&logo=github&label=discussions&color=5685bd)](https://github.com/Fi3w0/TideWM/discussions)
 
-[**Install**](#install) · [**Three ways to work**](#three-ways-to-work) · [**Wave config**](#wave-your-best-config) · [**Wiki**](https://tidewm.fiwlabs.dev) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Changelog**](CHANGELOG.md)
+[**Docs & Wiki**](https://tidewm.fiwlabs.dev) · [**Install**](#install) · [**Three ways to work**](#three-ways-to-work) · [**Wave config**](#wave-your-best-config) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Changelog**](CHANGELOG.md)
 
 </div>
 
@@ -249,6 +251,14 @@ Bug reports from new hardware are the most useful thing you can send right now. 
 Copyright (C) 2026 Fi3w0 and contributors. See [LICENSING.md](LICENSING.md) for scope, attribution and packaging details.
 
 </details>
+
+<br>
+
+<div align="center">
+
+[![Read the docs and wiki](https://img.shields.io/badge/Read_the_docs_and_wiki-tidewm.fiwlabs.dev-2ea3c8?style=for-the-badge)](https://tidewm.fiwlabs.dev)
+
+</div>
 
 <br>
 
