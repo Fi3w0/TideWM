@@ -255,5 +255,13 @@ Copyright (C) 2026 Fi3w0 and contributors. See [LICENSING.md](LICENSING.md) for 
 <br>
 
 <div align="center">
+
+[![Read the docs and wiki](https://img.shields.io/badge/Read_the_docs_and_wiki-tidewm.fiwlabs.dev-2ea3c8?style=for-the-badge)](https://tidewm.fiwlabs.dev)
+
+</div>
+
+<br>
+
+<div align="center">
 <sub>Built on <a href="https://github.com/Smithay/smithay">Smithay</a>. Inspired by and borrows implementation patterns from <a href="https://github.com/YaLTeR/niri">niri</a>, <a href="https://github.com/malbiruk/driftwm">driftwm</a>, <a href="https://github.com/hyprwm/Hyprland">Hyprland</a>, and <a href="https://github.com/swaywm/sway">sway</a>.</sub>
 </div>
