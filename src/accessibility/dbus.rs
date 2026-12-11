@@ -17,13 +17,12 @@
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use futures_util::StreamExt;
 use zbus::message::Header;
-use zbus::names::{BusName, OwnedUniqueName, UniqueName};
+use zbus::names::{BusName, OwnedUniqueName};
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::NoneValue;
 use zbus::{fdo, interface};
 
+use super::access::{screen_reader_sender, watch_disconnects};
 use super::{KeyEventMsg, KeyboardGrabs};
 
 const PATH: &str = "/org/freedesktop/a11y/Manager";
@@ -65,7 +64,6 @@ fn run(grabs: Arc<Mutex<KeyboardGrabs>>, from_compositor: mpsc::Receiver<KeyEven
 
     let connection = match zbus::blocking::connection::Builder::session()
         .and_then(|builder| builder.serve_at(PATH, iface))
-        .and_then(|builder| builder.name(NAME))
         .and_then(|builder| builder.build())
     {
         Ok(connection) => connection,
@@ -74,11 +72,20 @@ fn run(grabs: Arc<Mutex<KeyboardGrabs>>, from_compositor: mpsc::Receiver<KeyEven
             return;
         }
     };
-    tracing::info!(
-        bus_name = NAME,
-        path = PATH,
-        "Accessibility DBus service registered"
+    // Queue for the name instead of replacing an existing owner (see
+    // `dbus_names`); the interface is already served, so no call is lost.
+    let names_task = connection.inner().executor().spawn(
+        crate::tide_core::dbus_names::serve(
+            connection.inner().clone(),
+            crate::tide_core::dbus_names::NameGroup {
+                names: &[NAME],
+                what: "accessibility keyboard monitor",
+            },
+        ),
+        "a11y bus name",
     );
+    names_task.detach();
+    tracing::info!(path = PATH, "Accessibility DBus service served");
 
     // A client that closes its DBus connection without an explicit
     // Ungrab/Unwatch (crashed, killed) must not leave a phantom grab
@@ -149,8 +156,12 @@ impl KeyboardMonitor {
     /// `KeyEvent`, and normal dispatch (compositor keybinds, the focused
     /// client, XKB toggle-state changes) is fully suppressed until
     /// `UngrabKeyboard` or the connection closes.
-    async fn grab_keyboard(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+    async fn grab_keyboard(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        let sender = screen_reader_sender(conn, &hdr).await?;
         tracing::debug!(%sender, "a11y: GrabKeyboard");
         let mut data = self.grabs.lock().unwrap();
         ensure_client_slot(&data, &sender)?;
@@ -160,8 +171,12 @@ impl KeyboardMonitor {
 
     /// Reverses `GrabKeyboard`. Any `SetKeyGrabs` keystrokes and
     /// `WatchKeyboard` state stay in effect regardless.
-    async fn ungrab_keyboard(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+    async fn ungrab_keyboard(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        let sender = screen_reader_sender(conn, &hdr).await?;
         tracing::debug!(%sender, "a11y: UngrabKeyboard");
         let mut data = self.grabs.lock().unwrap();
         if let Some(client) = data.clients.get_mut(&sender) {
@@ -171,11 +186,15 @@ impl KeyboardMonitor {
         Ok(())
     }
 
-    /// Starts receiving every key event via `KeyEvent`, without suppressing
-    /// normal dispatch -- unlike `GrabKeyboard`, the compositor and focused
-    /// client still see everything too.
-    async fn watch_keyboard(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+    // Starts receiving every key event via `KeyEvent`, without suppressing
+    // normal dispatch -- unlike `GrabKeyboard`, the compositor and focused
+    // client still see everything too.
+    async fn watch_keyboard(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        let sender = screen_reader_sender(conn, &hdr).await?;
         tracing::debug!(%sender, "a11y: WatchKeyboard");
         let mut data = self.grabs.lock().unwrap();
         ensure_client_slot(&data, &sender)?;
@@ -184,8 +203,12 @@ impl KeyboardMonitor {
     }
 
     /// Reverses `WatchKeyboard`.
-    async fn unwatch_keyboard(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+    async fn unwatch_keyboard(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        let sender = screen_reader_sender(conn, &hdr).await?;
         tracing::debug!(%sender, "a11y: UnwatchKeyboard");
         let mut data = self.grabs.lock().unwrap();
         if let Some(client) = data.clients.get_mut(&sender) {
@@ -203,10 +226,11 @@ impl KeyboardMonitor {
     async fn set_key_grabs(
         &self,
         #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
         modifiers: Vec<u32>,
         keystrokes: Vec<(u32, u32)>,
     ) -> fdo::Result<()> {
-        let sender = sender_of(&hdr)?;
+        let sender = screen_reader_sender(conn, &hdr).await?;
         if modifiers.len() > MAX_MODIFIERS_PER_CLIENT
             || keystrokes.len() > MAX_KEYSTROKES_PER_CLIENT
         {
@@ -247,6 +271,7 @@ fn replace_key_grabs(
     client.modifiers = modifiers
         .into_iter()
         .map(smithay::input::keyboard::Keysym::new)
+        .filter(|keysym| !vt_switch_modifier(*keysym))
         .collect();
     client.keystrokes = keystrokes
         .into_iter()
@@ -257,37 +282,15 @@ fn replace_key_grabs(
     Ok(())
 }
 
-fn sender_of(hdr: &Header<'_>) -> fdo::Result<OwnedUniqueName> {
-    hdr.sender()
-        .map(|name| OwnedUniqueName::from(name.to_owned()))
-        .ok_or_else(|| fdo::Error::Failed("no sender on accessibility DBus call".to_owned()))
-}
-
-async fn watch_disconnects(
-    conn: &zbus::Connection,
-    grabs: Arc<Mutex<KeyboardGrabs>>,
-) -> zbus::Result<()> {
-    let proxy = fdo::DBusProxy::new(conn).await?;
-    let mut stream = proxy
-        .receive_name_owner_changed_with_args(&[(2, UniqueName::null_value())])
-        .await?;
-
-    while let Some(signal) = stream.next().await {
-        let args = signal.args()?;
-        let Some(name) = &**args.old_owner() else {
-            continue;
-        };
-        // `new_owner` being empty is exactly what the args filter above
-        // already selects for -- a client that dropped off the bus, not
-        // one that merely changed which name it owns.
-        let name = OwnedUniqueName::from(name.to_owned());
-        let mut data = grabs.lock().unwrap();
-        if data.remove_client(&name) {
-            tracing::trace!(%name, "Accessibility DBus client disconnected, dropping its grabs");
-        }
-    }
-
-    Ok(())
+/// Control and Alt are never grabbed as bare modifiers. A grabbed
+/// modifier's first press skips XKB, which would leave Ctrl+Alt+F<N>
+/// without its modifiers and break VT switching.
+fn vt_switch_modifier(keysym: smithay::input::keyboard::Keysym) -> bool {
+    use smithay::input::keyboard::Keysym;
+    matches!(
+        keysym,
+        Keysym::Control_L | Keysym::Control_R | Keysym::Alt_L | Keysym::Alt_R
+    )
 }
 
 #[cfg(test)]
@@ -330,5 +333,38 @@ mod tests {
 
         assert!(!data.clients.contains_key(&empty_after_clear));
         assert!(data.clients.contains_key(&still_watched));
+    }
+
+    #[test]
+    fn control_and_alt_are_never_grabbed_as_bare_modifiers() {
+        use smithay::input::keyboard::Keysym;
+        let mut data = KeyboardGrabs::default();
+        let modifiers = [
+            Keysym::Control_L,
+            Keysym::Control_R,
+            Keysym::Alt_L,
+            Keysym::Alt_R,
+            Keysym::Insert,
+        ];
+        replace_key_grabs(
+            &mut data,
+            name(0),
+            modifiers.iter().map(|keysym| keysym.raw()).collect(),
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            data.grabbed_mods,
+            std::collections::HashSet::from([Keysym::Insert])
+        );
+    }
+
+    #[test]
+    fn keyboard_monitor_introspect_as_well_formed_xml() {
+        crate::tide_core::dbus_introspection_test::assert_introspection_well_formed(
+            &KeyboardMonitor {
+                grabs: Arc::new(Mutex::new(KeyboardGrabs::default())),
+            },
+        );
     }
 }

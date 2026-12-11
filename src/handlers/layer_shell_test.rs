@@ -117,7 +117,7 @@ fn wallpaper_frames_preserve_drag_and_exclusive_zone_changes_retile() {
     }
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -128,6 +128,7 @@ fn wallpaper_frames_preserve_drag_and_exclusive_zone_changes_retile() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -757,7 +758,7 @@ fn scroll_navigation_refreshes_stationary_pointer_without_stealing_keyboard_focu
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -768,6 +769,7 @@ fn scroll_navigation_refreshes_stationary_pointer_without_stealing_keyboard_focu
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -1046,7 +1048,7 @@ fn scroll_columns_enter_only_their_own_output() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -1057,6 +1059,7 @@ fn scroll_columns_enter_only_their_own_output() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -1278,7 +1281,7 @@ fn monitor_focus_uses_live_geometry_and_restores_recent_windows() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -1289,6 +1292,7 @@ fn monitor_focus_uses_live_geometry_and_restores_recent_windows() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -1620,7 +1624,7 @@ fn focus_direction_or_monitor_hands_off_at_strip_ends() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -1631,6 +1635,7 @@ fn focus_direction_or_monitor_hands_off_at_strip_ends() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -1870,7 +1875,7 @@ fn monitor_window_moves_keep_ownership_and_return_modes() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -1881,6 +1886,7 @@ fn monitor_window_moves_keep_ownership_and_return_modes() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -2490,7 +2496,7 @@ fn monitor_column_moves_preserve_order_weights_and_event_snapshots() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -2501,6 +2507,7 @@ fn monitor_column_moves_preserve_order_weights_and_event_snapshots() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -3089,7 +3096,7 @@ fn monitor_workspace_moves_keep_slots_layouts_and_parked_owners() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -3100,6 +3107,7 @@ fn monitor_workspace_moves_keep_slots_layouts_and_parked_owners() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -3987,7 +3995,7 @@ fn background_exclusive_layer_never_blocks_window_focus() {
     }
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -3998,6 +4006,7 @@ fn background_exclusive_layer_never_blocks_window_focus() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -4198,7 +4207,7 @@ fn locked_session_dismisses_layer_popup_grab() {
     }
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -4209,6 +4218,7 @@ fn locked_session_dismisses_layer_popup_grab() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();

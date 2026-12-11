@@ -35,6 +35,9 @@ use wayland_protocols_wlr::foreign_toplevel::v1::server::{
 
 use crate::Tide;
 
+#[path = "wlr_foreign_toplevel_lock.rs"]
+mod lock_gate;
+
 /// Per-toplevel state, shared between the compositor and every bound client's
 /// handle resource. Arc<Mutex> because wayland-server requires resource data
 /// to be Send + Sync, and the lifecycle hooks mutate it from outside the
@@ -368,6 +371,10 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WlrForeignToplevelHandle> for Tide {
             return;
         };
 
+        if lock_gate::refuses(state, &request) {
+            return;
+        }
+
         match request {
             zwlr_foreign_toplevel_handle_v1::Request::Activate { seat: _ } => {
                 // The seat arg is informational; per spec activation
@@ -480,13 +487,5 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WlrForeignToplevelHandle> for Tide {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{replay_state, state_bytes};
-
-    #[test]
-    fn replay_state_returns_last_broadcast_or_empty() {
-        assert!(replay_state(&None).is_empty());
-        let expected = state_bytes(true, false, true);
-        assert_eq!(replay_state(&Some(expected.clone())), expected);
-    }
-}
+#[path = "wlr_foreign_toplevel_tests.rs"]
+mod tests;

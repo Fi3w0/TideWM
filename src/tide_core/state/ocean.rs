@@ -210,11 +210,13 @@ impl Tide {
         renderer: &mut GlesRenderer,
         output: &Output,
     ) -> Option<crate::backend::udev::OutputRenderElements> {
-        if !matches!(self.session_lock, SessionLock::Unlocked)
-            || !self.config.water_effects
-            || !self.config.caustics.enabled
-            || self.config.caustics.intensity <= 0.0
-        {
+        if !matches!(self.session_lock, SessionLock::Unlocked) {
+            return None;
+        }
+        if !self.caustics_configured() {
+            // A render pass is a frame boundary with the renderer context
+            // current, the safe moment to give the textures back.
+            self.release_caustics_textures();
             return None;
         }
         let area = Rectangle::from_size(self.space.output_geometry(output)?.size);
@@ -263,68 +265,6 @@ impl Tide {
         Some(crate::backend::udev::OutputRenderElements::Caustics(
             element,
         ))
-    }
-
-    /// The frame rate the caustics overlay should currently run at:
-    /// `caustics.fps` when the user is active, stepping down through the
-    /// configured idle tiers as minutes pass without input. Empty tier
-    /// lists (or a short list) leave the rate at `fps` for the remaining
-    /// idle time. Both lists are parallel and ascending in time. A tier
-    /// of 0 means "stop pumping entirely" -- `caustics_active` treats it
-    /// like `fps = 0` (frozen, zero extra frames), never as a 1Hz zombie.
-    fn caustics_effective_fps(&self) -> u32 {
-        let cfg = &self.config.caustics;
-        let mut fps = cfg.fps;
-        if cfg.idle_fps.is_empty() || cfg.idle_after_ms.is_empty() {
-            return fps;
-        }
-        let idle_ms = self.input.last_activity.elapsed().as_millis() as u64;
-        for (after_ms, tier_fps) in cfg.idle_after_ms.iter().zip(&cfg.idle_fps) {
-            if idle_ms >= *after_ms {
-                fps = (*tier_fps).min(fps);
-            }
-        }
-        fps
-    }
-
-    pub(crate) fn caustics_redraw_delay(&self) -> Option<Duration> {
-        self.space
-            .outputs()
-            .filter_map(|output| self.caustics_redraw_delay_for_output(output))
-            .min()
-    }
-
-    pub(crate) fn caustics_redraw_delay_for_output(&self, output: &Output) -> Option<Duration> {
-        let cfg = &self.config.caustics;
-        if !matches!(self.session_lock, SessionLock::Unlocked)
-            || !self.config.water_effects
-            || !cfg.enabled
-            || cfg.intensity <= 0.0
-            || cfg.fps == 0
-            || cfg.speed <= 0.0
-        {
-            return None;
-        }
-        let fps = self.caustics_effective_fps();
-        if fps == 0 {
-            return None;
-        }
-        let period = Duration::from_secs_f64(1.0 / f64::from(fps));
-        let program_retry = self.render.gpu.caustics_program.retry_in(period);
-        Some(
-            self.render
-                .motion
-                .caustics
-                .get(&output.name())
-                .and_then(|caustics| caustics.next_frame_in(fps))
-                .unwrap_or(period)
-                .max(program_retry),
-        )
-    }
-
-    pub(super) fn caustics_active(&self) -> bool {
-        self.caustics_redraw_delay()
-            .is_some_and(|delay| delay.is_zero())
     }
 
     /// Builds render-only Ocean edge cues for off-viewport urgent/deep windows.
@@ -651,6 +591,9 @@ impl Tide {
         self.spatial
             .ocean
             .set_shared_canvas(self.config.ocean.shared_canvas);
+        self.spatial
+            .ocean
+            .set_camera_feel(&self.config.ocean, self.config.animations.enabled);
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         let Some(seed_output) = outputs.first() else {
             return;
@@ -857,10 +800,8 @@ impl Tide {
                 let reef_x = ocean_reef_x(base_x, workspace, viewport.w, reef_gap);
                 let reef_rect = Rectangle::new(Point::from((reef_x, 0)), viewport);
                 let reef_name = self
-                    .config
-                    .workspace_names
-                    .iter()
-                    .find_map(|(name, number)| (*number == workspace).then(|| name.clone()))
+                    .workspace_name(output_name, workspace)
+                    .map(str::to_string)
                     .unwrap_or_else(|| format!("ws-{workspace}"));
                 self.spatial
                     .ocean
@@ -888,10 +829,8 @@ impl Tide {
                     let reef_x = ocean_reef_x(base_x, ws, viewport.w, reef_gap);
                     let reef_rect = Rectangle::new(Point::from((reef_x, 0)), viewport);
                     let reef_name = self
-                        .config
-                        .workspace_names
-                        .iter()
-                        .find_map(|(name, number)| (*number == workspace).then(|| name.clone()))
+                        .workspace_name(&output_name, workspace)
+                        .map(str::to_string)
                         .unwrap_or_else(|| format!("ws-{workspace}"));
                     tracing::warn!(
                         from = %output_name,
@@ -961,6 +900,8 @@ impl Tide {
     /// keep their connected output and select its nearest reef; screen pins
     /// keep their viewport rectangle and re-enter the Classic `pinned` set.
     pub(super) fn migrate_ocean_to_classic(&mut self) {
+        #[allow(clippy::mutable_key_type)]
+        let placed = self.spatial.ocean.take_placed();
         let (reefs, floating, cameras, entry_outputs, pinned_surfaces) =
             self.spatial.ocean.drain_for_classic();
 
@@ -1087,6 +1028,51 @@ impl Tide {
                 .workspaces
                 .layout
                 .set_active_workspace(output_name, active);
+        }
+
+        // Windows `placement = beside` opened are free only because Ocean has
+        // room; a Classic screen would pile them up as overlapping floats. Tile
+        // them, in reading order, on the workspace each output now shows. A
+        // window the user floated (rule, dialog, toggle) stays a float.
+        let (mut tiles, floating): (Vec<_>, Vec<_>) =
+            floating.into_iter().partition(|(surface, ..)| {
+                placed.contains(surface) && !pinned_surfaces.contains_key(surface)
+            });
+        tiles.sort_by_key(|(_, _, rect)| (rect.loc.y, rect.loc.x));
+        let mut floating = floating;
+        let mut last_tiled: std::collections::HashMap<(String, u32), WlSurface> =
+            std::collections::HashMap::new();
+        for (surface, window, world_rect) in tiles {
+            let output = self
+                .fullscreen
+                .get(&surface)
+                .map(|entry| &entry.output)
+                .filter(|output| output_viewports.contains_key(*output))
+                .or_else(|| {
+                    self.maximized
+                        .get(&surface)
+                        .map(|entry| &entry.output)
+                        .filter(|output| output_viewports.contains_key(*output))
+                })
+                .or_else(|| {
+                    entry_outputs
+                        .get(&surface)
+                        .filter(|output| output_viewports.contains_key(*output))
+                })
+                .cloned()
+                .unwrap_or_else(|| nearest_output(&world_rect));
+            if !output_viewports.contains_key(&output) {
+                // No live output to tile on: keep the old floating path.
+                floating.push((surface, window, world_rect));
+                continue;
+            }
+            let ws = nearest_ws.get(&output).map(|(_, ws)| *ws).unwrap_or(1);
+            let key = (output.clone(), ws);
+            self.spatial
+                .workspaces
+                .layout
+                .insert(&output, ws, window, last_tiled.get(&key));
+            last_tiled.insert(key, surface);
         }
 
         // Restrict nearest-reef selection to the floater's connected output.
@@ -1231,7 +1217,7 @@ impl Tide {
         focused: &WlSurface,
         output: &Output,
         direction: Direction,
-    ) -> Option<(Window, Rectangle<i32, Logical>, bool)> {
+    ) -> Option<(Window, Rectangle<i32, Logical>)> {
         let output_geo = self.space.output_geometry(output)?;
         let visible = self.render_placements(output)?;
         let layouts = self
@@ -1278,10 +1264,6 @@ impl Tide {
                 Some((window.clone(), *rect, score))
             })
             .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))?;
-        let surface = window.toplevel()?.wl_surface();
-        let already_visible = visible
-            .iter()
-            .any(|placement| placement.surface() == Some(surface));
-        Some((window, rect, already_visible))
+        Some((window, rect))
     }
 }

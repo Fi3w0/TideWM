@@ -16,7 +16,7 @@ use smithay::{
     reexports::wayland_server::{
         protocol::wl_shm, Client, DataInit, Dispatch, GlobalDispatch, New,
     },
-    utils::{Buffer as BufferCoords, Logical, Rectangle, Size, Transform},
+    utils::{Buffer as BufferCoords, Rectangle, Size},
     wayland::{dmabuf::get_dmabuf, shm::with_buffer_contents},
 };
 use wayland_protocols_wlr::screencopy::v1::server::{
@@ -25,7 +25,7 @@ use wayland_protocols_wlr::screencopy::v1::server::{
 };
 
 use crate::{
-    capture::{output_capture_size, CaptureCompletion, PendingCapture},
+    capture::{output_capture_rect, output_capture_size, CaptureCompletion, PendingCapture},
     Tide,
 };
 
@@ -43,31 +43,6 @@ struct WlrFrameData {
 struct WlrCapture {
     output: Output,
     rect: Rectangle<i32, BufferCoords>,
-}
-
-/// The buffer-space rectangle of `output` a capture should copy out: the
-/// full output, or `region` (logical, output-local, what slurp reports)
-/// converted through the output's scale into the same upright coordinate
-/// space as the offscreen capture target, then clamped to its bounds.
-/// `None` when the output has no mode or the region does not intersect it.
-fn output_capture_rect(
-    output: &Output,
-    region: Option<Rectangle<i32, Logical>>,
-) -> Option<Rectangle<i32, BufferCoords>> {
-    let full = output_capture_size(output)?;
-    let full_rect = Rectangle::from_size(full);
-    let rect = match region {
-        None => full_rect,
-        Some(logical) => {
-            let scale = output.current_scale().fractional_scale();
-            let logical_size = full.to_f64().to_logical(scale, Transform::Normal);
-            logical
-                .to_f64()
-                .to_buffer(scale, Transform::Normal, &logical_size)
-                .to_i32_round()
-        }
-    };
-    full_rect.intersection(rect).filter(|rect| !rect.is_empty())
 }
 
 impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Tide {
@@ -261,6 +236,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, WlrFrameData> for Tide {
 mod tests {
     use super::*;
     use smithay::output::{Mode, PhysicalProperties, Subpixel};
+    use smithay::utils::Transform;
 
     fn rotated_test_output() -> Output {
         let output = Output::new(

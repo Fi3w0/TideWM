@@ -1,5 +1,21 @@
 use super::*;
 
+#[path = "action_class.rs"]
+mod action_class;
+#[cfg(test)]
+pub(super) use action_class::is_depth_action;
+pub(crate) use action_class::{depth_action_enabled, is_ocean_action};
+#[path = "mirror_action.rs"]
+mod mirror_action;
+#[path = "output_shader_action.rs"]
+mod output_shader_action;
+#[path = "screencast_action.rs"]
+pub(super) mod screencast_action;
+#[path = "virtual_output_action.rs"]
+mod virtual_output_action;
+#[path = "window_action.rs"]
+pub(super) mod window_action;
+
 /// A parsed, ready-to-match keybind: which modifiers must be held, which base
 /// (unshifted) key symbol triggers it, and what it does.
 #[derive(Debug, Clone)]
@@ -16,6 +32,10 @@ pub struct Keybind {
     /// The action string exactly as written in the config, for the IPC
     /// `binds` query. `action` above is the parsed form.
     pub action_text: String,
+    /// Present for `:hold` / `:hold=<ms>` long-press binds; `None` for ordinary tap binds.
+    pub hold: Option<BindHold>,
+    /// `:release`, `:locked`, `:repeat` and `:cooldown=<ms>` (see `bind_flags.rs`).
+    pub flags: BindFlags,
 }
 
 impl Keybind {
@@ -26,36 +46,13 @@ impl Keybind {
     pub fn uses_helper_key(&self, keysym: Keysym) -> bool {
         self.held_keysyms.contains(&keysym)
     }
-}
 
-/// Modifier state a keybind requires. Matched against `ModifiersState` ignoring
-/// caps lock / num lock, so those don't break matching.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Mods {
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-    pub logo: bool,
-}
-
-impl Mods {
-    pub fn matches(&self, state: &ModifiersState) -> bool {
-        self.ctrl == state.ctrl
-            && self.alt == state.alt
-            && self.shift == state.shift
-            && self.logo == state.logo
-    }
-
-    /// Whether every configured modifier is present in a physically-held
-    /// modifier set. Extra held modifiers are deliberately allowed so, for
-    /// example, Alt+Shift+drag still behaves like Alt+drag.
-    pub fn is_held_by(&self, held: Self) -> bool {
-        (!self.ctrl || held.ctrl)
-            && (!self.alt || held.alt)
-            && (!self.shift || held.shift)
-            && (!self.logo || held.logo)
+    pub fn effective_hold_ms(&self, default: u32) -> Option<u32> {
+        self.hold.map(|hold| hold.delay_ms.unwrap_or(default))
     }
 }
+
+pub use super::chord::Mods;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -88,6 +85,18 @@ pub enum LayoutSwitch {
     Previous,
     Index(u32),
     Name(String),
+}
+
+/// Which monitor `focus-monitor-next`, `focus-monitor-previous` and
+/// `focus-monitor-last` pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonitorStep {
+    /// The next monitor in left-to-right, then top-to-bottom order, wrapping.
+    Next,
+    /// `Next` in the other direction.
+    Previous,
+    /// The monitor that had focus before this one, like `focus-workspace-previous`.
+    Last,
 }
 
 /// What a Scroll column action does to the focused window's column.
@@ -251,6 +260,8 @@ pub enum Action {
     FocusMonitor(Direction),
     /// Focus a monitor by its connector name.
     FocusMonitorNamed(String),
+    /// Focus the next, previous or last-used monitor; see `MonitorStep`.
+    FocusMonitorStep(MonitorStep),
     /// Create a compositor-only output: optional name, then
     /// `width x height [@ refresh Hz]` (see `virtual_output` blocks).
     CreateVirtualOutput {
@@ -262,6 +273,14 @@ pub enum Action {
     },
     /// Remove a virtual output by name; real monitors are never removed.
     RemoveVirtualOutput(String),
+    /// `mirror-output:<target>:<source>`: show `source` on `target`, scaled
+    /// to fit with bars. The target leaves the desktop while it mirrors.
+    MirrorOutput {
+        target: String,
+        source: String,
+    },
+    /// `unmirror-output:<target>`: give the monitor back to the desktop.
+    UnmirrorOutput(String),
     /// Directional focus; at the end of the strip (or with nothing to
     /// focus) hand off to the monitor on that side, like niri's
     /// `focus-column-or-monitor-*`.
@@ -320,6 +339,12 @@ pub enum Action {
     /// `Tide::focus_previous_workspace`.
     FocusWorkspacePrevious,
     MoveToWorkspace(WorkspaceRef),
+    /// `move-to-workspace-follow:<n|name>`: `MoveToWorkspace`, then switch to
+    /// that workspace and keep the window focused.
+    MoveToWorkspaceFollow(WorkspaceRef),
+    /// Dispatchers with arguments: exact floating move and resize, signals
+    /// to a window's client, urgency. See `window_action`.
+    Window(window_action::WindowAction),
     /// Moves the focused Scroll column, all its windows, to a workspace.
     MoveColumnToWorkspace(WorkspaceRef),
     /// Move the focused Scroll column to another monitor and follow it.
@@ -332,6 +357,18 @@ pub enum Action {
     /// output's. No default keybind -- output names are machine-specific
     /// (see `output { }`), so there's nothing sensible to bind out of the box.
     SwapWorkspacesWithOutput(String),
+    /// Session-only runtime workspace rename (config `workspace_name` wins again on reload).
+    SetWorkspaceName {
+        workspace: Option<WorkspaceRef>,
+        name: String,
+    },
+    UnsetWorkspaceName {
+        workspace: Option<WorkspaceRef>,
+    },
+    /// Swap the active workspace with its neighbor or target index on the same output.
+    MoveWorkspaceUp,
+    MoveWorkspaceDown,
+    MoveWorkspaceToIndex(u32),
     /// Switches which keybind table is consulted (sway/Hyprland's "mode"
     /// idea): a temporary layer of binds on top of the top-level binds,
     /// entered by name and left active until an explicit `exit-mode`
@@ -354,6 +391,17 @@ pub enum Action {
     /// grid of every workspace on the current output. See `overview.rs`,
     /// `Tide::toggle_overview`.
     ToggleOverview,
+    /// Opens the overview. With `overview { live = true }` that is the live
+    /// rows; otherwise the schematic overview, if it is not already open.
+    OverviewOpen,
+    /// `toggle-overview:<mode>` and `overview-open:<mode>`, rows or spread.
+    OverviewAs(super::OverviewRequest),
+    /// `hide-layer`, `show-layer`, `toggle-layer <namespace> [output]`.
+    LayerVisibility(super::LayerVisibilityRequest),
+    /// Closes the overview back to the current workspace.
+    OverviewClose,
+    /// Runs the region drag; the result is a `region-picked` event.
+    PickRegion,
     /// Parks the focused ordinary tiled window in its Classic workspace's
     /// Depth Deck. No-op unless `classic_depth.enabled` is true.
     SinkWindow,
@@ -363,23 +411,24 @@ pub enum Action {
     DepthPrevious,
     DepthSelect,
     DepthCancel,
-    /// Direct workspace-like rotation through the focused tile's Classic
-    /// deck, without opening the picker.
+    /// Rotates the focused tile through its Classic deck, no picker.
     DepthDown,
     DepthUp,
-    /// Moves one output's Ocean camera without moving any window. These are
-    /// harmless no-ops under Classic.
+    /// Moves one output's Ocean camera, not any window; no-ops elsewhere.
     OceanPan(Direction),
     OceanZoomIn,
     OceanZoomOut,
     OceanZoomReset,
     OceanCenterFocused,
+    /// Toggles the Ocean find-a-window overview. Ocean only.
+    OceanOverview,
+    OceanFitAll,
+    OceanFrameWindow,
     OceanDredgeWindow,
     OceanSurfaceWindow,
     /// Jumps the current output camera to a named world point.
     OceanBookmark(String),
-    /// Stores the current output camera as a runtime bookmark. Configured
-    /// bookmarks remain the startup baseline; this does not rewrite config.
+    /// Stores the current output camera as a runtime bookmark (not config).
     OceanSaveBookmark(String),
     /// Focuses the most recently used mapped window of the given app_id
     /// including hidden workspace windows, switching
@@ -390,6 +439,10 @@ pub enum Action {
     FocusApp(String),
     /// Reveals and activates one exact live window, including hidden owners.
     FocusWindow(u64),
+    /// `focus-window` with no id: activates the scope's window (`on app=x: focus-window`).
+    FocusSubject,
+    /// `on <criteria>: <action>`: a window action on the windows the criteria pick.
+    Scoped(Box<super::ScopedAction>),
     SetEngine(SpatialEngine),
     ScrollView(Direction),
     /// Scroll column editing (niri's consume/expel family). No-op outside
@@ -410,62 +463,23 @@ pub enum Action {
     /// carrying it on repeated presses. No-op if no mapped window carries
     /// the tag. See `Tide::toggle_tag`.
     ToggleTag(String),
+    /// Stops one active screencast session by its numeric IPC id.
+    ScreencastStop(u64),
+    /// Invalidates every screencast restore token issued so far, so the next
+    /// restore request from any app shows the picker; see
+    /// `screencast::restore_epoch`.
+    ScreencastForget,
+    /// Points a live screencast at another window or output without
+    /// restarting its stream; see `screencast_action::Target`.
+    ScreencastTarget(screencast_action::Target),
+    /// A portal global shortcut, `global-shortcut:<app_id>:<id>`: a Wave
+    /// bind becomes its trigger, IPC fires it once.
+    GlobalShortcut(crate::tide_core::global_shortcuts::ShortcutTarget),
+    /// Answers an IPC chooser request; see `screencast_action::Answer`.
+    ScreencastAnswer(screencast_action::Answer),
+    /// `toggle-output-shader[:<name>]`: flips `scope = output` effects.
+    ToggleOutputShader(Option<String>),
     Quit,
-}
-
-pub(super) fn is_depth_action(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::SinkWindow
-            | Action::Dive
-            | Action::DepthNext
-            | Action::DepthPrevious
-            | Action::DepthSelect
-            | Action::DepthCancel
-            | Action::DepthDown
-            | Action::DepthUp
-            | Action::OceanDredgeWindow
-            | Action::OceanSurfaceWindow
-    )
-}
-
-pub(super) fn depth_action_enabled(
-    action: &Action,
-    ocean_selected: bool,
-    classic_enabled: bool,
-    ocean_enabled: bool,
-) -> bool {
-    if !is_depth_action(action) {
-        return true;
-    }
-    if ocean_selected {
-        ocean_enabled
-            && matches!(
-                action,
-                Action::SinkWindow
-                    | Action::DepthDown
-                    | Action::DepthUp
-                    | Action::OceanDredgeWindow
-                    | Action::OceanSurfaceWindow
-            )
-    } else {
-        classic_enabled
-    }
-}
-
-pub(crate) fn is_ocean_action(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::OceanPan(_)
-            | Action::OceanZoomIn
-            | Action::OceanZoomOut
-            | Action::OceanZoomReset
-            | Action::OceanCenterFocused
-            | Action::OceanDredgeWindow
-            | Action::OceanSurfaceWindow
-            | Action::OceanBookmark(_)
-            | Action::OceanSaveBookmark(_)
-    )
 }
 
 /// Parses a keybind key like `"Super+Shift+Q"` into modifiers plus a base
@@ -487,10 +501,18 @@ pub(super) fn parse_keybind(
     lint_footguns: bool,
     warnings: &mut Vec<String>,
 ) -> Option<Keybind> {
+    let mut skip = |msg| {
+        warnings::push(warnings, msg);
+        None
+    };
+    let KeyCombo { base, hold, flags } = match split_key_flags(combo) {
+        Ok(parsed) => parsed,
+        Err(msg) => return skip(msg),
+    };
     let mut mods = Mods::default();
     let mut ordinary_keys = Vec::new();
 
-    for part in combo.split('+') {
+    for part in base.split('+') {
         match part.to_lowercase().as_str() {
             "super" | "logo" | "mod4" => mods.logo = true,
             "ctrl" | "control" => mods.ctrl = true,
@@ -501,35 +523,31 @@ pub(super) fn parse_keybind(
     }
 
     let Some(key_name) = ordinary_keys.pop() else {
-        warnings.push(format!("Keybind \"{combo}\" has no key, skipped"));
-        return None;
+        return skip(format!("Keybind \"{combo}\" has no key, skipped"));
     };
     let keysym = xkb::keysym_from_name(&key_name, xkb::KEYSYM_CASE_INSENSITIVE);
     if keysym.raw() == 0 {
         tracing::warn!(key = %key_name, combo, "Unknown key name in keybind, skipping");
-        warnings.push(format!(
+        return skip(format!(
             "Unknown key \"{key_name}\" in keybind \"{combo}\", skipped"
         ));
-        return None;
     }
     let mut held_keysyms = Vec::with_capacity(ordinary_keys.len());
     for held_name in ordinary_keys {
         let held = xkb::keysym_from_name(&held_name, xkb::KEYSYM_CASE_INSENSITIVE);
         if held.raw() == 0 {
-            warnings.push(format!(
+            return skip(format!(
                 "Unknown helper key \"{held_name}\" in keybind \"{combo}\", skipped"
             ));
-            return None;
         }
         held_keysyms.push(held);
     }
 
     let action_text = action.to_string();
     let Some(action) = parse_action(action) else {
-        warnings.push(format!(
-            "Unknown action \"{action}\" for keybind \"{combo}\", skipped"
+        return skip(super::window_scope::unparsed_bind_warning(
+            "keybind", action, combo,
         ));
-        return None;
     };
 
     if lint_footguns
@@ -538,7 +556,7 @@ pub(super) fn parse_keybind(
         && !mods.shift
         && !mods.logo
         && held_keysyms.is_empty()
-        && is_typing_key(&key_name)
+        && super::chord::is_typing_key(&key_name)
     {
         tracing::debug!(
             combo,
@@ -551,76 +569,32 @@ pub(super) fn parse_keybind(
         held_keysyms,
         keysym,
         action,
-        combo: combo.to_string(),
+        combo: base.to_string(),
         action_text,
+        hold,
+        flags,
     })
-}
-
-/// Parses the modifier-only side of compositor mouse bindings. An empty
-/// modifier is rejected deliberately: otherwise an ordinary click would
-/// unexpectedly start moving or resizing a window.
-pub(super) fn parse_modifiers(value: &str) -> Option<Mods> {
-    let mut mods = Mods::default();
-    let mut saw_modifier = false;
-
-    for part in value.split('+') {
-        match part.trim().to_lowercase().as_str() {
-            "super" | "logo" | "mod4" => mods.logo = true,
-            "ctrl" | "control" => mods.ctrl = true,
-            "alt" | "mod1" => mods.alt = true,
-            "shift" => mods.shift = true,
-            _ => return None,
-        }
-        saw_modifier = true;
-    }
-
-    saw_modifier.then_some(mods)
-}
-
-/// Parses a `minimap.key`-style hold chord: modifiers plus exactly one
-/// ordinary trigger key, no multi-key helper support (unlike
-/// `parse_keybind`'s `held_keysyms`) -- a hold gesture only needs to know
-/// its own single terminal key, not a chain of helper modifiers.
-pub(super) fn parse_simple_chord(combo: &str) -> Option<(Mods, Keysym)> {
-    let mut mods = Mods::default();
-    let mut key_name = None;
-
-    for part in combo.split('+') {
-        match part.trim().to_lowercase().as_str() {
-            "super" | "logo" | "mod4" => mods.logo = true,
-            "ctrl" | "control" => mods.ctrl = true,
-            "alt" | "mod1" => mods.alt = true,
-            "shift" => mods.shift = true,
-            other if key_name.is_none() => key_name = Some(other.to_string()),
-            _ => return None,
-        }
-    }
-
-    let keysym = xkb::keysym_from_name(&key_name?, xkb::KEYSYM_CASE_INSENSITIVE);
-    (keysym.raw() != 0).then_some((mods, keysym))
-}
-
-/// Keys almost never meant to be bound bare (no modifier) in the base
-/// keybind table: doing so steals that key from every focused client,
-/// including plain typing. Single ASCII letters/digits plus the common
-/// editing keys. Deliberately excludes F-keys, media keys, and arrows,
-/// which are commonly and safely bound bare.
-fn is_typing_key(key_name: &str) -> bool {
-    match key_name.to_lowercase().as_str() {
-        "return" | "enter" | "kp_enter" | "tab" | "space" | "backspace" | "escape" => true,
-        name => name.chars().count() == 1 && name.chars().next().unwrap().is_ascii_alphanumeric(),
-    }
-}
-
-/// A named scratchpad is a permanent workspace slot, so its name is bounded.
-pub(crate) fn valid_scratchpad_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| !c.is_control())
 }
 
 /// Also the entry point for `ipc.rs`'s `action` request -- the exact same
 /// string syntax used in binds, so anything a keybind can trigger is
 /// IPC-addressable for free, including actions added by later phases.
 pub(crate) fn parse_action(action: &str) -> Option<Action> {
+    if let Some(scoped) = super::window_scope::parse_scoped(action) {
+        let warn = |reason| tracing::warn!(reason, action, "Invalid window scope, skipping");
+        return scoped.map_err(warn).ok();
+    }
+    if let Some(parsed) = parse_workspace_action(action)
+        .or_else(|| crate::tide_core::global_shortcuts::ShortcutTarget::parse_action(action))
+    {
+        return Some(parsed);
+    }
+    if let Some(request) = super::overview::parse_overview_action(action) {
+        return Some(Action::OverviewAs(request));
+    }
+    if let Some(request) = layer_visibility::parse_layer_visibility_action(action) {
+        return Some(Action::LayerVisibility(request));
+    }
     if let Some(name) = action.strip_prefix("move-workspace-to-monitor:") {
         return (!name.trim().is_empty())
             .then(|| Action::MoveWorkspaceToMonitorNamed(name.trim().to_string()));
@@ -634,12 +608,18 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
             .then(|| Action::MoveWindowToMonitorNamed(name.trim().to_string()));
     }
     if let Some(rest) = action.strip_prefix("create-virtual-output:") {
-        return parse_create_virtual_output(rest);
+        return virtual_output_action::parse_create_virtual_output(rest);
     }
     if let Some(name) = action.strip_prefix("remove-virtual-output:") {
         let name = name.trim();
         return crate::config::valid_virtual_output_name(name)
             .then(|| Action::RemoveVirtualOutput(name.to_string()));
+    }
+    if let Some(rest) = action.strip_prefix("mirror-output:") {
+        return mirror_action::parse_mirror_output(rest);
+    }
+    if let Some(rest) = action.strip_prefix("unmirror-output:") {
+        return mirror_action::parse_unmirror_output(rest);
     }
     if let Some(name) = action.strip_prefix("focus-monitor:") {
         return (!name.trim().is_empty())
@@ -677,6 +657,12 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     }
     if let Some(n) = action.strip_prefix("move-to-workspace:") {
         return Some(Action::MoveToWorkspace(parse_workspace_ref(n)));
+    }
+    if let Some(n) = action.strip_prefix("move-to-workspace-follow:") {
+        return Some(Action::MoveToWorkspaceFollow(parse_workspace_ref(n)));
+    }
+    if let Some(parsed) = window_action::parse(action) {
+        return Some(parsed);
     }
     if let Some(name) = action.strip_prefix("swap-workspaces:") {
         return Some(Action::SwapWorkspacesWithOutput(name.to_string()));
@@ -768,6 +754,11 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
     if let Some(name) = action.strip_prefix("toggle-tag:") {
         return (!name.trim().is_empty()).then(|| Action::ToggleTag(name.trim().to_string()));
     }
+    if let Some(parsed) =
+        screencast_action::parse(action).or_else(|| output_shader_action::parse(action))
+    {
+        return Some(parsed);
+    }
     match action {
         "move-workspace-to-monitor-left" => Some(Action::MoveWorkspaceToMonitor(Direction::Left)),
         "move-workspace-to-monitor-right" => Some(Action::MoveWorkspaceToMonitor(Direction::Right)),
@@ -785,6 +776,9 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "focus-monitor-right" => Some(Action::FocusMonitor(Direction::Right)),
         "focus-monitor-up" => Some(Action::FocusMonitor(Direction::Up)),
         "focus-monitor-down" => Some(Action::FocusMonitor(Direction::Down)),
+        "focus-monitor-next" => Some(Action::FocusMonitorStep(MonitorStep::Next)),
+        "focus-monitor-previous" => Some(Action::FocusMonitorStep(MonitorStep::Previous)),
+        "focus-monitor-last" => Some(Action::FocusMonitorStep(MonitorStep::Last)),
         "focus-column-or-monitor-left" => Some(Action::FocusDirectionOrMonitor(Direction::Left)),
         "focus-column-or-monitor-right" => Some(Action::FocusDirectionOrMonitor(Direction::Right)),
         "focus-window-or-monitor-up" => Some(Action::FocusDirectionOrMonitor(Direction::Up)),
@@ -793,6 +787,9 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "master-grow" => Some(Action::GrowMaster),
         "master-shrink" => Some(Action::ShrinkMaster),
         "toggle-overview" => Some(Action::ToggleOverview),
+        "overview-open" => Some(Action::OverviewOpen),
+        "overview-close" => Some(Action::OverviewClose),
+        "pick-region" => Some(Action::PickRegion),
         "sink-window" => Some(Action::SinkWindow),
         "dive" => Some(Action::Dive),
         "depth-next" => Some(Action::DepthNext),
@@ -809,6 +806,9 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
         "ocean-zoom-out" => Some(Action::OceanZoomOut),
         "ocean-zoom-reset" => Some(Action::OceanZoomReset),
         "ocean-center-focused" => Some(Action::OceanCenterFocused),
+        "ocean-overview" => Some(Action::OceanOverview),
+        "ocean-fit-all" => Some(Action::OceanFitAll),
+        "ocean-frame-window" => Some(Action::OceanFrameWindow),
         "ocean-dredge-window" | "dredge-window" => Some(Action::OceanDredgeWindow),
         "ocean-surface-window" | "surface-window" => Some(Action::OceanSurfaceWindow),
         "spawn-terminal" => Some(Action::SpawnTerminal),
@@ -932,47 +932,4 @@ pub(crate) fn parse_action(action: &str) -> Option<Action> {
             None
         }
     }
-}
-
-/// The `N` in `"workspace:N"`/`"move-to-workspace:N"` -- a plain number
-/// parses as-is, anything else is deferred as a `workspace_name` alias to
-/// resolve later (`Tide::resolve_workspace_ref`), since parsing here
-/// has no `Config` to check a name against yet.
-fn parse_workspace_ref(n: &str) -> WorkspaceRef {
-    match n.parse::<u32>() {
-        Ok(n) => WorkspaceRef::Number(n),
-        Err(_) => WorkspaceRef::Name(n.to_string()),
-    }
-}
-
-/// `create-virtual-output:<mode>` or `create-virtual-output:<name>:<mode>`,
-/// where `<mode>` is `1920x1080` or `1920x1080@60`.
-fn parse_create_virtual_output(rest: &str) -> Option<Action> {
-    let (name, mode) = match rest.split_once(':') {
-        Some((name, mode)) => {
-            let name = name.trim();
-            if !crate::config::valid_virtual_output_name(name) {
-                return None;
-            }
-            (Some(name.to_string()), mode)
-        }
-        None => (None, rest),
-    };
-    let (width, height, refresh) = crate::config::parse_mode_str(mode.trim())?;
-    let refresh_mhz = match refresh {
-        Some(hz) => {
-            let mhz = (hz * 1000.0).round();
-            if !(1.0..=f64::from(u32::MAX)).contains(&mhz) {
-                return None;
-            }
-            Some(mhz as u32)
-        }
-        None => None,
-    };
-    Some(Action::CreateVirtualOutput {
-        name,
-        width,
-        height,
-        refresh_mhz,
-    })
 }

@@ -1,34 +1,103 @@
 //! Central compositor state and cross-subsystem coordination.
 
+mod background_effect;
+mod border_pacing;
+pub(crate) use border_pacing::BorderWake;
+mod caustics;
+#[cfg(test)]
+mod caustics_release_tests;
+mod config_debounce;
+mod config_error;
 mod config_reload;
+mod engine_names;
+mod engine_retry;
+use engine_names::{engine_name, tide_workspace_value};
+mod cursor_redraw;
+mod depth_artwork;
 mod depth_sleep;
+mod dpms;
 mod ebb;
 mod ebb_trim;
 mod effects;
 mod focus;
+mod focus_stamp;
+mod frame_cap;
+mod frame_only_commit;
+mod frame_tick;
+mod hidden_cast;
 #[cfg(test)]
 pub(crate) use focus::previous_in_history;
+mod client;
 mod group_tab_frost;
 mod group_tabs;
 mod groups_depth;
+pub(crate) mod peer_process;
+pub(crate) use client::trusted_client;
+pub use client::ClientState;
+pub use peer_process::PeerProcess;
+mod fractional_scale;
 mod init;
 mod ipc;
+mod layer_glass;
+mod layer_visibility;
+mod lid;
+mod lua_session;
+mod lua_timers;
 mod ocean;
+pub(crate) mod ocean_nav;
+mod ocean_place;
 mod output_config;
 pub(crate) use output_config::{EnableRequest, HeadRequest, ModeRequest};
+mod ocean_overview;
+mod ocean_overview_input;
+mod ocean_overview_report;
+mod ocean_overview_scene;
+mod ocean_placements;
 pub(crate) mod output_heads;
 mod output_lifecycle;
+pub(crate) mod output_modes;
+mod output_shader;
+mod overview_action;
+mod overview_cards;
+mod overview_decoration;
+mod overview_dim;
+mod overview_input;
+mod overview_live;
+mod overview_marks;
+mod overview_parked;
+mod overview_pointer;
+mod overview_report;
+mod overview_scene;
+mod overview_spread;
+mod overview_titles;
 pub(crate) use output_lifecycle::VirtualOutputOrigin;
+mod monitor_history;
+pub(crate) use monitor_history::MonitorHistory;
 mod physics;
+mod physics_prune;
+mod placement_decoration;
+mod region_pick;
+mod region_pick_begin;
+mod region_pick_contact;
 mod render;
 #[cfg(test)]
 pub(crate) use render::RENDER_PLACEMENTS_CALLS;
 mod scroll;
 mod session;
 mod spatial;
+mod tile_clip;
+mod urgent;
 mod visible_stack;
+mod wayland_socket;
+mod window_scope;
+mod window_signal;
+mod window_surface;
 pub(crate) use visible_stack::VisibleSurface;
 mod workspace;
+mod workspace_home;
+mod workspace_names;
+mod workspace_output;
+mod workspace_reorder;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -54,15 +123,11 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::{LoopHandle, LoopSignal, RegistrationToken},
-        wayland_server::{
-            backend::{ClientData, ClientId, DisconnectReason},
-            protocol::wl_surface::WlSurface,
-            Client, DisplayHandle,
-        },
+        wayland_server::{backend::ClientId, protocol::wl_surface::WlSurface, DisplayHandle},
     },
     utils::{Clock, Logical, Monotonic, Point, Rectangle, Size},
     wayland::{
-        compositor::{CompositorClientState, CompositorState},
+        compositor::CompositorState,
         content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         dmabuf::{DmabufGlobal, DmabufState},
@@ -82,7 +147,6 @@ use smithay::{
         pointer_gestures::PointerGesturesState,
         presentation::PresentationState,
         relative_pointer::RelativePointerManagerState,
-        security_context::SecurityContext,
         selection::{
             data_device::DataDeviceState,
             ext_data_control::DataControlState as ExtDataControlState,
@@ -117,12 +181,11 @@ use crate::{
 };
 
 // Render elements for whatever should be visible on an output while
-// `session_lock` isn't `Unlocked`: a full-output blank fill, always, plus
-// the registered `LockSurface`'s own content on top once it has one. Shared
-// by both backends (see `Tide::lock_render_elements`), same pattern as
-// `backend/udev.rs`'s own `OutputRenderElements` -- and nested inside that
-// enum as its own `Lock` variant there, rather than duplicating the
-// blank-vs-surface choice per backend.
+// `session_lock` isn't `Unlocked`: a full-output blank fill, always, plus the
+// registered `LockSurface`'s own content on top once it has one. Shared by
+// both backends (see `Tide::lock_render_elements`), same pattern as
+// `backend/udev.rs`'s own `OutputRenderElements` -- nested inside that enum
+// as its own `Lock` variant rather than duplicating the blank-vs-surface choice.
 smithay::backend::renderer::element::render_elements! {
     pub LockRenderElement<R> where R: ImportAll + ImportMem;
     Blank = SolidColorRenderElement,
@@ -195,6 +258,8 @@ pub struct Tide {
     /// protocol marker to introspect instead. Cleared by SIGCHLD handling
     /// if the satellite exits.
     pub(crate) xwayland_satellite_pid: Option<i32>,
+    /// Last two monitors focus was on; see `focus_monitor_step`.
+    pub(crate) monitor_history: MonitorHistory,
     /// DISPLAY installed by the live satellite. Kept alongside its PID so
     /// child-exit cleanup removes only TideWM's own value.
     pub(crate) xwayland_display: Option<String>,
@@ -220,13 +285,14 @@ pub struct Tide {
     pub(crate) ebb: crate::ebb::Ebb,
     /// Live-compositor facts exposed to config as the `tide` table.
     pub(crate) tide: crate::wave::TideInfo,
-    /// Nesting guard for `on "event"` handlers (an action queued by a
-    /// handler can emit another event, which runs handlers again).
-    handler_depth: u32,
+    /// Lua runtime state: the handler nesting guard and the timer source.
+    lua_runtime: lua_timers::LuaRuntime,
     /// Config parse/apply warnings from the last load or reload, kept so
     /// `tidectl report`'s quick check can show "config has N warnings"
     /// instead of the user having to reproduce them by saving the file.
     pub(crate) config_warnings: Vec<String>,
+    /// The last reload (or startup load) that failed, until a reload succeeds.
+    pub(crate) config_error: Option<config_error::ConfigError>,
 
     pub config: Config,
     /// Event-driven watches for the main Wave file and its current include
@@ -246,6 +312,15 @@ pub struct Tide {
     /// otherwise. Built once when toggled on, not rebuilt every frame --
     /// see `toggle_overview`.
     pub overview: Option<crate::overview::Overview>,
+    /// The live workspace overview (`overview { live = true }`), `Some`
+    /// from the moment it opens until its close zoom has landed.
+    pub(crate) live_overview: Option<crate::tide_core::overview::session::LiveOverview>,
+    /// The Ocean overview (`ocean-overview`): `Some` while the camera is
+    /// zoomed out to every window and a query can be typed. Never with
+    /// `live_overview`, which Ocean does not run.
+    pub(crate) ocean_overview: Option<crate::tide_core::ocean_overview::session::OceanOverview>,
+    /// The overview's query chip, kept between frames.
+    pub(crate) ocean_overview_chip: crate::ocean_chip::OverviewChip,
     /// `Some` while the whole-world minimap (`minimap.rs`) is being held
     /// open on the output that triggered it. Built once at peek-open, not
     /// rebuilt per frame -- see `open_minimap_peek`/`close_minimap_peek`.
@@ -255,15 +330,26 @@ pub struct Tide {
     pub spatial: SpatialState,
     /// Static title-card overlay for the currently open Classic deck.
     pub depth_deck_overlay: Option<crate::depth_deck::DepthDeckOverlay>,
+    /// A `pick-region` or Region card drag in progress, and the buffers
+    /// that draw it.
+    pub(crate) region_pick: Option<crate::tide_core::region_pick::RegionPick>,
+    pub(crate) region_overlay: crate::region_overlay::RegionOverlay,
     #[cfg(feature = "screencast")]
     pub(crate) screencast_picker: Option<crate::source_picker::SourcePicker>,
+    /// An answered picker fading out, and when it was answered.
+    #[cfg(feature = "screencast")]
+    pub(crate) screencast_picker_closing:
+        Option<(crate::source_picker::SourcePicker, std::time::Instant)>,
     /// `Some` when `show_welcome_hint` was still on at startup (`main.rs`).
     /// Built once, static content -- `should_show_welcome_hint` decides
     /// per-frame whether the render call sites actually draw it, this
     /// field just holds the texture so it isn't rebuilt every time.
     pub welcome_hint: Option<crate::welcome::WelcomeHint>,
-    last_config_event: Instant,
-    config_reload_timer_armed: bool,
+    /// Watcher event and reload bookkeeping; see `config_debounce.rs`.
+    config_debounce: config_debounce::ConfigDebounce,
+    /// A reload asked for an engine switch the session refused; retried until
+    /// it lands, is replaced, or times out (`engine_retry.rs`).
+    engine_retry: Option<engine_retry::EngineRetry>,
     /// Last accepted `xdg_system_bell_v1` ring, for the throttle in
     /// `handlers/mod.rs`. `None` until the first ring.
     pub(crate) last_bell: Option<Instant>,
@@ -282,6 +368,12 @@ pub struct Tide {
 
     // Smithay State
     pub compositor_state: CompositorState,
+    pub(crate) commit_timing: crate::handlers::commit_timing::CommitTiming,
+    /// `rule { max_fps }` pacing of unfocused windows' frame callbacks.
+    pub(crate) frame_cap: std::cell::RefCell<frame_cap::FrameCap>,
+    /// Hidden windows a capture keeps reading, answered at the output's rate.
+    pub(crate) hidden_casts: std::cell::RefCell<hidden_cast::HiddenCasts>,
+    pub(crate) fifo: crate::handlers::fifo::Fifo,
     /// `wl_fixes`: lets a client explicitly destroy a `wl_registry` object,
     /// which newer GTK and Mesa use instead of leaking it until disconnect.
     /// No handler logic; Smithay does the object teardown.
@@ -578,6 +670,9 @@ pub struct Tide {
     /// same output; this set is the separate protocol-mapping signal used
     /// for focus and commit transitions.
     pub unmapped_layer_surfaces: HashSet<WlSurface>,
+    pub(crate) layer_visibility: layer_visibility::LayerVisibility,
+    /// Session toggles of the `scope = output` shaders.
+    pub(crate) output_shaders: output_shader::OutputShaders,
     /// `wp_viewporter`: no handler logic of our own (`on_commit_buffer_handler`,
     /// already wired into `handlers/compositor.rs`, validates viewport state on
     /// every commit for us), but `xwayland-satellite` hard-requires the global
@@ -606,6 +701,8 @@ pub struct Tide {
     /// `wlr_screencopy_global` above.
     #[allow(dead_code)]
     pub tearing_control_global: smithay::reexports::wayland_server::backend::GlobalId,
+    /// `ext-background-effect-v1` global and blur-region masks.
+    pub background_effect: background_effect::BackgroundEffect,
     /// `hyprland-toplevel-export-v1` global (per-window capture by wlr
     /// toplevel handle), hand-rolled in `handlers/hyprland_toplevel_export.rs`.
     /// Kept for the same reason as `wlr_screencopy_global` above.
@@ -808,6 +905,8 @@ pub struct Tide {
     /// `screencast` feature is off. See `src/screencast/mod.rs`.
     #[cfg(feature = "screencast")]
     pub screencast: Option<crate::screencast::ScreencastState>,
+    /// Portal global shortcut sessions; see `global_shortcuts`.
+    pub global_shortcuts: crate::tide_core::global_shortcuts::GlobalShortcuts,
 
     /// `org.freedesktop.a11y.KeyboardMonitor` DBus service handle. `None`
     /// until `main.rs` assigns it and always `None` when the
@@ -828,14 +927,6 @@ struct IpcSeenState {
     mode: Option<String>,
     engine: &'static str,
     scroll: HashMap<String, u64>,
-}
-
-fn engine_name(engine: crate::config::SpatialEngine) -> &'static str {
-    match engine {
-        crate::config::SpatialEngine::Classic => "classic",
-        crate::config::SpatialEngine::Ocean => "ocean",
-        crate::config::SpatialEngine::Scroll => "scroll",
-    }
 }
 
 pub struct GroupMember {
@@ -916,7 +1007,7 @@ pub struct MaximizedEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum KeyboardFocusTarget {
+pub(crate) enum KeyboardFocusTarget {
     None,
     Window(WlSurface),
     Layer(WlSurface),
@@ -1022,6 +1113,17 @@ pub(crate) enum CompositorGesture {
     },
     Pinch {
         scale: f64,
+    },
+    /// A swipe that pans the Ocean canvas (`ocean { swipe_pan_fingers }`),
+    /// with the motion samples that give its release a glide.
+    CanvasPan {
+        output: String,
+        tracker: crate::tide_core::ocean_momentum::PanTracker,
+    },
+    /// A pinch that zooms the Ocean canvas around the pointer.
+    CanvasPinch {
+        output: String,
+        start_zoom: f64,
     },
     /// `pointer_modifier` + `modifier_pan_fingers` touchpad swipe: a real
     /// `PointerGrab` (the same types the mouse move/pan path uses) is
@@ -1271,7 +1373,7 @@ fn swapped_group_owner(
     }
 }
 
-fn directional_score(
+pub(crate) fn directional_score(
     from: Rectangle<i32, Logical>,
     candidate: Rectangle<i32, Logical>,
     direction: Direction,
@@ -1551,571 +1653,6 @@ fn stable_output_by_name<'a>(outputs: impl Iterator<Item = &'a Output>) -> Optio
     outputs.min_by(|left, right| left.name().cmp(&right.name()))
 }
 
-fn tide_workspace_value(engine: crate::config::SpatialEngine, first_workspace: Option<u32>) -> i64 {
-    match (engine.ownership(), first_workspace) {
-        (crate::config::SpatialOwnership::Workspaces, Some(workspace)) => i64::from(workspace),
-        _ => 0,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use smithay::backend::renderer::element::RenderElementStates;
-    use smithay::output::{PhysicalProperties, Subpixel};
-
-    #[test]
-    fn initial_float_centers_within_reserved_area_and_preserves_valid_position() {
-        let area = Rectangle::new((-1500, 80).into(), (1400, 900).into());
-        let constraints = crate::window_size::FloatingSizeConstraints::from_hints(
-            (0, 0).into(),
-            (0, 0).into(),
-            &crate::config::WindowRule::default(),
-        );
-        let size = (600, 400).into();
-        assert_eq!(
-            initial_floating_rect(area, None, None, size, constraints),
-            Rectangle::new((-1100, 330).into(), size)
-        );
-        let position = (-1420, 120).into();
-        assert_eq!(
-            initial_floating_rect(area, Some(position), None, size, constraints),
-            Rectangle::new(position, size)
-        );
-        assert_eq!(
-            initial_floating_rect(
-                area,
-                Some((3907, 9000).into()),
-                None,
-                (5000, 4000).into(),
-                constraints
-            ),
-            area
-        );
-        // A dialog centers over its parent and still stays inside the area.
-        let parent = Rectangle::new((-1480, 100).into(), (500, 300).into());
-        assert_eq!(
-            initial_floating_rect(area, None, Some(parent), size, constraints),
-            Rectangle::new((-1500, 80).into(), size)
-        );
-        let parent = Rectangle::new((-900, 400).into(), (700, 500).into());
-        assert_eq!(
-            initial_floating_rect(area, None, Some(parent), size, constraints),
-            Rectangle::new((-850, 450).into(), size)
-        );
-    }
-
-    #[test]
-    fn initial_float_respects_client_minimum_even_when_larger_than_output() {
-        let area = Rectangle::new((100, 80).into(), (700, 500).into());
-        let constraints = crate::window_size::FloatingSizeConstraints::from_hints(
-            (900, 600).into(),
-            (0, 0).into(),
-            &crate::config::WindowRule::default(),
-        );
-        assert_eq!(
-            initial_floating_rect(area, None, None, (1200, 900).into(), constraints),
-            Rectangle::new(area.loc, (900, 600).into())
-        );
-    }
-
-    #[test]
-    fn untile_clamp_preserves_visible_rect_and_rescues_offscreen_without_resizing() {
-        let bounds = Rectangle::new((1200, 30).into(), (1000, 700).into());
-        let visible = Rectangle::new((1250, 90).into(), (600, 400).into());
-        assert_eq!(fit_floating_rect_visible(visible, bounds), visible);
-        let offscreen = Rectangle::new((3907, -9000).into(), visible.size);
-        assert_eq!(
-            fit_floating_rect_visible(offscreen, bounds),
-            Rectangle::new((1600, 30).into(), visible.size)
-        );
-        let huge = Rectangle::new((3907, -9000).into(), (3000, 2000).into());
-        assert_eq!(
-            fit_floating_rect_visible(huge, bounds),
-            Rectangle::new(bounds.loc, huge.size)
-        );
-    }
-
-    #[test]
-    fn presentation_moves_to_the_first_new_frame_even_with_a_slower_destination() {
-        use smithay::backend::renderer::element::{
-            Id, PrimaryScanoutOutput, RenderElementPresentationState,
-        };
-        let make_output = |name: &str, refresh| {
-            let output = Output::new(
-                name.into(),
-                PhysicalProperties {
-                    size: (0, 0).into(),
-                    subpixel: Subpixel::Unknown,
-                    make: "test".into(),
-                    model: "test".into(),
-                    serial_number: "test".into(),
-                },
-            );
-            output.change_current_state(
-                Some(smithay::output::Mode {
-                    size: (1000, 800).into(),
-                    refresh,
-                }),
-                None,
-                None,
-                None,
-            );
-            output
-        };
-        let left = make_output("left", 170_013);
-        let right = make_output("right", 71_347);
-        let id = Id::new();
-        let states = RenderElementStates {
-            states: HashMap::from([(
-                id.clone(),
-                RenderElementState {
-                    visible_area: 1000,
-                    presentation_state: RenderElementPresentationState::Rendering { reason: None },
-                    needs_capture: false,
-                },
-            )]),
-        };
-        let mut primary = PrimaryScanoutOutput::default();
-        assert!(primary.current_output().is_none());
-        primary.update_from_render_element_states(
-            id.clone(),
-            &left,
-            None,
-            &states,
-            default_primary_scanout_output_compare,
-        );
-        // Ordinary overlap keeps Smithay's existing refresh/area preference.
-        primary.update_from_render_element_states(
-            id.clone(),
-            &right,
-            None,
-            &states,
-            |a, sa, b, sb| prefer_presentation_output(a, sa, b, sb, true),
-        );
-        assert_eq!(primary.current_output(), Some(left));
-        // The source no longer intersects the window; its older render state
-        // cannot defer the first destination frame, even at a lower rate.
-        primary.update_from_render_element_states(
-            id.clone(),
-            &right,
-            None,
-            &states,
-            |a, sa, b, sb| prefer_presentation_output(a, sa, b, sb, false),
-        );
-        assert_eq!(primary.current_output(), Some(right.clone()));
-        primary.update_from_render_element_states(
-            id,
-            &right,
-            None,
-            &RenderElementStates::default(),
-            default_primary_scanout_output_compare,
-        );
-        assert!(primary.current_output().is_none());
-    }
-
-    #[test]
-    fn monitor_resize_intersects_live_limits_and_keeps_the_world_center() {
-        let constraints = crate::window_size::FloatingSizeConstraints::from_hints(
-            (0, 700).into(),
-            (1200, 0).into(),
-            &crate::config::WindowRule {
-                max_width: Some(900),
-                ..Default::default()
-            },
-        );
-        let current = Rectangle::new((-2000, 4500).into(), (300, 200).into());
-        assert_eq!(
-            monitor_resized_rect(current, (1600, 600).into(), 10, constraints),
-            Rectangle::new((-2300, 4250).into(), (900, 700).into())
-        );
-    }
-
-    #[test]
-    fn monitor_resize_uses_live_logical_dimensions_and_safe_center_arithmetic() {
-        let constraints = crate::window_size::FloatingSizeConstraints::from_hints(
-            (0, 0).into(),
-            (0, 0).into(),
-            &crate::config::WindowRule::default(),
-        );
-        let current = Rectangle::new((i32::MAX - 10, i32::MIN + 10).into(), (200, 100).into());
-        let result = monitor_resized_rect(current, (601, 1001).into(), 8, constraints);
-        assert_eq!(result.size, (585, 985).into());
-        assert_eq!(result.loc.x, i32::MAX - 202);
-        assert_eq!(result.loc.y, i32::MIN);
-        assert_eq!(
-            monitor_resized_rect(current, (1, 1).into(), i32::MAX, constraints).size,
-            (1, 1).into()
-        );
-    }
-
-    #[test]
-    fn keyboard_resize_obeys_rules_client_limits_and_overflow_bounds() {
-        let constraints = crate::window_size::FloatingSizeConstraints::from_hints(
-            (200, 100).into(),
-            (900, 700).into(),
-            &crate::config::WindowRule {
-                max_width: Some(500),
-                min_height: Some(250),
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            keyboard_resized_size((490, 300).into(), Direction::Right, 24, constraints),
-            (500, 300).into()
-        );
-        assert_eq!(
-            keyboard_resized_size((300, 260).into(), Direction::Up, 24, constraints),
-            (300, 250).into()
-        );
-        assert_eq!(
-            keyboard_resized_size((220, 300).into(), Direction::Left, i32::MAX, constraints),
-            (200, 300).into()
-        );
-        assert_eq!(
-            keyboard_resized_size((i32::MAX, 300).into(), Direction::Right, 24, constraints),
-            (500, 300).into()
-        );
-    }
-
-    fn named_output(name: &str) -> Output {
-        Output::new(
-            name.to_string(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "test".to_string(),
-                model: "test".to_string(),
-                serial_number: "test".to_string(),
-            },
-        )
-    }
-
-    #[test]
-    fn saturating_translate_never_overflows() {
-        let loc: Point<i32, Logical> = (i32::MAX - 10, i32::MIN + 10).into();
-        let delta: Point<i32, Logical> = (100, -100).into();
-        let out = saturating_translate(loc, delta);
-        assert_eq!(out.x, i32::MAX);
-        assert_eq!(out.y, i32::MIN);
-
-        let ordinary: Point<i32, Logical> = (40, -7).into();
-        let step: Point<i32, Logical> = (12, 5).into();
-        assert_eq!(saturating_translate(ordinary, step), (52, -2).into());
-    }
-
-    #[test]
-    fn direction_delta_steps_one_axis() {
-        let delta: Point<i32, Logical> = (-24, 0).into();
-        assert_eq!(direction_delta(Direction::Left, 24), delta);
-        assert_eq!(direction_delta(Direction::Right, 24), (24, 0).into());
-        assert_eq!(direction_delta(Direction::Up, 24), (0, -24).into());
-        assert_eq!(direction_delta(Direction::Down, 24), (0, 24).into());
-    }
-
-    #[test]
-    fn overlapping_output_priority_is_name_stable() {
-        let alpha = named_output("DP-1");
-        let beta = named_output("HDMI-A-1");
-
-        assert_eq!(
-            stable_output_by_name([&beta, &alpha].into_iter()).map(Output::name),
-            Some("DP-1".to_string())
-        );
-        assert_eq!(
-            stable_output_by_name([&alpha, &beta].into_iter()).map(Output::name),
-            Some("DP-1".to_string())
-        );
-    }
-
-    #[test]
-    fn tide_workspace_is_zero_without_classic_output_ownership() {
-        use crate::config::SpatialEngine;
-
-        assert_eq!(tide_workspace_value(SpatialEngine::Classic, Some(7)), 7);
-        assert_eq!(tide_workspace_value(SpatialEngine::Classic, None), 0);
-        assert_eq!(tide_workspace_value(SpatialEngine::Ocean, Some(7)), 0);
-        assert_eq!(tide_workspace_value(SpatialEngine::Ocean, None), 0);
-    }
-
-    #[test]
-    fn directional_score_filters_axis_and_penalizes_off_axis_distance() {
-        let from = Rectangle::new((100, 100).into(), (80, 60).into());
-        let aligned = Rectangle::new((220, 110).into(), (40, 40).into());
-        let diagonal = Rectangle::new((190, 260).into(), (40, 40).into());
-
-        let aligned_score = directional_score(from, aligned, Direction::Right).unwrap();
-        let diagonal_score = directional_score(from, diagonal, Direction::Right).unwrap();
-        assert!(aligned_score < diagonal_score);
-        assert!(directional_score(from, aligned, Direction::Left).is_none());
-    }
-
-    #[test]
-    fn directional_score_handles_world_coordinate_edges() {
-        let left = Rectangle::new((i32::MIN, -17).into(), (503, 281).into());
-        let right = Rectangle::new((i32::MAX - 346, 29).into(), (346, 199).into());
-
-        let score = directional_score(left, right, Direction::Right).unwrap();
-        assert!(score.is_finite());
-        assert!(score > f64::from(i32::MAX));
-    }
-
-    #[test]
-    fn swapped_group_owner_follows_only_the_participating_trees() {
-        // A group on output A's active workspace moves to output B's, and
-        // vice versa.
-        assert_eq!(
-            swapped_group_owner("DP-1", 1, "DP-1", 1, "HDMI-A-1", 2),
-            Some(("HDMI-A-1".to_string(), 2))
-        );
-        assert_eq!(
-            swapped_group_owner("HDMI-A-1", 2, "DP-1", 1, "HDMI-A-1", 2),
-            Some(("DP-1".to_string(), 1))
-        );
-        // A group parked on a hidden workspace of either output did not
-        // have its tree moved and keeps its owner.
-        assert_eq!(
-            swapped_group_owner("DP-1", 3, "DP-1", 1, "HDMI-A-1", 2),
-            None
-        );
-        assert_eq!(
-            swapped_group_owner("HDMI-A-1", 1, "DP-1", 1, "HDMI-A-1", 2),
-            None
-        );
-        // Both outputs on the same workspace number still swap by output.
-        assert_eq!(
-            swapped_group_owner("DP-1", 1, "DP-1", 1, "HDMI-A-1", 1),
-            Some(("HDMI-A-1".to_string(), 1))
-        );
-    }
-
-    #[test]
-    fn ocean_islands_do_not_overlap_between_outputs() {
-        let outputs = vec![
-            (
-                "left".to_string(),
-                Rectangle::new((-300, 40).into(), (1111, 777).into()),
-            ),
-            (
-                "right".to_string(),
-                Rectangle::new((811, -90).into(), (937, 613).into()),
-            ),
-        ];
-        let max_workspaces =
-            std::collections::HashMap::from([("left".to_string(), 3), ("right".to_string(), 2)]);
-
-        let gap = 37;
-        let origins = ocean_island_origins(&outputs, &max_workspaces, gap);
-        assert_eq!(origins["left"], 0);
-        assert_eq!(origins["right"], 3 * (1111 + gap));
-    }
-
-    #[test]
-    fn floating_geometry_round_trips_across_offset_output_and_reef() {
-        let output = Rectangle::new((-430, 275).into(), (1373, 829).into());
-        let reef = Rectangle::new((8000, 0).into(), output.size);
-        let classic = Rectangle::new((-310, 355).into(), (641, 479).into());
-
-        let world = classic_rect_to_ocean(classic, output, reef);
-        assert_eq!(world.loc, (8120, 80).into());
-        assert_eq!(ocean_rect_to_classic(world, reef, output), classic);
-    }
-
-    #[test]
-    fn returning_float_keeps_its_monitor_even_when_only_the_other_monitor_has_tiles() {
-        let world = Rectangle::new((2100, 100).into(), (600, 400).into());
-        let qhd = (
-            "qhd".to_string(),
-            1,
-            Rectangle::new((0, 0).into(), (2048, 1152).into()),
-        );
-        let fhd = (
-            "fhd".to_string(),
-            3,
-            Rectangle::new((7000, 0).into(), (1920, 1080).into()),
-        );
-        let slots = vec![qhd.clone(), fhd];
-        assert_eq!(
-            ocean_classic_slot(world, &slots, Some("fhd")).unwrap().0,
-            "fhd"
-        );
-        assert!(ocean_classic_slot(world, std::slice::from_ref(&qhd), Some("fhd")).is_none());
-        assert_eq!(ocean_classic_slot(world, &[qhd], None).unwrap().0, "qhd");
-    }
-
-    #[test]
-    fn nearest_reef_uses_both_axes() {
-        let window = Rectangle::new((100, 900).into(), (100, 100).into());
-        let same_x_far_y = Rectangle::new((100, 0).into(), (100, 100).into());
-        let near_both = Rectangle::new((300, 800).into(), (100, 100).into());
-
-        assert!(
-            squared_center_distance(window, near_both)
-                < squared_center_distance(window, same_x_far_y)
-        );
-    }
-
-    #[test]
-    fn fullscreen_restore_rect_keeps_the_original_windowed_geometry() {
-        let original = Rectangle::new((10, 20).into(), (640, 480).into());
-        let later_tile = Rectangle::new((100, 200).into(), (1280, 720).into());
-        let mut entry = FullscreenEntry {
-            output: "DP-1".to_owned(),
-            restore_rect: Some(original),
-            was_pinned: false,
-            pin_floated_it: false,
-        };
-
-        entry.remember_restore_rect(later_tile);
-
-        assert_eq!(entry.restore_rect, Some(original));
-    }
-
-    #[test]
-    fn explicit_glass_supports_client_alpha_without_whole_window_opacity() {
-        use crate::config::GlassMode;
-
-        assert_eq!(
-            selected_glass_mode(Some(GlassMode::Frost), None, true),
-            Some(GlassMode::Frost)
-        );
-        assert_eq!(
-            selected_glass_mode(Some(GlassMode::Water), None, true),
-            Some(GlassMode::Water)
-        );
-        assert_eq!(
-            selected_glass_mode(None, Some(0.7), true),
-            Some(GlassMode::Water)
-        );
-        assert_eq!(
-            selected_glass_mode(Some(GlassMode::Plain), Some(0.7), true),
-            None
-        );
-        assert_eq!(
-            selected_glass_mode(Some(GlassMode::Frost), None, false),
-            None
-        );
-    }
-
-    #[test]
-    fn moving_fullscreen_translates_its_saved_floating_rect() {
-        let original = Rectangle::new((10, 20).into(), (640, 480).into());
-        let mut entry = FullscreenEntry {
-            output: "DP-1".to_owned(),
-            restore_rect: Some(original),
-            was_pinned: false,
-            pin_floated_it: false,
-        };
-
-        entry.move_to_output("HDMI-A-1".to_owned(), Some((1920, -40).into()));
-
-        assert_eq!(entry.output, "HDMI-A-1");
-        assert_eq!(entry.restore_rect.unwrap().loc, (1930, -20).into());
-    }
-
-    #[test]
-    fn output_move_keeps_a_grabbable_part_of_large_floater_visible() {
-        let bounds = Rectangle::new((1920, 0).into(), (800, 600).into());
-        let far_offscreen = Rectangle::new((4000, 2000).into(), (1200, 900).into());
-
-        let clamped = clamp_rect_visible(far_offscreen, bounds);
-
-        assert_eq!(clamped.loc, (2688, 568).into());
-    }
-
-    #[test]
-    fn visible_rect_clamp_handles_coordinate_edges() {
-        let low_bounds = Rectangle::new((i32::MIN, i32::MIN).into(), (347, 199).into());
-        let high_bounds =
-            Rectangle::new((i32::MAX - 347, i32::MAX - 199).into(), (347, 199).into());
-        let window = Rectangle::new((0, 0).into(), (503, 281).into());
-
-        assert_eq!(
-            clamp_rect_visible(window, low_bounds).loc,
-            (i32::MIN + 315, i32::MIN + 167).into()
-        );
-        assert_eq!(
-            clamp_rect_visible(window, high_bounds).loc,
-            (i32::MAX - 818, i32::MAX - 448).into()
-        );
-    }
-
-    #[test]
-    fn group_removal_promotes_next_member_wrapping() {
-        // [m0, m1, m2], active m1 (index 1) closes -> m2 (now index 1)
-        // becomes active.
-        assert_eq!(group_removal_outcome(3, 1, 1), (1, false));
-        // [m0, m1, m2], active m0 (index 0) closes -> m1 (now index 0).
-        assert_eq!(group_removal_outcome(3, 0, 0), (0, false));
-        // [m0, m1, m2], active m2 (last, index 2) closes -> wraps to m0.
-        assert_eq!(group_removal_outcome(3, 2, 2), (0, false));
-    }
-
-    #[test]
-    fn group_removal_of_non_active_member_keeps_active_pointed_at_same_window() {
-        // [m0, m1, m2, m3], active m3 (index 3); removing m0 (earlier,
-        // non-active) shifts active's index down to stay pointed at m3.
-        assert_eq!(group_removal_outcome(4, 3, 0), (2, false));
-        // Removing a later, non-active member leaves active's index alone.
-        assert_eq!(group_removal_outcome(4, 1, 3), (1, false));
-    }
-
-    #[test]
-    fn group_removal_dissolves_a_two_member_group_regardless_of_which_side_closes() {
-        assert_eq!(group_removal_outcome(2, 0, 0), (0, true));
-        assert_eq!(group_removal_outcome(2, 0, 1), (0, true));
-    }
-
-    #[test]
-    fn ocean_camera_scale_inverts_pointer_coordinates() {
-        assert_eq!(client_scale_for_view_scale(1.0), None);
-        assert_eq!(client_scale_for_view_scale(2.0), Some(0.5));
-        assert_eq!(client_scale_for_view_scale(0.5), Some(2.0));
-        // Keep the existing lower clamp shared with placement math.
-        assert_eq!(client_scale_for_view_scale(0.0), Some(20.0));
-    }
-
-    #[test]
-    fn ocean_camera_scales_a_csd_geometry_offset_with_the_window() {
-        let origin =
-            surface_origin_for_view_parts(Point::from((100, 200)), Point::from((19, 17)), 2.0);
-        assert_eq!(origin, Point::from((62.0, 166.0)));
-        assert_eq!(
-            surface_origin_for_view_parts(Point::from((100, 200)), Point::from((19, 17)), 1.0),
-            Point::from((81.0, 183.0))
-        );
-    }
-}
-
-#[derive(Default)]
-pub struct ClientState {
-    pub compositor_state: CompositorClientState,
-    /// Present only for clients accepted through a
-    /// `wp_security_context_v1` listener. Privileged global filters use
-    /// this marker; the metadata is also retained for diagnostics/policy.
-    pub security_context: Option<SecurityContext>,
-    pub(crate) disconnect_sender: Option<smithay::reexports::calloop::channel::Sender<ClientId>>,
-}
-
-impl ClientData for ClientState {
-    fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, client_id: ClientId, _reason: DisconnectReason) {
-        if let Some(sender) = &self.disconnect_sender {
-            let _ = sender.send(client_id);
-        }
-    }
-}
-
-/// Only clients connected to TideWM's ordinary socket are trusted with
-/// desktop-control protocols. A sandboxed application still receives the
-/// regular compositor/shell/input globals, but cannot become the session
-/// locker or IME, inject keys, or scrape/control the clipboard globally.
-pub(crate) fn trusted_client(client: &Client) -> bool {
-    client
-        .get_data::<ClientState>()
-        .is_none_or(|state| state.security_context.is_none())
-}
-
 /// A surface's effect: a layer's `layer_rule { shader }` assignment, or a
 /// window's rule assignment and workspace default. Takes the fields it reads
 /// so render code can resolve while holding other `Tide` state mutably.
@@ -2132,3 +1669,7 @@ fn surface_shader<'a>(
         None => config.shader_for(windows.get(surface), workspace),
     }
 }
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

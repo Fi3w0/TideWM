@@ -27,6 +27,10 @@ pub fn handle_commit(state: &mut Tide, surface: &WlSurface) -> bool {
         root = parent;
     }
 
+    if state.commit_hidden_layer(&root, surface) {
+        return true;
+    }
+
     let Some(output) = state
         .space
         .outputs()
@@ -181,11 +185,15 @@ impl WlrLayerShellHandler for Tide {
             self.set_layer_fractional_scale(&desktop_surface, &output);
             self.unmapped_layer_surfaces
                 .insert(desktop_surface.wl_surface().clone());
+            // Parking the layer locks the map again.
+            drop(map);
+            self.hide_new_layer_if_covered(&desktop_surface, &output);
         }
     }
 
     fn layer_destroyed(&mut self, surface: LayerSurface) {
         self.unmapped_layer_surfaces.remove(surface.wl_surface());
+        self.forget_hidden_layer(surface.wl_surface());
         // `layer_rule { blur = true }`'s captured backdrop texture: without
         // this a layer surface that's opened and closed repeatedly (rofi,
         // any launcher) leaks one full-rect GLES texture per destroy, since
@@ -241,6 +249,10 @@ impl WlrLayerShellHandler for Tide {
 #[cfg(test)]
 #[path = "layer_shell_test.rs"]
 mod commit_tests;
+
+#[cfg(test)]
+#[path = "layer_visibility_test.rs"]
+mod visibility_tests;
 
 impl Tide {
     /// The topmost mapped layer surface on the Overlay or Top layers across

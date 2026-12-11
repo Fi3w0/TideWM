@@ -1,0 +1,209 @@
+{
+  "version": 1,
+  "max_lines": 400,
+  "sources": [
+    "**/*.rs"
+  ],
+  "size_exempt": [
+    "**/tests.rs",
+    "**/*_test.rs",
+    "**/*_tests.rs",
+    "tests/**",
+    "benches/**"
+  ],
+  "ratchet": {
+    "src/backend/async_flip.rs": 1199,
+    "src/backend/edid.rs": 487,
+    "src/backend/perf.rs": 511,
+    "src/backend/pnp_ids.rs": 2564,
+    "src/backend/udev.rs": 3084,
+    "src/backend/winit.rs": 718,
+    "src/bin/tidectl.rs": 1815,
+    "src/bin/tidectl_diagnostics/mod.rs": 1180,
+    "src/capture.rs": 1512,
+    "src/grabs/resize_grab.rs": 406,
+    "src/handlers/mod.rs": 982,
+    "src/handlers/pointer_fixture.rs": 487,
+    "src/handlers/wlr_foreign_toplevel.rs": 491,
+    "src/handlers/wlr_gamma_control.rs": 416,
+    "src/handlers/wlr_output_management.rs": 679,
+    "src/handlers/xdg_shell.rs": 2965,
+    "src/main.rs": 1966,
+    "src/screencast/dbus.rs": 784,
+    "src/screencast/mod.rs": 467,
+    "src/screencast/pipewire_thread.rs": 514,
+    "src/screencast/portal.rs": 510,
+    "src/session_env.rs": 525,
+    "src/tide_core/classic_depth.rs": 567,
+    "src/tide_core/config/actions.rs": 935,
+    "src/tide_core/config/animation.rs": 1779,
+    "src/tide_core/config/decoration.rs": 1548,
+    "src/tide_core/config/devices.rs": 890,
+    "src/tide_core/config/mod.rs": 1621,
+    "src/tide_core/config/rules.rs": 1383,
+    "src/tide_core/config/spatial.rs": 1914,
+    "src/tide_core/ebb.rs": 635,
+    "src/tide_core/input/grab_start.rs": 461,
+    "src/tide_core/input/keyboard.rs": 432,
+    "src/tide_core/ipc.rs": 2423,
+    "src/tide_core/layout.rs": 3109,
+    "src/tide_core/layout_scroll.rs": 1785,
+    "src/tide_core/media_activity.rs": 466,
+    "src/tide_core/ocean.rs": 3296,
+    "src/tide_core/output_defaults.rs": 560,
+    "src/tide_core/output_layout.rs": 462,
+    "src/tide_core/scroll.rs": 1758,
+    "src/tide_core/snap.rs": 747,
+    "src/tide_core/state/config_reload.rs": 627,
+    "src/tide_core/state/ebb.rs": 581,
+    "src/tide_core/state/effects.rs": 1480,
+    "src/tide_core/state/focus.rs": 2501,
+    "src/tide_core/state/groups_depth.rs": 1588,
+    "src/tide_core/state/init.rs": 578,
+    "src/tide_core/state/ipc.rs": 428,
+    "src/tide_core/state/mod.rs": 2134,
+    "src/tide_core/state/ocean.rs": 1283,
+    "src/tide_core/state/output_config.rs": 671,
+    "src/tide_core/state/output_lifecycle.rs": 462,
+    "src/tide_core/state/physics.rs": 1674,
+    "src/tide_core/state/render.rs": 1350,
+    "src/tide_core/state/scroll.rs": 1178,
+    "src/tide_core/state/session.rs": 887,
+    "src/tide_core/state/spatial/floating.rs": 510,
+    "src/tide_core/state/spatial/floating_place.rs": 410,
+    "src/tide_core/state/spatial/output_move.rs": 493,
+    "src/tide_core/state/spatial/retile.rs": 472,
+    "src/tide_core/state/workspace.rs": 2168,
+    "src/tide_core/wave.rs": 3418,
+    "src/tide_core/window_size.rs": 460,
+    "src/visual/caustics.rs": 595,
+    "src/visual/compass.rs": 794,
+    "src/visual/decoration.rs": 1063,
+    "src/visual/depth_background.rs": 852,
+    "src/visual/float_physics.rs": 560,
+    "src/visual/frost_glass.rs": 656,
+    "src/visual/minimap.rs": 1198,
+    "src/visual/ripple.rs": 762,
+    "src/visual/shader_effect.rs": 2372,
+    "src/visual/source_picker.rs": 642,
+    "src/visual/swim.rs": 436,
+    "src/visual/tab_strip.rs": 786,
+    "src/visual/toast.rs": 1363,
+    "src/visual/water_glass.rs": 422,
+    "src/visual/welcome.rs": 1243,
+    "src/visual/window_animation.rs": 707,
+    "src/visual/workspace_transition.rs": 818,
+    "src/x11_overlay.rs": 1184,
+    "src/xwayland_settings.rs": 410,
+    "src/xwayland_settings/helper.rs": 474
+  },
+  "boundaries": [
+    {
+      "name": "effects only decorate: visual/ reads config but never changes windows, layouts or engines",
+      "paths": [
+        "src/visual/**/*.rs"
+      ],
+      "forbid": [
+        "\\b(crate|super)::(tide_core::)?(state|layout|ocean|scroll)\\b"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]"
+    },
+    {
+      "name": "core works without effects: tide_core/ never calls into visual/",
+      "paths": [
+        "src/tide_core/**/*.rs"
+      ],
+      "forbid": [
+        "\\b(crate|super)::visual\\b"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]",
+      "legacy": [
+        "src/tide_core/config/animation.rs"
+      ]
+    },
+    {
+      "name": "core works without effects (flat names): tide_core/ never reaches a visual module through the crate-root re-exports in main.rs, so keep this list in sync with them",
+      "paths": [
+        "src/tide_core/**/*.rs"
+      ],
+      "except": [
+        "src/tide_core/**/tests.rs",
+        "src/tide_core/**/*_tests.rs",
+        "src/tide_core/**/*_test.rs"
+      ],
+      "forbid": [
+        "\\bcrate::(animation|backdrop|buoyancy|cascade_transition|caustics|compass|currents|decoration|depth|depth_background|depth_deck|depth_transition|error_overlay|float_physics|frost_glass|minimap|ocean_canvas|ocean_chip|overview|overview_title|raster|region_overlay|ripple|shader_effect|shadow|source_picker|sway|swim|tab_strip|text|toast|ui_theme|viscosity|wallpaper|water_glass|welcome|window_animation|workspace_transition)\\b",
+        "\\bcrate::\\{[^}]*\\b(animation|backdrop|buoyancy|cascade_transition|caustics|compass|currents|decoration|depth|depth_background|depth_deck|depth_transition|error_overlay|float_physics|frost_glass|minimap|ocean_canvas|ocean_chip|overview|overview_title|raster|region_overlay|ripple|shader_effect|shadow|source_picker|sway|swim|tab_strip|text|toast|ui_theme|viscosity|wallpaper|water_glass|welcome|window_animation|workspace_transition)::",
+        "^\\s+(animation|backdrop|buoyancy|cascade_transition|caustics|compass|currents|decoration|depth|depth_background|depth_deck|depth_transition|error_overlay|float_physics|frost_glass|minimap|ocean_canvas|ocean_chip|overview|overview_title|raster|region_overlay|ripple|shader_effect|shadow|source_picker|sway|swim|tab_strip|text|toast|ui_theme|viscosity|wallpaper|water_glass|welcome|window_animation|workspace_transition)::"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]",
+      "legacy": [
+        "src/tide_core/actions/mod.rs",
+        "src/tide_core/config/shaders.rs",
+        "src/tide_core/config/shaders/lowering.rs",
+        "src/tide_core/config/spatial.rs",
+        "src/tide_core/input/keyboard.rs",
+        "src/tide_core/overview/title_cache.rs",
+        "src/tide_core/state/config_reload.rs",
+        "src/tide_core/state/ebb.rs",
+        "src/tide_core/state/effects.rs",
+        "src/tide_core/state/group_tab_frost.rs",
+        "src/tide_core/state/group_tabs.rs",
+        "src/tide_core/state/groups_depth.rs",
+        "src/tide_core/state/init.rs",
+        "src/tide_core/state/ocean.rs",
+        "src/tide_core/state/overview_parked.rs",
+        "src/tide_core/state/overview_spread.rs",
+        "src/tide_core/state/overview_titles.rs",
+        "src/tide_core/state/physics.rs",
+        "src/tide_core/state/placement_decoration.rs",
+        "src/tide_core/state/session.rs",
+        "src/tide_core/state/window_surface.rs",
+        "src/tide_core/state/workspace.rs"
+      ]
+    }
+  ],
+  "forbid": [
+    {
+      "name": "no machine-specific paths",
+      "paths": [
+        "**/*.rs",
+        "**/*.toml",
+        "**/*.lua",
+        "**/*.scor"
+      ],
+      "except": [
+        "tests/**",
+        "**/tests.rs"
+      ],
+      "patterns": [
+        "/home/fiw\\b",
+        "/Users/fiw\\b"
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]"
+    },
+    {
+      "name": "no hardcoded output names",
+      "paths": [
+        "src/**/*.rs"
+      ],
+      "except": [
+        "**/tests.rs",
+        "**/*_test.rs",
+        "**/*_tests.rs"
+      ],
+      "patterns": [
+        "\"(DP|HDMI-A|HDMI|eDP|DVI-D|VGA)-[0-9]+\""
+      ],
+      "comment": "^\\s*(//|/\\*|\\*)",
+      "stop_at": "^\\s*#\\[cfg\\(test\\)\\]",
+      "legacy": [
+        "src/bin/tidectl_parse_tests/mod.rs"
+      ]
+    }
+  ]
+}

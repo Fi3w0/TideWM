@@ -14,6 +14,7 @@ pub(super) const RULE_KEYS: &[&str] = &[
     "xwayland",
     "is_xwayland",
     "urgent",
+    "is_cast_target",
     "initial_class",
     "initial_title",
     "initial_class_regex",
@@ -64,18 +65,7 @@ pub(super) const RULE_KEYS: &[&str] = &[
     "add_tag",
     "ripple",
     "clip_to_geometry",
-];
-
-/// Every key `lower_workspace_rule_block_with` accepts.
-const WORKSPACE_RULE_KEYS: &[&str] = &[
-    "workspace",
-    "layout",
-    "on_created_empty",
-    "snap",
-    "shader",
-    "shadow",
-    "rounding",
-    "border",
+    "max_fps",
 ];
 
 /// Every key `lower_layer_rule_block_with` accepts.
@@ -94,29 +84,16 @@ const LAYER_RULE_KEYS: &[&str] = &[
 /// Logs one rule-block diagnostic and records it for the config error
 /// panel (`config_warnings`), prefixed with the block it came from so the
 /// message reads the same in the log and in the panel.
-fn rule_warn(warnings: &mut Vec<String>, block: &str, message: String) {
+pub(super) fn rule_warn(warnings: &mut Vec<String>, block: &str, message: String) {
     warnings::report(warnings, format!("{block}: {message}"));
 }
 
-/// Per-window fullscreen tearing policy inside `rule { allow_tearing = ... }`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TearingPolicy {
-    /// Honor the client's `wp_tearing_control_v1` async presentation hint.
-    Allow,
-    /// Never tear for this window.
-    Deny,
-    /// Allow fullscreen direct-scanout tearing even without a client async hint.
-    Force,
-}
-
-pub(super) fn parse_tearing_policy(value: &str) -> Option<TearingPolicy> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "true" | "on" | "allow" => Some(TearingPolicy::Allow),
-        "false" | "off" | "deny" => Some(TearingPolicy::Deny),
-        "force" | "always" => Some(TearingPolicy::Force),
-        _ => None,
-    }
-}
+mod cast;
+mod clamp;
+pub(super) use clamp::{rule_clamp, rule_unit};
+mod tearing;
+pub(super) use tearing::parse_tearing_policy;
+pub use tearing::TearingPolicy;
 
 /// Match facts `resolve_window_rules` needs for one window, bundled so the
 /// function stays under clippy's argument-count lint as match criteria
@@ -146,6 +123,7 @@ pub(crate) struct WindowMatchFacts<'a> {
     /// `Layouts` or `floating_workspace`, or under Ocean. See
     /// `WindowRule::matches_on_workspace`.
     pub on_workspace: Option<u32>,
+    pub cast_target: bool,
 }
 
 /// One `rule { }` entry: match newly-mapped windows by `app_id`/
@@ -204,6 +182,8 @@ pub struct WindowRule {
     /// gathers current urgency (`self.urgent.contains(surface)`) alongside
     /// every other match fact.
     pub urgent: Option<bool>,
+    /// Live match on a window cast capturing the window (see `cast`).
+    pub is_cast_target: Option<bool>,
     /// Live match on the window's *current* workspace number (Hyprland
     /// `onworkspace`, recalled from memory rather than read from a local
     /// clone -- the reference repos are outside this sandbox's allowed
@@ -414,6 +394,12 @@ pub struct WindowRule {
     /// discrete wheel-click (`v120`) counts. See the `PointerAxis` arm in
     /// `tide_core/input.rs`.
     pub scroll_factor: Option<f64>,
+    /// Caps `wl_surface.frame` callbacks for this window while it is
+    /// unfocused, in callbacks per second. Last matching rule that sets it
+    /// wins, and `off` cancels a cap an earlier rule set; unset means no
+    /// cap. See `frame_cap` in the config module and `state/frame_cap.rs`
+    /// for the pacing itself.
+    pub max_fps: Option<super::frame_cap::MaxFps>,
     /// Arbitrary string tags this rule requires (Hyprland's `tag:name`
     /// criterion, niri's marks): the rule matches when the window carries
     /// any tag listed here. Checked against the window's CURRENT tag set
@@ -491,7 +477,17 @@ impl WindowRule {
         let has_tag = self.has_tag_criteria();
         let has_on_workspace = self.has_on_workspace_criteria();
         let has_toplevel_tag = self.has_toplevel_tag_criteria();
-        if !has_live && !has_initial && !has_tag && !has_on_workspace && !has_toplevel_tag {
+        let has_cast = self.is_cast_target.is_some();
+        if !has_live
+            && !has_initial
+            && !has_tag
+            && !has_on_workspace
+            && !has_toplevel_tag
+            && !has_cast
+        {
+            return false;
+        }
+        if has_cast && !self.matches_cast_target(facts.cast_target) {
             return false;
         }
         if has_live
@@ -830,50 +826,6 @@ impl LayerRule {
     }
 }
 
-/// Per-workspace overrides, matched by raw workspace number (numeric-only
-/// for now -- `workspace_name` aliases are a possible follow-up, not
-/// wired here). Hyprland's `workspace_rule` block is the closest analog;
-/// TideWM's numbered-per-output model has no discrete create/destroy
-/// lifecycle to hang Hyprland's `default_name` on (`workspace_name`
-/// already covers naming a workspace, unconditionally, so it isn't
-/// duplicated here), which leaves the remaining pieces this covers:
-/// appearance overrides, a default layout algorithm, and
-/// `on_created_empty`. Applies to the workspace number on any output --
-/// same convention `workspace_gaps` already established, not a second
-/// addressing scheme.
-#[derive(Debug, Clone, Default)]
-pub struct WorkspaceRule {
-    pub workspace: Option<u32>,
-    /// Default tiling algorithm for this workspace. Loses to an explicit
-    /// runtime `layout:<algo>` action on the same (output, workspace) --
-    /// see `Layouts::algorithm`'s fallback chain -- since that's the user
-    /// actively choosing something for *this* output's instance of the
-    /// workspace, not the workspace's own resting default.
-    pub layout: Option<LayoutAlgorithm>,
-    /// Layered as a base underneath any matching `rule { }`
-    /// override for a window that happens to live on this workspace (see
-    /// `Tide::border_config_for_surface`), not merged field-by-field
-    /// against other matching `workspace_rule` blocks -- only one
-    /// `workspace_rule` block is expected to name a given workspace
-    /// number, so last-match-wins is the whole story.
-    pub border: Option<BorderOverrides>,
-    pub rounding: Option<RoundingOverrides>,
-    pub shadow: Option<ShadowOverrides>,
-    /// Per-workspace snap opt-in or opt-out. Window rules take precedence.
-    pub snap: Option<bool>,
-    /// Default custom effect for windows on this workspace. A window rule's
-    /// own `shader` (including `none`) takes precedence.
-    pub shader: Option<ShaderAssignment>,
-    /// Command run the first time this workspace becomes active while
-    /// having zero windows, once per (output, workspace) pair for the
-    /// process lifetime (`WorkspaceState::workspace_created_empty_fired`) --
-    /// the closest honest analog to Hyprland's real create/destroy
-    /// lifecycle event given TideWM's workspaces always exist as
-    /// addressable numbers rather than being created on first reference.
-    /// Does not repeat on every later empty-workspace visit.
-    pub on_created_empty: Option<String>,
-}
-
 /// The items a list-or-scalar matcher key names (`app_id_not`,
 /// `title_not`, `app_id_regex_not`, `title_regex_not`).
 ///
@@ -910,7 +862,7 @@ pub(super) fn lower_window_rule_block_with(
     warnings: &mut Vec<String>,
 ) -> WindowRule {
     let mut rule = WindowRule::default();
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         match entry {
             waves::Entry::Assign(key, value) => match key.as_str() {
                 "app_id" => rule.app_id = Some(value.clone()),
@@ -972,6 +924,7 @@ pub(super) fn lower_window_rule_block_with(
                 },
                 "xwayland" | "is_xwayland" => set_opt_bool(&mut rule.is_xwayland, key, value),
                 "urgent" => set_opt_bool(&mut rule.urgent, key, value),
+                "is_cast_target" => set_opt_bool(&mut rule.is_cast_target, key, value),
                 "initial_class" => rule.initial_class = Some(value.clone()),
                 "initial_title" => rule.initial_title = Some(value.clone()),
                 "initial_class_regex" => match regex::Regex::new(value) {
@@ -1031,50 +984,26 @@ pub(super) fn lower_window_rule_block_with(
                 "fullscreen" => set_bool(&mut rule.fullscreen, key, value),
                 "block_capture" => set_bool(&mut rule.block_capture, key, value),
                 "swallow" => set_bool(&mut rule.swallow, key, value),
-                "opacity" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => rule.opacity = Some(value.clamp(0.0, 1.0)),
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!("opacity {value:?} is not a number from 0.0 to 1.0; ignored"),
-                    ),
-                },
-                "active_opacity" | "focused_opacity" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => {
-                        rule.active_opacity = Some(value.clamp(0.0, 1.0))
+                "opacity" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "opacity", value) {
+                        rule.opacity = Some(v);
                     }
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!(
-                            "active_opacity {value:?} is not a number from 0.0 to 1.0; ignored"
-                        ),
-                    ),
-                },
-                "inactive_opacity" | "unfocused_opacity" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => {
-                        rule.inactive_opacity = Some(value.clamp(0.0, 1.0))
+                }
+                "active_opacity" | "focused_opacity" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "active_opacity", value) {
+                        rule.active_opacity = Some(v);
                     }
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!(
-                            "inactive_opacity {value:?} is not a number from 0.0 to 1.0; ignored"
-                        ),
-                    ),
-                },
-                "fullscreen_opacity" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => {
-                        rule.fullscreen_opacity = Some(value.clamp(0.0, 1.0))
+                }
+                "inactive_opacity" | "unfocused_opacity" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "inactive_opacity", value) {
+                        rule.inactive_opacity = Some(v);
                     }
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!(
-                            "fullscreen_opacity {value:?} is not a number from 0.0 to 1.0; ignored"
-                        ),
-                    ),
-                },
+                }
+                "fullscreen_opacity" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "fullscreen_opacity", value) {
+                        rule.fullscreen_opacity = Some(v);
+                    }
+                }
                 "glass" | "glass_mode" => match value.as_str() {
                     "water" => rule.glass = Some(GlassMode::Water),
                     "frost" => rule.glass = Some(GlassMode::Frost),
@@ -1093,9 +1022,12 @@ pub(super) fn lower_window_rule_block_with(
                         format!("shader {value:?} is not a definition name or none; ignored"),
                     ),
                 },
-                "viscosity" => match parse_viscosity(value) {
-                    Some(value) => rule.viscosity = Some(value),
-                    None => rule_warn(
+                "viscosity" => match value.parse::<f64>() {
+                    Ok(value) if value.is_finite() => {
+                        rule.viscosity =
+                            Some(rule_clamp(warnings, "rule", "viscosity", value, (0.0, 4.0)))
+                    }
+                    _ => rule_warn(
                         warnings,
                         "rule",
                         format!("viscosity {value:?} is not a number from 0.0 to 4.0; ignored"),
@@ -1112,14 +1044,11 @@ pub(super) fn lower_window_rule_block_with(
                         format!("float_physics {value:?} is not off/light/full; ignored"),
                     ),
                 },
-                "weight" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => rule.weight = Some(value.clamp(0.0, 1.0)),
-                    _ => rule_warn(
-                        warnings,
-                        "rule",
-                        format!("weight {value:?} is not a number from 0.0 to 1.0; ignored"),
-                    ),
-                },
+                "weight" => {
+                    if let Some(v) = rule_unit(warnings, "rule", "weight", value) {
+                        rule.weight = Some(v);
+                    }
+                }
                 "ebb" => match value.as_str() {
                     "off" => rule.ebb = Some(super::EbbMode::Off),
                     "low" => rule.ebb = Some(super::EbbMode::Low),
@@ -1258,6 +1187,10 @@ pub(super) fn lower_window_rule_block_with(
                         format!("scroll_factor {value:?} is not a non-negative number; ignored"),
                     ),
                 },
+                "max_fps" => match super::frame_cap::parse_max_fps(value) {
+                    Some(cap) => rule.max_fps = Some(cap),
+                    None => rule_warn(warnings, "rule", super::frame_cap::max_fps_warning(value)),
+                },
                 // List-shaped: `tag = ["work", "browser"]` on one line, or
                 // repeated `tag = "work"` lines both accumulate, same dual
                 // form the top-level `spawn` key supports.
@@ -1302,9 +1235,7 @@ pub(super) fn lower_window_rule_block_with(
                     ),
                 },
                 other => {
-                    let hint = closest_match(other, RULE_KEYS)
-                        .map(|guess| format!(" (did you mean \"{guess}\"?)"))
-                        .unwrap_or_default();
+                    let hint = warnings::suggestion(other, RULE_KEYS);
                     rule_warn(
                         warnings,
                         "rule",
@@ -1342,7 +1273,11 @@ pub(super) fn lower_window_rule_block_with(
                 apply_border_override_block(&mut overrides, border_body);
                 rule.border = Some(overrides);
             }
-            _ => rule_warn(warnings, "rule", "unexpected entry; ignored".into()),
+            _ => warnings::unexpected_entry(
+                entry,
+                "rule",
+                &["ripple", "frost", "shadow", "rounding", "corners", "border"],
+            ),
         }
     }
     rule
@@ -1355,148 +1290,12 @@ pub(super) fn lower_window_rule_block(body: &[waves::Entry]) -> WindowRule {
     lower_window_rule_block_with(body, &mut Vec::new())
 }
 
-pub(super) fn lower_workspace_rule_block_with(
-    body: &[waves::Entry],
-    warnings: &mut Vec<String>,
-) -> WorkspaceRule {
-    let mut rule = WorkspaceRule::default();
-    for entry in body {
-        match entry {
-            waves::Entry::Assign(key, value) => match key.as_str() {
-                "workspace" => match value.parse() {
-                    Ok(n) => rule.workspace = Some(n),
-                    Err(_) => rule_warn(
-                        warnings,
-                        "workspace_rule",
-                        format!("workspace {value:?} is not a workspace number; ignored"),
-                    ),
-                },
-                "layout" => match parse_layout_algorithm(value) {
-                    Some(algo) => rule.layout = Some(algo),
-                    None => rule_warn(
-                        warnings,
-                        "workspace_rule",
-                        format!("layout {value:?} is not bsp/master/cascade/floating; ignored"),
-                    ),
-                },
-                "on_created_empty" => rule.on_created_empty = Some(value.clone()),
-                "snap" => set_opt_bool(&mut rule.snap, key, value),
-                "shader" => match ShaderAssignment::parse(value) {
-                    Some(assignment) => rule.shader = Some(assignment),
-                    None => rule_warn(
-                        warnings,
-                        "workspace_rule",
-                        format!("shader {value:?} is not a definition name or none; ignored"),
-                    ),
-                },
-                "shadow" => match value.as_str() {
-                    "true" | "on" => {
-                        rule.shadow
-                            .get_or_insert_with(ShadowOverrides::default)
-                            .enabled = Some(true);
-                    }
-                    "false" | "off" | "none" => {
-                        rule.shadow
-                            .get_or_insert_with(ShadowOverrides::default)
-                            .enabled = Some(false);
-                    }
-                    _ => rule_warn(
-                        warnings,
-                        "workspace_rule",
-                        format!("shadow {value:?} is not true/false/on/off/none; ignored"),
-                    ),
-                },
-                "rounding" => {
-                    let overrides = rule.rounding.get_or_insert_with(RoundingOverrides::default);
-                    match value.trim().to_ascii_lowercase().as_str() {
-                        "true" | "on" => overrides.enabled = Some(true),
-                        "false" | "off" | "none" => overrides.enabled = Some(false),
-                        _ => match parse_corner_radii(value) {
-                            Some([tl, tr, br, bl]) => {
-                                overrides.enabled = Some(true);
-                                overrides.top_left = Some(tl);
-                                overrides.top_right = Some(tr);
-                                overrides.bottom_right = Some(br);
-                                overrides.bottom_left = Some(bl);
-                            }
-                            None => rule_warn(
-                                warnings,
-                                "workspace_rule",
-                                format!(
-                                    "rounding {value:?} is not on/off or one/four radii; ignored"
-                                ),
-                            ),
-                        },
-                    }
-                }
-                "border" => match value.as_str() {
-                    "true" | "on" => {
-                        rule.border
-                            .get_or_insert_with(BorderOverrides::default)
-                            .enabled = Some(true);
-                    }
-                    "false" | "off" | "none" => {
-                        rule.border
-                            .get_or_insert_with(BorderOverrides::default)
-                            .enabled = Some(false);
-                    }
-                    _ => rule_warn(
-                        warnings,
-                        "workspace_rule",
-                        format!("border {value:?} is not true/false/on/off/none; ignored"),
-                    ),
-                },
-                other => {
-                    let hint = closest_match(other, WORKSPACE_RULE_KEYS)
-                        .map(|guess| format!(" (did you mean \"{guess}\"?)"))
-                        .unwrap_or_default();
-                    rule_warn(
-                        warnings,
-                        "workspace_rule",
-                        format!("unknown key {other:?}{hint}; ignored"),
-                    );
-                }
-            },
-            waves::Entry::Block(keyword, _, shadow_body) if keyword == "shadow" => {
-                let mut overrides = ShadowOverrides::default();
-                apply_shadow_override_block(&mut overrides, shadow_body);
-                rule.shadow = Some(overrides);
-            }
-            waves::Entry::Block(keyword, _, rounding_body)
-                if keyword == "rounding" || keyword == "corners" =>
-            {
-                let mut overrides = RoundingOverrides::default();
-                apply_rounding_override_block(&mut overrides, rounding_body);
-                rule.rounding = Some(overrides);
-            }
-            waves::Entry::Block(keyword, _, border_body) if keyword == "border" => {
-                let mut overrides = BorderOverrides::default();
-                apply_border_override_block(&mut overrides, border_body);
-                rule.border = Some(overrides);
-            }
-            _ => rule_warn(
-                warnings,
-                "workspace_rule",
-                "unexpected entry; ignored".into(),
-            ),
-        }
-    }
-    rule
-}
-
-/// Tests drive the lowering directly, without a warnings sink: those
-/// diagnostics land in the log only, as before the `_with` form existed.
-#[cfg(test)]
-pub(super) fn lower_workspace_rule_block(body: &[waves::Entry]) -> WorkspaceRule {
-    lower_workspace_rule_block_with(body, &mut Vec::new())
-}
-
 pub(super) fn lower_layer_rule_block_with(
     body: &[waves::Entry],
     warnings: &mut Vec<String>,
 ) -> LayerRule {
     let mut rule = LayerRule::default();
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
             rule_warn(warnings, "layer_rule", "unexpected entry; ignored".into());
             continue;
@@ -1513,14 +1312,11 @@ pub(super) fn lower_layer_rule_block_with(
                 ),
             },
             "dim_around" => set_bool(&mut rule.dim_around, key, value),
-            "dim_amount" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => rule.dim_amount = Some(value.clamp(0.0, 1.0)),
-                _ => rule_warn(
-                    warnings,
-                    "layer_rule",
-                    format!("dim_amount {value:?} is not a number from 0.0 to 1.0; ignored"),
-                ),
-            },
+            "dim_amount" => {
+                if let Some(v) = rule_unit(warnings, "layer_rule", "dim_amount", value) {
+                    rule.dim_amount = Some(v);
+                }
+            }
             "above_lock_screen" => set_bool(&mut rule.above_lock_screen, key, value),
             "blur" => set_bool(&mut rule.blur, key, value),
             "shader" => match ShaderAssignment::parse(value) {
@@ -1531,20 +1327,13 @@ pub(super) fn lower_layer_rule_block_with(
                     format!("shader {value:?} is not a definition name or none; ignored"),
                 ),
             },
-            "ignore_alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => {
-                    rule.ignore_alpha = Some(value.clamp(0.0, 1.0));
+            "ignore_alpha" => {
+                if let Some(v) = rule_unit(warnings, "layer_rule", "ignore_alpha", value) {
+                    rule.ignore_alpha = Some(v);
                 }
-                _ => rule_warn(
-                    warnings,
-                    "layer_rule",
-                    format!("ignore_alpha {value:?} is not a number from 0.0 to 1.0; ignored"),
-                ),
-            },
+            }
             other => {
-                let hint = closest_match(other, LAYER_RULE_KEYS)
-                    .map(|guess| format!(" (did you mean \"{guess}\"?)"))
-                    .unwrap_or_default();
+                let hint = warnings::suggestion(other, LAYER_RULE_KEYS);
                 rule_warn(
                     warnings,
                     "layer_rule",

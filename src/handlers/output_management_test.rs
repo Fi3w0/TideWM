@@ -371,7 +371,7 @@ fn output_configurations_are_transactions() {
     }
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let mut state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -382,6 +382,7 @@ fn output_configurations_are_transactions() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();

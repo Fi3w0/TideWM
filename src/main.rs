@@ -8,7 +8,9 @@ mod accessibility;
 mod backend;
 mod capture;
 mod color_pick;
+mod crash_log;
 mod cursor;
+mod fd_limit;
 mod frame_clock;
 mod grabs;
 #[cfg(feature = "screencast")]
@@ -23,16 +25,17 @@ mod xwayland_settings;
 
 pub(crate) use tide_core::{
     classic_depth, config, ebb, ipc, layout, media_activity, ocean, output_defaults, output_layout,
-    placement, redraw, scroll, snap, state, tools, wave, waves, window_size,
+    placement, redraw, redraw_sources, scroll, shader_presets, snap, split_ratio, state, tools,
+    wave, wave_timers, waves, window_size, workspace_home,
 };
 #[cfg(feature = "screencast")]
 pub(crate) use visual::source_picker;
 pub(crate) use visual::{
     animation, backdrop, buoyancy, cascade_transition, caustics, compass, currents, decoration,
-    depth, depth_background, depth_deck, depth_transition, error_overlay, float_physics,
-    frost_glass, minimap, ocean_canvas, overview, ripple, shader_effect, shadow, sway, swim,
-    tab_strip, text, toast, ui_theme, viscosity, wallpaper, water_glass, welcome, window_animation,
-    workspace_transition,
+    depth, depth_background, depth_deck, depth_transition, error_overlay, float_clock,
+    float_physics, frost_glass, minimap, ocean_canvas, ocean_chip, overview, overview_title,
+    raster, region_overlay, ripple, shader_effect, shadow, sway, swim, tab_strip, text, toast,
+    ui_theme, viscosity, wallpaper, water_glass, welcome, window_animation, workspace_transition,
 };
 
 use std::{
@@ -57,10 +60,9 @@ use smithay::reexports::{
 };
 pub use tide_core::state::Tide;
 
-/// Children started by TideWM and not synchronously waited by their call
-/// site. Keeping the `Child` handles lets the SIGCHLD event source below reap
-/// them with `try_wait`; dropping a `Child` without waiting would leave a
-/// zombie until the compositor exits.
+/// Children not synchronously waited by their call site. Keeping the `Child`
+/// handles lets the SIGCHLD event source reap them with `try_wait`; dropping
+/// one unwaited would leave a zombie until the compositor exits.
 static SPAWNED_CHILDREN: Mutex<Vec<Child>> = Mutex::new(Vec::new());
 
 pub(crate) fn track_child(child: Child) {
@@ -82,6 +84,7 @@ pub(crate) fn child_command(program: impl AsRef<OsStr>) -> Command {
     unsafe {
         command.pre_exec(clear_child_signal_mask);
     }
+    fd_limit::restore_on_exec(&mut command);
     command
 }
 
@@ -149,7 +152,7 @@ fn reap_spawned_children(state: &mut Tide) {
 /// plain whitespace split, so a config that relied on a literal quote keeps
 /// working. Shared by every spawn call site in the compositor
 /// (`-s`/`--spawn` below, `config.spawn`, and `Action::Spawn`
-/// in `input.rs`) so they all get the same argument support for free.
+/// in `tide_core/actions/`) so they all get the same argument support for free.
 pub(crate) fn spawn(cmd: &str) -> std::io::Result<()> {
     let parts =
         split_command(cmd).unwrap_or_else(|| cmd.split_whitespace().map(str::to_string).collect());
@@ -164,7 +167,7 @@ pub(crate) fn spawn(cmd: &str) -> std::io::Result<()> {
 
 /// Splits a spawn command into argv (see [`spawn`]). `None` for an
 /// unterminated quote or a trailing lone backslash.
-fn split_command(cmd: &str) -> Option<Vec<String>> {
+pub(crate) fn split_command(cmd: &str) -> Option<Vec<String>> {
     let mut args = Vec::new();
     let mut current = String::new();
     let mut in_arg = false;
@@ -1008,17 +1011,18 @@ fn print_help() {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Internal X11 override-redirect observer. Spawned by `x11_overlay::start`
-    // as the same binary so packaging stays one executable, and handled
-    // before tracing/backend/config initialization: this mode is a plain X11
-    // client, not a compositor.
+    // Internal X11 override-redirect observer: `x11_overlay::start` spawns
+    // this same binary so packaging stays one executable. Handled before
+    // tracing/backend/config initialization: a plain X11 client, not a compositor.
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(x11_overlay::OBSERVER_FLAG)) {
         return x11_overlay::run_observer().map_err(Into::into);
     }
-    // Same shape for the X11 apps scale helper (`xwayland_settings`).
+    // Same for the X11 apps scale helper.
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(xwayland_settings::HELPER_FLAG)) {
         std::process::exit(xwayland_settings::run_helper());
     }
+    // A session-ending panic must leave a report that survives a relog.
+    crash_log::install();
     let args = parse_args();
 
     // Config validation is a read-only, headless mode: no display, backend
@@ -1032,24 +1036,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // (SDDM) wires stdout to /dev/null and only stderr to
     // wayland-session.log, so the default silently discarded every line a
     // live session ever logged.
+    let log_builder = tracing_subscriber::fmt().with_writer(std::io::stderr);
     if let Ok(env_filter) = tracing_subscriber::EnvFilter::try_from_default_env() {
-        tracing_subscriber::fmt()
-            .with_env_filter(env_filter)
-            .with_writer(std::io::stderr)
-            .init();
+        log_builder.with_env_filter(env_filter).init();
     } else {
-        tracing_subscriber::fmt()
-            .with_writer(std::io::stderr)
-            .init();
+        log_builder.init();
     }
 
+    fd_limit::raise_and_log();
     let mut event_loop: EventLoop<'static, Tide> = EventLoop::try_new()?;
 
     // Create this before backend/optional-service initialization spawns any
-    // threads. Threads inherit the signal mask, ensuring process-lifecycle
-    // signals are delivered through this one event-loop source instead of to
-    // an arbitrary worker. `child_command` clears the inherited mask before
-    // every external exec.
+    // threads. Threads inherit the signal mask, so process-lifecycle signals
+    // reach this one event-loop source, not an arbitrary worker.
+    // `child_command` clears the inherited mask before every external exec.
     event_loop.handle().insert_source(
         Signals::new(&[
             Signal::SIGCHLD,
@@ -1069,9 +1069,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )?;
 
-    let display: Display<Tide> = Display::new()?;
-    let mut state = Tide::new(&mut event_loop, display);
-
     // Nested (WAYLAND_DISPLAY or DISPLAY set: there's a host compositor/X
     // server to open a window in) vs standalone TTY session, same
     // convention anvil and niri use for their own backend auto-selection.
@@ -1079,15 +1076,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `env { }` can't retroactively change which backend gets picked.
     let nested =
         std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
+    let (native_session, seat_name) = crate::backend::seat::open(nested)?;
+    let mut state = Tide::new(&mut event_loop, Display::new()?, &seat_name);
 
     apply_user_env(&state.config.env);
 
-    if nested {
+    if let Some(session) = native_session {
+        state.backend_name = "udev";
+        crate::backend::udev::init_udev(&mut event_loop, &mut state, session)?;
+    } else {
         state.backend_name = "winit";
         crate::backend::winit::init_winit(&mut event_loop, &mut state)?;
-    } else {
-        state.backend_name = "udev";
-        crate::backend::udev::init_udev(&mut event_loop, &mut state)?;
     }
     // Virtual outputs from `virtual_output` blocks join after the real ones,
     // so automatic placement puts them beyond every connected monitor.
@@ -1147,7 +1146,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `init_winit`/`init_udev` runs.
     #[cfg(feature = "screencast")]
     {
-        state.screencast = crate::screencast::init(&event_loop.handle(), state.space.outputs());
+        state.init_screencast(&event_loop.handle());
     }
 
     // No output/backend dependency (unlike screencast above), but grouped

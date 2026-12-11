@@ -17,9 +17,61 @@
 //! here. That channel is the only sanctioned way either thread affects
 //! compositor state.
 
+mod app_info;
+pub(crate) mod chooser;
+mod cursor_meta;
+mod cursor_mode;
+mod cursor_shm;
+mod cursor_slot;
+mod cursor_source;
 mod dbus;
+mod dbus_session;
+mod dmabuf_caps;
+mod dmabuf_outcome;
+mod dmabuf_request;
+mod frame_target;
+mod global_shortcuts_portal;
+mod global_shortcuts_session;
+mod icon_theme;
+pub(crate) mod ipc;
+mod picker;
+mod picker_region;
+mod picker_thumbs;
 mod pipewire_thread;
 mod portal;
+mod portal_session;
+mod portal_streams;
+mod region;
+mod region_frames;
+pub(crate) mod restore;
+mod restore_epoch;
+mod restore_resolve;
+mod restore_session;
+pub(crate) mod retarget;
+mod screenshot_compose;
+mod screenshot_file;
+mod screenshot_pick;
+mod screenshot_portal;
+mod screenshot_region;
+mod screenshot_request;
+mod shm_copy;
+mod stream_buffers;
+mod stream_cursor_meta;
+mod stream_format;
+mod stream_negotiation;
+mod stream_pods;
+mod stream_process;
+mod stream_rate;
+mod stream_rate_pod;
+mod stream_retarget;
+mod target_action;
+
+pub(crate) use cursor_mode::CursorMode;
+pub(crate) use dmabuf_caps::{publish_renderer, set_capture_exclusions, set_dmabuf_enabled};
+pub use dmabuf_outcome::DmabufOutcome;
+pub use frame_target::FrameTarget;
+pub(crate) use region::CastRegion;
+pub(crate) use stream_rate::set_configured_max_fps;
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -44,6 +96,8 @@ pub(crate) struct OutputSnapshot {
     pub(crate) name: String,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Live refresh of the output, in millihertz, when it has one.
+    pub(crate) refresh_mhz: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -51,12 +105,30 @@ pub(crate) struct WindowSnapshot {
     pub(crate) id: u64,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Live refresh of the output the window is on, in millihertz.
+    pub(crate) refresh_mhz: Option<u32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ScreencastSource {
     Output(String),
     Window(u64),
+    /// A rectangle of an output (`region`).
+    Region {
+        output: String,
+        region: CastRegion,
+    },
+}
+
+impl ScreencastSource {
+    /// A short name for thread and PipeWire node names and mapping ids.
+    pub(crate) fn tag(&self) -> String {
+        match self {
+            Self::Output(output) => output.clone(),
+            Self::Window(id) => format!("window-{id}"),
+            Self::Region { output, region } => format!("{output}-{}", region.describe()),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -65,68 +137,16 @@ pub(crate) struct SourceChoice {
     pub(crate) source_type: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Live refresh of the output behind the source, in millihertz.
+    pub(crate) refresh_mhz: Option<u32>,
     pub(crate) label: String,
+    pub(crate) identity: Option<restore::RestoreTarget>,
+    pub(crate) remember: bool,
 }
 
-#[derive(Clone)]
-pub struct FrameTarget {
-    pub(crate) frame: Arc<Mutex<Option<Arc<ScreencastFrame>>>>,
-    pub(crate) draw_cursor: bool,
-    pending: Arc<AtomicBool>,
-    closed: Arc<AtomicBool>,
-}
-
-impl FrameTarget {
-    fn new(draw_cursor: bool) -> Self {
-        Self {
-            frame: Arc::new(Mutex::new(None)),
-            draw_cursor,
-            pending: Arc::new(AtomicBool::new(false)),
-            closed: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub(crate) fn request(
-        &self,
-        sender: &channel::Sender<ScreencastEvent>,
-        source: &ScreencastSource,
-    ) {
-        if !self.closed.load(Ordering::Acquire)
-            && !self.pending.swap(true, Ordering::AcqRel)
-            && sender
-                .send(ScreencastEvent::FrameRequested {
-                    source: source.clone(),
-                    target: self.clone(),
-                })
-                .is_err()
-        {
-            self.pending.store(false, Ordering::Release);
-        }
-    }
-
-    pub(crate) fn complete(&self, mut frame: Option<Arc<ScreencastFrame>>) {
-        if self.closed.load(Ordering::Acquire) {
-            frame = None;
-        }
-        *self.frame.lock().unwrap() = frame;
-        self.pending.store(false, Ordering::Release);
-    }
-
-    /// Ends a request that produced no new frame while keeping the last one,
-    /// so the stream holds its picture and the next request tries again.
-    pub(crate) fn skip(&self) {
-        self.pending.store(false, Ordering::Release);
-    }
-
-    pub(crate) fn close(&self) {
-        self.closed.store(true, Ordering::Release);
-        self.complete(None);
-    }
-
-    pub(crate) fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Acquire)
-    }
-}
+/// Where a source pick is answered: the chosen sources, or `None` when the
+/// user cancelled. Several only when the request set `multiple`.
+pub(crate) type PickResponse = mpsc::SyncSender<Option<Vec<SourceChoice>>>;
 
 pub(crate) struct ScreencastFrame {
     pub(crate) pixels: Vec<u8>,
@@ -142,14 +162,34 @@ pub enum ScreencastEvent {
     },
     PickSource {
         source_types: u32,
-        response: mpsc::SyncSender<Option<SourceChoice>>,
+        /// Who asks, whether for a restore token, and for how many sources.
+        prompt: chooser::PickerPrompt,
+        restore: Vec<restore::RestoreTarget>,
+        response: PickResponse,
     },
+    /// Render straight into one of the stream's own DMA-BUFs. `target`
+    /// carries the cursor choice and is closed when the stream must restart.
     DmabufFrameRequested {
         source: ScreencastSource,
         dmabuf: smithay::backend::allocator::dmabuf::Dmabuf,
-        draw_cursor: bool,
-        done: mpsc::SyncSender<bool>,
+        target: FrameTarget,
+        done: mpsc::SyncSender<DmabufOutcome>,
     },
+    /// An external chooser run ended; see `chooser`.
+    ChooserFinished {
+        token: u64,
+        result: chooser::Finished,
+    },
+    SessionStarted(ipc::ScreencastSessionInfo),
+    SessionStopped(ipc::ScreencastSessionInfo),
+    /// A live stream now captures another source or size. `previous` is the
+    /// source it captured before.
+    SessionChanged {
+        info: ipc::ScreencastSessionInfo,
+        previous: ScreencastSource,
+    },
+    GlobalShortcuts(crate::tide_core::global_shortcuts::PortalRequest),
+    Screenshot(screenshot_request::ScreenshotRequest),
 }
 
 /// Screencast subsystem handle.
@@ -158,6 +198,8 @@ pub struct ScreencastState {
     active_targets: std::cell::RefCell<Vec<std::sync::Weak<AtomicBool>>>,
     outputs: Arc<Mutex<Vec<OutputSnapshot>>>,
     windows: Arc<Mutex<HashMap<u64, WindowSnapshot>>>,
+    registry: Arc<ipc::ScreencastRegistry>,
+    pub(crate) chooser: chooser::Slot,
 }
 
 impl ScreencastState {
@@ -200,6 +242,7 @@ impl ScreencastState {
                     name: output.name(),
                     width,
                     height,
+                    refresh_mhz: stream_rate::output_refresh_mhz(output),
                 })
             })
             .collect();
@@ -220,14 +263,21 @@ impl ScreencastState {
         self.windows.lock().unwrap().remove(&id);
     }
 
+    pub(crate) fn registry(&self) -> &Arc<ipc::ScreencastRegistry> {
+        &self.registry
+    }
+
     #[cfg(test)]
     pub(crate) fn new_for_test() -> Self {
         let (sender, _source) = channel::channel();
+        let registry = Arc::new(ipc::ScreencastRegistry::new(sender.clone()));
         Self {
             sender,
             active_targets: std::cell::RefCell::new(Vec::new()),
             outputs: Arc::new(Mutex::new(Vec::new())),
             windows: Arc::new(Mutex::new(HashMap::new())),
+            registry,
+            chooser: Default::default(),
         }
     }
 
@@ -247,18 +297,30 @@ impl ScreencastState {
 }
 
 impl Tide {
+    /// Starts screencasting with the frame cap from the loaded config.
+    pub(crate) fn init_screencast(&mut self, loop_handle: &LoopHandle<'static, Tide>) {
+        set_configured_max_fps(self.config.screencast.max_fps);
+        let (signals, signal_queue) =
+            mpsc::sync_channel(crate::tide_core::global_shortcuts::SIGNAL_QUEUE);
+        self.global_shortcuts.attach_portal(signals);
+        set_capture_exclusions(self.config.has_layer_capture_exclusions());
+        set_dmabuf_enabled(self.config.screencast.dmabuf);
+        self.screencast = init(loop_handle, self.space.outputs(), signal_queue);
+    }
+
     /// The size a window stream negotiates: exactly the buffer a capture of
     /// it fills (`window_capture_target`), the window with its popups and
     /// shadow margins at its output's scale. `None` for a window too large
     /// to capture, which is then left out of the list.
     pub(crate) fn screencast_window_snapshot(&self, surface: &WlSurface) -> Option<WindowSnapshot> {
         let id = *self.foreign_toplevel_numeric_ids.get(surface)?;
-        let (_output, size) = self.window_capture_target(surface)?;
+        let (output, size) = self.window_capture_target(surface)?;
         // `window_capture_size` keeps both edges between 1 and its cap.
         Some(WindowSnapshot {
             id,
             width: size.w as u32,
             height: size.h as u32,
+            refresh_mhz: stream_rate::output_refresh_mhz(&output),
         })
     }
 
@@ -307,6 +369,7 @@ impl Tide {
 pub fn init<'a>(
     loop_handle: &LoopHandle<'static, Tide>,
     outputs: impl IntoIterator<Item = &'a Output>,
+    shortcut_signals: mpsc::Receiver<crate::tide_core::global_shortcuts::PortalSignal>,
 ) -> Option<ScreencastState> {
     let (sender, source) = channel::channel();
     if let Err(err) = loop_handle.insert_source(source, |event, _, state: &mut Tide| {
@@ -345,146 +408,60 @@ pub fn init<'a>(
                         target.close();
                     }
                 }
+                ScreencastSource::Region { output, region } => {
+                    state.queue_region_screencast_frame(&output, region, target)
+                }
             },
             ScreencastEvent::PickSource {
                 source_types,
+                prompt,
+                restore,
                 response,
-            } => state.open_screencast_picker(source_types, response),
+            } => state.open_screencast_picker(source_types, prompt, restore, response),
+            ScreencastEvent::ChooserFinished { token, result } => {
+                state.finish_screencast_chooser(token, result)
+            }
             ScreencastEvent::DmabufFrameRequested {
                 source,
                 dmabuf,
-                draw_cursor,
+                target,
                 done,
-            } => {
-                use crate::capture::{CaptureCompletion, PendingCapture};
-                let target = match source {
-                    ScreencastSource::Output(name) => state
-                        .space
-                        .outputs()
-                        .find(|output| output.name() == name)
-                        .cloned()
-                        .map(|output| (output, None)),
-                    ScreencastSource::Window(id) => state
-                        .foreign_toplevel_numeric_ids
-                        .iter()
-                        .find_map(|(surface, candidate)| {
-                            (*candidate == id).then(|| surface.clone())
-                        })
-                        .and_then(|surface| {
-                            state
-                                .capture_output_for_screencast(&surface)
-                                .map(|output| (output, Some(surface)))
-                        }),
-                };
-                let Some((output, window)) = target else {
-                    let _ = done.send(false);
-                    return;
-                };
-                if window.is_none() && state.config.has_layer_capture_exclusions() {
-                    let _ = done.send(false);
-                    return;
-                }
-                state.queue_capture(PendingCapture {
-                    client_id: None,
-                    output,
-                    window,
-                    draw_cursor,
-                    region: None,
-                    completion: CaptureCompletion::PipewireDmabuf { dmabuf, done },
-                });
+            } => state.queue_screencast_dmabuf(source, dmabuf, target, done),
+            ScreencastEvent::SessionStarted(info) => ipc::handle_session_started(state, info),
+            ScreencastEvent::SessionStopped(info) => ipc::handle_session_stopped(state, info),
+            ScreencastEvent::SessionChanged { info, previous } => {
+                ipc::handle_session_changed(state, info, previous)
             }
+            ScreencastEvent::GlobalShortcuts(request) => {
+                state.handle_global_shortcuts_request(request)
+            }
+            ScreencastEvent::Screenshot(request) => state.handle_screenshot_request(request),
         }
     }) {
         tracing::warn!(%err, "Failed to register screencast compositor channel");
         return None;
     }
 
+    let registry = Arc::new(ipc::ScreencastRegistry::new(sender.clone()));
     let state = ScreencastState {
         sender,
         active_targets: Default::default(),
         outputs: Arc::new(Mutex::new(Vec::new())),
         windows: Arc::new(Mutex::new(HashMap::new())),
+        registry,
+        chooser: Default::default(),
     };
     state.refresh_outputs(outputs);
     dbus::spawn(
         state.outputs.clone(),
         state.windows.clone(),
         state.sender.clone(),
+        state.registry.clone(),
+        shortcut_signals,
     );
     Some(state)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn capture_protection_uses_weak_liveness_not_frame_ownership() {
-        let (sender, _) = channel::channel();
-        let state = ScreencastState {
-            sender,
-            outputs: Default::default(),
-            windows: Default::default(),
-            active_targets: Default::default(),
-        };
-        let target = FrameTarget::new(false);
-        state.observe_target(&target);
-        state.observe_target(&target);
-        assert!(state.has_live_targets());
-        assert_eq!(state.active_targets.borrow().len(), 1);
-        target.close();
-        assert!(!state.has_live_targets());
-        let target = FrameTarget::new(false);
-        state.observe_target(&target);
-        drop(target);
-        assert!(!state.has_live_targets());
-    }
-
-    #[test]
-    fn failed_frame_clears_stale_pixels_and_close_is_terminal() {
-        let target = FrameTarget::new(false);
-        target.complete(Some(Arc::new(ScreencastFrame {
-            pixels: vec![1, 2, 3, 4],
-            width: 1,
-            height: 1,
-            stride: 4,
-        })));
-        assert!(target.frame.lock().unwrap().is_some());
-
-        target.complete(None);
-        assert!(target.frame.lock().unwrap().is_none());
-
-        target.close();
-        assert!(target.is_closed());
-        assert!(target.frame.lock().unwrap().is_none());
-    }
-
-    #[test]
-    fn skipped_frame_keeps_last_picture_and_allows_a_new_request() {
-        let (sender, channel) = channel::channel();
-        let target = FrameTarget::new(false);
-        target.complete(Some(Arc::new(ScreencastFrame {
-            pixels: vec![9, 9, 9, 9],
-            width: 1,
-            height: 1,
-            stride: 4,
-        })));
-        let source = ScreencastSource::Output("HDMI-A-2".into());
-
-        target.request(&sender, &source);
-        target.skip();
-        assert!(!target.is_closed());
-        assert_eq!(
-            target.frame.lock().unwrap().as_ref().unwrap().pixels,
-            [9, 9, 9, 9]
-        );
-
-        // A skipped request does not block the next one.
-        target.request(&sender, &source);
-        drop(sender);
-        let requests = std::iter::from_fn(|| channel.recv().ok())
-            .filter(|event| matches!(event, ScreencastEvent::FrameRequested { .. }))
-            .count();
-        assert_eq!(requests, 2);
-    }
-}
+#[path = "mod_tests.rs"]
+mod tests;

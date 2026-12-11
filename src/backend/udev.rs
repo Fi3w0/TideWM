@@ -39,7 +39,9 @@ use smithay::{
             element::{
                 memory::MemoryRenderBufferRenderElement,
                 solid::SolidColorRenderElement,
-                surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
+                surface::{
+                    render_elements_from_surface_tree, KindEvaluation, WaylandSurfaceRenderElement,
+                },
                 texture::TextureRenderElement,
                 Kind,
             },
@@ -48,7 +50,7 @@ use smithay::{
             utils::import_surface_tree,
             ImportDma,
         },
-        session::{libseat::LibSeatSession, Event as SessionEvent, Session},
+        session::{Event as SessionEvent, Session},
         udev::{self, UdevBackend, UdevEvent},
     },
     desktop::{space::SpaceRenderElements, utils::OutputPresentationFeedback},
@@ -72,7 +74,7 @@ use smithay::{
             linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags,
             presentation_time::server::wp_presentation_feedback,
         },
-        wayland_server::{backend::GlobalId, protocol::wl_surface::WlSurface},
+        wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::DeviceFd,
     wayland::{
@@ -90,9 +92,7 @@ use crate::{
     output_defaults::{auto_scale, ModeCandidate},
     output_layout::{logical_output_size, resolve_output_position},
     state::{
-        output_heads::{
-            head_modes, mark_serial_unknown, set_output_modes, DisabledHead, HeadMode, OutputSetup,
-        },
+        output_heads::{head_modes, mark_serial_unknown, set_output_modes, HeadMode, OutputSetup},
         LockRenderElement, SessionLock, Tide,
     },
 };
@@ -101,8 +101,15 @@ use super::animation_pacing;
 
 #[path = "udev_async_release.rs"]
 mod async_release;
+#[path = "udev_lid.rs"]
+mod lid;
+#[path = "udev_mirror.rs"]
+mod mirror_surface;
 #[path = "udev_output_control.rs"]
 mod output_control;
+#[path = "udev_scanout_label.rs"]
+mod scanout_label;
+use scanout_label::scanout_blocker_label;
 
 use super::{
     connector_identity::ConnectorIdentity,
@@ -167,6 +174,22 @@ smithay::backend::renderer::element::render_elements! {
     AnimatedSurface = smithay::backend::renderer::element::utils::RescaleRenderElement<
         WaylandSurfaceRenderElement<GlesRenderer>
     >,
+    /// A scaled overview card cut to the edge of its row, without rounding.
+    CroppedSurface = smithay::backend::renderer::element::utils::CropRenderElement<
+        smithay::backend::renderer::element::utils::RescaleRenderElement<
+            WaylandSurfaceRenderElement<GlesRenderer>
+        >
+    >,
+    /// Rounded surface of an overview card cut to its row: the rounding runs
+    /// on the whole card and the crop trims the result.
+    CroppedRoundedSurface = super::presentation::SurfaceRenderIdentity<smithay::backend::renderer::element::utils::CropRenderElement<
+        smithay::backend::renderer::element::utils::RescaleRenderElement<
+            crate::decoration::RoundedSurfaceElement
+        >
+    >>,
+    /// Border and shadow of a card cut to its row.
+    CroppedBorder = smithay::backend::renderer::element::utils::CropRenderElement<crate::decoration::BorderElement>,
+    CroppedShadow = smithay::backend::renderer::element::utils::CropRenderElement<crate::shadow::ShadowElement>,
     /// Rounded main surface with the same allocation-free resize transform.
     AnimatedRoundedSurface = super::presentation::SurfaceRenderIdentity<smithay::backend::renderer::element::utils::RescaleRenderElement<
         crate::decoration::RoundedSurfaceElement
@@ -193,6 +216,8 @@ smithay::backend::renderer::element::render_elements! {
     WorkspaceGlide = crate::workspace_transition::WorkspaceGlideElement,
     /// Analytical solid fills: dim-around and Classic snap preview.
     Dim = SolidColorRenderElement,
+    /// A live window preview in the screen-share picker, with its own id.
+    PickerThumb = crate::visual::picker_thumb::PickerThumbElement,
 }
 
 pub(crate) struct NativeDmabufFeedback {
@@ -204,8 +229,6 @@ struct SurfaceData {
     dmabuf_feedback: Option<(DmabufFeedback, DmabufFeedback)>,
     compositor: GbmDrmCompositor,
     output: Output,
-    /// The `wl_output` global id, retracted when this surface disconnects.
-    global: GlobalId,
     /// A frame is queued and we're waiting for its VBlank; the KMS API
     /// doesn't allow submitting another one to the same CRTC until then.
     pending: bool,
@@ -233,6 +256,9 @@ struct SurfaceData {
     /// Generation of the check that gives the arming client buffer back,
     /// while one is waiting (`udev_async_release.rs`).
     async_release_check_pending: Option<u64>,
+    /// Offscreen frame of this output's `scope = output` shader; empty
+    /// while no effect is active here.
+    output_shader: crate::visual::output_shader::OutputShaderPass,
 }
 
 struct DeviceData {
@@ -341,17 +367,16 @@ struct RenderOnlyDevice {
 pub fn init_udev(
     event_loop: &mut EventLoop<Tide>,
     state: &mut Tide,
+    (mut session, session_notifier): super::seat::NativeSession,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let display_handle = state.display_handle.clone();
 
     // Udev owns the display, so spawned clients can use this socket immediately.
     std::env::set_var("WAYLAND_DISPLAY", &state.socket_name);
 
-    let (mut session, session_notifier) = LibSeatSession::new()
-        .map_err(|e| format!("Failed to create a session (are you running from a TTY?): {e}"))?;
     let seat_name = session.seat();
     tracing::info!(seat_name, "Session created");
-    // So input.rs's VT-switch keybind detection has something to call
+    // So the input module's VT-switch keybind detection has something to call
     // change_vt() on; None under winit, where a host compositor already
     // owns VT switching.
     state.session = Some(session.clone());
@@ -544,6 +569,9 @@ pub fn init_udev(
     };
     state.sync_tide();
     tracing::info!(path = %selected_path.display(), ?selected_node, ?render_node, "Using GPU for TideWM rendering and scanout");
+    // Screencasts render into DMA-BUFs this GPU allocates.
+    #[cfg(feature = "screencast")]
+    crate::screencast::publish_renderer(gpu_manager.single_renderer(&render_node)?.as_ref());
 
     // Client-facing zwp_linux_dmabuf_v1 global: lets GPU-accelerated
     // clients hand us dmabuf-backed buffers instead of falling back to
@@ -736,9 +764,10 @@ pub fn init_udev(
 
     // wlr-output-management's backend: mode switches and enabling or
     // disabling connectors, plus the connected connectors left disabled.
-    publish_disabled_heads(&device.borrow(), state);
+    output_control::publish_disabled_heads(&device.borrow(), state);
     state.install_output_backend(Box::new(output_control::UdevOutputBackend {
         device: Rc::clone(&device),
+        lid_disabled: Default::default(),
     }));
 
     // wlr-output-power-management-v1's real backend hook (see
@@ -896,6 +925,9 @@ pub fn init_udev(
                             }
                         }
                     }
+                    if surface.pending {
+                        state.finish_fifo_frame(&surface.output);
+                    }
                     surface.pending = false;
                     // Defensive: `clear()` cancels any in-flight frame, so
                     // a VBlank shouldn't fire for a powered-off surface in
@@ -950,6 +982,8 @@ pub fn init_udev(
             let retries = match event {
                 SessionEvent::PauseSession => {
                     let mut dev = device_for_session.borrow_mut();
+                    state.input_session_paused();
+                    state.set_frames_paused(true);
                     tracing::info!("Session paused (VT switch away)");
                     for surface in dev.surfaces.values_mut() {
                         surface.async_state.reset_all();
@@ -964,6 +998,7 @@ pub fn init_udev(
                 SessionEvent::ActivateSession => {
                     let mut dev = device_for_session.borrow_mut();
                     tracing::info!("Session resumed (VT switch back)");
+                    state.set_frames_paused(false);
                     let DeviceData { drm, libinput, .. } = &mut *dev;
                     if let Err(error) = super::session::resume_scanout(drm, libinput) {
                         tracing::error!(%error, "Session remains paused after failed scanout recovery");
@@ -1014,7 +1049,6 @@ pub fn init_udev(
                     retries
                 }
             };
-
             for (crtc, delay) in retries {
                 schedule_empty_frame_retry(
                     &loop_handle_for_session,
@@ -1022,6 +1056,9 @@ pub fn init_udev(
                     crtc,
                     delay,
                 );
+            }
+            if matches!(event, SessionEvent::ActivateSession) {
+                state.refresh_lid_outputs();
             }
         },
     )?;
@@ -1170,7 +1207,11 @@ pub fn init_udev(
                     return;
                 }
                 tracing::info!(?device_id, "udev device changed, rescanning connectors");
+                state.begin_output_batch();
                 handle_connector_change(&mut dev, state);
+                drop(dev);
+                state.refresh_lid_outputs();
+                state.end_output_batch();
             }
             UdevEvent::Removed { device_id } => {
                 let mut dev = device_for_udev.borrow_mut();
@@ -1248,10 +1289,19 @@ pub fn init_udev(
             let active = state.has_active_animation();
 
             state.refresh_space();
-            state.popups.cleanup();
-            state.refresh_popup_grab();
-            state.cleanup_capture();
+            state.upkeep_popups_and_capture();
 
+            state.native_fifo_tick(|output| {
+                let device = device_for_timer.borrow();
+                if !device.drm.is_active() {
+                    return None;
+                }
+                device
+                    .surfaces
+                    .values()
+                    .find(|surface| &surface.output == output && !surface.powered_off)
+                    .map(|surface| output_refresh_period(&surface.output))
+            });
             let mut pacing = Vec::new();
             for surface in device_for_timer
                 .borrow()
@@ -1270,17 +1320,16 @@ pub fn init_udev(
                 // stopped (a failed queue leaves no VBlank or retry), needs
                 // one wake; the output re-arms itself from there.
                 let chain_idle = !surface.pending && surface.empty_frame_retry_pending.is_none();
-                if sample.caustics.is_some_and(|delay| delay.is_zero())
-                    || (sample.animating && chain_idle)
-                {
+                if sample.needs_wake(chain_idle) {
                     state.request_output_redraw(output);
                 }
                 pacing.push(sample);
             }
-            state.render.motion.native_maintenance.record_tick(
-                active,
-                pacing.iter().filter(|output| output.animating).count(),
-            );
+            state
+                .render
+                .motion
+                .native_maintenance
+                .record_tick(active, animation_pacing::animating_outputs(&pacing));
             TimeoutAction::ToDuration(animation_pacing::maintenance_delay(active, &pacing))
         })?;
 
@@ -1585,36 +1634,6 @@ fn disabled_in_config(state: &Tide, identity: &ConnectorIdentity, connector_name
     .is_some_and(|config| !config.enabled)
 }
 
-/// Lists connected connectors that have no scanout surface as disabled
-/// heads, so output management can show and enable them.
-fn publish_disabled_heads(dev: &DeviceData, state: &mut Tide) {
-    let mut heads: Vec<DisabledHead> = dev
-        .scanner
-        .crtcs()
-        .filter(|(connector, crtc)| {
-            connector.state() == connector::State::Connected && !dev.surfaces.contains_key(crtc)
-        })
-        .map(|(connector, _)| {
-            let name = connector_type_name(connector);
-            let identity = ConnectorIdentity::read(&dev.drm, connector, &name);
-            let (width, height) = connector.size().unwrap_or((0, 0));
-            DisabledHead {
-                name,
-                make: identity.make,
-                model: identity.model,
-                serial_number: identity.serial_number,
-                physical_size: (
-                    i32::try_from(width).unwrap_or(0),
-                    i32::try_from(height).unwrap_or(0),
-                ),
-                modes: connector_head_modes(connector, identity.preferred_timing),
-            }
-        })
-        .collect();
-    heads.sort_by(|a, b| a.name.cmp(&b.name));
-    state.set_disabled_heads(heads);
-}
-
 /// Brings up scanout and an `Output` for `connector` on `crtc`. `setup`
 /// comes from an output transaction enabling a head; without it the mode,
 /// scale, transform and position come from the connector's config block,
@@ -1881,7 +1900,7 @@ fn create_surface_in_mode(
     // Publish the output only after every fallible DRM setup step succeeds.
     // A failed plane query or compositor construction must not leave a
     // mapped `wl_output` global that has no scanout surface behind it.
-    let global = state.connect_output(&output, position);
+    state.connect_output(&output, position);
 
     let async_state =
         super::async_flip::AsyncFlipState::new(compositor.surface(), gbm.clone(), render_node);
@@ -1889,7 +1908,6 @@ fn create_surface_in_mode(
         dmabuf_feedback: None,
         compositor,
         output,
-        global,
         pending: false,
         dirty: true,
         empty_frame_retry_pending: None,
@@ -1899,6 +1917,7 @@ fn create_surface_in_mode(
         vrr_commit: super::vrr_commit::VrrCommit::default(),
         async_state,
         async_release_check_pending: None,
+        output_shader: crate::visual::output_shader::OutputShaderPass::new(state.start_time),
     })
 }
 
@@ -1965,7 +1984,10 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
                     // neither tiled nor floating content becomes permanently
                     // unreachable. No-op if this was the only output.
                     state.disconnect_output(&surface.output);
-                    state.retract_output_global(surface.global);
+                    // A mirror target already left; its global is gone.
+                    if let Some(global) = state.take_output_global(&surface.output) {
+                        state.retract_output_global(global);
+                    }
                 }
             }
             DrmScanEvent::Changed {
@@ -1994,7 +2016,7 @@ fn handle_connector_change(dev: &mut DeviceData, state: &mut Tide) {
             _ => {}
         }
     }
-    publish_disabled_heads(dev, state);
+    output_control::publish_disabled_heads(dev, state);
     state.refresh_output_heads();
 }
 
@@ -2099,6 +2121,9 @@ fn schedule_empty_frame_retry<'l>(
                 }
 
                 surface.empty_frame_retry_pending = None;
+                if !surface.powered_off {
+                    state.finish_fifo_frame(&surface.output);
+                }
                 // Powered off via wlr-output-power-management-v1 since this
                 // retry was armed (`compositor.clear()`, see
                 // `Tide::set_output_power`, does not itself cancel an
@@ -2131,7 +2156,7 @@ fn schedule_empty_frame_retry<'l>(
                         None
                     }
                 };
-                retry.filter(|_| surface.dirty)
+                retry.filter(|_| surface.dirty || state.fifo_frame_pending(&surface.output))
             };
 
             if let Some(delay) = retry {
@@ -2155,83 +2180,19 @@ fn schedule_empty_frame_retry<'l>(
     }
 }
 
-/// Names an element reported above a fullscreen window: the layer namespace
-/// or window app_id for a client surface, otherwise TideWM's element type.
-/// Runs only on fullscreen frames that are blocked, for one element.
-fn scanout_blocker_label(state: &Tide, output: &Output, element: &OutputRenderElements) -> String {
-    use smithay::backend::renderer::element::{Element, Id};
-    if element.kind() == Kind::Cursor {
-        return "cursor".to_owned();
-    }
-    let id = element.id();
-    let owns = |root: &WlSurface| {
-        let found = std::cell::Cell::new(false);
-        smithay::wayland::compositor::with_surface_tree_downward(
-            root,
-            (),
-            |_, _, _| smithay::wayland::compositor::TraversalAction::DoChildren(()),
-            |surface, _, _| {
-                if Id::from_wayland_resource(surface) == *id {
-                    found.set(true);
-                }
-            },
-            |_, _, _| !found.get(),
-        );
-        found.get()
-    };
-    for layer in smithay::desktop::layer_map_for_output(output).layers() {
-        if owns(layer.wl_surface()) {
-            return format!("layer:{}", layer.namespace());
-        }
-    }
-    for window in state.space.elements() {
-        let Some(toplevel) = window.toplevel() else {
-            continue;
-        };
-        if owns(toplevel.wl_surface()) {
-            let (app_id, _) = state.toplevel_identity(toplevel.wl_surface());
-            return format!("window:{}", app_id.unwrap_or_default());
-        }
-    }
-    #[allow(unreachable_patterns)]
-    let kind = match element {
-        OutputRenderElements::Space(_) => "space",
-        OutputRenderElements::Cursor(_) => "cursor",
-        OutputRenderElements::Composited(_) => "composited",
-        OutputRenderElements::DepthImage(_) => "depth-image",
-        OutputRenderElements::Wallpaper(_) => "wallpaper",
-        OutputRenderElements::Lock(_) => "lock",
-        OutputRenderElements::WaterGlass(_) => "water-glass",
-        OutputRenderElements::FrostGlass(_) => "frost-glass",
-        OutputRenderElements::CustomShader(_) => "custom-shader",
-        OutputRenderElements::Shadow(_) => "shadow",
-        OutputRenderElements::RoundedSurface(_) => "rounded-surface",
-        OutputRenderElements::AnimatedSurface(_) => "animated-surface",
-        OutputRenderElements::AnimatedRoundedSurface(_) => "animated-rounded-surface",
-        OutputRenderElements::WindowSnapshot(_) => "window-snapshot",
-        OutputRenderElements::Border(_) => "border",
-        OutputRenderElements::Ripple(_) => "ripple",
-        OutputRenderElements::DepthTransition(_) => "depth-transition",
-        OutputRenderElements::OceanCanvas(_) => "ocean-canvas",
-        OutputRenderElements::Caustics(_) => "caustics",
-        OutputRenderElements::Compass(_) => "compass",
-        OutputRenderElements::WorkspaceTransition(_) => "workspace-transition",
-        OutputRenderElements::WorkspaceGlide(_) => "workspace-glide",
-        OutputRenderElements::Dim(_) => "dim",
-        _ => "other",
-    };
-    kind.to_owned()
-}
-
 fn render_surface(
     state: &mut Tide,
     surface: &mut SurfaceData,
     renderer: &mut GlesRenderer,
 ) -> Option<Duration> {
+    if state.is_mirror_target(&surface.output) {
+        return mirror_surface::render(state, surface, renderer);
+    }
     let frame_start = Instant::now();
     let mut sample = super::perf::RenderSample::default();
     super::scene::prepare_render_scene(state);
     surface.dirty = false;
+    mirror_surface::feed_targets(state, &surface.output, renderer);
 
     let locked = !matches!(state.session_lock, SessionLock::Unlocked);
 
@@ -2336,13 +2297,13 @@ fn render_surface(
     // desktop underneath. A compositor-owned default glyph is safe to draw
     // over the lock and keeps the pointer usable before the lock client sets
     // its own state.
-    // A waiting `pick-window` or `pick-color` shows a crosshair so the next
+    // A waiting `pick-window`, `pick-color` or `pick-region` shows a crosshair so the next
     // click reads as "choose", whatever cursor the client under the pointer
     // asked for.
     let pick_status = CursorImageStatus::Named(CursorIcon::Crosshair);
     let effective_cursor_status = if locked {
         &forced_visible_status
-    } else if state.ipc.pick.is_some() {
+    } else if state.ipc.pick.is_some() || state.region_pick.is_some() {
         &pick_status
     } else if idle_hidden || pointer_locked {
         &hidden_status
@@ -2377,7 +2338,7 @@ fn render_surface(
                     local.to_i32_round(),
                     scale,
                     1.0,
-                    Kind::Cursor,
+                    KindEvaluation::from_fn(crate::handlers::alpha_modifier::cursor_kind),
                 );
             (elements, None)
         }
@@ -2460,11 +2421,8 @@ fn render_surface(
             .filter(|deck| deck.output_name() == output.name())
             .and_then(|deck| deck.render_element(renderer))
     };
-    let picker_element = if locked {
-        None
-    } else {
-        state.screencast_picker_element(output, renderer)
-    };
+    // Empty while locked: the lock drops the picker and it checks again.
+    let picker_elements = state.screencast_picker_elements(output, renderer);
 
     let error_element = if locked {
         None
@@ -2586,10 +2544,10 @@ fn render_surface(
     );
     elements.extend(cursor_glyph_element.map(OutputRenderElements::Composited));
     elements.extend(ripple_layers.above_all);
+    elements.extend(picker_elements);
     elements.extend(
-        picker_element
+        minimap_element
             .into_iter()
-            .chain(minimap_element)
             .chain(depth_deck_element)
             .chain(overview_element)
             .chain(toast_element)
@@ -2608,6 +2566,22 @@ fn render_surface(
     elements.extend(wallpaper_element.map(OutputRenderElements::Wallpaper));
     elements.extend(lock_elements.into_iter().map(OutputRenderElements::Lock));
     elements.extend(ripple_layers.below_all);
+
+    // An active output shader replaces the frame with one shader element
+    // (the hardware cursor stays apart), which keeps client buffers off
+    // direct scanout and async flips for as long as it is on.
+    let shader_scene = super::output_shader::output_pixels(output).and_then(|size| {
+        super::output_shader::apply(
+            &mut surface.output_shader,
+            state,
+            renderer,
+            output,
+            &mut elements,
+            size,
+            true,
+        )
+    });
+    let output_shaded = shader_scene.is_some();
 
     let render_start = Instant::now();
     sample.scene = render_start
@@ -2633,6 +2607,7 @@ fn render_surface(
         .as_ref()
         .is_some_and(|gpu| gpu.drm_capabilities.supports_atomic_async_flip());
     let tearing_requested = atomic_async_supported
+        && super::output_shader::allows_direct_scanout(output_shaded)
         && fullscreen_surface
             .as_ref()
             .is_some_and(|surface| state.tearing_enabled_for_surface(&output.name(), surface));
@@ -2687,7 +2662,7 @@ fn render_surface(
                         state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
                         state.send_window_frames(output, state.start_time.elapsed(), placements);
                         state.has_active_animation();
-                        if state.output_has_active_animation(output, placements) {
+                        if state.output_rearms_frame(output, placements) {
                             surface.dirty = true;
                             sample.animation_rearm = true;
                         }
@@ -2700,12 +2675,15 @@ fn render_surface(
                             .entry(output.clone())
                             .or_default()
                             .record(sample);
-                        return surface.dirty.then(|| output_refresh_period(output));
+                        let fifo_queued = state.queue_fifo_frame(output, &render_states);
+                        return (surface.dirty || fifo_queued)
+                            .then(|| output_refresh_period(output));
                     }
                     super::async_flip::AsyncFlipOutcome::Submitted {
                         cursor_plane,
                         render_states,
                     } => {
+                        state.queue_fifo_frame(output, &render_states);
                         sample.queue = Some(queue_start.elapsed());
                         sample.submitted = true;
                         sample.primary_scanout = true;
@@ -2726,7 +2704,7 @@ fn render_surface(
                         state.send_layer_frames(output, state.start_time.elapsed(), &render_states);
                         state.send_window_frames(output, state.start_time.elapsed(), placements);
                         state.has_active_animation();
-                        if state.output_has_active_animation(output, placements) {
+                        if state.output_rearms_frame(output, placements) {
                             surface.dirty = true;
                             sample.animation_rearm = true;
                         }
@@ -2776,6 +2754,7 @@ fn render_surface(
         .map(Element::id);
     sample.fullscreen = fullscreen_surface
         .as_ref()
+        .filter(|_| super::output_shader::allows_direct_scanout(output_shaded))
         .zip(output_phys)
         .map(|(fs_surface, phys)| {
             super::perf::scanout_blocker(
@@ -2846,6 +2825,7 @@ fn render_surface(
                 sample.fence_exportable = element.sync.is_exportable();
             }
             super::presentation::report_surface_identities(&elements, &mut render_result.states);
+            super::output_shader::merge_scene_states(&mut render_result.states, shader_scene);
             // KMS can consume the renderer's fence directly on the normal
             // path. If Smithay says it cannot, wait for the swapchain image
             // here before handing it to KMS. Niri, DriftWM and Smithay's own
@@ -2931,6 +2911,7 @@ fn render_surface(
             let queue_start = Instant::now();
             let retry = match surface.compositor.queue_frame(Some(feedback)) {
                 Ok(()) => {
+                    state.queue_fifo_frame(output, &render_result.states);
                     surface.async_state.note_sync_scanout_queued(pending_arm);
                     surface.vrr_commit.frame_queued();
                     sample.submitted = true;
@@ -2945,6 +2926,7 @@ fn render_surface(
                     None
                 }
                 Err(FrameError::EmptyFrame) => {
+                    state.queue_fifo_frame(output, &render_result.states);
                     surface.async_state.clear_pending_arm();
                     sample.empty = true;
                     // `DrmCompositor` saw nothing to change, but KMS may still
@@ -3001,7 +2983,7 @@ fn render_surface(
     // redraw eventfd here would immediately retry an EmptyFrame and turn an
     // otherwise damage-free animation gate into a busy loop.
     state.has_active_animation();
-    if state.output_has_active_animation(output, placements) {
+    if state.output_rearms_frame(output, placements) {
         surface.dirty = true;
         sample.animation_rearm = true;
     }
@@ -3032,70 +3014,4 @@ fn render_surface(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refresh_retry_period_comes_from_the_live_mode() {
-        let output = Output::new(
-            "test".to_string(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "test".to_string(),
-                model: "test".to_string(),
-                serial_number: "test".to_string(),
-            },
-        );
-        for refresh in [59_940, 60_000, 119_880, 165_000] {
-            output.change_current_state(
-                Some(Mode {
-                    // Deliberately arbitrary: scheduling must not depend on a
-                    // familiar monitor resolution.
-                    size: (37, 23).into(),
-                    refresh,
-                }),
-                None,
-                None,
-                None,
-            );
-
-            assert_eq!(
-                output_refresh_period(&output),
-                Duration::from_nanos(1_000_000_000_000 / refresh as u64)
-            );
-        }
-        for invalid in [0, -1] {
-            output.change_current_state(
-                Some(Mode {
-                    size: (37, 23).into(),
-                    refresh: invalid,
-                }),
-                None,
-                None,
-                None,
-            );
-            assert_eq!(live_output_refresh_period(&output), None);
-        }
-    }
-
-    #[test]
-    fn idle_estimated_vblank_does_not_render_another_empty_frame() {
-        // Damage requested while the timer waited, or an animation left
-        // running by the previous frame, renders once at the estimate.
-        assert!(estimated_vblank_renders(true, false));
-        // Nothing queued: the empty frame that armed the timer was the last
-        // one until something requests a redraw.
-        assert!(!estimated_vblank_renders(false, false));
-        assert!(!estimated_vblank_renders(true, true));
-        assert!(!estimated_vblank_renders(false, true));
-    }
-
-    #[test]
-    fn estimated_vblank_wait_blocks_immediate_redraw() {
-        assert!(surface_redraw_ready(true, false, false));
-        assert!(!surface_redraw_ready(true, true, false));
-        assert!(!surface_redraw_ready(true, false, true));
-        assert!(!surface_redraw_ready(false, false, false));
-    }
-}
+mod tests;

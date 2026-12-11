@@ -8,6 +8,8 @@ use crate::config::Direction;
 
 use super::{clamp_rect_visible, is_scratchpad_workspace, Tide};
 
+mod orientation;
+
 impl Tide {
     pub(crate) fn move_column_to_monitor_direction(&mut self, direction: Direction) {
         let Some(from) = self
@@ -189,7 +191,8 @@ impl Tide {
         {
             return None;
         }
-        let mut zone = crate::scroll::drop_zone(rect, point, self.scroll_drop_orientation());
+        let mut zone =
+            crate::scroll::drop_zone(rect, point, self.scroll_drop_orientation(workspace));
         if self.config.scroll.pages {
             // A full page cannot take another window: preview landing beside it.
             let full = self
@@ -210,18 +213,6 @@ impl Tide {
             };
         }
         Some((target, zone, rect))
-    }
-
-    /// The axis drop zones and their preview bars are measured along. A
-    /// page splits its windows along the strip, so pages swap the axes:
-    /// the strip-direction quarters join a page, the cross quarters open a
-    /// new page.
-    pub(crate) fn scroll_drop_orientation(&self) -> crate::scroll::Orientation {
-        match (self.config.scroll.pages, self.config.scroll.orientation) {
-            (false, orientation) => orientation,
-            (true, crate::scroll::Orientation::Horizontal) => crate::scroll::Orientation::Vertical,
-            (true, crate::scroll::Orientation::Vertical) => crate::scroll::Orientation::Horizontal,
-        }
     }
 
     pub(super) fn queue_scroll_pointer_refresh(&mut self) {
@@ -327,7 +318,8 @@ impl Tide {
             return;
         };
         let gap = self.gaps_for(&owner, workspace);
-        let horizontal = self.config.scroll.orientation == crate::scroll::Orientation::Horizontal;
+        let horizontal =
+            self.scroll_orientation(workspace) == crate::scroll::Orientation::Horizontal;
         let (start, size, origin, extent) = if horizontal {
             (rect.loc.x, rect.size.w, area.loc.x, area.size.w)
         } else {
@@ -345,7 +337,11 @@ impl Tide {
             .workspaces
             .layout
             .scroll_reach(&owner, workspace, area, gap);
-        let viewport = self.spatial.workspaces.layout.scroll_viewport(area, gap);
+        let viewport = self
+            .spatial
+            .workspaces
+            .layout
+            .scroll_viewport(workspace, area, gap);
         let maximum = (last - viewport).max(first);
         let target = (offset + f64::from(shift)).clamp(first, maximum);
         if (target - offset).abs() < 0.5 {
@@ -364,26 +360,6 @@ impl Tide {
             .set_offset(&owner, key, target);
         self.retile_filtered(false, None, Some(&owner));
         self.request_output_redraw(&output);
-    }
-
-    /// Whether `direction` runs along the Scroll strip, and its step (-1/1).
-    pub(super) fn scroll_axis_step(&self, direction: Direction) -> (bool, isize) {
-        let along = matches!(
-            (self.config.scroll.orientation, direction),
-            (
-                crate::scroll::Orientation::Horizontal,
-                Direction::Left | Direction::Right
-            ) | (
-                crate::scroll::Orientation::Vertical,
-                Direction::Up | Direction::Down
-            )
-        );
-        let step = if matches!(direction, Direction::Left | Direction::Up) {
-            -1
-        } else {
-            1
-        };
-        (along, step)
     }
 
     /// The window Scroll focus moves to from `focused`. Along the strip it
@@ -431,7 +407,7 @@ impl Tide {
             .iter()
             .enumerate()
             .find_map(|(c, col)| col.iter().position(|s| s == focused).map(|r| (c, r)))?;
-        let (along, step) = self.scroll_axis_step(direction);
+        let (along, step) = self.scroll_axis_step(focused, direction);
         if self.config.scroll.pages {
             // A page's windows sit along the strip: step through them, then
             // to the nearest window of the neighbor page.
@@ -495,7 +471,7 @@ impl Tide {
         let pages = self.config.scroll.pages;
         // A page splits along the strip, so its rows resize along it.
         let horizontal =
-            (self.config.scroll.orientation == crate::scroll::Orientation::Horizontal) != pages;
+            (self.scroll_orientation(workspace) == crate::scroll::Orientation::Horizontal) != pages;
         let viewport = f64::from(if horizontal { area.size.w } else { area.size.h } - 2 * gap);
         let rows_resize = if pages {
             column.windows.len() > 1
@@ -545,7 +521,7 @@ impl Tide {
         if self.config.scroll.float_anchor != crate::scroll::FloatAnchor::Strip {
             return;
         }
-        let delta: Point<i32, Logical> = match self.config.scroll.orientation {
+        let delta: Point<i32, Logical> = match self.scroll_orientation(workspace) {
             crate::scroll::Orientation::Horizontal => (shift, 0).into(),
             crate::scroll::Orientation::Vertical => (0, shift).into(),
         };
@@ -605,7 +581,8 @@ impl Tide {
             .workspaces
             .layout
             .scroll_reach(output, workspace, area, gap);
-        let horizontal = self.config.scroll.orientation == crate::scroll::Orientation::Horizontal;
+        let horizontal =
+            self.scroll_orientation(workspace) == crate::scroll::Orientation::Horizontal;
         let (origin, extent) = if horizontal {
             (area.loc.x, area.size.w)
         } else {
@@ -689,7 +666,14 @@ impl Tide {
         if !self.scroll_strip_floater(surface) {
             return full;
         }
-        Self::strip_floating_bounds(full, self.config.scroll.orientation)
+        let orientation = self
+            .spatial
+            .workspaces
+            .floating_workspace
+            .get(surface)
+            .map(|tag| self.scroll_orientation(tag.workspace))
+            .unwrap_or(self.config.scroll.orientation);
+        Self::strip_floating_bounds(full, orientation)
     }
 
     pub(super) fn strip_floating_bounds(
@@ -784,6 +768,7 @@ impl Tide {
                 if self.fullscreen.contains_key(&focused) || self.group_of(&focused).is_some() {
                     return;
                 }
+                let orientation = self.scroll_orientation(workspace);
                 let layout = &mut self.spatial.workspaces.layout;
                 let Some(current) = layout.scroll_height_share(&focused) else {
                     return;
@@ -794,9 +779,7 @@ impl Tide {
                         let Some(area) = area else {
                             return;
                         };
-                        let length = if self.config.scroll.orientation
-                            == crate::scroll::Orientation::Vertical
-                        {
+                        let length = if orientation == crate::scroll::Orientation::Vertical {
                             area.size.w
                         } else {
                             area.size.h
@@ -822,7 +805,11 @@ impl Tide {
             }
             ColumnAction::SetWidth(change) => {
                 if let Some(area) = area {
-                    let viewport = self.spatial.workspaces.layout.scroll_viewport(area, gap);
+                    let viewport = self
+                        .spatial
+                        .workspaces
+                        .layout
+                        .scroll_viewport(workspace, area, gap);
                     let width = change.apply(columns[column].width, viewport);
                     self.spatial.workspaces.layout.scroll.resize(head, width);
                     self.scroll_columns_changed(&focused);
@@ -974,60 +961,45 @@ impl Tide {
         // Horizontal Scroll with a stack camera: Up/Down pans the focused
         // column vertically instead of doing nothing. Left/Right keep the
         // ordinary horizontal half-viewport pan below.
-        if self.config.scroll.orientation == crate::scroll::Orientation::Horizontal
-            && self.config.scroll.stack != crate::scroll::StackMode::Fit
+        if self.config.scroll.stack != crate::scroll::StackMode::Fit
             && matches!(direction, Direction::Up | Direction::Down)
         {
-            let Some(focused) = self.focused_window_surface() else {
-                return;
-            };
-            let Some(owner) = self
-                .spatial
-                .workspaces
-                .layout
-                .output_of(&focused)
-                .map(str::to_owned)
-            else {
-                return;
-            };
-            let Some(output) = self.output_by_name(&owner) else {
-                return;
-            };
-            let Some(area) = self.output_tiling_area(&output) else {
-                return;
-            };
-            let gap = self.gaps_for(
-                &owner,
-                self.spatial.workspaces.layout.active_workspace(&owner),
-            );
-            let viewport = f64::from(area.size.h - 2 * gap).max(1.0);
-            let delta = if direction == Direction::Down {
-                viewport * 0.5
-            } else {
-                -viewport * 0.5
-            };
-            if self
-                .spatial
-                .workspaces
-                .layout
-                .scroll_stack_pan(&focused, area, gap, delta)
-            {
-                self.retile();
-                self.request_redraw();
+            if let Some((focused, owner)) = self.focused_window_surface().and_then(|focused| {
+                self.spatial
+                    .workspaces
+                    .layout
+                    .output_of(&focused)
+                    .map(|owner| (focused, owner.to_owned()))
+            }) {
+                let workspace = self.spatial.workspaces.layout.active_workspace(&owner);
+                if self.scroll_orientation(workspace) == crate::scroll::Orientation::Horizontal {
+                    let Some(output) = self.output_by_name(&owner) else {
+                        return;
+                    };
+                    let Some(area) = self.output_tiling_area(&output) else {
+                        return;
+                    };
+                    let gap = self.gaps_for(&owner, workspace);
+                    let viewport = f64::from(area.size.h - 2 * gap).max(1.0);
+                    let delta = if direction == Direction::Down {
+                        viewport * 0.5
+                    } else {
+                        -viewport * 0.5
+                    };
+                    if self
+                        .spatial
+                        .workspaces
+                        .layout
+                        .scroll_stack_pan(&focused, area, gap, delta)
+                    {
+                        self.retile();
+                        self.request_redraw();
+                    }
+                    return;
+                }
             }
-            return;
         }
-        let delta = match (self.config.scroll.orientation, direction) {
-            (crate::scroll::Orientation::Horizontal, Direction::Left)
-            | (crate::scroll::Orientation::Vertical, Direction::Up) => -0.5,
-            (crate::scroll::Orientation::Horizontal, Direction::Right)
-            | (crate::scroll::Orientation::Vertical, Direction::Down) => 0.5,
-            _ => return,
-        };
         let Some(output) = self.primary_output() else {
-            return;
-        };
-        let Some(area) = self.output_tiling_area(&output) else {
             return;
         };
         let workspace = self
@@ -1035,6 +1007,16 @@ impl Tide {
             .workspaces
             .layout
             .active_workspace(&output.name());
+        let delta = match (self.scroll_orientation(workspace), direction) {
+            (crate::scroll::Orientation::Horizontal, Direction::Left)
+            | (crate::scroll::Orientation::Vertical, Direction::Up) => -0.5,
+            (crate::scroll::Orientation::Horizontal, Direction::Right)
+            | (crate::scroll::Orientation::Vertical, Direction::Down) => 0.5,
+            _ => return,
+        };
+        let Some(area) = self.output_tiling_area(&output) else {
+            return;
+        };
         let gap = self.gaps_for(&output.name(), workspace);
         if self.config.scroll.pages {
             self.spatial.workspaces.layout.scroll_flip_page(
@@ -1109,7 +1091,7 @@ impl Tide {
             return;
         };
         let gap = self.gaps_for(output_name, workspace);
-        let delta = match self.config.scroll.orientation {
+        let delta = match self.scroll_orientation(workspace) {
             crate::scroll::Orientation::Horizontal => delta_x,
             crate::scroll::Orientation::Vertical => delta_y,
         } / self.config.scroll.gesture_distance;

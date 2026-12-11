@@ -1,8 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsString,
-    sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use smithay::{
@@ -10,7 +8,7 @@ use smithay::{
     input::{pointer::CursorImageStatus, Seat, SeatState},
     utils::{Clock, Monotonic},
     wayland::{
-        compositor::{CompositorClientState, CompositorState},
+        compositor::CompositorState,
         content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         dmabuf::DmabufState,
@@ -69,31 +67,23 @@ use super::{
     render::{RenderGpuState, RenderMotionState, RenderState, RenderWindowsState},
     trusted_client,
     workspace::WorkspaceState,
-    ClientState, KeyboardFocusTarget, SessionLock, SpatialState, Tide,
+    KeyboardFocusTarget, SessionLock, SpatialState, Tide,
 };
 
 use smithay::{
-    input::keyboard::{KeyboardHandle, XkbConfig},
-    reexports::{
-        calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction},
-        wayland_server::Display,
-    },
-    wayland::socket::ListeningSocketSource,
+    input::keyboard::XkbConfig,
+    reexports::{calloop::EventLoop, wayland_server::Display},
 };
 
-/// Turns Num Lock on from the first frame when `input { numlock = true }`.
-/// Startup only, like niri; a config reload leaves the current state alone.
-fn apply_startup_numlock(keyboard: &KeyboardHandle<Tide>, enabled: bool) {
-    if !enabled {
-        return;
-    }
-    let mut modifier_state = keyboard.modifier_state();
-    modifier_state.num_lock = true;
-    keyboard.set_modifier_state(modifier_state);
-}
+mod numlock;
+use numlock::apply_startup_numlock;
 
 impl Tide {
-    pub fn new(event_loop: &mut EventLoop<'static, Tide>, display: Display<Self>) -> Self {
+    pub fn new(
+        event_loop: &mut EventLoop<'static, Tide>,
+        display: Display<Self>,
+        seat_name: &str,
+    ) -> Self {
         let start_time = std::time::Instant::now();
         let config_lua =
             crate::wave::new_lua().expect("creating the config Lua state must not fail");
@@ -120,6 +110,14 @@ impl Tide {
         let dh = display.handle();
 
         let compositor_state = CompositorState::new::<Self>(&dh);
+        crate::handlers::alpha_modifier::register(&dh);
+        let background_effect = crate::state::background_effect::BackgroundEffect::new(
+            config.background_effect && config.frost.enabled,
+            &dh,
+        );
+        crate::handlers::commit_timing::register(&dh);
+        crate::handlers::fifo::register(&dh);
+        crate::handlers::pointer_warp::register(&dh);
         let fixes_state = FixesState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
@@ -201,7 +199,8 @@ impl Tide {
 
         // A seat is a group of keyboards, pointer and touch devices.
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
-        let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "winit");
+        // Named by the backend: libseat's seat natively, `winit` nested.
+        let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, seat_name);
 
         // Notify clients that we have a keyboard, for the sake of the example we assume that keyboard is always present.
         // You may want to track keyboard hot-plug in real compositor.
@@ -237,11 +236,10 @@ impl Tide {
         // Here we assume that there is always pointer plugged in
         seat.add_pointer();
 
-        // Advertise touch unconditionally too, matching pointer/keyboard
-        // above and the same "just advertise it" precedent `PointerGesturesState`
-        // already uses for a capability that may or may not have real
-        // hardware behind it -- a client simply never gets touch events if
-        // there's no touch panel, harmless either way.
+        // Advertise touch unconditionally too, matching pointer/keyboard above and
+        // the same "just advertise it" precedent `PointerGesturesState` already uses
+        // for a capability that may or may not have real hardware behind it -- a
+        // client simply never gets touch events if there's no touch panel.
         seat.add_touch();
 
         // A space represents a two-dimensional plane. Windows and Outputs can be mapped onto it.
@@ -252,9 +250,9 @@ impl Tide {
 
         let socket_name = Self::init_wayland_listener(display, event_loop);
 
-        // Get the loop signal, used to stop the event loop
         let loop_handle = event_loop.handle();
         let loop_signal = event_loop.get_signal();
+        let lua_runtime = super::lua_timers::LuaRuntime::start(&config_lua, &loop_handle);
 
         let idle_inhibit_manager_state = IdleInhibitManagerState::new::<Self>(&dh);
         let content_type_state = ContentTypeState::new::<Self>(&dh);
@@ -272,6 +270,7 @@ impl Tide {
             start_time,
             display_handle: dh,
             xwayland_satellite_pid: None,
+            monitor_history: super::MonitorHistory::default(),
             xwayland_display: None,
             x11_overlay: crate::x11_overlay::X11OverlayState::default(),
             x11_settings: crate::xwayland_settings::X11SettingsState::default(),
@@ -279,6 +278,7 @@ impl Tide {
             input: InputState {
                 window_focus: None,
                 on_demand_layer_focus: None,
+                yielded_exclusive: None,
                 keyboard_focus: KeyboardFocusTarget::None,
                 focus_history: Vec::new(),
                 focus_recent: Vec::new(),
@@ -287,11 +287,17 @@ impl Tide {
                 active_mode: None,
                 rescue_keybinds_active: false,
                 helper_keys_down: HashSet::new(),
+                hold: Default::default(),
+                key_flags: Default::default(),
+                pointer_bind: Default::default(),
+                dpms_wake_keys: Default::default(),
                 keyboard_layout_state: None,
                 virtual_keyboard_keymap: None,
                 configured_keymap: None,
                 minimap_trigger_down: false,
                 compositor_gesture: None,
+                ocean_nav: Default::default(),
+                gesture_swallowed: false,
                 suppressed_pointer_buttons: HashSet::new(),
                 touch_slots: HashMap::new(),
                 classic_tile_drag: None,
@@ -313,7 +319,7 @@ impl Tide {
             config_lua,
             ebb: crate::ebb::Ebb::default(),
             tide,
-            handler_depth: 0,
+            lua_runtime,
             config_warnings: startup_config_warnings.clone(),
 
             spatial: SpatialState {
@@ -327,22 +333,14 @@ impl Tide {
                         layout.set_workspace_algorithm_overrides(workspace_algorithm_overrides);
                         layout
                     },
-                    floating_workspace: HashMap::new(),
-                    pinned: HashSet::new(),
-                    pseudo_tiled: HashSet::new(),
-                    scratchpad_previous: HashMap::new(),
-                    scratchpad_named: HashMap::new(),
-                    workspace_previous: HashMap::new(),
-                    workspace_step_output: None,
-                    workspace_created_empty_fired: HashSet::new(),
-                    output_pins: HashMap::new(),
-                    classic_depth: crate::classic_depth::ClassicDepthDeck::default(),
+                    ..WorkspaceState::default()
                 },
                 ocean,
             },
             config,
             config_watcher: None,
             toast: None,
+            config_error: super::config_error::ConfigError::startup(&startup_config_error),
             config_error_overlay: startup_config_error
                 .map(|message| {
                     crate::error_overlay::ConfigErrorOverlay::new(
@@ -362,22 +360,23 @@ impl Tide {
                 }),
             builtin_wallpaper: crate::wallpaper::BuiltinWallpaper::build(),
             overview: None,
+            live_overview: None,
+            ocean_overview: None,
+            ocean_overview_chip: Default::default(),
             minimap_peek: None,
             depth_deck_overlay: None,
+            region_pick: None,
+            region_overlay: Default::default(),
             #[cfg(feature = "screencast")]
             screencast_picker: None,
+            #[cfg(feature = "screencast")]
+            screencast_picker_closing: None,
             welcome_hint: None,
-            last_config_event: Instant::now() - Duration::from_secs(1),
-            config_reload_timer_armed: false,
+            config_debounce: Default::default(),
+            engine_retry: None,
             last_bell: None,
 
-            ipc: IpcState {
-                pick: None,
-                subscribers: HashMap::new(),
-                seen: None,
-                flush_token: None,
-                next_subscriber_id: 1,
-            },
+            ipc: IpcState::default(),
 
             space,
             render: RenderState {
@@ -438,6 +437,7 @@ impl Tide {
                     redraw_wakeup: None,
                     native_render_stats: HashMap::new(),
                     native_maintenance: Default::default(),
+                    border_pacing: Default::default(),
                 },
             },
             physics: FloatPhysicsState {
@@ -446,7 +446,6 @@ impl Tide {
                 window_float_physics: HashMap::new(),
                 window_float_ambient: HashMap::new(),
                 window_float_bodies: HashMap::new(),
-                float_physics_accum: 0.0,
                 float_physics_last_tick: Instant::now(),
                 float_physics_wave_clock: Instant::now(),
                 window_currents: HashMap::new(),
@@ -461,6 +460,10 @@ impl Tide {
             socket_name,
 
             compositor_state,
+            commit_timing: Default::default(),
+            frame_cap: Default::default(),
+            hidden_casts: Default::default(),
+            fifo: Default::default(),
             fixes_state,
             drm_syncobj_state: None,
             dmabuf_blocker_sources: HashMap::new(),
@@ -519,6 +522,8 @@ impl Tide {
             unmapped_popup_surfaces: HashSet::new(),
             unmapped_toplevels: HashMap::new(),
             unmapped_layer_surfaces: HashSet::new(),
+            layer_visibility: Default::default(),
+            output_shaders: Default::default(),
             viewporter_state,
             tablet_manager_state,
             image_capture_source_state,
@@ -528,6 +533,7 @@ impl Tide {
             wlr_screencopy_global,
             hyprland_toplevel_export_global,
             tearing_control_global,
+            background_effect,
             capture_sessions: Vec::new(),
             virtual_outputs: HashMap::new(),
             tab_style_generation: 0,
@@ -562,68 +568,11 @@ impl Tide {
             next_ui_node_id: 1_000,
             #[cfg(feature = "screencast")]
             screencast: None,
+            global_shortcuts: Default::default(),
             #[cfg(feature = "accessibility")]
             accessibility: None,
             #[cfg(feature = "accessibility")]
             accessibility_sync_timer_armed: false,
         }
-    }
-
-    fn init_wayland_listener(display: Display<Tide>, event_loop: &mut EventLoop<Tide>) -> OsString {
-        // Creates a new listening socket, automatically choosing the next available `wayland` socket name.
-        let listening_socket = ListeningSocketSource::new_auto().unwrap();
-
-        // Get the name of the listening socket.
-        // Clients will connect to this socket.
-        let socket_name = listening_socket.socket_name().to_os_string();
-
-        let loop_handle = event_loop.handle();
-
-        let (disconnect_sender, disconnect_source) =
-            smithay::reexports::calloop::channel::channel();
-        loop_handle
-            .insert_source(disconnect_source, |event, _, state: &mut Tide| {
-                if let smithay::reexports::calloop::channel::Event::Msg(client_id) = event {
-                    state.handle_client_disconnect(client_id);
-                }
-            })
-            .expect("Failed to init the client-disconnect event source.");
-
-        let sender_for_clients = disconnect_sender.clone();
-        loop_handle
-            .insert_source(listening_socket, move |client_stream, _, state| {
-                // Inside the callback, you should insert the client into the display.
-                //
-                // You may also associate some data with the client when inserting the client.
-                if let Err(err) = state.display_handle.insert_client(
-                    client_stream,
-                    Arc::new(ClientState {
-                        compositor_state: CompositorClientState::default(),
-                        security_context: None,
-                        disconnect_sender: Some(sender_for_clients.clone()),
-                    }),
-                ) {
-                    tracing::warn!(%err, "Failed to register incoming Wayland client");
-                }
-            })
-            .expect("Failed to init the wayland event source.");
-
-        // You also need to add the display itself to the event loop, so that client events will be processed by wayland-server.
-        loop_handle
-            .insert_source(
-                Generic::new(display, Interest::READ, Mode::Level),
-                |_, display, state| {
-                    // Safety: we don't drop the display
-                    if let Err(err) = unsafe { display.get_mut().dispatch_clients(state) } {
-                        tracing::error!(%err, "Wayland display dispatch failed; stopping cleanly");
-                        state.loop_signal.stop();
-                        return Ok(PostAction::Remove);
-                    }
-                    Ok(PostAction::Continue)
-                },
-            )
-            .unwrap();
-
-        socket_name
     }
 }

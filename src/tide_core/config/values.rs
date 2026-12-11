@@ -18,24 +18,30 @@ fn levenshtein(a: &str, b: &str) -> usize {
 
 /// The candidate `unknown` most plausibly is a typo of, or `None` when
 /// nothing is close enough to guess. Comparison is case-insensitive; a
-/// candidate is close enough when its edit distance is at most 2 and
-/// strictly shorter than `unknown` (so a name sharing nothing with the
-/// input never wins, and the empty string never matches). An exact match
-/// ignoring case is a valid spelling, not a typo, and returns `None`.
-/// Ties keep the first candidate in slice order.
+/// candidate is close enough when its edit distance is at most 2 or a
+/// third of the input length and strictly shorter than `unknown` (so a
+/// short name sharing nothing with the input never wins). A case-only
+/// correction has distance zero. Ties keep the first candidate in slice
+/// order.
 pub(super) fn closest_match<'a>(unknown: &str, candidates: &[&'a str]) -> Option<&'a str> {
-    let unknown = unknown.to_lowercase();
-    if unknown.is_empty() {
+    let length = unknown.chars().count();
+    if length == 0 {
         return None;
     }
+    let limit = 2.max(length / 3);
     let mut best: Option<(usize, &'a str)> = None;
     for candidate in candidates {
-        let candidate_lower = candidate.to_lowercase();
-        if unknown == candidate_lower {
+        if unknown == *candidate {
             return None;
         }
-        let distance = levenshtein(&unknown, &candidate_lower);
-        if distance > 2 || distance >= unknown.chars().count() {
+        if length.abs_diff(candidate.chars().count()) > limit {
+            continue;
+        }
+        let distance = levenshtein(
+            &unknown.to_ascii_lowercase(),
+            &candidate.to_ascii_lowercase(),
+        );
+        if distance > limit || distance >= length {
             continue;
         }
         if best.is_none_or(|(best_distance, _)| distance < best_distance) {
@@ -193,13 +199,69 @@ fn decode_hex_rgba(hex: &str) -> Option<[f32; 4]> {
 
 pub(super) fn parse_f32_clamped(value: &str, min: f32, max: f32, key: &str) -> Option<f32> {
     match value.parse::<f32>() {
-        Ok(value) if value.is_finite() => Some(value.clamp(min, max)),
+        Ok(parsed) if parsed.is_finite() => Some(clamp_f32_warn(parsed, min, max, key)),
         _ => {
-            tracing::warn!(value, key, "Expected a finite numeric value, ignoring");
+            tracing::warn!(
+                value,
+                key,
+                "Expected a finite number from {min} to {max}, ignoring"
+            );
             None
         }
     }
 }
+
+/// Clamps `value` into `min..=max` and says so, so an out-of-range number
+/// is a visible config warning and not a silent rewrite. The warning names
+/// the key, the given value and the value used. `value` must be finite;
+/// callers reject NaN and infinity first.
+pub(super) fn clamp_warn<T>(value: T, min: T, max: T, key: &str) -> T
+where
+    T: PartialOrd + Copy + std::fmt::Display,
+{
+    let clamped = if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        return value;
+    };
+    tracing::warn!(
+        key,
+        value = %value,
+        min = %min,
+        max = %max,
+        "Value is outside the supported range, using {clamped}"
+    );
+    clamped
+}
+
+pub(super) fn clamp_f32_warn(value: f32, min: f32, max: f32, key: &str) -> f32 {
+    clamp_warn(value, min, max, key)
+}
+
+/// [`clamp_f32_warn`] for whole numbers (pixel gaps, counts).
+pub(super) fn clamp_i32_warn(value: i32, min: i32, max: i32, key: &str) -> i32 {
+    clamp_warn(value, min, max, key)
+}
+
+/// Parses an integer and clamps it into `min..=max`, warning when it had
+/// to. A non-number warns and returns `None`.
+pub(super) fn parse_i32_clamped(value: &str, min: i32, max: i32, key: &str) -> Option<i32> {
+    match value.trim().parse::<i32>() {
+        Ok(parsed) => Some(clamp_i32_warn(parsed, min, max, key)),
+        Err(_) => {
+            tracing::warn!(value, key, "Expected an integer, ignoring");
+            None
+        }
+    }
+}
+
+/// Pixel gap range shared by `gaps`, `workspace_gaps` and `output { gaps }`.
+/// A small negative gap (tiles overlapping by a few pixels) stays valid, and
+/// `parse_workspace_gaps` has a test for it; far larger ones invert tile
+/// rectangles. The upper bound matches the snap and Ocean gap clamps.
+pub(super) const GAP_RANGE: (i32, i32) = (-64, 256);
 
 /// Validates the platform-independent subset accepted by Unix `setenv`.
 /// Keeping this beside config lowering turns malformed Wave entries into a
@@ -248,9 +310,51 @@ pub(super) fn set_i32(field: &mut i32, key: &str, value: &str) {
     }
 }
 
+/// [`set_i32`] that clamps into `min..=max` and warns when it had to.
+pub(super) fn set_i32_clamped(field: &mut i32, key: &str, value: &str, min: i32, max: i32) {
+    if let Some(n) = parse_i32_clamped(value, min, max, key) {
+        *field = n;
+    }
+}
+
+#[cfg(test)]
 pub(super) fn set_f64(field: &mut f64, key: &str, value: &str) {
     match value.parse::<f64>() {
         Ok(n) if n.is_finite() => *field = n,
         _ => tracing::warn!(key, value, "Expected a finite number, ignoring"),
+    }
+}
+
+/// [`set_f32_clamped`] for `f64` fields.
+pub(super) fn set_f64_clamped(field: &mut f64, key: &str, value: &str, min: f64, max: f64) {
+    match value.parse::<f64>() {
+        Ok(n) if n.is_finite() => *field = clamp_warn(n, min, max, key),
+        _ => tracing::warn!(
+            key,
+            value,
+            "Expected a finite number from {min} to {max}, ignoring"
+        ),
+    }
+}
+
+/// [`set_i32_clamped`] for `f32` fields: a finite number clamped into
+/// `min..=max` with a warning when it had to move; anything else warns and
+/// leaves the field alone.
+pub(super) fn set_f32_clamped(field: &mut f32, key: &str, value: &str, min: f32, max: f32) {
+    if let Some(n) = parse_f32_clamped(value, min, max, key) {
+        *field = n;
+    }
+}
+
+/// [`set_f32_clamped`] for an optional override field.
+pub(super) fn set_opt_f32_clamped(
+    field: &mut Option<f32>,
+    key: &str,
+    value: &str,
+    min: f32,
+    max: f32,
+) {
+    if let Some(n) = parse_f32_clamped(value, min, max, key) {
+        *field = Some(n);
     }
 }

@@ -25,9 +25,26 @@ use smithay::{
 };
 
 use crate::config::{LayoutAlgorithm, MasterOrientation, SplitBias};
+use crate::split_ratio;
 
+#[path = "layout_crowded.rs"]
+mod crowded;
+#[path = "layout_fit.rs"]
+mod fit;
+#[path = "layout_minimum.rs"]
+mod minimum;
 #[path = "layout_scroll.rs"]
 mod scroll_policy;
+#[path = "layout_swap.rs"]
+mod swap;
+
+pub(crate) use self::crowded::TilingContext;
+#[cfg(test)]
+pub(crate) use self::crowded::MIN_TILE_SPAN;
+use self::fit::fits_node;
+#[cfg(test)]
+use self::minimum::leaf_minimum;
+use self::minimum::{ClientMinimums, Minimums};
 
 #[derive(Clone)]
 enum Node {
@@ -192,15 +209,39 @@ impl BspLayout {
     }
 
     /// The on-screen rectangle for every tiled window, gaps already applied.
+    /// Client minimum sizes play no part: this is Classic's layout, where a
+    /// client that draws larger than its tile is clipped to it.
     pub fn layout(
         &self,
         area: Rectangle<i32, Logical>,
         gap: i32,
         bias: SplitBias,
     ) -> Vec<(Window, Rectangle<i32, Logical>)> {
+        self.layout_with(area, gap, bias, ClientMinimums::Ignore)
+    }
+
+    /// `layout` for an Ocean reef, whose splits make room for client
+    /// minimum sizes where they fit.
+    pub(crate) fn layout_honouring_client_minimums(
+        &self,
+        area: Rectangle<i32, Logical>,
+        gap: i32,
+        bias: SplitBias,
+    ) -> Vec<(Window, Rectangle<i32, Logical>)> {
+        self.layout_with(area, gap, bias, ClientMinimums::Honour)
+    }
+
+    fn layout_with(
+        &self,
+        area: Rectangle<i32, Logical>,
+        gap: i32,
+        bias: SplitBias,
+        clients: ClientMinimums,
+    ) -> Vec<(Window, Rectangle<i32, Logical>)> {
         let mut out = Vec::new();
         if let Some(root) = &self.root {
-            collect(root, area, bias, gap, &mut out);
+            let minimums = Minimums::of_tree(root, gap, clients);
+            collect(root, area, bias, &minimums, &mut out);
         }
         for (_, rect) in &mut out {
             *rect = inset(*rect, gap);
@@ -248,10 +289,20 @@ impl BspLayout {
         area: Rectangle<i32, Logical>,
         bias: SplitBias,
     ) -> Vec<SplitHit> {
+        self.resize_splits_with(target, area, bias, ClientMinimums::Ignore)
+    }
+
+    fn resize_splits_with(
+        &self,
+        target: &WlSurface,
+        area: Rectangle<i32, Logical>,
+        bias: SplitBias,
+        clients: ClientMinimums,
+    ) -> Vec<SplitHit> {
         let mut found = [None, None];
         if let Some(root) = &self.root {
             if node_contains(root, target) {
-                collect_resize_splits(root, target, area, area, bias, &mut found);
+                collect_resize_splits(root, target, area, area, (bias, clients), &mut found);
             }
         }
         found.into_iter().flatten().collect()
@@ -273,7 +324,8 @@ impl BspLayout {
     /// Resizes the nearest split on `axis` around `target`, interpreting a
     /// positive pixel delta as growing the target leaf regardless of which
     /// side of that split owns it. Used by Ocean keyboard resize, whose reef
-    /// trees are `BspLayout`s without Classic's output/workspace registry.
+    /// trees are `BspLayout`s without Classic's output/workspace registry,
+    /// so the splits are found the way a reef lays them out.
     pub(crate) fn resize_target_by(
         &mut self,
         target: &WlSurface,
@@ -283,7 +335,7 @@ impl BspLayout {
         delta_pixels: f64,
     ) -> bool {
         let Some(hit) = self
-            .resize_splits(target, area, bias)
+            .resize_splits_with(target, area, bias, ClientMinimums::Honour)
             .into_iter()
             .find(|hit| hit.axis == axis)
         else {
@@ -405,6 +457,9 @@ pub struct Layouts {
     /// removal, leaf swap, or workspace-content swap cannot make an old
     /// split path silently address an unrelated node.
     topology_revision: u64,
+    /// Each output's tiling area and gap as of its last Classic retile, so a
+    /// new window can pick a tile big enough to split (see `crowded`).
+    tiling: HashMap<String, TilingContext>,
 }
 
 impl Layouts {
@@ -494,10 +549,12 @@ impl Layouts {
         if let Some(surface) = &surface {
             self.scroll.set_stacked(surface, false);
         }
-        self.trees
-            .entry(key.clone())
-            .or_default()
-            .insert(window, target.as_ref());
+        let (bias, fit) = (self.split_bias, self.fitted_insertion(output, workspace));
+        let tree = self.trees.entry(key.clone()).or_default();
+        match fit {
+            Some(fit) => tree.insert_fitted(window, target.as_ref(), fit, bias),
+            None => tree.insert(window, target.as_ref()),
+        }
         if let Some(surface) = surface {
             let old = self.owners.insert(surface, key);
             debug_assert!(old.is_none(), "a tiled surface must have exactly one owner");
@@ -564,54 +621,6 @@ impl Layouts {
         if changed {
             self.bump_topology_revision();
         }
-    }
-
-    /// Move a complete tree into an empty slot, retaining its split shape
-    /// and per-window Scroll metadata. Slot selection also accounts for
-    /// floating/deck residents in the compositor before calling here.
-    pub(crate) fn move_workspace_to(
-        &mut self,
-        from: &str,
-        workspace: u32,
-        to: &str,
-        target: u32,
-    ) -> bool {
-        if from == to || self.window_count(to, target) != 0 {
-            return false;
-        }
-        let source = (from.to_string(), workspace);
-        let destination = (to.to_string(), target);
-        let algorithm = self.algorithm(from, workspace);
-        let explicit_algorithm = self.algorithms.remove(&source);
-        let ratio = self.master_ratio.remove(&source);
-        let cascade = self.cascade_state.remove(&source);
-        self.cascade_state.remove(&destination);
-        self.trees.remove(&destination);
-        if let Some(tree) = self.trees.remove(&source).filter(|tree| !tree.is_empty()) {
-            index_tree_owners(&mut self.owners, to, target, &tree);
-            self.trees.insert(destination.clone(), tree);
-        }
-        self.algorithms.remove(&destination);
-        self.master_ratio.remove(&destination);
-        let inherited_target = self
-            .workspace_algorithm_overrides
-            .get(&target)
-            .copied()
-            .unwrap_or(self.default_algorithm);
-        if explicit_algorithm.is_some() || algorithm != inherited_target {
-            self.algorithms.insert(destination.clone(), algorithm);
-        }
-        if let Some(ratio) = ratio {
-            self.master_ratio.insert(destination.clone(), ratio);
-        }
-        if let Some(cascade) = cascade {
-            self.cascade_state.insert(destination, cascade);
-        }
-        if self.scroll_key(workspace) != 0 && self.scroll_key(target) != 0 {
-            self.scroll.move_strip(from, workspace, to, target);
-        }
-        self.bump_topology_revision();
-        true
     }
 
     /// Removes the window backed by `surface` from whichever tree holds it.
@@ -1188,34 +1197,6 @@ impl Layouts {
             .ratio_at(path)
     }
 
-    /// Grows the nearest BSP split around `surface` by `delta_pixels` on
-    /// `axis`. Used when a client's XDG minimum size is larger than the slot
-    /// the layout produced: a real layout constraint should resize the tree,
-    /// not eject the window into floating. Master/cascade/Scroll return false.
-    pub(crate) fn resize_target_by(
-        &mut self,
-        output: &str,
-        workspace: u32,
-        area: Rectangle<i32, Logical>,
-        surface: &WlSurface,
-        axis: Axis,
-        delta_pixels: f64,
-    ) -> bool {
-        if self.scroll.config.is_some() || self.algorithm(output, workspace) != LayoutAlgorithm::Bsp
-        {
-            return false;
-        }
-        let bias = self.split_bias;
-        let Some(layout) = self.trees.get_mut(&(output.to_string(), workspace)) else {
-            return false;
-        };
-        let changed = layout.resize_target_by(surface, area, bias, axis, delta_pixels);
-        if changed {
-            self.bump_topology_revision();
-        }
-        changed
-    }
-
     pub fn set_ratio(&mut self, output: &str, workspace: u32, path: &[Side], ratio: f32) {
         if let Some(layout) = self.trees.get_mut(&(output.to_string(), workspace)) {
             layout.set_ratio(path, ratio);
@@ -1340,11 +1321,16 @@ fn unindex_tree_owners(owners: &mut HashMap<WlSurface, (String, u32)>, tree: &Bs
     }
 }
 
-fn insert_into(mut root: Node, window: Window, target: Option<&WlSurface>) -> Node {
+fn insert_into(root: Node, window: Window, target: Option<&WlSurface>) -> Node {
     let path = target
         .and_then(|target| find_path(&root, target))
         .unwrap_or_else(|| last_leaf_path(&root));
-    let leaf = node_mut_at_path(&mut root, &path).expect("a discovered BSP path must remain valid");
+    insert_at(root, &path, window)
+}
+
+/// Splits the leaf at `path` in two, the new window second.
+fn insert_at(mut root: Node, path: &[Side], window: Window) -> Node {
+    let leaf = node_mut_at_path(&mut root, path).expect("a discovered BSP path must remain valid");
     let old = std::mem::replace(leaf, Node::Leaf(window.clone()));
     let Node::Leaf(existing) = old else {
         unreachable!("BSP insertion paths always terminate at a leaf")
@@ -1575,6 +1561,7 @@ fn collect_split_path(
     mut path: Vec<Side>,
     out: &mut Vec<PathSplit>,
 ) {
+    let minimums = Minimums::of_tree(node, 0, ClientMinimums::Ignore);
     for next_side in target_path.iter().copied().map(Some).chain([None]) {
         let Node::Split {
             ratio,
@@ -1584,7 +1571,7 @@ fn collect_split_path(
         else {
             return;
         };
-        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, 0);
+        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, &minimums);
         out.push(PathSplit {
             path: path.clone(),
             axis,
@@ -1628,12 +1615,13 @@ fn collect_resize_splits(
     target: &WlSurface,
     mut area: Rectangle<i32, Logical>,
     root_area: Rectangle<i32, Logical>,
-    bias: SplitBias,
+    (bias, clients): (SplitBias, ClientMinimums),
     found: &mut [Option<SplitHit>; 2],
 ) {
     let Some(target_path) = find_path(node, target) else {
         return;
     };
+    let minimums = Minimums::of_tree(node, 0, clients);
     let mut node = node;
     let mut path = Vec::with_capacity(target_path.len());
     for target_side in target_path {
@@ -1645,7 +1633,7 @@ fn collect_resize_splits(
         else {
             return;
         };
-        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, 0);
+        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, &minimums);
         let hit = SplitHit {
             output: String::new(),
             workspace: 0,
@@ -1683,6 +1671,7 @@ fn hit_test(
     bias: SplitBias,
     mut path: Vec<Side>,
 ) -> Option<SplitHit> {
+    let minimums = Minimums::of_tree(node, gap, ClientMinimums::Ignore);
     loop {
         let Node::Split {
             ratio,
@@ -1693,7 +1682,7 @@ fn hit_test(
             return None;
         };
 
-        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, gap);
+        let (axis, first_area, second_area) = split_node(node, area, *ratio, bias, &minimums);
         let threshold = (gap as f64).max(4.0);
         let on_border = match axis {
             Axis::Horizontal => {
@@ -1758,7 +1747,7 @@ fn collect(
     node: &Node,
     area: Rectangle<i32, Logical>,
     bias: SplitBias,
-    gap: i32,
+    minimums: &Minimums,
     out: &mut Vec<(Window, Rectangle<i32, Logical>)>,
 ) {
     let mut pending = vec![(node, area)];
@@ -1770,7 +1759,7 @@ fn collect(
                 first,
                 second,
             } => {
-                let (_, first_area, second_area) = split_node(node, area, *ratio, bias, gap);
+                let (_, first_area, second_area) = split_node(node, area, *ratio, bias, minimums);
                 pending.push((second, second_area));
                 pending.push((first, first_area));
             }
@@ -1791,44 +1780,8 @@ fn collect_windows(node: &Node, out: &mut Vec<Window>) {
     }
 }
 
-/// A leaf's client-declared minimum footprint. Zero-sized minima are not a
-/// constraint; use one pixel so arithmetic stays well-formed.
-fn leaf_minimum(window: &Window) -> (i32, i32) {
-    let minimum = window
-        .toplevel()
-        .map(|toplevel| {
-            with_states(toplevel.wl_surface(), |states| {
-                let mut guard = states.cached_state.get::<SurfaceCachedState>();
-                guard.current().min_size
-            })
-        })
-        .unwrap_or_else(|| (0, 0).into());
-    (minimum.w.max(1), minimum.h.max(1))
-}
-
-/// Component-wise lower bound for a subtree. A split can choose either
-/// orientation, so taking the smaller width and height independently is
-/// deliberately optimistic; it is a feasibility hint for choosing the split
-/// axis, not a promised rectangle. The actual per-node choice below still
-/// falls back to the aspect-driven axis when neither orientation fits.
-fn subtree_minimum(node: &Node, gap: i32) -> (i32, i32) {
-    let gap = gap.max(0);
-    match node {
-        Node::Leaf(window) => leaf_minimum(window),
-        Node::Split { first, second, .. } => {
-            let (fw, fh) = subtree_minimum(first, gap);
-            let (sw, sh) = subtree_minimum(second, gap);
-            let horizontal = (fw.saturating_add(sw).saturating_add(gap), fh.max(sh));
-            let vertical = (fw.max(sw), fh.saturating_add(sh).saturating_add(gap));
-            (horizontal.0.min(vertical.0), horizontal.1.min(vertical.1))
-        }
-    }
-}
-
 /// Clamp a split ratio so both children get at least their minimum footprint
-/// along the chosen axis, when the area can satisfy both. If it cannot, keep
-/// the usual 5%-95% safety range and let the layout overflow rather than
-/// collapsing a child.
+/// along the chosen axis; see `split_ratio::clamp_ratio` for the edge cases.
 fn clamp_split_ratio(
     axis: Axis,
     area: Rectangle<i32, Logical>,
@@ -1836,23 +1789,9 @@ fn clamp_split_ratio(
     first: (i32, i32),
     second: (i32, i32),
 ) -> f32 {
-    let span = match axis {
-        Axis::Horizontal => area.size.w,
-        Axis::Vertical => area.size.h,
-    };
-    let (first_min, second_min) = match axis {
-        Axis::Horizontal => (first.0, second.0),
-        Axis::Vertical => (first.1, second.1),
-    };
-    if span <= 0 {
-        return ratio.clamp(0.05, 0.95);
-    }
-    let low = first_min as f32 / span as f32;
-    let high = 1.0 - second_min as f32 / span as f32;
-    if low <= high {
-        ratio.clamp(low.max(0.05), high.min(0.95))
-    } else {
-        ratio.clamp(0.05, 0.95)
+    match axis {
+        Axis::Horizontal => split_ratio::clamp_ratio(area.size.w, ratio, first.0, second.0),
+        Axis::Vertical => split_ratio::clamp_ratio(area.size.h, ratio, first.1, second.1),
     }
 }
 
@@ -1861,17 +1800,17 @@ fn split_areas(
     area: Rectangle<i32, Logical>,
     ratio: f32,
     axis: Axis,
-    gap: i32,
+    minimums: &Minimums,
 ) -> (Rectangle<i32, Logical>, Rectangle<i32, Logical>) {
     let Node::Split { first, second, .. } = node else {
         return (area, area);
     };
-    let first_min = subtree_minimum(first, gap);
-    let second_min = subtree_minimum(second, gap);
+    let first_min = minimums.of(first);
+    let second_min = minimums.of(second);
     let ratio = clamp_split_ratio(axis, area, ratio, first_min, second_min);
     match axis {
         Axis::Horizontal => {
-            let first_w = (area.size.w as f32 * ratio).round() as i32;
+            let first_w = both_children_visible(area.size.w, ratio);
             let first = Rectangle::new(area.loc, (first_w, area.size.h).into());
             let second = Rectangle::new(
                 (area.loc.x + first_w, area.loc.y).into(),
@@ -1880,7 +1819,7 @@ fn split_areas(
             (first, second)
         }
         Axis::Vertical => {
-            let first_h = (area.size.h as f32 * ratio).round() as i32;
+            let first_h = both_children_visible(area.size.h, ratio);
             let first = Rectangle::new(area.loc, (area.size.w, first_h).into());
             let second = Rectangle::new(
                 (area.loc.x, area.loc.y + first_h).into(),
@@ -1891,29 +1830,16 @@ fn split_areas(
     }
 }
 
-/// Recursively test whether a subtree can fit without overflowing a leaf's
-/// client minimum. Children may choose their own orientation, which is what
-/// distinguishes a real two-row result from the optimistic component-wise
-/// bounds in `subtree_minimum`.
-fn fits_node(node: &Node, area: Rectangle<i32, Logical>, gap: i32) -> bool {
-    match node {
-        Node::Leaf(window) => {
-            let (min_w, min_h) = leaf_minimum(window);
-            area.size.w >= min_w && area.size.h >= min_h
-        }
-        Node::Split {
-            ratio,
-            first,
-            second,
-        } => {
-            for axis in [Axis::Horizontal, Axis::Vertical] {
-                let (first_area, second_area) = split_areas(node, area, *ratio, axis, gap);
-                if fits_node(first, first_area, gap) && fits_node(second, second_area, gap) {
-                    return true;
-                }
-            }
-            false
-        }
+/// The first child's span of a split of `span` pixels at `ratio`, rounded.
+/// Rounding must never leave a child without a pixel (a 5 % share of 3 px
+/// is none), or its tile lands on top of its sibling's; a span that cannot
+/// hold two pixels gives the second child nothing.
+fn both_children_visible(span: i32, ratio: f32) -> i32 {
+    let first = (span as f32 * ratio).round() as i32;
+    if span >= 2 {
+        first.clamp(1, span - 1)
+    } else {
+        first
     }
 }
 
@@ -1927,7 +1853,7 @@ fn split_axis_for_node(
     node: &Node,
     area: Rectangle<i32, Logical>,
     bias: SplitBias,
-    gap: i32,
+    minimums: &Minimums,
 ) -> Axis {
     if matches!(bias, SplitBias::Horizontal | SplitBias::Vertical) {
         return split_axis(area, bias);
@@ -1940,10 +1866,12 @@ fn split_axis_for_node(
     else {
         return split_axis(area, bias);
     };
-    let (h_first, h_second) = split_areas(node, area, *ratio, Axis::Horizontal, gap);
-    let horizontal_fits = fits_node(first, h_first, gap) && fits_node(second, h_second, gap);
-    let (v_first, v_second) = split_areas(node, area, *ratio, Axis::Vertical, gap);
-    let vertical_fits = fits_node(first, v_first, gap) && fits_node(second, v_second, gap);
+    let (h_first, h_second) = split_areas(node, area, *ratio, Axis::Horizontal, minimums);
+    let horizontal_fits =
+        fits_node(first, h_first, minimums) && fits_node(second, h_second, minimums);
+    let (v_first, v_second) = split_areas(node, area, *ratio, Axis::Vertical, minimums);
+    let vertical_fits =
+        fits_node(first, v_first, minimums) && fits_node(second, v_second, minimums);
     match (horizontal_fits, vertical_fits) {
         (true, false) => Axis::Horizontal,
         (false, true) => Axis::Vertical,
@@ -1956,13 +1884,13 @@ fn split_node(
     area: Rectangle<i32, Logical>,
     ratio: f32,
     bias: SplitBias,
-    gap: i32,
+    minimums: &Minimums,
 ) -> (Axis, Rectangle<i32, Logical>, Rectangle<i32, Logical>) {
     let Node::Split { first, second, .. } = node else {
         return (split_axis(area, bias), area, area);
     };
-    let axis = split_axis_for_node(node, area, bias, gap);
-    let (first_area, second_area) = split_areas(node, area, ratio, axis, gap);
+    let axis = split_axis_for_node(node, area, bias, minimums);
+    let (first_area, second_area) = split_areas(node, area, ratio, axis, minimums);
     let _ = (first, second);
     (axis, first_area, second_area)
 }
@@ -2380,7 +2308,7 @@ mod tests {
     use crate::ocean::test_protocol::ProtocolFixture;
 
     #[test]
-    fn bsp_auto_stacks_min_widths_inside_the_output() {
+    fn reef_layout_stacks_min_widths_inside_the_output() {
         let mut protocol = ProtocolFixture::new();
         let first = protocol.window_with_min((800, 200));
         let second = protocol.window_with_min((940, 200));
@@ -2394,7 +2322,7 @@ mod tests {
         layout.insert(second, None);
         layout.insert(third, None);
         let area = area(1920, 1080);
-        let rects = layout.layout(area, 8, SplitBias::Auto);
+        let rects = layout.layout_honouring_client_minimums(area, 8, SplitBias::Auto);
         assert_eq!(rects.len(), 3);
         for (_, rect) in &rects {
             assert!(rect.loc.x >= 0 && rect.loc.y >= 0, "{rect:?}");
@@ -2406,6 +2334,16 @@ mod tests {
                 assert!(!left.overlaps(*right), "{left:?} overlaps {right:?}");
             }
         }
+        // Classic lays the same windows out as if they declared nothing.
+        let mut plain = BspLayout::default();
+        for _ in 0..3 {
+            plain.insert(protocol.window_with_min((0, 0)), None);
+        }
+        let rects = |tree: &BspLayout| -> Vec<_> {
+            let laid_out = tree.layout(area, 8, SplitBias::Auto);
+            laid_out.into_iter().map(|(_, rect)| rect).collect()
+        };
+        assert_eq!(rects(&layout), rects(&plain));
     }
 
     #[test]

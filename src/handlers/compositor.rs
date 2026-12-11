@@ -102,6 +102,7 @@ impl CompositorHandler for Tide {
         // regular `commit` callback is too late because the transaction has
         // already been applied by then.
         add_pre_commit_hook::<Tide, _>(surface, |state, _dh, surface| {
+            state.schedule_commit_timestamp(surface);
             let (maybe_dmabuf, acquire_point) = with_states(surface, |surface_data| {
                 let acquire = surface_data
                     .cached_state
@@ -143,7 +144,11 @@ impl CompositorHandler for Tide {
                         register_buffer_readiness(state, surface, blocker, source)
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "Failed to create explicit acquire fence blocker");
+                        if crate::fd_limit::is_fd_exhaustion(&error) {
+                            crate::fd_limit::note_if_exhausted("explicit sync fence", &error);
+                        } else {
+                            tracing::warn!(%error, "Failed to create explicit acquire fence blocker");
+                        }
                         reject_buffer_commit(
                             state,
                             surface,
@@ -168,6 +173,7 @@ impl CompositorHandler for Tide {
         } else {
             on_commit_buffer_handler::<Self>(surface);
         }
+        self.track_fifo_barrier(surface);
         if let Some(gpu) = &self.udev_gpu {
             // `early_import` alone leaves a `MultiTexture` in Smithay's
             // multi-renderer cache. The udev bridge also exposes the copied
@@ -179,7 +185,12 @@ impl CompositorHandler for Tide {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        self.request_surface_commit_redraw(&root);
+        // A commit that changed nothing on screen only wants its frame
+        // callbacks answered (`frame_only_commit`).
+        let frame_only = self.commit_is_frame_only(&root);
+        if !frame_only {
+            self.request_surface_commit_predamage(&root);
+        }
         let committed_window = if !is_sync_subsurface(surface) {
             self.mapped_toplevel_window(&root)
         } else {
@@ -223,11 +234,18 @@ impl CompositorHandler for Tide {
                 self.enforce_floating_size_constraints(surface);
             }
         }
-        self.request_surface_commit_redraw(&root);
+        if frame_only {
+            self.hold_frame_only_commit(&root);
+        } else {
+            self.request_surface_commit_redraw(&root);
+        }
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
         super::explicit_sync::release_cancelled(surface);
+        self.forget_fifo_barrier(surface);
+        self.cancel_commit_timestamps(surface);
+        self.frame_cap_forget(surface);
         self.remove_surface_buffer_blockers(surface);
         if self.input.classic_tile_drag.as_ref() == Some(surface) {
             self.input.classic_tile_drag = None;

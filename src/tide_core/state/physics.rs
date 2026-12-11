@@ -41,16 +41,8 @@ pub(crate) struct FloatPhysicsState {
     /// Continuous wave forcing and collisions require persistent velocity;
     /// `sync_float_physics_bodies` keeps membership aligned with live rules.
     pub(crate) window_float_bodies: HashMap<WlSurface, crate::float_physics::FloatBody>,
-    /// Fixed-timestep accumulator for `update_float_physics_full`'s
-    /// integrator, carried across ticks so a variable frame interval still
-    /// advances the simulation in fixed, numerically stable steps. Clamped
-    /// to a small multiple of the fixed step so a long stall (a hung
-    /// nested host, a VT switch) can't dump a huge catch-up burst of
-    /// substeps into a single tick.
-    pub(crate) float_physics_accum: f64,
     /// Wall-clock timestamp of the previous `update_float_physics_full`
-    /// call, used to derive the elapsed real time fed into the accumulator
-    /// above.
+    /// call, used to derive the elapsed real time `float_clock` steps over.
     pub(crate) float_physics_last_tick: Instant,
     /// Fixed time origin the traveling wave field's phase is measured from
     /// (`float_physics::wave_target`'s `elapsed`). A single shared clock
@@ -380,31 +372,32 @@ impl Tide {
     }
 
     /// Advances the full floating-physics simulation from either backend's
-    /// live frame clock. A fixed-timestep accumulator with capped catch-up
-    /// keeps integration stable across variable output cadence.
+    /// live frame clock, exactly to the call time (`float_clock`), so each
+    /// frame draws the offset of its own instant whatever the output's
+    /// refresh rate or the number of outputs calling in.
     #[allow(clippy::mutable_key_type)] // WlSurface identity is stable across body updates.
     pub(crate) fn update_float_physics_full(&mut self) {
-        const FIXED_DT: f64 = 1.0 / 120.0;
-        const MAX_SUBSTEPS: u32 = 8;
+        self.update_float_physics_full_at(Instant::now());
+    }
 
-        let now = Instant::now();
-        let elapsed = now
-            .saturating_duration_since(self.physics.float_physics_last_tick)
-            .as_secs_f64();
+    /// `update_float_physics_full` at an explicit instant, for tests that
+    /// replay a frame schedule.
+    #[allow(clippy::mutable_key_type)]
+    pub(crate) fn update_float_physics_full_at(&mut self, now: Instant) {
+        let Some(elapsed) =
+            crate::float_clock::advance_for(self.physics.float_physics_last_tick, now)
+        else {
+            return;
+        };
         self.physics.float_physics_last_tick = now;
 
         if !self.has_floating_windows() && self.physics.window_float_bodies.is_empty() {
-            self.physics.float_physics_accum = 0.0;
             return;
         }
         let created = self.sync_float_physics_bodies();
         if self.physics.window_float_bodies.is_empty() {
-            self.physics.float_physics_accum = 0.0;
             return;
         }
-
-        self.physics.float_physics_accum =
-            (self.physics.float_physics_accum + elapsed).min(FIXED_DT * MAX_SUBSTEPS as f64);
 
         let contexts: Vec<FloatBodyContext> = self
             .physics
@@ -413,11 +406,9 @@ impl Tide {
             .filter_map(|surface| self.float_body_context(surface))
             .collect();
 
-        let mut steps = 0;
-        while self.physics.float_physics_accum >= FIXED_DT && steps < MAX_SUBSTEPS {
-            self.physics.float_physics_accum -= FIXED_DT;
-            steps += 1;
-            self.step_float_physics_full(&contexts, FIXED_DT);
+        let (count, dt) = crate::float_clock::plan_substeps(elapsed);
+        for _ in 0..count {
+            self.step_float_physics_full(&contexts, dt);
         }
         // Outputs showing a body re-arm their own frames, and every render
         // path runs this right before rendering, so only a new body needs a
@@ -1016,6 +1007,11 @@ impl Tide {
         renderer: &mut GlesRenderer,
         output: &Output,
     ) -> Vec<crate::backend::udev::OutputRenderElements> {
+        // The overview draws windows as cards; a closing snapshot would
+        // linger over them at full size.
+        if self.live_overview_owns(output) {
+            return Vec::new();
+        }
         let output_scale = output.current_scale().fractional_scale();
         let scale = Scale::from(output_scale);
         let needs_cascade = self
@@ -1088,6 +1084,9 @@ impl Tide {
     /// Prunes completed animations and reports whether another frame is
     /// needed even when no client or input event produced damage.
     pub fn has_active_animation(&mut self) -> bool {
+        self.tick_live_overview();
+        self.tick_ocean_overview();
+        self.tick_ocean_navigation();
         let tab_switch_active = self.prune_tab_switches();
         // Completion cleanup must not depend on an output actually being
         // rendered. A DPMS-off/minimized output can skip its frame path;
@@ -1131,16 +1130,7 @@ impl Tide {
         self.physics
             .window_float_physics
             .retain(|_, physics| !physics.finished());
-        let stale_ambient: Vec<WlSurface> = self
-            .physics
-            .window_float_ambient
-            .keys()
-            .filter(|surface| !self.is_floating(surface))
-            .cloned()
-            .collect();
-        for surface in stale_ambient {
-            self.physics.window_float_ambient.remove(&surface);
-        }
+        self.prune_stale_float_ambient();
         self.render
             .motion
             .swim_cameras
@@ -1221,7 +1211,9 @@ impl Tide {
                 .any(crate::buoyancy::BuoyancyState::needs_frame)
             || !self.render.motion.swim_cameras.is_empty()
             || !self.render.motion.workspace_scroll_cameras.is_empty()
+            || self.live_overview_needs_frame()
             || self.spatial.ocean.has_active_camera_motion()
+            || self.input.ocean_nav.active()
             || self.render.motion.compasses.values().any(|compass| compass.pulsing)
             || (self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
                 && self.config.ocean.canvas_marker
@@ -1240,10 +1232,12 @@ impl Tide {
     /// The backend passes its frame-owned placements, including previews;
     /// durable workspace ownership and Space overlap are not camera visibility.
     /// Completion cleanup remains global in `has_active_animation`.
-    pub(crate) fn output_has_active_animation(
+    /// `paced_borders` counts due `border.animation_fps` steps too.
+    pub(super) fn output_animates(
         &self,
         output: &Output,
         placements: &[crate::placement::PlacedWindow],
+        paced_borders: bool,
     ) -> bool {
         if !matches!(self.session_lock, SessionLock::Unlocked) {
             return false;
@@ -1268,6 +1262,7 @@ impl Tide {
                 .motion
                 .workspace_scroll_cameras
                 .contains_key(&name)
+            || (self.live_overview_owns(output) && self.live_overview_needs_frame())
             || self.spatial.ocean.has_active_camera_motion_on(&name)
             || self
                 .render
@@ -1326,7 +1321,7 @@ impl Tide {
                             .window_buoyancy
                             .get(surface)
                             .is_some_and(crate::buoyancy::BuoyancyState::needs_frame)
-                        || self.surface_has_animated_border(surface)
+                        || self.border_frame_due(surface, &name, paced_borders)
                         || self.surface_has_glass_animation(surface)
                 })
             || self

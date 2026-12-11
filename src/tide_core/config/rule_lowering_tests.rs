@@ -700,3 +700,43 @@ fn workspace_rule_sub_blocks_and_corners_alias_lower() {
     assert_eq!(rounding.top_left, Some(9.0));
     assert_eq!(rounding.power, None);
 }
+
+#[test]
+fn window_rule_max_fps_lowers_and_last_match_wins() {
+    let rule = lower_window_rule_block(&[assign("app_id", "spotify"), assign("max_fps", "30")]);
+    assert_eq!(rule.max_fps, Some(MaxFps::Fps(30)));
+    for edge in ["1", "1000"] {
+        let rule = lower_window_rule_block(&[assign("max_fps", edge)]);
+        assert_eq!(rule.max_fps, Some(MaxFps::Fps(edge.parse().unwrap())));
+    }
+    let rule = lower_window_rule_block(&[]);
+    assert_eq!(rule.max_fps, None, "off unless set");
+
+    let mut config = Config::test_default();
+    config.window_rules = vec![
+        lower_window_rule_block(&[assign("app_id", "spotify"), assign("max_fps", "30")]),
+        lower_window_rule_block(&[assign("app_id", "spotify"), assign("max_fps", "15")]),
+        lower_window_rule_block(&[assign("app_id", "other"), assign("max_fps", "5")]),
+    ];
+    let facts = WindowMatchFacts {
+        app_id: Some("spotify"),
+        ..Default::default()
+    };
+    assert_eq!(
+        config.resolve_window_rules(facts).max_fps,
+        Some(MaxFps::Fps(15))
+    );
+    let facts = WindowMatchFacts {
+        app_id: Some("kitty"),
+        ..Default::default()
+    };
+    assert_eq!(config.resolve_window_rules(facts).max_fps, None);
+}
+
+#[test]
+fn window_rule_max_fps_rejects_bad_values_with_a_warning() {
+    for bad in ["0", "-5", "1001", "abc", "30.5", "", "1e3", "99999999999"] {
+        let rule = lower_window_rule_block(&[assign("app_id", "x"), assign("max_fps", bad)]);
+        assert_eq!(rule.max_fps, None, "{bad:?} must be ignored");
+    }
+}

@@ -1125,69 +1125,26 @@ impl Tide {
         }
 
         // A client may refuse a slot because the slot is smaller than its
-        // own XDG minimum size. That is not a "tile-averse" client: it is a
-        // real layout constraint, and Hyprland/niri keep such windows tiled.
-        // Grow the nearest BSP split instead, and never trip the floating
-        // fallback for this case. If the layout cannot grow (master/cascade,
-        // a lone window, or an output smaller than the minimum), leave the
-        // window tiled at its requested minimum rather than ejecting it.
+        // own XDG minimum size. That is not a "tile-averse" client, so never
+        // trip the floating fallback for it. Classic ignores client minimums
+        // in layout, like sway and i3: the window keeps its tile, draws at
+        // its minimum and is clipped to the tile, and nothing is retiled.
         let min_size = smithay::wayland::compositor::with_states(surface, |states| {
             let mut guard = states
                 .cached_state
                 .get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
             guard.current().min_size
         });
-        let width_at_min =
-            client_minimum_constrains_axis(actual.w, expected.w, min_size.w, SIZE_TOLERANCE);
-        let height_at_min =
-            client_minimum_constrains_axis(actual.h, expected.h, min_size.h, SIZE_TOLERANCE);
-        if width_at_min || height_at_min {
+        if client_minimum_constrains_axis(actual.w, expected.w, min_size.w, SIZE_TOLERANCE)
+            || client_minimum_constrains_axis(actual.h, expected.h, min_size.h, SIZE_TOLERANCE)
+        {
             self.tiled_size_refusals.remove(surface);
             self.flutter_floated.remove(surface);
-            let mut grew = false;
-            let location = self
-                .spatial
-                .workspaces
-                .layout
-                .output_of(surface)
-                .map(str::to_string)
-                .zip(self.spatial.workspaces.layout.workspace_of(surface))
-                .and_then(|(output, workspace)| {
-                    let output = self.output_by_name(&output)?;
-                    let area = self.output_tiling_area(&output)?;
-                    Some((output.name(), workspace, area))
-                });
-            if let Some((output, workspace, area)) = location {
-                if width_at_min {
-                    grew |= self.spatial.workspaces.layout.resize_target_by(
-                        &output,
-                        workspace,
-                        area,
-                        surface,
-                        crate::layout::Axis::Horizontal,
-                        f64::from(actual.w - expected.w),
-                    );
-                }
-                if height_at_min {
-                    grew |= self.spatial.workspaces.layout.resize_target_by(
-                        &output,
-                        workspace,
-                        area,
-                        surface,
-                        crate::layout::Axis::Vertical,
-                        f64::from(actual.h - expected.h),
-                    );
-                }
-            }
-            if grew {
-                self.retile();
-            }
-            tracing::debug!(
+            tracing::trace!(
                 expected = ?expected,
                 actual = ?actual,
                 min = ?min_size,
-                grew,
-                "tiled window constrained by client minimum; keeping tiled"
+                "tiled window drawn at its client minimum; clipped to its tile"
             );
             return;
         }
@@ -1315,9 +1272,7 @@ impl Tide {
                 if let Some(name) = rule.pin_output.as_deref() {
                     self.output_by_name(name)
                 } else {
-                    rule.output
-                        .as_deref()
-                        .and_then(|name| self.initial_rule_output(name))
+                    self.rule_output_or_workspace(rule.output.as_deref(), rule.workspace)
                 }
             })
             .or_else(|| {
@@ -1423,9 +1378,24 @@ impl Tide {
                 .output_geometry(&output)
                 .map(|geometry| geometry.size)
                 .unwrap_or_else(|| Size::from((1, 1)));
-            self.spatial
-                .ocean
-                .insert(&output.name(), viewport, window, focused.as_ref());
+            // `placement = beside` opens a free window next to the focused
+            // one; an explicit `tile` rule or `placement = reef` tiles it.
+            if self.config.ocean.places_beside() && !rule.tile && !rule.pseudo_tile {
+                let floated_by_rule =
+                    rule.float || rule.pin || rule.maximize || implicit_float || flutter_float;
+                self.place_ocean_beside(
+                    surface,
+                    window,
+                    &output,
+                    viewport,
+                    focused.as_ref(),
+                    floated_by_rule,
+                );
+            } else {
+                self.spatial
+                    .ocean
+                    .insert(&output.name(), viewport, window, focused.as_ref());
+            }
             // Record only initial map; reattachment also calls `insert`.
             self.spatial.ocean.record_app_opened(surface.clone());
         } else {
@@ -1499,7 +1469,9 @@ impl Tide {
         if rule.float || rule.pin || rule.maximize || implicit_float || flutter_float {
             if hidden_classic_target {
                 self.float_hidden_tiled_window(surface, &output.name(), workspace);
-            } else {
+            } else if !(ocean_engine && self.spatial.ocean.floating_rect(surface).is_some()) {
+                // A window Ocean already opened free stays free; toggling it
+                // would tile it into a reef.
                 self.toggle_floating(surface);
             }
             if rule.pin {
@@ -2363,21 +2335,19 @@ impl Tide {
         }
     }
 
-    /// `Super+F`: toggles fullscreen on the focused window, for apps that
+    /// `Super+F`: toggles fullscreen on `surface` (the focused window, or a
+    /// scope's match), for apps that
     /// never request it themselves and for manually fullscreening anything.
     /// Drives the exact same path a client's own `xdg_toplevel` request
     /// would (`fullscreen_request`/`do_unfullscreen`), just triggered from a
     /// keybind instead of a protocol request.
-    pub(crate) fn toggle_fullscreen(&mut self) {
+    pub(crate) fn toggle_fullscreen(&mut self, surface: WlSurface) {
         // Don't let a keybind escape an exclusive-interactivity layer (e.g.
         // a lock screen) while it's still mapped, same guard `cycle_focus`
         // already uses.
         if self.exclusive_layer().is_some() {
             return;
         }
-        let Some(surface) = self.focused_window_surface() else {
-            return;
-        };
         let window = self
             .space
             .elements()
@@ -2396,7 +2366,7 @@ impl Tide {
         self.emit_ipc_event(crate::ipc::IpcEvent::WindowChanged { surface });
     }
 
-    /// `toggle-windowed-fullscreen`: makes the focused client believe it is
+    /// `toggle-windowed-fullscreen`: makes `surface`'s client believe it is
     /// fullscreen (its toplevel state carries `Fullscreen`, so toolkits hide
     /// toolbars and enter presentation mode) while TideWM keeps it in its
     /// tile or floating rect and keeps every other window visible, niri's
@@ -2411,16 +2381,13 @@ impl Tide {
     /// mode on the way in. A maximize request while windowed keeps the
     /// maximize geometry but leaves the protocol state at Fullscreen (the
     /// Maximized state returns when windowed fullscreen ends).
-    pub(crate) fn toggle_windowed_fullscreen(&mut self) {
+    pub(crate) fn toggle_windowed_fullscreen(&mut self, surface: WlSurface) {
         // Don't let a keybind escape an exclusive-interactivity layer (e.g.
         // a lock screen) while it's still mapped, same guard `toggle_fullscreen`
         // already uses.
         if self.exclusive_layer().is_some() {
             return;
         }
-        let Some(surface) = self.focused_window_surface() else {
-            return;
-        };
         let window = self
             .space
             .elements()
@@ -2474,13 +2441,10 @@ impl Tide {
     /// `do_maximize_request`'s own doc comment for why it's a no-op for an
     /// already-tiled window. Meant for Ocean, where a floating window has
     /// no output bounds to snap back against otherwise.
-    pub(crate) fn toggle_maximize(&mut self) {
+    pub(crate) fn toggle_maximize(&mut self, surface: WlSurface) {
         if self.exclusive_layer().is_some() {
             return;
         }
-        let Some(surface) = self.focused_window_surface() else {
-            return;
-        };
         let window = self
             .space
             .elements()
@@ -2955,8 +2919,16 @@ mod engine_transition_test;
 mod dialog_float_test;
 
 #[cfg(test)]
+#[path = "ocean_placement_test.rs"]
+mod ocean_placement_test;
+
+#[cfg(test)]
 #[path = "ripple_position_test.rs"]
 mod ripple_position_test;
+
+#[cfg(test)]
+#[path = "ocean_movement_test.rs"]
+mod ocean_movement_test;
 
 #[cfg(test)]
 #[path = "scratchpad_focus_test.rs"]

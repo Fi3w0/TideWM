@@ -13,11 +13,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mlua::{FromLua, Function, HookTriggers, Lua, StdLib, Value, Variadic, VmState};
+use mlua::{FromLua, Function, HookTriggers, Lua, Value, Variadic, VmState};
 
+use super::wave_fmt::wave_inline::{
+    expand_inline_block, has_stray_close, is_reserved_word as is_reserved,
+};
 use super::wave_fmt::{strip_block_comments, strip_line_comment};
 
 use super::waves::Entry;
+
+mod entry_source;
+mod error_lines;
+mod tide_table;
+use entry_source::{Emitter, EntryStack, HandlerSources};
+pub(crate) use tide_table::build_tide_table;
 
 type ResolveResult = (Vec<Entry>, Vec<String>, Vec<PathBuf>);
 
@@ -101,71 +110,21 @@ fn queue_action(lua: &Lua, action: String) -> mlua::Result<()> {
     actions.set(actions.raw_len() + 1, action)
 }
 
+/// Rewrites the chunk positions in an `on` handler's runtime error to the
+/// Wave lines they were compiled from.
+pub(crate) fn remap_handler_error(lua: &Lua, error: &str) -> String {
+    HandlerSources::remap(lua, error)
+}
+
 pub(crate) fn set_handler_active(lua: &Lua, active: bool) -> mlua::Result<()> {
     lua.set_named_registry_value(HANDLER_ACTIVE_REGISTRY_KEY, active)
 }
 
-/// Lua 5.4 runs precompiled bytecode without verifying it, so a crafted
-/// chunk can corrupt the compositor's memory. Every loader accepts source
-/// text only, and `string.dump` (the usual way to obtain bytecode) is gone.
-/// The wrappers keep each function's arity, because `load` treats an
-/// explicit `nil` environment differently from a missing one.
-const TEXT_ONLY_LOADERS: &str = r##"
-local raw_load, raw_loadfile = load, loadfile
-load = function(chunk, name, _, ...)
-    if select("#", ...) > 0 then return raw_load(chunk, name, "t", ...) end
-    return raw_load(chunk, name, "t")
-end
-loadfile = function(path, _, ...)
-    if select("#", ...) > 0 then return raw_loadfile(path, "t", ...) end
-    return raw_loadfile(path, "t")
-end
-dofile = function(path)
-    local chunk, err = raw_loadfile(path, "t")
-    if not chunk then error(err, 2) end
-    return chunk()
-end
-string.dump = nil
-"##;
-
-pub(crate) fn new_lua() -> Result<Lua, String> {
-    let lua = Lua::new_with(
-        StdLib::MATH | StdLib::STRING | StdLib::TABLE,
-        mlua::LuaOptions::default(),
-    )
-    .map_err(|e| format!("failed to create config Lua state: {e}"))?;
-    lua.load(TEXT_ONLY_LOADERS)
-        .set_name("tidewm-loaders")
-        .exec()
-        .map_err(|e| format!("failed to restrict config Lua loaders: {e}"))?;
-    Ok(lua)
-}
+pub(crate) use super::wave_lua::{apply_memory_limit, new_lua};
 
 // ---------------------------------------------------------------------------
 // Compile: surface syntax -> Lua source
 // ---------------------------------------------------------------------------
-
-/// The words a line may not start with as a config key.
-fn is_reserved(word: &str) -> bool {
-    matches!(
-        word,
-        "bind"
-            | "include"
-            | "fn"
-            | "script"
-            | "on"
-            | "if"
-            | "elseif"
-            | "else"
-            | "for"
-            | "while"
-            | "do"
-            | "end"
-            | "local"
-            | "function"
-            | "return"
-    )
-}
 
 fn lua_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -366,6 +325,9 @@ struct Symbols {
     /// a name is at eval time (`tidectl eval "mod"` answers the `@mod`
     /// global, `theme.primary` answers the section table).
     eval_mode: bool,
+    /// While a one-line block's expanded lines are emitted, every line
+    /// reports the source line the block was written on.
+    line_override: Option<usize>,
 }
 
 impl Symbols {
@@ -820,16 +782,17 @@ fn find_matching_paren(s: &str) -> Option<usize> {
 /// The surface parser: `source` -> Lua chunk text.
 #[allow(dead_code)] // exercised by tests; W6's wavefmt and W7's tidectl eval consume it
 pub(crate) fn compile(source: &str, path: &Path) -> Result<String, String> {
-    compile_with(source, path, &mut Symbols::default())
+    compile_with(source, path, &mut Symbols::default()).map(|out| out.to_string())
 }
 
 /// `compile` with a caller-provided symbol table, so the resolve pass can
 /// make `@name` definitions from other files visible to this emitter.
-fn compile_with(source: &str, path: &Path, sym: &mut Symbols) -> Result<String, String> {
+fn compile_with(source: &str, path: &Path, sym: &mut Symbols) -> Result<Emitter, String> {
     let pre = strip_block_comments(source);
     let lines: Vec<&str> = pre.lines().collect();
     let mut pos = 0usize;
-    let mut out = String::from("-- wave: compiled surface (generated; do not edit)\n");
+    let mut out = Emitter::default();
+    out.push_str("-- wave: compiled surface (generated; do not edit)\n");
     let mut depth = 0usize;
     emit_body(&lines, &mut pos, sym, &mut out, path, &mut depth)?;
     if depth != 0 {
@@ -845,12 +808,13 @@ fn emit_body(
     lines: &[&str],
     pos: &mut usize,
     sym: &mut Symbols,
-    out: &mut String,
+    out: &mut Emitter,
     path: &Path,
     depth: &mut usize,
 ) -> Result<(), String> {
     while *pos < lines.len() {
-        let line_no = *pos + 1;
+        let line_no = sym.line_override.unwrap_or(*pos + 1);
+        out.mark(line_no);
         let raw = lines[*pos];
         *pos += 1;
         let line = strip_line_comment(raw).trim();
@@ -983,35 +947,22 @@ fn emit_body(
         }
 
         // -- blocks ------------------------------------------------------------
-        // An empty one-liner, `vessels { }` / `output eDP-1 { }`: the
-        // natural way to say "all defaults". Unambiguous (nothing between
-        // the braces), so it is the one exception to multi-line blocks
-        // alongside bind.
-        if line.ends_with("}") {
-            if let Some(head) = line.strip_suffix('}').map(str::trim_end) {
-                if let Some(open) = head.strip_suffix('{').map(str::trim_end) {
-                    let (keyword, rest) =
-                        open.split_once(char::is_whitespace).unwrap_or((open, ""));
-                    if !keyword.is_empty() && !is_reserved(keyword) {
-                        let header_expr = if rest.is_empty() {
-                            lua_quote("")
-                        } else {
-                            Rewriter { sym }.rewrite_string(rest).map_err(|e| {
-                                format!("in file {} at line {line_no}: {e}", path.display())
-                            })?
-                        };
-                        sym.block_globals.insert(keyword.to_string());
-                        sym.body_fields.push(std::collections::HashSet::new());
-                        out.push_str(&format!(
-                            "_block({}, {}, function()\nend)\n",
-                            lua_quote(keyword),
-                            header_expr
-                        ));
-                        sym.body_fields.pop();
-                        continue;
-                    }
-                }
+        // A one-line block, `border { width = 2 }` or `vessels { }`, is the
+        // multi-line block it stands for: expand it, then emit those lines
+        // as if they had been written out, all reporting this line number.
+        match expand_inline_block(line) {
+            Err(e) => {
+                return Err(format!("in file {} at line {line_no}: {e}", path.display()));
             }
+            Ok(Some(expanded)) => {
+                let expanded: Vec<&str> = expanded.iter().map(String::as_str).collect();
+                let outer = sym.line_override.replace(line_no);
+                let result = emit_body(&expanded, &mut 0, sym, out, path, depth);
+                sym.line_override = outer;
+                result?;
+                continue;
+            }
+            Ok(None) => {}
         }
         if line.ends_with('{') {
             let header = line.strip_suffix('{').unwrap().trim();
@@ -1050,12 +1001,19 @@ fn emit_body(
             *depth += 1;
             emit_body(lines, pos, sym, out, path, depth)?;
             sym.body_fields.pop();
+            out.mark(line_no);
             out.push_str("end)\n");
             continue;
         }
 
         // -- leaves -------------------------------------------------------------
         if let Some((key, value)) = split_leaf(line) {
+            if has_stray_close(value) {
+                return Err(format!(
+                    "in file {} at line {line_no}: unexpected `}}` after the value; a block closes with `}}` on its own line, or write the whole block on one line",
+                    path.display()
+                ));
+            }
             let value_expr = rewrite_value(value.trim(), sym)
                 .map_err(|e| format!("in file {} at line {line_no}: {e}", path.display()))?;
             if let Some(fields) = sym.body_fields.last_mut() {
@@ -1236,7 +1194,7 @@ fn emit_bind(
     line: &str,
     line_no: usize,
     sym: &Symbols,
-    out: &mut String,
+    out: &mut Emitter,
     path: &Path,
     lines: &[&str],
     pos: &mut usize,
@@ -1312,7 +1270,7 @@ fn emit_bind_call(
     combo_text: &str,
     actions: Vec<String>,
     sym: &Symbols,
-    out: &mut String,
+    out: &mut Emitter,
     line_no: usize,
     path: &Path,
 ) -> Result<(), String> {
@@ -1335,7 +1293,7 @@ fn emit_fn(
     line: &str,
     line_no: usize,
     sym: &mut Symbols,
-    out: &mut String,
+    out: &mut Emitter,
     path: &Path,
     lines: &[&str],
     pos: &mut usize,
@@ -1389,7 +1347,7 @@ fn emit_fn(
 fn emit_script(
     line: &str,
     line_no: usize,
-    out: &mut String,
+    out: &mut Emitter,
     path: &Path,
     lines: &[&str],
     pos: &mut usize,
@@ -1418,8 +1376,9 @@ fn emit_script(
             path.display()
         ));
     }
-    for l in body {
-        out.push_str(l);
+    for (offset, line) in body.into_iter().enumerate() {
+        out.mark(line_no + 1 + offset);
+        out.push_str(line);
         out.push('\n');
     }
     Ok(())
@@ -1434,7 +1393,7 @@ fn emit_on(
     line: &str,
     line_no: usize,
     sym: &mut Symbols,
-    out: &mut String,
+    out: &mut Emitter,
     path: &Path,
     lines: &[&str],
     pos: &mut usize,
@@ -1458,12 +1417,12 @@ fn emit_on(
             path.display()
         ));
     }
-    let mut body = String::new();
+    let mut body = Emitter::default();
     *depth += 1;
     emit_body(lines, pos, sym, &mut body, path, depth)?;
-    let source = format!("function()\n{body}end");
+    let (source, ordinal) = out.handler(line_no, body);
     out.push_str(&format!(
-        "_on({}, {})\n",
+        "_on({}, {}, {ordinal})\n",
         lua_quote(event),
         lua_quote(&source)
     ));
@@ -1534,8 +1493,8 @@ fn serialize_value_at(value: Value, depth: usize) -> Result<String, String> {
 /// Internal storage is milliseconds; the literal's own unit is kept so a
 /// value that never left its unit serializes as the user wrote it.
 #[derive(Clone, Copy, Debug)]
-struct DurationValue {
-    ms: f64,
+pub(crate) struct DurationValue {
+    pub(crate) ms: f64,
     unit: &'static str,
 }
 
@@ -1781,29 +1740,6 @@ impl mlua::UserData for ColorValue {
     }
 }
 
-/// One capture sink holds the entries produced while a `_block` builder
-/// runs; the stack holds one sink per open block.
-type EntrySink = Rc<RefCell<Vec<Entry>>>;
-type EntryStack = Rc<RefCell<Vec<EntrySink>>>;
-
-/// The entry-sink stack: one sink per open `_block` capture, topmost is
-/// the current one. A plain function so every environment closure can
-/// call it without sharing a captured closure.
-fn top(stack: &EntryStack) -> EntrySink {
-    stack.borrow().last().unwrap().clone()
-}
-
-/// Installs the registration environment into `lua`. All closures share
-/// the entry-sink `stack` and the `collect` flag: in collect mode (the
-/// resolve pre-pass) only `_vardef` has an effect, so `@name = value`
-/// definitions from every reachable file land in `statics_out` without
-/// producing entries.
-///
-/// The `bodies` stack tracks the Lua table each open `_block` builds:
-/// `_leaf` writes raw values into the innermost body, `_field` reads
-/// them back (sibling access like `primary.darken(0.35)` inside a
-/// `theme { }` block), and `_block` exposes the finished body as the
-/// block's global (`theme.primary` outside the block).
 /// The live-compositor facts exposed to config evaluation as the `tide`
 /// table: hardware conditionals (`if tide.backend == "udev" and
 /// tide.gpu.vendor == "nvidia"`), output-aware values, and the current
@@ -1857,6 +1793,17 @@ pub(crate) fn detect_gpu_vendor() -> &'static str {
     }
 }
 
+/// Installs the registration environment into `lua`. All closures share
+/// the entry-sink `stack` and the `collect` flag: in collect mode (the
+/// resolve pre-pass) only `_vardef` has an effect, so `@name = value`
+/// definitions from every reachable file land in `statics_out` without
+/// producing entries.
+///
+/// The `bodies` stack tracks the Lua table each open `_block` builds:
+/// `_leaf` writes raw values into the innermost body, `_field` reads
+/// them back (sibling access like `primary.darken(0.35)` inside a
+/// `theme { }` block), and `_block` exposes the finished body as the
+/// block's global (`theme.primary` outside the block).
 fn install_env(
     lua: &Lua,
     stack: &EntryStack,
@@ -1871,13 +1818,13 @@ fn install_env(
     lua.globals()
         .set(
             "_leaf",
-            lua.create_function(move |_, (key, value): (String, Value)| {
+            lua.create_function(move |lua, (key, value): (String, Value)| {
                 if let Some(body) = b1.borrow().last() {
                     let _ = body.set(key.as_str(), value.clone());
                 }
                 if !c1.get() {
                     let s = serialize_value(value).map_err(mlua::Error::external)?;
-                    top(&s1).borrow_mut().push(Entry::Assign(key, s));
+                    s1.emit(lua, Entry::Assign(key, s));
                 }
                 Ok(())
             })
@@ -1900,7 +1847,7 @@ fn install_env(
                 let s = serialize_value(value).map_err(mlua::Error::external)?;
                 st2.borrow_mut().insert(name.clone(), s.clone());
                 if !c2.get() {
-                    top(&s2).borrow_mut().push(Entry::VarDef(name, s));
+                    s2.top().borrow_mut().push(Entry::VarDef(name, s));
                 }
                 Ok(())
             })
@@ -1921,10 +1868,10 @@ fn install_env(
                     }
                     let body_table = lua.create_table()?;
                     let inner = Rc::new(RefCell::new(Vec::new()));
-                    s3.borrow_mut().push(inner.clone());
+                    s3.sinks.borrow_mut().push(inner.clone());
                     b3.borrow_mut().push(body_table.clone());
                     builder.call::<()>(())?;
-                    s3.borrow_mut().pop();
+                    s3.sinks.borrow_mut().pop();
                     b3.borrow_mut().pop();
                     // Section globals: `theme { }` makes `theme` a Lua
                     // table so `theme.primary` reads as an expression.
@@ -1953,9 +1900,7 @@ fn install_env(
                         _ => {}
                     }
                     let body = inner.borrow().clone();
-                    top(&s3)
-                        .borrow_mut()
-                        .push(Entry::Block(keyword, header, body));
+                    s3.emit(lua, Entry::Block(keyword, header, body));
                     Ok(())
                 },
             )
@@ -1985,21 +1930,26 @@ fn install_env(
     lua.globals()
         .set(
             "bind",
-            lua.create_function(move |_, (combo, action): (String, Value)| {
+            lua.create_function(move |lua, (combo, action): (String, Value)| {
                 if c4.get() {
                     return Ok(());
                 }
-                let sink = top(&s4);
+                let source = s4.position(lua);
+                let sink = s4.top();
                 let mut sink = sink.borrow_mut();
                 match action {
-                    Value::String(s) => sink.push(Entry::Bind(combo, s.to_string_lossy())),
+                    Value::String(s) => {
+                        sink.push(Entry::Bind(combo, s.to_string_lossy()).at(source))
+                    }
                     Value::Table(t) => {
                         for v in t.sequence_values() {
                             let v = v?;
                             let Value::String(s) = v else {
                                 return Err(mlua::Error::external("bind actions must be strings"));
                             };
-                            sink.push(Entry::Bind(combo.clone(), s.to_string_lossy()));
+                            sink.push(
+                                Entry::Bind(combo.clone(), s.to_string_lossy()).at(source.clone()),
+                            );
                         }
                     }
                     _ => {
@@ -2021,8 +1971,8 @@ fn install_env(
     lua.globals()
         .set(
             "include",
-            lua.create_function(move |_, path: String| {
-                top(&s5).borrow_mut().push(Entry::Include(path));
+            lua.create_function(move |lua, path: String| {
+                s5.emit(lua, Entry::Include(path));
                 Ok(())
             })
             .map_err(|e| e.to_string())?,
@@ -2107,6 +2057,7 @@ fn install_env(
     lua.globals()
         .set("_handlers", lua.create_table().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
+    HandlerSources::reset(lua);
     lua.globals()
         .set("_actions", lua.create_table().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
@@ -2117,24 +2068,35 @@ fn install_env(
     lua.globals()
         .set(
             "_on",
-            lua.create_function(move |lua, (event, source): (String, String)| {
-                if c6.get() {
-                    return Ok(());
-                }
-                let f: Function = lua.load(&source).eval().map_err(mlua::Error::external)?;
-                let handlers: mlua::Table = lua.globals().get("_handlers")?;
-                let for_event: mlua::Table = match handlers.get::<Value>(event.as_str())? {
-                    Value::Table(t) => t,
-                    _ => {
-                        let t = lua.create_table()?;
-                        handlers.set(event.as_str(), &t)?;
-                        t
+            lua.create_function(
+                move |lua, (event, source, ordinal): (String, String, Option<usize>)| {
+                    if c6.get() {
+                        return Ok(());
                     }
-                };
-                for_event.set(for_event.raw_len() + 1, f)?;
-                top(&s6).borrow_mut().push(Entry::Handler(event, source));
-                Ok(())
-            })
+                    // Loaded under its own chunk name so a syntax error in the
+                    // handler names the Wave line, not a line of the source text.
+                    let mut chunk = lua.load(format!("return {source}"));
+                    if let Some(name) = ordinal.and_then(|ordinal| s6.handler_chunk(lua, ordinal)) {
+                        chunk = chunk.set_name(name);
+                    }
+                    let f: Function = chunk
+                        .into_function()
+                        .and_then(|loaded| loaded.call(()))
+                        .map_err(mlua::Error::external)?;
+                    let handlers: mlua::Table = lua.globals().get("_handlers")?;
+                    let for_event: mlua::Table = match handlers.get::<Value>(event.as_str())? {
+                        Value::Table(t) => t,
+                        _ => {
+                            let t = lua.create_table()?;
+                            handlers.set(event.as_str(), &t)?;
+                            t
+                        }
+                    };
+                    for_event.set(for_event.raw_len() + 1, f)?;
+                    s6.top().borrow_mut().push(Entry::Handler(event, source));
+                    Ok(())
+                },
+            )
             .map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
@@ -2159,26 +2121,6 @@ fn install_env(
         .map_err(|e| e.to_string())?;
 
     Ok(collect)
-}
-
-/// Builds the `tide` table from the caller's live-compositor facts.
-pub(crate) fn build_tide_table(lua: &Lua, tide: &TideInfo) -> Result<mlua::Table, mlua::Error> {
-    let table = lua.create_table()?;
-    table.set("backend", tide.backend)?;
-    let gpu = lua.create_table()?;
-    gpu.set("vendor", tide.gpu_vendor)?;
-    table.set("gpu", gpu)?;
-    let outputs = lua.create_table()?;
-    for (i, (name, width, height)) in tide.outputs.iter().enumerate() {
-        let output = lua.create_table()?;
-        output.set("name", name.as_str())?;
-        output.set("width", *width)?;
-        output.set("height", *height)?;
-        outputs.set(i + 1, output)?;
-    }
-    table.set("outputs", outputs)?;
-    table.set("workspace", tide.workspace)?;
-    Ok(table)
 }
 
 /// The three untrusted Wave execution contexts have deliberately separate
@@ -2228,8 +2170,15 @@ pub(crate) fn with_execution_budget<T>(
             Ok(VmState::Continue)
         },
     )?;
+    // The bounded string functions watch the same deadline from inside.
+    lua.set_app_data(super::wave_strings::Deadline {
+        at: deadline,
+        label,
+    });
 
     let result = run();
+    super::wave_lua::log_memory_error_once(&result);
+    lua.remove_app_data::<super::wave_strings::Deadline>();
     lua.remove_hook();
     result
 }
@@ -2385,21 +2334,27 @@ pub(crate) fn lua_value_to_json(value: Value) -> Result<serde_json::Value, Strin
 /// Compiles and evaluates a Wave file into its [`Entry`] list.
 #[allow(dead_code)] // exercised by tests; W7's tidectl eval consumes it
 pub(crate) fn evaluate(source: &str, path: &Path) -> Result<Vec<Entry>, String> {
-    let lua_source = compile(source, path)?;
+    // `names` only maps error lines; the environment's own stack stays
+    // without sources, so entries carry no positions here.
+    let names = EntryStack::new();
+    let compiled = compile_with(source, path, &mut Symbols::default())?;
+    let (chunk_name, lua_source) = names.register_source(path, compiled);
     // Sandboxed from creation: only math/string/table, no io/os/package.
     let lua = new_lua().map_err(|e| format!("in file {}: {e}", path.display()))?;
 
-    let stack: EntryStack = Rc::new(RefCell::new(vec![Rc::new(RefCell::new(Vec::new()))]));
+    let stack = EntryStack::new();
     let collect = Rc::new(Cell::new(false));
     let statics = Rc::new(RefCell::new(std::collections::HashMap::new()));
     let bodies = Rc::new(RefCell::new(Vec::new()));
     install_env(&lua, &stack, collect, statics, bodies, &TideInfo::default())?;
 
-    let chunk = lua.load(&lua_source).set_name(path.display().to_string());
-    with_execution_budget(&lua, ExecutionBudget::Load, || chunk.exec())
-        .map_err(|e| format!("in file {}: {e}", path.display()))?;
+    let chunk = lua.load(&lua_source).set_name(chunk_name);
+    with_execution_budget(&lua, ExecutionBudget::Load, || chunk.exec()).map_err(|e| {
+        let message = names.remap_error(&e.to_string());
+        format!("in file {}: {message}", path.display())
+    })?;
 
-    let entries = top(&stack).borrow().clone();
+    let entries = stack.top().borrow().clone();
     Ok(entries)
 }
 
@@ -2500,13 +2455,11 @@ fn resolve_uncycled(
     }
 
     let sink = Rc::new(RefCell::new(Vec::new()));
-    context.stack.borrow_mut().push(sink.clone());
+    context.stack.sinks.borrow_mut().push(sink.clone());
     let exec_result = (|| -> Result<(), String> {
-        let lua_source = compile_with(&contents, path, context.sym)?;
-        let chunk = context
-            .lua
-            .load(&lua_source)
-            .set_name(path.display().to_string());
+        let compiled = compile_with(&contents, path, context.sym)?;
+        let (name, lua_source) = context.stack.register_source(path, compiled);
+        let chunk = context.lua.load(&lua_source).set_name(name);
         let run = || with_execution_budget(context.lua, ExecutionBudget::Load, || chunk.exec());
         if context.sym.lenient {
             // The collect round is best-effort: a file whose expressions
@@ -2517,10 +2470,13 @@ fn resolve_uncycled(
             }
             Ok(())
         } else {
-            run().map_err(|e| format!("in file {}: {e}", path.display()))
+            run().map_err(|e| {
+                let message = context.stack.remap_error(&e.to_string());
+                format!("in file {}: {message}", path.display())
+            })
         }
     })();
-    let popped = context.stack.borrow_mut().pop();
+    let popped = context.stack.sinks.borrow_mut().pop();
     debug_assert!(popped
         .as_ref()
         .is_some_and(|entry| Rc::ptr_eq(entry, &sink)));
@@ -2532,20 +2488,23 @@ fn resolve_uncycled(
     let mut merged = Vec::new();
     let mut own_entries = Vec::with_capacity(file_entries.len());
     for entry in file_entries {
-        match entry {
+        match entry.kind() {
             Entry::Include(include) => {
-                let include_path = super::waves::resolve_include_path(parent, &include);
+                let include_path = super::waves::resolve_include_path(parent, include);
                 match resolve_walk(&include_path, ancestors, context) {
                     Ok(included) => super::waves::merge_into(&mut merged, included),
                     Err(err) => {
                         tracing::warn!(path = %include_path.display(), %err, "Failed to load included config file, skipping");
-                        context.warnings.push(format!(
-                            "Failed to load included config file: {err}, skipping"
-                        ));
+                        let message =
+                            format!("Failed to load included config file: {err}, skipping");
+                        context.warnings.push(match entry.source() {
+                            Some(source) => format!("{source}: {message}"),
+                            None => message,
+                        });
                     }
                 }
             }
-            other => own_entries.push(other),
+            _ => own_entries.push(entry),
         }
     }
     super::waves::merge_into(&mut merged, own_entries);
@@ -2578,7 +2537,7 @@ pub(crate) fn resolve_with_lua(
     tide: &TideInfo,
     path: &Path,
 ) -> Result<ResolveResult, String> {
-    let stack: EntryStack = Rc::new(RefCell::new(vec![Rc::new(RefCell::new(Vec::new()))]));
+    let stack = EntryStack::new();
     let statics_out: Rc<RefCell<std::collections::HashMap<String, String>>> =
         Rc::new(RefCell::new(std::collections::HashMap::new()));
 
@@ -2622,7 +2581,9 @@ pub(crate) fn resolve_with_lua(
     // scopes are balanced per file; `@` re-definitions are idempotent).
     // Stale globals from a previous config load are dropped first so a
     // removed `@name` or `name { }` block cannot keep answering evals.
+    stack.clear_sources();
     collect.set(false);
+    crate::wave_timers::clear(lua);
     clear_user_globals(lua).map_err(|e| format!("in file {}: {e}", path.display()))?;
     sym.lenient = false;
     sym.statics = statics_out.borrow().clone();
@@ -2640,11 +2601,12 @@ pub(crate) fn resolve_with_lua(
             budget: &mut evaluation_budget,
             source_paths: &mut source_paths,
         },
-    )?;
+    );
+    stack.clear_sources();
 
     let mut source_paths: Vec<_> = source_paths.into_iter().collect();
     source_paths.sort_unstable();
-    Ok((entries, warnings, source_paths))
+    Ok((entries?, warnings, source_paths))
 }
 
 /// Nils the Lua globals that user config (not the environment) created:
@@ -2660,6 +2622,11 @@ fn clear_user_globals(lua: &Lua) -> Result<(), mlua::Error> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod error_line_tests;
+#[cfg(test)]
+mod inline_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2926,34 +2893,6 @@ mod tests {
     }
 
     #[test]
-    fn config_lua_loads_source_text_only() {
-        let lua = new_lua().unwrap();
-        assert!(lua
-            .load("return string.dump == nil")
-            .eval::<bool>()
-            .unwrap());
-        // Binary chunks are refused even when asked for explicitly.
-        let refused: bool = lua
-            .load(r#"return load("\27Lua", nil, "b") == nil"#)
-            .eval()
-            .unwrap();
-        assert!(refused);
-        // Source text still loads, with and without an environment.
-        assert_eq!(
-            lua.load(r#"return load("return 7")()"#)
-                .eval::<i64>()
-                .unwrap(),
-            7
-        );
-        assert_eq!(
-            lua.load(r#"return load("return x", "c", "t", { x = 9 })()"#)
-                .eval::<i64>()
-                .unwrap(),
-            9
-        );
-    }
-
-    #[test]
     fn script_raw_passthrough() {
         let lua = compile_str("script {\n    local n = 1\n    while n <= 3 do\n        bind(\"$mod+F\" .. n, \"spawn:app\" .. n)\n        n = n + 1\n    end\n}\n");
         assert!(lua.contains("local n = 1"));
@@ -3111,15 +3050,12 @@ mod tests {
         let lua = compile_str("vessels { }\noutput eDP-1 { }\n");
         assert!(lua.contains("_block(\"vessels\", \"\", function()\nend)"));
         assert!(lua.contains("_block(\"output\", \"eDP-1\", function()\nend)"));
-        // a non-empty one-liner is still an error
-        let err = compile("vessels { enabled = true }\n", Path::new("test.wave")).unwrap_err();
-        assert!(err.contains("line 1"), "{err}");
     }
 
     #[test]
     fn on_handler_registers_and_queues_actions() {
         let lua = Lua::new_with(
-            StdLib::MATH | StdLib::STRING | StdLib::TABLE,
+            mlua::StdLib::MATH | mlua::StdLib::STRING | mlua::StdLib::TABLE,
             mlua::LuaOptions::default(),
         )
         .unwrap();
@@ -3245,7 +3181,7 @@ mod tests {
         let lua = Lua::new();
         install_env(
             &lua,
-            &Rc::new(RefCell::new(vec![Rc::new(RefCell::new(Vec::new()))])),
+            &EntryStack::new(),
             Rc::new(Cell::new(false)),
             Rc::new(RefCell::new(std::collections::HashMap::new())),
             Rc::new(RefCell::new(Vec::new())),

@@ -67,9 +67,24 @@ impl Tide {
             .insert(surface.clone(), Instant::now());
     }
 
+    /// The focused window and its dialog ancestors (`xdg_toplevel.set_parent`,
+    /// which xwayland-satellite also sets from X11 `WM_TRANSIENT_FOR`). A
+    /// modal Save dialog holds focus while its parent is what the user is
+    /// working in, so the whole chain counts as focused.
+    #[allow(clippy::mutable_key_type)]
+    fn depth_focus_chain(&self) -> HashSet<WlSurface> {
+        let mut chain = HashSet::new();
+        let mut next = self.focused_window_surface();
+        // `insert` refusing a repeat ends a parent cycle.
+        while let Some(surface) = next.filter(|surface| chain.insert(surface.clone())) {
+            next = self.dialog_parent(&surface);
+        }
+        chain
+    }
+
     /// Windows that must stay awake: fullscreen, captured, holding an idle
-    /// inhibitor (any surface of the same client), or owning a running
-    /// PipeWire audio or video stream.
+    /// inhibitor (any surface of the same client), owning a running
+    /// PipeWire audio or video stream, or a parent of the focused dialog.
     #[allow(clippy::mutable_key_type)]
     pub(super) fn depth_busy_windows(&mut self) -> HashSet<WlSurface> {
         self.render
@@ -93,7 +108,8 @@ impl Tide {
             .keys()
             .filter_map(|surface| surface.client().map(|client| client.id()))
             .collect();
-        self.render
+        let mut busy: HashSet<WlSurface> = self
+            .render
             .windows
             .window_depths
             .keys()
@@ -109,7 +125,9 @@ impl Tide {
                             .is_some_and(|pid| media_pids.contains(&pid)))
             })
             .cloned()
-            .collect()
+            .collect();
+        busy.extend(self.depth_focus_chain());
+        busy
     }
 
     /// Tells the client whether it sleeps: `suspended` under a deep look,

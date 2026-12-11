@@ -158,11 +158,15 @@ impl ImageCopyCaptureHandler for Tide {
 }
 
 impl Tide {
+    /// The output a window capture renders through, falling back to the
+    /// window's owner output when it is hidden on another workspace, parked
+    /// in a group, or off camera in Ocean.
     pub(crate) fn capture_output_for_screencast(
         &self,
         surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
     ) -> Option<Output> {
         self.rendered_output_for_surface(surface)
+            .or_else(|| self.owner_output_of_surface(surface))
     }
 
     /// The output a window capture renders through and the buffer size it

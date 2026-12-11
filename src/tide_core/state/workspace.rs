@@ -13,13 +13,15 @@ use smithay::{
 use crate::{config::WorkspaceRef, layout::Layouts};
 
 use super::{
-    clamp_rect_visible, is_scratchpad_workspace, swapped_group_owner, FloatingTag, FocusOrigin,
-    Tide, NAMED_SCRATCHPAD_BASE, SCRATCHPAD_WORKSPACE,
+    clamp_rect_visible, is_scratchpad_workspace, swapped_group_owner,
+    workspace_home::slots::workspace_transfer_slot, FloatingTag, FocusOrigin, Tide,
+    NAMED_SCRATCHPAD_BASE, SCRATCHPAD_WORKSPACE,
 };
 
 /// Workspace-owned window placement: layout trees, floating tags, pins,
 /// scratchpads and the Classic Depth Deck (plan step 8c). Lives in
 /// `SpatialState::workspaces`.
+#[derive(Default)]
 pub struct WorkspaceState {
     pub(crate) layout: Layouts,
     /// (output, workspace) tag for every *floating* window. Tiled windows
@@ -73,7 +75,7 @@ pub struct WorkspaceState {
     /// `remove_workspace_transition_output` on disconnect, same
     /// "connector name might mean something else on replug" reasoning as
     /// that function's other entries.
-    pub(super) workspace_created_empty_fired: HashSet<(String, u32)>,
+    pub(crate) workspace_created_empty_fired: HashSet<(String, u32)>,
     /// Output-pin bindings (`rule { pin_output }`, `toggle-output-pin`),
     /// keyed by surface, valued by connector name. No entry means "not
     /// pinned" -- the common case costs nothing. Kept independent of
@@ -87,30 +89,11 @@ pub struct WorkspaceState {
     /// Structural parked-window state for Classic workspaces. This remains
     /// empty unless the opt-in `classic_depth` feature is used.
     pub(crate) classic_depth: crate::classic_depth::ClassicDepthDeck,
-}
-
-/// Fiw's transfer rule: keep the number if vacant, otherwise choose the
-/// lowest free normal slot. Work is bounded by residents, not the ID range.
-fn workspace_transfer_slot(preferred: u32, mut occupied: Vec<u32>) -> Option<u32> {
-    if is_scratchpad_workspace(preferred) {
-        return None;
-    }
-    occupied.retain(|workspace| !is_scratchpad_workspace(*workspace));
-    if !occupied.contains(&preferred) {
-        return Some(preferred);
-    }
-    occupied.sort_unstable();
-    occupied.dedup();
-    let mut next = 1_u32;
-    for workspace in occupied {
-        if workspace > next {
-            break;
-        }
-        if workspace == next {
-            next = next.checked_add(1)?;
-        }
-    }
-    (!is_scratchpad_workspace(next)).then_some(next)
+    /// Session-only per-(output, workspace) name overrides (`Some(name)` sets a
+    /// runtime name; `None` clears a config `workspace_name`). Cleared on reload.
+    pub(crate) workspace_name_overrides: HashMap<(String, u32), Option<String>>,
+    /// Home-output memory for workspaces displaced by a monitor disconnect.
+    pub(crate) homes: crate::workspace_home::WorkspaceHomes<WlSurface>,
 }
 
 impl Tide {
@@ -141,44 +124,13 @@ impl Tide {
         if is_scratchpad_workspace(workspace) {
             return;
         }
-        let mut occupied: Vec<_> = self
-            .spatial
-            .workspaces
-            .layout
-            .populated_workspaces()
-            .into_iter()
-            .filter(|(output, _)| output == &to_name)
-            .map(|(_, workspace)| workspace)
-            .collect();
-        occupied.extend(
-            self.spatial
-                .workspaces
-                .floating_workspace
-                .iter()
-                .filter(|(surface, tag)| {
-                    tag.output == to_name && !self.spatial.workspaces.pinned.contains(*surface)
-                })
-                .map(|(_, tag)| tag.workspace),
-        );
-        occupied.extend(
-            self.spatial
-                .workspaces
-                .classic_depth
-                .occupied_workspaces(&to_name),
-        );
-        occupied.extend(
-            self.groups
-                .iter()
-                .filter(|group| group.output == to_name)
-                .map(|group| group.workspace),
-        );
-        let Some(target) = workspace_transfer_slot(workspace, occupied) else {
+        let Some(target) = workspace_transfer_slot(workspace, self.occupied_workspaces(&to_name))
+        else {
             return;
         };
         let previous = self.spatial.workspaces.layout.active_workspace(&to_name);
-        let strip_view = (self.spatial.engine.projection()
-            == Some(crate::config::WorkspaceProjection::Scroll)
-            && self.config.scroll.float_anchor == crate::scroll::FloatAnchor::Strip)
+        let strip_view = self
+            .strip_anchor_survives_transfer(workspace, target)
             .then(|| {
                 let layout = &self.spatial.workspaces.layout;
                 let area = self.output_tiling_area(&from).unwrap_or(from_geo);
@@ -196,45 +148,7 @@ impl Tide {
                         .offset(&from_name, layout.scroll_key(workspace)),
                 )
             });
-        let mut incoming: Vec<(WlSurface, Window)> = self
-            .spatial
-            .workspaces
-            .layout
-            .windows_in(&from_name, workspace)
-            .into_iter()
-            .filter_map(|window| Some((window.toplevel()?.wl_surface().clone(), window)))
-            .collect();
-        incoming.extend(
-            self.spatial
-                .workspaces
-                .floating_workspace
-                .iter()
-                .filter(|(surface, tag)| {
-                    tag.output == from_name
-                        && tag.workspace == workspace
-                        && !self.spatial.workspaces.pinned.contains(*surface)
-                })
-                .map(|(surface, tag)| (surface.clone(), tag.window.clone())),
-        );
-        incoming.extend(
-            self.spatial
-                .workspaces
-                .classic_depth
-                .entries_for(&from_name, workspace)
-                .map(|entry| (entry.surface.clone(), entry.window.clone())),
-        );
-        for group in self
-            .groups
-            .iter()
-            .filter(|group| group.output == from_name && group.workspace == workspace)
-        {
-            incoming.extend(group.members.iter().filter_map(|member| {
-                member
-                    .parked_window
-                    .clone()
-                    .map(|window| (member.surface.clone(), window))
-            }));
-        }
+        let incoming = self.workspace_residents(&from_name, workspace);
         let focused = self.focused_window_surface();
         if incoming
             .iter()
@@ -265,6 +179,8 @@ impl Tide {
         {
             return;
         }
+        let incoming_surfaces: Vec<WlSurface> = incoming.iter().map(|(s, _)| s.clone()).collect();
+        self.forget_workspace_home(&incoming_surfaces);
         self.close_depth_deck();
         for output in [&from_name, &to_name] {
             self.render
@@ -329,12 +245,12 @@ impl Tide {
                     .unwrap_or(0.0)
                 - start
         });
-        let strip_bounds = Self::strip_floating_bounds(bounds, self.config.scroll.orientation);
+        let strip_bounds = Self::strip_floating_bounds(bounds, self.scroll_orientation(target));
         let relocate = |mut rect: Rectangle<i32, Logical>, anchored: bool| {
             let (dx, dy) = if !anchored {
                 (0.0, 0.0)
             } else {
-                match self.config.scroll.orientation {
+                match self.config.scroll_orientation(target) {
                     crate::scroll::Orientation::Horizontal => (strip_delta, 0.0),
                     crate::scroll::Orientation::Vertical => (0.0, strip_delta),
                 }
@@ -515,7 +431,7 @@ impl Tide {
     /// while the borrowed identity strings are still alive. A closure keeps
     /// the owned app id/title (and the spawn-time snapshot) in scope without
     /// cloning them per rule, unlike returning the facts by value.
-    fn with_rule_facts<R>(
+    pub(super) fn with_rule_facts<R>(
         &self,
         surface: &WlSurface,
         on_workspace: Option<u32>,
@@ -558,6 +474,7 @@ impl Tide {
             at_startup,
             tags,
             on_workspace,
+            cast_target: self.is_cast_target(surface),
         })
     }
 
@@ -594,16 +511,8 @@ impl Tide {
     /// unknown name, the same "bad input, log and no-op" convention an
     /// invalid numeric workspace used before names existed.
     pub(crate) fn resolve_workspace_ref(&self, r: &WorkspaceRef) -> Option<u32> {
-        match r {
-            WorkspaceRef::Number(n) => Some(*n),
-            WorkspaceRef::Name(name) => {
-                let resolved = self.config.workspace_names.get(name).copied();
-                if resolved.is_none() {
-                    tracing::warn!(name, "Unknown workspace name, ignoring");
-                }
-                resolved
-            }
-        }
+        let output = self.primary_output().map(|o| o.name());
+        self.resolve_workspace_ref_on(output.as_deref(), r)
     }
 
     /// Workspace numbers shared by IPC and ext-workspace: populated and active
@@ -1117,7 +1026,7 @@ impl Tide {
                     }
                     self.space.unmap_elem(&window);
                 }
-                self.refocus_after_hide(&output);
+                self.refocus_after_moving_away(surface, &output);
             } else if current != active && workspace == active {
                 // Entering the visible workspace: show it at its saved rect.
                 // (`current != active` is what tells this case apart from
@@ -1175,7 +1084,7 @@ impl Tide {
             // Hide the departing tile before filling its active-tree slot.
             self.space.unmap_elem(&window);
             self.retile();
-            self.refocus_after_hide(&output);
+            self.refocus_after_moving_away(surface, &output);
         } else {
             // Retile maps the target only when its new workspace is active.
             self.retile();
@@ -1816,6 +1725,11 @@ impl Tide {
         }
 
         self.spatial.workspaces.layout.swap_active(&name_a, &name_b);
+        let swapped_only: Vec<WlSurface> = swapped_surfaces
+            .iter()
+            .map(|(surface, _)| surface.clone())
+            .collect();
+        self.forget_workspace_home(&swapped_only);
         self.spatial
             .workspaces
             .classic_depth
@@ -2003,6 +1917,10 @@ impl Tide {
     /// with changes made while it's open, so there's nothing to cache
     /// across frames the way `tab_strip_elements` caches per group.
     pub fn toggle_overview(&mut self) {
+        if self.toggles_live_overview() {
+            self.toggle_live_overview();
+            return;
+        }
         self.close_depth_deck();
         if self.overview.take().is_some() {
             self.request_redraw();

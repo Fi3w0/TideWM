@@ -1,10 +1,16 @@
+pub(crate) mod alpha_modifier;
+pub(crate) mod background_effect;
 mod capture;
+pub(crate) mod commit_timing;
 mod compositor;
 mod explicit_sync;
 pub(crate) mod ext_workspace;
+pub(crate) mod fifo;
 mod hyprland_toplevel_export;
 mod layer_shell;
+pub(crate) mod pointer_warp;
 mod screencopy;
+mod security_context;
 pub(crate) mod tearing_control;
 pub(crate) mod virtual_keyboard;
 mod virtual_pointer;
@@ -13,6 +19,7 @@ pub(crate) mod wlr_gamma_control;
 pub(crate) mod wlr_output_management;
 pub(crate) mod wlr_output_power_management;
 mod xdg_shell;
+mod xdg_system_bell;
 pub(crate) use xdg_shell::{ancestor_pids, toplevel_tag};
 
 use crate::Tide;
@@ -47,9 +54,6 @@ use smithay::wayland::keyboard_shortcuts_inhibit::{
 };
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerConstraintsHandler};
-use smithay::wayland::security_context::{
-    SecurityContext, SecurityContextHandler, SecurityContextListenerSource,
-};
 use smithay::wayland::selection::data_device::{
     set_data_device_focus, DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler,
 };
@@ -70,7 +74,6 @@ use smithay::wayland::shell::xdg::ToplevelSurface;
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
-use smithay::wayland::xdg_system_bell::XdgSystemBellHandler;
 use smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler;
 smithay::delegate_dispatch2!(Tide);
 
@@ -110,7 +113,7 @@ impl SeatHandler for Tide {
 // alongside `SeatHandler` (a `wp_cursor_shape_device_v1` can also be created
 // for a `zwp_tablet_tool_v2`) -- this used to be an empty stub since TideWM
 // had no tablet-manager global to ever hand a client a real tool object.
-// Now that `zwp-tablet-v2` is wired up (`tide_core/input.rs`), a tablet
+// Now that `zwp-tablet-v2` is wired up (`tide_core/input/`), a tablet
 // tool's own custom-cursor request routes into the same `cursor_status`
 // the mouse pointer uses -- matches anvil's own precedent (single on-screen
 // cursor, one `TODO: tablet tools should have their own cursors` note left
@@ -299,7 +302,7 @@ impl DmabufHandler for Tide {
 // suspend). TideWM has no idle/DPMS/lock behavior of its own, so
 // idle-inhibit only has an effect by feeding idle-notify's
 // `set_is_inhibited`. `notify_activity` is called from every real input
-// event in `input.rs`.
+// event in `tide_core/input/`.
 //
 
 impl IdleInhibitHandler for Tide {
@@ -327,34 +330,6 @@ impl IdleInhibitHandler for Tide {
 impl IdleNotifierHandler for Tide {
     fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
         &mut self.idle_notifier_state
-    }
-}
-
-//
-// xdg-system-bell-v1
-//
-// A client (usually a terminal receiving `\a`) asks for the system bell.
-// TideWM has no bell of its own: the ring becomes a `system-bell` IPC event
-// so a shell decides whether to flash, play a sound or ignore it. Rings
-// closer together than `BELL_MIN_INTERVAL` are dropped, so a client ringing
-// in a loop cannot flood subscribers or Wave handlers.
-//
-
-/// Minimum gap between accepted system-bell rings.
-const BELL_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
-
-fn bell_allowed(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
-    last.is_none_or(|last| now.duration_since(last) >= BELL_MIN_INTERVAL)
-}
-
-impl XdgSystemBellHandler for Tide {
-    fn ring(&mut self, surface: Option<WlSurface>) {
-        let now = std::time::Instant::now();
-        if !bell_allowed(self.last_bell, now) {
-            return;
-        }
-        self.last_bell = Some(now);
-        self.emit_ipc_event(crate::ipc::IpcEvent::SystemBell { surface });
     }
 }
 
@@ -509,6 +484,10 @@ impl XdgDecorationHandler for Tide {
 mod depth_sleep_test;
 
 #[cfg(test)]
+#[path = "frame_cap_test.rs"]
+mod frame_cap_test;
+
+#[cfg(test)]
 #[path = "idle_redraw_test.rs"]
 mod idle_redraw_test;
 
@@ -529,6 +508,10 @@ mod kde_decoration_test;
 mod pick_color_test;
 
 #[cfg(test)]
+#[path = "pick_region_test.rs"]
+mod pick_region_test;
+
+#[cfg(test)]
 #[path = "output_management_test.rs"]
 mod output_management_test;
 
@@ -537,20 +520,46 @@ mod output_management_test;
 mod output_description_test;
 
 #[cfg(test)]
-#[path = "output_pacing_test.rs"]
 mod output_pacing_test;
 
 #[cfg(test)]
-#[path = "actions_small_test.rs"]
+mod float_physics_frames_test;
+
+#[cfg(test)]
 mod actions_small_test;
 
 #[cfg(test)]
-#[path = "ipc_action_errors_test.rs"]
+mod window_dispatch_test;
+
+#[cfg(test)]
+mod window_scope_test;
+
+#[cfg(test)]
+mod config_reload_error_test;
+
+#[cfg(test)]
+mod engine_reload_retry_test;
+
+#[cfg(test)]
 mod ipc_action_errors_test;
 
 #[cfg(test)]
+#[path = "workspace_actions_test.rs"]
+mod workspace_actions_test;
+
+#[cfg(test)]
+mod workspace_home_test;
+
+#[cfg(test)]
 #[path = "pointer_fixture.rs"]
-mod pointer_fixture;
+pub(crate) mod pointer_fixture;
+#[cfg(test)]
+#[path = "touch_motion_fixture.rs"]
+mod touch_motion_fixture;
+
+#[cfg(test)]
+#[path = "wire_fixture.rs"]
+mod wire_fixture;
 
 #[cfg(test)]
 #[path = "pointer_lock_test.rs"]
@@ -559,6 +568,17 @@ mod pointer_lock_test;
 #[cfg(test)]
 #[path = "pointer_refresh_test.rs"]
 mod pointer_refresh_test;
+
+#[cfg(test)]
+#[path = "frame_throttle_test.rs"]
+mod frame_throttle_test;
+
+#[cfg(test)]
+#[path = "frame_only_commit_test.rs"]
+mod frame_only_commit_test;
+
+#[cfg(test)]
+mod overview_live_test;
 
 #[cfg(test)]
 #[path = "pointer_wheel_test.rs"]
@@ -850,28 +870,6 @@ impl KeyboardShortcutsInhibitHandler for Tide {
     }
 }
 
-impl SecurityContextHandler for Tide {
-    fn context_created(&mut self, source: SecurityContextListenerSource, context: SecurityContext) {
-        let result = self
-            .loop_handle
-            .insert_source(source, move |client_stream, _, state| {
-                let client_state = crate::state::ClientState {
-                    security_context: Some(context.clone()),
-                    ..Default::default()
-                };
-                if let Err(err) = state
-                    .display_handle
-                    .insert_client(client_stream, std::sync::Arc::new(client_state))
-                {
-                    tracing::warn!(%err, "Failed to register security-context Wayland client");
-                }
-            });
-        if let Err(err) = result {
-            tracing::warn!(%err, "Failed to register security-context listener");
-        }
-    }
-}
-
 //
 // zwp_text_input_v3 + zwp_input_method_v2 + zwp_virtual_keyboard_v1
 //
@@ -917,7 +915,7 @@ impl InputMethodHandler for Tide {
 // region, used for strategy games and modal menus). The compositor
 // decides whether to honor a constraint at `new_constraint` time; the
 // actual enforcement -- skipping the regular `motion` call for locked,
-// clamping to region for confined -- happens in `input.rs`'s
+// clamping to region for confined -- happens in `tide_core/input/`'s
 // `PointerMotion` arm, which is the only path that mutates pointer
 // position.
 //
@@ -925,12 +923,12 @@ impl InputMethodHandler for Tide {
 // is currently focused on the constraint's surface (or any subsurface
 // of it -- the constraint is set on the toplevel, but pointer focus may
 // legitimately land on a subsurface). Otherwise leave it inactive;
-// `input.rs` will activate it on the next motion that lands inside the
+// `tide_core/input/` will activate it on the next motion that lands inside the
 // region. This matches anvil's own policy. Smithay auto-deactivates
 // when the surface loses pointer focus, so we never have to.
 //
 // Relative-pointer is purely additive: no handler trait, just the
-// global. `input.rs` calls `pointer.relative_motion(...)` once per
+// global. `tide_core/input/` calls `pointer.relative_motion(...)` once per
 // motion event and any client that bound `zwp_relative_pointer_v1`
 // gets the delta. Existing clients see no change.
 //

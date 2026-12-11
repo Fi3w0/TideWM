@@ -25,6 +25,8 @@ use smithay::{
 use smithay::reexports::winit::{dpi::LogicalSize, window::WindowAttributes};
 
 use crate::{state::SessionLock, Tide};
+#[path = "winit_mirror.rs"]
+mod mirror_frame;
 
 /// Unknown monitor data must not overwrite a previously known rate. The
 /// initial fallback is used only until the host identifies the monitor.
@@ -80,6 +82,9 @@ struct WinitOutput {
     /// same class of bug `backend/udev.rs`'s per-surface `dirty` flag
     /// exists to avoid for its multiple CRTCs.
     dirty: bool,
+    /// Offscreen frame of this output's `scope = output` shader; empty
+    /// while no effect is active here.
+    shader: crate::visual::output_shader::OutputShaderPass,
 }
 
 /// Sends this output's frame callbacks after a nested frame was drawn from
@@ -99,13 +104,14 @@ pub(crate) fn finish_nested_frame(
         state.send_lock_frames(output, state.start_time.elapsed());
         state.send_dnd_icon_frames(output, state.start_time.elapsed());
         // The animation check itself stops while the session is locked.
-        return state.output_has_active_animation(output, drawn);
+        return state.output_rearms_frame(output, drawn);
     }
     let switched_scene = switch_queued.then(|| state.render_placements(output).unwrap_or_default());
     let scene = switched_scene.as_deref().unwrap_or(drawn);
     state.send_window_frames(output, state.start_time.elapsed(), scene);
     state.send_layer_frames(output, state.start_time.elapsed(), render_states);
-    state.output_has_active_animation(output, scene)
+    state.note_border_frame(output, drawn);
+    state.output_has_active_animation(output, scene) || state.output_shader_animated(output)
 }
 
 pub fn init_winit(
@@ -133,12 +139,15 @@ pub fn init_winit(
     for index in 0..output_count {
         // Same window attributes smithay's own `init()` defaults to,
         // minus its "Smithay" title -- the host shows this title bar.
-        let (backend, winit_evt) = winit::init_from_attributes(
+        #[cfg_attr(not(feature = "screencast"), allow(unused_mut))]
+        let (mut backend, winit_evt) = winit::init_from_attributes(
             WindowAttributes::default()
                 .with_surface_size(LogicalSize::new(1280.0, 800.0))
                 .with_title("TideWM")
                 .with_visible(true),
         )?;
+        #[cfg(feature = "screencast")]
+        crate::screencast::publish_renderer(backend.renderer());
 
         let mode = Mode {
             size: backend.window_size(),
@@ -157,13 +166,7 @@ pub fn init_winit(
             },
         );
         crate::state::output_heads::mark_serial_unknown(&output);
-        // Unlike udev.rs's per-connector globals (see `SurfaceData::global`
-        // there), discarding this `GlobalId` is fine: winit has exactly one
-        // simulated output that lives for the whole process and is never
-        // individually disconnected -- there is no runtime removal path to
-        // retract it from, only process exit tearing down the display
-        // (and every global on it) as a whole.
-        let _global = output.create_global::<Tide>(&state.display_handle);
+        state.create_output_global(&output);
         // Forwarding the host's real scale factor (fractional included)
         // means nested clients get told the truth about pixel density via
         // wl_output/fractional-scale instead of a hardcoded 1 -- a 125%
@@ -190,6 +193,7 @@ pub fn init_winit(
             winit_evt,
             damage_tracker,
             dirty: true,
+            shader: crate::visual::output_shader::OutputShaderPass::new(state.start_time),
         });
     }
 
@@ -261,7 +265,7 @@ pub fn init_winit(
                     // The host taking keyboard focus swallows any key
                     // releases that happen while it holds the keyboard;
                     // reset our (and every client's) idea of what's held.
-                    WinitEvent::Focus(false) => state.release_stuck_keys(),
+                    WinitEvent::Focus(false) => state.input_host_focus_lost(),
                     WinitEvent::CloseRequested => closing = true,
                     _ => (),
                 });
@@ -298,16 +302,17 @@ pub fn init_winit(
             }
 
             for entry in &mut outputs {
-                if state
-                    .caustics_redraw_delay_for_output(&entry.output)
-                    .is_some_and(|delay| delay.is_zero())
-                {
-                    entry.dirty = true;
-                }
+                entry.dirty |= state.border_step_passed(&entry.output)
+                    || (state.caustics_redraw_delay_for_output(&entry.output))
+                        .is_some_and(|delay| delay.is_zero());
                 if !entry.dirty {
                     continue;
                 }
                 entry.dirty = false;
+                if state.is_mirror_target(&entry.output) {
+                    mirror_frame::render(state, entry);
+                    continue;
+                }
 
                 tracing::trace!(output = entry.output.name(), "Compositing frame");
                 let size = entry.backend.window_size();
@@ -342,7 +347,7 @@ pub fn init_winit(
                 let render_result = {
                     // Build the whole scene before the visible bind. Tab frost,
                     // like window and layer frost, uses an offscreen target.
-                    let elements = if locked {
+                    let mut elements = if locked {
                         state
                             .lock_render_elements(&entry.output, entry.backend.renderer())
                             .into_iter()
@@ -372,8 +377,8 @@ pub fn init_winit(
                             .as_ref()
                             .filter(|deck| deck.output_name() == entry.output.name())
                             .and_then(|deck| deck.render_element(renderer));
-                        let picker_element =
-                            state.screencast_picker_element(&entry.output, renderer);
+                        let picker_elements =
+                            state.screencast_picker_elements(&entry.output, renderer);
                         let snap_preview = state.snap_preview_element(&entry.output);
                         // Behind toast/overview/tab-strip in the chain (see
                         // above for why index 0 is frontmost) -- it's a
@@ -482,10 +487,10 @@ pub fn init_winit(
                             state.closing_window_frame_elements(renderer, &entry.output);
                         let mut elements: Vec<crate::backend::udev::OutputRenderElements> =
                             ripple_layers.above_all;
+                        elements.extend(picker_elements);
                         elements.extend(
-                            picker_element
+                            minimap_element
                                 .into_iter()
-                                .chain(minimap_element)
                                 .chain(depth_deck_element)
                                 .chain(overview_element)
                                 .chain(toast_element)
@@ -511,6 +516,20 @@ pub fn init_winit(
 
                         elements
                     };
+                    // An active output shader replaces the frame with one
+                    // shader element, drawn offscreen before the visible bind.
+                    let shader_scene =
+                        super::output_shader::output_pixels(&entry.output).and_then(|pixels| {
+                            super::output_shader::apply(
+                                &mut entry.shader,
+                                state,
+                                entry.backend.renderer(),
+                                &entry.output,
+                                &mut elements,
+                                pixels,
+                                false,
+                            )
+                        });
                     let (renderer, mut framebuffer) = match entry.backend.bind() {
                         Ok(bound) => bound,
                         Err(err) => {
@@ -538,6 +557,10 @@ pub fn init_winit(
                                     &mut result.states,
                                 );
                             }
+                            super::output_shader::merge_scene_states(
+                                &mut result.states,
+                                shader_scene,
+                            );
                             result
                         })
                 };
@@ -568,6 +591,11 @@ pub fn init_winit(
                     false
                 };
                 state.ebb.watch.frame(!submitted);
+                tracing::trace!(
+                    output = entry.output.name(),
+                    submitted,
+                    "Nested frame finished"
+                );
                 if submitted {
                     state.mark_output_locked_frame(&entry.output);
                 }
@@ -629,15 +657,14 @@ pub fn init_winit(
                     &render_result.states,
                 );
             }
+            state.nested_fifo_tick();
             // Virtual outputs have no window of their own; drain their
             // captures every tick, whether or not the host window redrew.
             if let Some(entry) = outputs.first_mut() {
                 state.render_virtual_outputs(entry.backend.renderer(), false);
             }
 
-            state.popups.cleanup();
-            state.refresh_popup_grab();
-            state.cleanup_capture();
+            state.upkeep_popups_and_capture();
 
             // Use a rational frame grid shared with the screencast producer.
             // Include all work above when skipping past missed deadlines.
@@ -660,59 +687,4 @@ pub fn init_winit(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn output() -> Output {
-        let output = Output::new(
-            "test".into(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "test".into(),
-                model: "test".into(),
-                serial_number: "test".into(),
-            },
-        );
-        replace_nested_mode(
-            &output,
-            Mode {
-                size: (1280, 800).into(),
-                refresh: 60_000,
-            },
-            Some(smithay::output::Scale::Fractional(1.25)),
-        );
-        output
-    }
-
-    #[test]
-    fn same_size_same_scale_monitor_move_updates_current_and_preferred_rate() {
-        let output = output();
-        let size = output.current_mode().unwrap().size;
-        for refresh in [144_000, 59_940, 500_000, 60_000] {
-            assert!(update_host_refresh(&output, valid_refresh(Some(refresh))));
-            let mode = output.current_mode().unwrap();
-            assert_eq!(mode.refresh, refresh as i32);
-            assert_eq!(mode.size, size);
-            assert_eq!(output.current_scale().fractional_scale(), 1.25);
-            assert_eq!(output.preferred_mode(), Some(mode));
-            assert_eq!(output.modes(), [mode]);
-            assert!(!update_host_refresh(&output, valid_refresh(Some(refresh))));
-        }
-    }
-
-    #[test]
-    fn missing_or_invalid_monitor_data_retains_last_known_refresh() {
-        let output = output();
-        assert!(update_host_refresh(&output, valid_refresh(Some(75_437))));
-        let mode = output.current_mode().unwrap();
-        for reported in [None, Some(0), Some(u32::MAX)] {
-            assert!(!update_host_refresh(&output, valid_refresh(reported)));
-            assert_eq!(output.current_mode(), Some(mode));
-            assert_eq!(output.preferred_mode(), Some(mode));
-            assert_eq!(output.modes(), [mode]);
-        }
-        assert_eq!(valid_refresh(Some(24_000)), Some(24_000));
-        assert_eq!(valid_refresh(Some(500_000)), Some(500_000));
-    }
-}
+mod tests;

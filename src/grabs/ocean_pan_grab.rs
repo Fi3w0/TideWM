@@ -5,13 +5,11 @@
 //! camera by the inverse delta divided by zoom: the canvas remains attached
 //! to the pointer at every scale without moving any window geometry.
 
-use crate::Tide;
+use crate::{state::ocean_nav::input_ms, tide_core::ocean_momentum::PanTracker, Tide};
 use smithay::{
     input::pointer::{
-        AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
-        GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
-        GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData,
-        MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+        ButtonEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerGrab,
+        PointerInnerHandle, RelativeMotionEvent,
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
@@ -21,6 +19,11 @@ pub struct OceanPanGrab {
     pub start_data: PointerGrabStartData<Tide>,
     pub output: String,
     last_location: Point<f64, Logical>,
+    /// Recent camera motion, so releasing mid-flick keeps the canvas gliding.
+    tracker: PanTracker,
+    released: bool,
+    /// When the last motion arrived, by this machine's clock.
+    last_motion: Option<std::time::Instant>,
 }
 
 impl OceanPanGrab {
@@ -30,6 +33,26 @@ impl OceanPanGrab {
             start_data,
             output,
             last_location,
+            tracker: PanTracker::default(),
+            released: false,
+            last_motion: None,
+        }
+    }
+
+    /// Lets the canvas glide on at the speed it had, once. `at_ms` is the
+    /// release time on the event clock. A grab that ends without a button
+    /// (a gesture ending, or a teardown) judges the release by the time that
+    /// really passed since the last motion, so a stale velocity never glides.
+    fn release(&mut self, data: &mut Tide, at_ms: Option<u64>) {
+        if std::mem::replace(&mut self.released, true) {
+            return;
+        }
+        let at_ms = at_ms.or_else(|| {
+            let waited = self.last_motion?.elapsed().as_millis() as u64;
+            Some(self.tracker.last_ms()? + waited)
+        });
+        if let Some(at_ms) = at_ms {
+            data.ocean_release_pan(&self.output, &self.tracker, at_ms);
         }
     }
 }
@@ -53,6 +76,9 @@ impl PointerGrab<Tide> for OceanPanGrab {
         data.spatial
             .ocean
             .pan(&self.output, camera_delta.x, camera_delta.y);
+        self.tracker
+            .push(input_ms(event.time), camera_delta.x, camera_delta.y);
+        self.last_motion = Some(std::time::Instant::now());
         data.request_redraw();
     }
 
@@ -74,6 +100,7 @@ impl PointerGrab<Tide> for OceanPanGrab {
     ) {
         handle.button(data, event);
         if !handle.current_pressed().contains(&self.start_data.button) {
+            self.release(data, Some(input_ms(event.time)));
             handle.unset_grab(self, data, event.serial, event.time, true);
             // Canvas panning clears pointer focus while the grab is active.
             // Re-resolve it at the release location after the grab releases
@@ -83,96 +110,14 @@ impl PointerGrab<Tide> for OceanPanGrab {
         }
     }
 
-    fn axis(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        details: AxisFrame,
-    ) {
-        handle.axis(data, details)
-    }
-
-    fn frame(&mut self, data: &mut Tide, handle: &mut PointerInnerHandle<'_, Tide>) {
-        handle.frame(data);
-    }
-
-    fn gesture_swipe_begin(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureSwipeBeginEvent,
-    ) {
-        handle.gesture_swipe_begin(data, event)
-    }
-
-    fn gesture_swipe_update(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureSwipeUpdateEvent,
-    ) {
-        handle.gesture_swipe_update(data, event)
-    }
-
-    fn gesture_swipe_end(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureSwipeEndEvent,
-    ) {
-        handle.gesture_swipe_end(data, event)
-    }
-
-    fn gesture_pinch_begin(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GesturePinchBeginEvent,
-    ) {
-        handle.gesture_pinch_begin(data, event)
-    }
-
-    fn gesture_pinch_update(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GesturePinchUpdateEvent,
-    ) {
-        handle.gesture_pinch_update(data, event)
-    }
-
-    fn gesture_pinch_end(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GesturePinchEndEvent,
-    ) {
-        handle.gesture_pinch_end(data, event)
-    }
-
-    fn gesture_hold_begin(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureHoldBeginEvent,
-    ) {
-        handle.gesture_hold_begin(data, event)
-    }
-
-    fn gesture_hold_end(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureHoldEndEvent,
-    ) {
-        handle.gesture_hold_end(data, event)
-    }
+    forward_pointer_events!();
 
     fn start_data(&self) -> &PointerGrabStartData<Tide> {
         &self.start_data
     }
 
     fn unset(&mut self, data: &mut Tide) {
+        self.release(data, None);
         data.queue_pointer_focus_refresh();
     }
 }

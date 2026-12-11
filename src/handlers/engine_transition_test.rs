@@ -192,7 +192,7 @@ pub(super) fn run_isolated_in(module: &str, test: &str, config: &str, marker: &s
 /// client.
 pub(super) fn two_output_fixture() -> Fixture {
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -203,6 +203,7 @@ pub(super) fn two_output_fixture() -> Fixture {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -676,7 +677,7 @@ fn refused_engine_switch_keeps_the_request_and_retries_on_reload() {
         return;
     }
     let mut event_loop: EventLoop<'static, Tide> = EventLoop::try_new().unwrap();
-    let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let mut state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let config = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap())
         .join("tidewm/config.wave");
     std::fs::write(
@@ -853,7 +854,7 @@ fn pick_window_answers_the_next_click_and_never_outlives_its_client() {
         f.state.begin_pick(
             crate::ipc::PickKind::Window,
             server,
-            crate::ipc::ConnectionLease::for_test(),
+            crate::ipc::ConnectionLease::detached(),
             None,
         );
         client
@@ -1507,6 +1508,7 @@ animations {
 }
 ocean {
  camera_animation_ms = 0
+ placement = reef
 }
 rule {
  app_id = a
@@ -1919,6 +1921,7 @@ animations {
 ocean {
  shared_canvas = true
  camera_animation_ms = 0
+ placement = reef
 }
 rule {
  app_id = a
@@ -2281,3 +2284,10 @@ ocean {
     assert_fullscreen_matches_owners(&f.state, "ocean to classic");
     println!("shared reef fullscreen checked");
 }
+
+#[path = "classic_crowded_test.rs"]
+mod classic_crowded_test;
+#[path = "classic_ignore_min_test.rs"]
+mod classic_ignore_min_test;
+#[path = "engine_switch_scale_test.rs"]
+mod engine_switch_scale_test;

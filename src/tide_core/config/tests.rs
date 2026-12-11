@@ -1,3 +1,4 @@
+use super::values::set_f64;
 use super::*;
 
 #[test]
@@ -389,6 +390,20 @@ fn builtin_wallpaper_defaults_on_and_parses_toggle() {
 }
 
 #[test]
+fn background_effect_defaults_on_and_parses_toggle() {
+    // A client has to ask for the effect, so it is served by default.
+    let config = Config::from_raw(lower_entries(&wave_entries(""))).0;
+    assert!(config.background_effect);
+
+    let config = Config::from_raw(lower_entries(&wave_entries("background_effect = false\n"))).0;
+    assert!(!config.background_effect);
+
+    // Independent of the water master switch.
+    let config = Config::from_raw(lower_entries(&wave_entries("water_effects = false\n"))).0;
+    assert!(config.background_effect);
+}
+
+#[test]
 fn parse_workspace_names_skips_malformed_entries_and_last_duplicate_wins() {
     let names = parse_workspace_names(&[
         "3 web".to_string(),
@@ -735,6 +750,45 @@ fn async_cursor_move_defaults_on_and_can_be_switched_off() {
     assert!(!off.async_cursor_move);
     let malformed = Config::from_raw(lower_entries(&wave_entries("async_cursor_move = maybe"))).0;
     assert!(malformed.async_cursor_move);
+}
+
+#[test]
+fn display_power_options_default_on_and_accept_false() {
+    let defaults = parse_default_config();
+    assert!(defaults.lid_close_disables_panel);
+    assert!(defaults.dpms_wake_on_input);
+
+    let off = Config::from_raw(lower_entries(&wave_entries(
+        "lid_close_disables_panel = false\ndpms_wake_on_input = false\n",
+    )))
+    .0;
+    assert!(!off.lid_close_disables_panel);
+    assert!(!off.dpms_wake_on_input);
+}
+
+#[test]
+fn output_mirror_key_names_a_source_and_rejects_junk() {
+    let entries = wave_entries(
+        r#"
+        output HDMI-A-2 {
+            mirror = DP-4
+        }
+        output "Acme Panel SN1" {
+            mirror = "Other Display 7"
+        }
+        output DP-4 {
+            scale = 1
+        }
+        output DP-5 {
+            mirror = ""
+        }
+        "#,
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert_eq!(config.outputs[0].mirror.as_deref(), Some("DP-4"));
+    assert_eq!(config.outputs[1].mirror.as_deref(), Some("Other Display 7"));
+    assert_eq!(config.outputs[2].mirror, None);
+    assert_eq!(config.outputs[3].mirror, None);
 }
 
 #[test]
@@ -1205,6 +1259,7 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         show_welcome_hint: false,
         show_config_reload_toast: true,
         water_effects: true,
+        background_effect: true,
         snap: SnapConfig::default(),
         builtin_wallpaper: true,
         viscosity: 1.0,
@@ -1217,6 +1272,7 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         swim: SwimConfig::default(),
         compass: CompassConfig::default(),
         minimap: MinimapConfig::default(),
+        overview: OverviewConfig::default(),
         animations: WindowAnimationsConfig::default(),
         cascade: CascadeLiquidConfig::default(),
         workspace_transition: WorkspaceTransitionConfig::default(),
@@ -1246,13 +1302,19 @@ fn resolve_window_rules_folds_last_scalar_wins_bools_accumulate() {
         adaptive_sync: AdaptiveSync::Off,
         allow_tearing: false,
         async_cursor_move: true,
+        lid_close_disables_panel: true,
+        dpms_wake_on_input: true,
         master_orientation: MasterOrientation::Left,
         bsp_split_bias: SplitBias::Auto,
         pseudo_tile_scale: 0.7,
         keybinds: Vec::new(),
+        pointer_binds: Vec::new(),
+        wheel_binds: Vec::new(),
         rescue_keybinds: Vec::new(),
         input: InputConfig::default(),
         xwayland: XwaylandConfig::default(),
+        screencast: ScreencastConfig::default(),
+        region_picker: RegionPickerConfig::default(),
         spawn: Vec::new(),
         outputs: Vec::new(),
         virtual_outputs: Vec::new(),
@@ -1783,6 +1845,55 @@ fn staged_reload_preserves_old_lua_on_failure_and_drops_removed_script_globals()
 }
 
 #[test]
+fn staged_reload_refuses_a_backtracking_pattern_and_keeps_the_previous_config() {
+    let tide = wave::TideInfo::default();
+    let dir = TestDir::new("wave-pattern-budget-reload");
+    let main = dir.write(
+        "config.wave",
+        "terminal = kitty\nscript {\n    script_state = { value = \"old\" }\n}\n",
+    );
+    let (active_lua, active, _) =
+        Config::reload_staged_from(&main, &tide).expect("initial config should stage");
+    assert_eq!(active.terminal, "kitty");
+
+    fs::write(
+        &main,
+        "terminal = sh\nscript {\n    local s = string.rep(\"a\", 50000)\n    \
+         local hit = string.find(s, string.rep(\"a*\", 40) .. \"b\")\n}\n",
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let err = match Config::reload_staged_from(&main, &tide) {
+        Ok(_) => panic!("a config that backtracks must not stage"),
+        Err(err) => err,
+    };
+    // The step budget stops this in well under a second even on a loaded
+    // debug CI runner; unbounded backtracking would take minutes.
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "the reload took {:?}",
+        started.elapsed()
+    );
+    assert!(err.contains("pattern too complex"), "{err}");
+    assert!(
+        err.contains("in file ") && err.contains("config.wave"),
+        "{err}"
+    );
+    assert!(
+        err.contains("]:4: string.find: pattern too complex"),
+        "{err}"
+    );
+    // The runtime that was active before the reload is untouched.
+    assert_eq!(
+        active_lua
+            .load("script_state.value")
+            .eval::<String>()
+            .expect("the old runtime must remain intact"),
+        "old"
+    );
+}
+
+#[test]
 fn canonical_names_parse_and_old_spellings_are_ignored() {
     let dir = TestDir::new("wave-renames");
     let new = dir.write(
@@ -2133,7 +2244,6 @@ fn ocean_direct_manipulation_and_reload_card_are_user_configurable() {
              ocean {\n\
                  freeform_windows = false\n\
                  smart_tiling = true\n\
-                 smart_tiling_snap_distance = 96\n\
                  smart_tiling_preserve_size = false\n\
                  canvas_pan_button = middle\n\
                  canvas_pan_requires_modifier = true\n\
@@ -2143,7 +2253,6 @@ fn ocean_direct_manipulation_and_reload_card_are_user_configurable() {
     assert!(!config.show_config_reload_toast);
     assert!(!config.ocean.freeform_windows);
     assert!(config.ocean.smart_tiling);
-    assert_eq!(config.ocean.smart_tiling_snap_distance, 96);
     assert!(!config.ocean.smart_tiling_preserve_size);
     assert_eq!(config.ocean.canvas_pan_button, OceanPanButton::Middle);
     assert!(config.ocean.canvas_pan_requires_modifier);
@@ -2152,10 +2261,40 @@ fn ocean_direct_manipulation_and_reload_card_are_user_configurable() {
     assert!(defaults.show_config_reload_toast);
     assert!(defaults.ocean.freeform_windows);
     assert!(defaults.ocean.smart_tiling);
-    assert_eq!(defaults.ocean.smart_tiling_snap_distance, 64);
     assert!(defaults.ocean.smart_tiling_preserve_size);
     assert_eq!(defaults.ocean.canvas_pan_button, OceanPanButton::Left);
     assert!(!defaults.ocean.canvas_pan_requires_modifier);
+}
+
+#[test]
+fn ocean_overview_block_parses_inside_the_ocean_block_and_defaults_otherwise() {
+    let entries = wave_entries(
+        "ocean {\n\
+             camera_step = 600\n\
+             overview {\n\
+                 dim = 0.25\n\
+                 padding = 12\n\
+             }\n\
+         }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert_eq!(config.ocean.camera_step, 600);
+    assert_eq!(config.ocean.overview.dim, 0.25);
+    assert_eq!(config.ocean.overview.padding, 12);
+    let defaults = parse_default_config();
+    assert_eq!(defaults.ocean.overview, Default::default());
+}
+
+#[test]
+fn old_ocean_snap_distance_key_is_ignored_without_failing_the_load() {
+    let entries = wave_entries(
+        "ocean {\n\
+             smart_tiling_snap_distance = 96\n\
+             smart_tiling = false\n\
+         }\n",
+    );
+    let config = Config::from_raw(lower_entries(&entries)).0;
+    assert!(!config.ocean.smart_tiling);
 }
 
 #[test]
@@ -3346,7 +3485,7 @@ fn a_later_shader_definition_replaces_the_earlier_one_whole() {
     // earlier, different effect around under it.
     let entries = wave_entries(
         "shader glass {\n stage {\n file = \"first.frag\"\n }\n }\n\
-             shader glass {\n scope = output\n stage {\n file = \"first.frag\"\n }\n }\n",
+             shader glass {\n scope = desktop\n stage {\n file = \"first.frag\"\n }\n }\n",
     );
     assert!(Config::from_raw(lower_entries(&entries))
         .0
@@ -4954,7 +5093,9 @@ fn logged_config_warnings_reach_the_warning_list() {
     assert!(
         warnings
             .iter()
-            .any(|w| w.starts_with("Expected a shadow RGBA color") && w.contains("not-a-color")),
+            .any(|w| w.starts_with(&format!("{}:2: ", main.display()))
+                && w.contains("Expected a shadow RGBA color")
+                && w.contains("not-a-color")),
         "{warnings:?}"
     );
     assert!(
@@ -4990,6 +5131,70 @@ fn unknown_block_and_rule_diagnostics_are_listed_once_on_reload() {
 }
 
 #[test]
+fn rule_max_fps_validates_at_the_config_boundary_with_file_and_line() {
+    let dir = TestDir::new("rule-max-fps");
+    let main = dir.write(
+        "config.wave",
+        "rule {\n    app_id = spotify\n    max_fps = 30\n}\nrule {\n    app_id = firefox\n    max_fps = 5000\n}\nrule {\n    app_id = kitty\n    max_fps = fast\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    let caps: Vec<_> = config.window_rules.iter().map(|r| r.max_fps).collect();
+    assert_eq!(
+        caps,
+        [Some(MaxFps::Fps(30)), None, None],
+        "bad values are ignored"
+    );
+    for line in [7, 11] {
+        let prefix = format!("{}:{line}: ", main.display());
+        assert!(
+            warnings.iter().any(|w| w.starts_with(&prefix)
+                && w.contains("max_fps")
+                && w.contains("1 to 1000")),
+            "line {line}: {warnings:?}"
+        );
+    }
+    assert_eq!(
+        warnings.iter().filter(|w| w.contains("max_fps")).count(),
+        2,
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn rule_max_fps_off_loads_bare_or_quoted_and_a_typo_warns_with_a_hint() {
+    let dir = TestDir::new("rule-max-fps-off");
+    let main = dir.write(
+        "config.wave",
+        "rule {\n    app_id = a\n    max_fps = 30\n}\nrule {\n    app_id = a\n    max_fps = off\n}\nrule {\n    app_id = b\n    max_fps = \"off\"\n}\nrule {\n    app_id = c\n    max_fps = of\n}\n",
+    );
+    let (_, config, warnings) =
+        Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
+    let caps: Vec<_> = config.window_rules.iter().map(|r| r.max_fps).collect();
+    assert_eq!(
+        caps,
+        [
+            Some(MaxFps::Fps(30)),
+            Some(MaxFps::Off),
+            Some(MaxFps::Off),
+            None
+        ]
+    );
+    let prefix = format!("{}:15: ", main.display());
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with(&prefix) && w.contains("did you mean \"off\"")),
+        "{warnings:?}"
+    );
+    assert_eq!(
+        warnings.iter().filter(|w| w.contains("max_fps")).count(),
+        1,
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn shipped_default_config_loads_without_logged_warnings() {
     // Through the full reload path, so warnings the section parsers only
     // log are counted too: a first boot must not open the warning panel.
@@ -5015,14 +5220,15 @@ fn unknown_gesture_and_switch_actions_reach_the_warning_list() {
     let (_, config, warnings) =
         Config::reload_staged_from(&main, &wave::TideInfo::default()).expect("config loads");
     assert!(config.switch_events.lid_close.is_none());
-    for (key, action) in [
-        ("swipe_left", "not-an-action"),
-        ("lid_close", "also-not-an-action"),
+    for (line, key, action) in [
+        (3, "swipe_left", "not-an-action"),
+        (7, "lid_close", "also-not-an-action"),
     ] {
+        let prefix = format!("{}:{line}: Unknown action", main.display());
         assert!(
             warnings
                 .iter()
-                .any(|w| w.starts_with("Unknown action") && w.contains(key) && w.contains(action)),
+                .any(|w| w.starts_with(&prefix) && w.contains(key) && w.contains(action)),
             "{key}: {warnings:?}"
         );
     }
@@ -5036,4 +5242,51 @@ fn keybinds_keep_the_configured_combo_and_action_text() {
     assert_eq!(config.keybinds.len(), 1);
     assert_eq!(config.keybinds[0].combo, "Super+Q");
     assert_eq!(config.keybinds[0].action_text, "close-window");
+}
+
+/// Every shipped preset loads through `preset:` files with no warnings, and
+/// the definition each one prints compiles into a fully loaded chain.
+#[test]
+fn shipped_shader_presets_load_from_embedded_files() {
+    let dir = TestDir::new("shader-presets");
+    let mut text = String::from("shaders {\n enabled = true\n}\n");
+    for preset in crate::shader_presets::PRESETS {
+        text.push_str(&crate::shader_presets::definition_block(
+            preset.name,
+            preset,
+            None,
+        ));
+    }
+    text.push_str(&crate::shader_presets::definition_block(
+        "starter",
+        &crate::shader_presets::TEMPLATE,
+        None,
+    ));
+    let entries = wave_entries(&text);
+    let (mut config, mut warnings) = Config::from_raw(lower_entries(&entries));
+    warnings.extend(config.load_shader_sources(&dir.0.join("config.wave")));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        config.shader_definitions.len(),
+        crate::shader_presets::PRESETS.len() + 1
+    );
+    assert!(config.shader_definitions.values().all(|d| d.fully_loaded()));
+    // Embedded files are not watched.
+    assert!(config
+        .source_paths
+        .iter()
+        .all(|path| !path.starts_with("preset:")));
+}
+
+#[test]
+fn unknown_preset_file_warns_with_the_available_names() {
+    let dir = TestDir::new("shader-preset-unknown");
+    let entries = wave_entries("shader x {\n stage {\n file = \"preset:nope.frag\"\n }\n}\n");
+    let (mut config, _) = Config::from_raw(lower_entries(&entries));
+    let warnings = config.load_shader_sources(&dir.0.join("config.wave"));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("nope.frag") && warnings[0].contains("acrylic.frag"),
+        "{warnings:?}"
+    );
 }

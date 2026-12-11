@@ -25,11 +25,21 @@
 //! A bar widget runs it as a persistent process and parses stdout instead
 //! of polling the one-shot queries -- instant updates, no busy loop.
 
+mod tidectl_binds;
+mod tidectl_chooser;
 mod tidectl_completions;
 mod tidectl_diagnostics;
 mod tidectl_ebb;
+mod tidectl_help;
+mod tidectl_input;
+mod tidectl_overview;
 #[cfg(test)]
 mod tidectl_parse_tests;
+mod tidectl_perf;
+mod tidectl_picks;
+mod tidectl_screencast;
+mod tidectl_shader;
+mod tidectl_shortcuts;
 
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -38,6 +48,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use tidectl_input::{print_devices, print_keyboard_layouts};
+use tidectl_perf::cpu_percent;
 
 /// Request/response IPC is local and normally completes in one event-loop
 /// turn. Keep a stalled peer from holding a command or script forever while
@@ -140,12 +152,24 @@ fn main() {
                 None => fail("usage: tidectl completions bash|zsh|fish"),
             }
         }
+        "chooser-schema" => match tidectl_chooser::schema(&args[1..]) {
+            Ok(text) => return print!("{text}"),
+            Err(message) => fail(&message),
+        },
+        "chooser-test" => match tidectl_chooser::run_test(&args[1..]) {
+            Ok(report) => return println!("{report}"),
+            Err(message) => fail(&message),
+        },
         "doctor" => {
             let json_output =
                 parse_doctor_args(&args[1..], json_output).unwrap_or_else(|message| fail(&message));
             return cmd_doctor(json_output, socket_override.as_deref());
         }
         "report" => return cmd_report(&args[1..], socket_override.as_deref()),
+        "shader" => match tidectl_shader::run(&args[1..], json_output) {
+            Ok(text) => return println!("{text}"),
+            Err(message) => fail(&message),
+        },
         _ => {}
     }
 
@@ -214,7 +238,7 @@ fn main() {
         cmd_subscribe(&socket, socket_override.is_none(), &args[1..]);
     }
 
-    if args[0] == "ebb" || args[0] == "pick-color" {
+    if matches!(args[0].as_str(), "ebb" | "pick-color" | "pick-region") {
         json_output |= args[1..].iter().any(|arg| arg == "--json" || arg == "-j");
         args.retain(|arg| arg != "--json" && arg != "-j");
     }
@@ -484,6 +508,7 @@ fn cmd_perf(socket: &Path, args: &[String], mut json_output: bool) -> ! {
 
     if json_output {
         let mut out = second;
+        tidectl_perf::sources::annotate_json(&first, &mut out);
         if let Some(obj) = out.as_object() {
             let mut obj = obj.clone();
             obj.insert("cpu_pct".into(), json!(cpu_pct));
@@ -492,164 +517,9 @@ fn cmd_perf(socket: &Path, args: &[String], mut json_output: bool) -> ! {
         }
         println!("{out}");
     } else {
-        print_perf_summary(&second, cpu_pct, wall);
+        tidectl_perf::print_perf_summary(&first, &second, cpu_pct, wall);
     }
     std::process::exit(0);
-}
-
-/// CPU% over the window: (user_us_delta + system_us_delta) / wall_us * 100.
-/// Reported as a fraction of one core, so a single-threaded compositor's
-/// main loop stays under ~100; a value near 0 means it idled.
-fn cpu_percent(first: &Value, second: &Value, wall: Duration) -> Option<f64> {
-    let u0 = first.get("cpu_user_us").and_then(Value::as_u64)?;
-    let s0 = first.get("cpu_system_us").and_then(Value::as_u64)?;
-    let u1 = second.get("cpu_user_us").and_then(Value::as_u64)?;
-    let s1 = second.get("cpu_system_us").and_then(Value::as_u64)?;
-    let delta_us = u1.saturating_sub(u0) + s1.saturating_sub(s0);
-    let wall_us = wall.as_micros() as f64;
-    if wall_us <= 0.0 {
-        return Some(0.0);
-    }
-    Some(delta_us as f64 / wall_us * 100.0)
-}
-
-fn print_perf_summary(snap: &Value, cpu_pct: Option<f64>, wall: Duration) {
-    let mib = |key: &str| {
-        snap.get(key)
-            .and_then(Value::as_u64)
-            .map(|b| b as f64 / (1024.0 * 1024.0))
-    };
-    let bool_of = |key: &str| snap.get(key).and_then(Value::as_bool).unwrap_or(false);
-    let pss = mib("pss_bytes");
-    let rss = mib("rss_bytes");
-    let threads = snap.get("threads").and_then(Value::as_u64);
-    let visible = snap.get("visible_windows").and_then(Value::as_u64);
-    let textures = snap.get("tide_texture_estimate");
-    let outputs = snap.get("outputs").and_then(Value::as_array);
-
-    println!("TideWM perf over {:.2}s", wall.as_secs_f64());
-    if let Some(pss) = pss {
-        println!("  PSS:        {:>7.1} MiB", pss);
-    }
-    if let Some(rss) = rss {
-        println!("  RSS:        {:>7.1} MiB", rss);
-    }
-    if let Some(cpu) = cpu_pct {
-        println!("  CPU:        {:>7.1}%  (of one core)", cpu);
-    }
-    if let Some(t) = threads {
-        println!("  threads:    {:>7}", t);
-    }
-    println!(
-        "  backend:    {:>7}   engine: {}   profile: {}",
-        snap.get("backend").and_then(Value::as_str).unwrap_or("?"),
-        snap.get("spatial_engine")
-            .and_then(Value::as_str)
-            .unwrap_or("?"),
-        snap.get("profile").and_then(Value::as_str).unwrap_or("?"),
-    );
-    println!(
-        "  identity:   water_effects={} builtin_wallpaper={} animating={}",
-        bool_of("water_effects"),
-        bool_of("builtin_wallpaper"),
-        bool_of("animation_active"),
-    );
-    if let Some(drm) = snap.get("native_drm").filter(|value| value.is_object()) {
-        let support = |key| match drm.get(key).and_then(Value::as_bool) {
-            Some(true) => "yes",
-            Some(false) => "no",
-            None => "unknown",
-        };
-        println!(
-            "  DRM:        atomic modesetting {}, async flips advertised (legacy {}, atomic {})",
-            support("atomic_modesetting"),
-            support("legacy_async_page_flip"),
-            support("atomic_async_page_flip"),
-        );
-    }
-    if let Some(v) = visible {
-        println!("  visible windows: {}", v);
-    }
-    if let Some(textures) = textures {
-        let texture_mib = |key: &str| {
-            textures
-                .get(key)
-                .and_then(Value::as_u64)
-                .map(|bytes| bytes as f64 / (1024.0 * 1024.0))
-                .unwrap_or(0.0)
-        };
-        println!(
-            "  Tide textures: {:.1} MiB  (backdrops {:.1}, wallpaper {:.1}, caustics {:.1}, transition {:.1})",
-            texture_mib("bytes"),
-            texture_mib("backdrop_bytes"),
-            texture_mib("wallpaper_bytes"),
-            texture_mib("caustics_bytes"),
-            texture_mib("workspace_transition_bytes"),
-        );
-    }
-    if let Some(shaders) = snap
-        .get("custom_shaders")
-        .filter(|shaders| shaders.get("enabled").and_then(Value::as_bool) == Some(true))
-    {
-        let count = |key: &str| shaders.get(key).and_then(Value::as_u64).unwrap_or(0);
-        println!(
-            "  custom shaders: {} windows, {} programs, {:.1} MiB captures, {} bypassed, {} compile failures",
-            count("instances"),
-            count("programs"),
-            (count("capture_bytes") + count("stage_bytes")) as f64 / (1024.0 * 1024.0),
-            count("bypassed"),
-            count("compile_failures"),
-        );
-    }
-    if let Some(outputs) = outputs {
-        for o in outputs {
-            let hz = o.get("refresh_hz").and_then(Value::as_f64).unwrap_or(0.0);
-            let scale = o.get("scale").and_then(Value::as_f64).unwrap_or(0.0);
-            let w = o.get("logical_width").and_then(Value::as_i64).unwrap_or(0);
-            let h = o.get("logical_height").and_then(Value::as_i64).unwrap_or(0);
-            let native_count = |key: &str| {
-                o.get("native_render")
-                    .and_then(|r| r.get(key))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-            };
-            let async_flips = native_count("async_flip");
-            let async_failed = native_count("async_flip_failed");
-            let async_note = if async_flips > 0 || async_failed > 0 {
-                let cursor_move_max_ms = o
-                    .get("native_render")
-                    .and_then(|r| r.get("cursor_move_ioctl"))
-                    .and_then(|t| t.get("max_ns"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as f64
-                    / 1_000_000.0;
-                format!(
-                    "  async_flips={async_flips} (rejected={async_failed}, exits: cursor_moved={} cursor_image={} other={}; cursor_moves={} failed={} max={cursor_move_max_ms:.2}ms)",
-                    native_count("async_exit_cursor_moved"),
-                    native_count("async_exit_cursor_image"),
-                    native_count("async_exit_other"),
-                    native_count("cursor_move"),
-                    native_count("cursor_move_failed"),
-                )
-            } else {
-                String::new()
-            };
-            println!(
-                "  output {}: {}x{} @ {:.1} Hz  scale {:.2}  {}{}",
-                o.get("name").and_then(Value::as_str).unwrap_or("?"),
-                w,
-                h,
-                hz,
-                scale,
-                o.get("transform").and_then(Value::as_str).unwrap_or("?"),
-                async_note,
-            );
-        }
-    }
-    println!();
-    println!(
-        "(Texture figures exclude client buffers/driver overhead; GPU-busy% needs a vendor tool.)"
-    );
 }
 
 fn fail(msg: &str) -> ! {
@@ -885,13 +755,18 @@ const QUERIES: &[&str] = &[
     "pointer-output",
     "cursor-position",
     "layers",
+    "hidden-layers",
     "active-mode",
     "keyboard-layouts",
     "layout",
+    "devices",
     "diagnostics",
     "version",
     "binds",
     "depth",
+    "screencasts",
+    "global-shortcuts",
+    "overview",
     "eval",
     "pick-window",
     "resolve-window",
@@ -1001,7 +876,7 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "workspaces" => Ok(json!({ "request": "workspaces" })),
         "windows" => Ok(json!({ "request": "windows" })),
         "focused-window" | "focused" => Ok(json!({ "request": "focused-window" })),
-        "pick-window" | "pick-color" => {
+        "pick-window" | "pick-color" | "pick-region" => {
             let command = args[0].as_str();
             match rest {
                 [] => Ok(json!({ "request": command })),
@@ -1020,13 +895,33 @@ fn build_request(args: &[String]) -> Result<Value, String> {
         "cursor-position" if rest.is_empty() => Ok(json!({ "request": "cursor-position" })),
         "cursor-position" => Err("usage: tidectl cursor-position [--json]".into()),
         "layers" => Ok(json!({ "request": "layers" })),
+        "hidden-layers" if rest.is_empty() => Ok(json!({ "request": "hidden-layers" })),
+        "hidden-layers" => Err("usage: tidectl hidden-layers [--json]".into()),
         "keyboard-layouts" | "layout" => Ok(json!({ "request": "keyboard-layouts" })),
+        "devices" if rest.is_empty() => Ok(json!({ "request": "devices" })),
+        "devices" => Err("usage: tidectl devices [--json]".into()),
         "diagnostics" if rest.is_empty() => Ok(json!({ "request": "diagnostics" })),
         "diagnostics" => Err("usage: tidectl diagnostics [--json]".into()),
         "version" if rest.is_empty() => Ok(json!({ "request": "version" })),
         "version" => Err("usage: tidectl version [--json]".into()),
         "binds" if rest.is_empty() => Ok(json!({ "request": "binds" })),
         "binds" => Err("usage: tidectl binds [--json]".into()),
+        "screencasts" if rest.is_empty() => Ok(json!({ "request": "screencasts" })),
+        "screencasts" => Err("usage: tidectl screencasts [--json]".into()),
+        "global-shortcuts" if rest.is_empty() => Ok(json!({ "request": "global-shortcuts" })),
+        "global-shortcuts" => Err("usage: tidectl global-shortcuts [--json]".into()),
+        "global-shortcut" if rest.len() == 1 => {
+            Ok(action_request(&format!("global-shortcut:{}", rest[0])))
+        }
+        "global-shortcut" => Err("usage: tidectl global-shortcut <app_id>:<shortcut_id>".into()),
+        "screencast" => tidectl_screencast::build_screencast_request(rest),
+        "screencast-answer" => match rest {
+            [id, response @ ..] if !response.is_empty() => {
+                tidectl_screencast::build_answer(id, &response.join(" "))
+            }
+            _ => Err("usage: tidectl screencast-answer <ID> <RESPONSE-JSON>".into()),
+        },
+        "overview" => tidectl_overview::build_overview_request(rest),
         "eval" if !rest.is_empty() => Ok(json!({
             "request": "eval",
             "expression": rest.join(" ")
@@ -1150,10 +1045,9 @@ fn connect_with_timeout(socket_path: &Path) -> std::io::Result<UnixStream> {
 
 fn send_request(socket_path: &Path, request: &Value) -> std::io::Result<Value> {
     let mut stream = connect_with_timeout(socket_path)?;
-    // `pick-window` and `pick-color` answer when the user clicks, so wait as
-    // long as the compositor will (its default is 30 s) plus a margin.
-    let read_timeout = if request["request"] == "pick-window" || request["request"] == "pick-color"
-    {
+    // A pick answers when the user acts: wait as long as the compositor, plus a margin.
+    let pick = ["pick-window", "pick-color", "pick-region"];
+    let read_timeout = if pick.iter().any(|name| request["request"] == *name) {
         Duration::from_millis(request["timeout_ms"].as_u64().unwrap_or(30_000)) + IPC_IO_TIMEOUT
     } else {
         IPC_IO_TIMEOUT
@@ -1301,7 +1195,8 @@ fn print_response(command: &str, data: &Value) {
         }
         "pick-window" if data.is_null() => println!("(no window there)"),
         "pick-window" => print_window(data),
-        "pick-color" => println!("{}", picked_color_line(data)),
+        "pick-color" => println!("{}", tidectl_picks::picked_color_line(data)),
+        "pick-region" => println!("{}", tidectl_picks::picked_region_line(data)),
         "active-mode" => match data.as_str() {
             Some(name) => println!("{name}"),
             None => println!("(none, base keybinds active)"),
@@ -1314,9 +1209,14 @@ fn print_response(command: &str, data: &Value) {
             }
         }
         "layers" => print_layers(data),
-        "binds" => print_binds(data),
+        "hidden-layers" => print_hidden_layers(data),
+        "binds" => tidectl_binds::print_binds(data),
+        "screencasts" => tidectl_screencast::print_screencasts(data),
+        "global-shortcuts" => tidectl_shortcuts::print_global_shortcuts(data),
+        "overview" => tidectl_overview::print_overview(data),
         "cursor-position" => println!("{}", format_cursor_position(data)),
         "keyboard-layouts" | "layout" => print_keyboard_layouts(data),
+        "devices" => print_devices(data),
         "ebb" => print_ebb_stats(data),
         "version" => {
             let version = data["version"].as_str().unwrap_or("?");
@@ -1334,30 +1234,6 @@ fn print_response(command: &str, data: &Value) {
     }
 }
 
-fn print_keyboard_layouts(data: &Value) {
-    let current = data.get("current_idx").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let names = data.get("names").and_then(Value::as_array);
-    let codes = data.get("codes").and_then(Value::as_array);
-    let count = names.map(|n| n.len()).unwrap_or(0);
-    let pick = |list: Option<&Vec<Value>>| {
-        list.and_then(|values| values.get(current))
-            .and_then(Value::as_str)
-            .unwrap_or("?")
-            .to_string()
-    };
-    let code = match codes {
-        Some(_) => pick(codes),
-        None => pick(names),
-    };
-    println!(
-        "{}/{} {} ({})",
-        current + 1,
-        count.max(1),
-        code,
-        pick(names)
-    );
-}
-
 fn print_layers(data: &Value) {
     for layer in data.as_array().into_iter().flatten() {
         let text = |key: &str| {
@@ -1367,8 +1243,13 @@ fn print_layers(data: &Value) {
                 .unwrap_or("?")
                 .to_string()
         };
+        let hidden = if layer["hidden"].as_bool() == Some(true) {
+            "  (hidden)"
+        } else {
+            ""
+        };
         println!(
-            "{}  layer={}  output={}",
+            "{}  layer={}  output={}{hidden}",
             text("namespace"),
             text("layer"),
             text("output")
@@ -1376,14 +1257,14 @@ fn print_layers(data: &Value) {
     }
 }
 
-fn print_binds(data: &Value) {
-    for bind in data.as_array().into_iter().flatten() {
-        let combo = bind["combo"].as_str().unwrap_or("?");
-        let action = bind["action"].as_str().unwrap_or("?");
-        match bind["mode"].as_str() {
-            Some(mode) => println!("[{mode}] {combo} -> {action}"),
-            None => println!("{combo} -> {action}"),
-        }
+fn print_hidden_layers(data: &Value) {
+    for rule in data.as_array().into_iter().flatten() {
+        println!(
+            "{}  output={}  surfaces={}",
+            rule["namespace"].as_str().unwrap_or("?"),
+            rule["output"].as_str().unwrap_or("all"),
+            rule["surfaces"].as_u64().unwrap_or(0)
+        );
     }
 }
 
@@ -1426,6 +1307,9 @@ fn output_line(o: &Value) -> String {
         "{name}  {w}x{h}@{:.1}Hz  scale={scale}  pos=({x},{y})  transform={transform}  workspace={workspace}",
         refresh_mhz as f64 / 1000.0
     );
+    if let Some(source) = o.get("mirror_of").and_then(Value::as_str) {
+        line.push_str(&format!("  mirror_of={source}"));
+    }
     // `serial` is null when the monitor reports none.
     for key in ["make", "model", "serial"] {
         if let Some(value) = o.get(key).and_then(Value::as_str) {
@@ -1436,17 +1320,19 @@ fn output_line(o: &Value) -> String {
 }
 
 fn print_workspaces(data: &Value) {
-    let Some(workspaces) = data.as_array() else {
-        return;
-    };
-    for w in workspaces {
-        let output = w.get("output").and_then(Value::as_str).unwrap_or("?");
-        let workspace = w.get("workspace").and_then(Value::as_u64).unwrap_or(0);
-        let active = w.get("active").and_then(Value::as_bool).unwrap_or(false);
-        let count = w.get("window_count").and_then(Value::as_u64).unwrap_or(0);
-        let marker = if active { "*" } else { " " };
-        let place = scratchpad_label(w).unwrap_or_else(|| format!("workspace={workspace}"));
-        println!("{marker} {output}  {place}  windows={count}");
+    for w in data.as_array().into_iter().flatten() {
+        let output = w["output"].as_str().unwrap_or("?");
+        let workspace = w["workspace"].as_u64().unwrap_or(0);
+        let marker = if w["active"] == true { "*" } else { " " };
+        let count = w["window_count"].as_u64().unwrap_or(0);
+        let place = scratchpad_label(w).unwrap_or_else(|| match w["name"].as_str() {
+            Some(name) => format!("workspace={workspace} ({name})"),
+            None => format!("workspace={workspace}"),
+        });
+        match w["home_output"].as_str() {
+            Some(home) => println!("{marker} {output}  {place}  windows={count}  home={home}"),
+            None => println!("{marker} {output}  {place}  windows={count}"),
+        }
     }
 }
 
@@ -1461,26 +1347,6 @@ fn print_windows(data: &Value) {
     for w in windows {
         print_window(w);
     }
-}
-
-/// `#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567`: hex, the channels,
-/// and the output with the physical pixel that was read.
-fn picked_color_line(data: &Value) -> String {
-    if data.is_null() {
-        return "(no color picked)".into();
-    }
-    let channel = |name: &str| data[name].as_u64().unwrap_or(0);
-    format!(
-        "{}  rgba({}, {}, {}, {})  {} @ {},{}",
-        data["hex"].as_str().unwrap_or("?"),
-        channel("r"),
-        channel("g"),
-        channel("b"),
-        channel("a"),
-        data["output"].as_str().unwrap_or("?"),
-        data["physical_x"],
-        data["physical_y"],
-    )
 }
 
 fn print_window(w: &Value) {
@@ -1534,118 +1400,7 @@ fn scratchpad_label(w: &Value) -> Option<String> {
 }
 
 fn print_help() {
-    print!("{}", help_text());
-}
-
-fn help_text() -> String {
-    r#"tidectl - control interface for a running TideWM
-
-USAGE:
-    tidectl <query>
-    tidectl <action>
-    tidectl subscribe [event...]
-
-QUERIES:
-    outputs             list outputs (name, mode, scale, position, transform, active workspace)
-    workspaces          list known workspaces (output, number, active, window count)
-    windows             list currently mapped windows
-    window-rules <ID>   indexes of the `rule {{ }}` blocks that apply to a window
-    focused-window       (alias: focused) the currently focused window, if any
-    focused-output      the output keybinds land on (same fields as outputs)
-    pointer-output      the output under the mouse, ignoring focus (same fields)
-    cursor-position     pointer position in global logical pixels and its output
-    layers              mapped layer-shell surfaces (namespace, layer, output)
-    active-mode         the currently active `mode <name> { }` block, if any
-    resolve-window --pid <PID> | --app-id <ID> | --window-id <ID>
-                        resolve a notification source; ambiguous matches fail
-    keyboard-layouts     current XKB layout (alias: layout; `--json`: current_idx, names, codes)
-    eval <expression>   evaluate a Wave expression on the running session (tidectl eval "tide.workspace")
-    version             TideWM version, commit and IPC revision
-    binds               every active keybind (mode, combo and action)
-    diagnostics         build, backend, engine and config state of the running compositor
-    depth                Depth settings, sleeping windows and artwork state
-
-DEPTH (live overrides; edit depth {} in config.wave to persist):
-    tidectl depth set --enabled on --after-ms 300000 --wake click|hover
-    tidectl depth set --look dim|desaturate|last-frame|color|image
-    tidectl depth set --color 1A2B3C|none --image "/path/to/art.png" --fit cover|contain
-    tidectl depth set --image none
-
-STREAMING:
-    subscribe [event...]   long-lived: print one JSON line per event
-                        ({"event": "...", "data": ...}) until TideWM exits.
-                        Channel names: window, workspace, focus, urgent,
-                        depth, config, layout, output, mode, engine,
-                        scroll, ebb, bell. No names subscribes to all. Use
-                        --socket to point at a specific compositor.
-
-DIAGNOSTICS:
-    doctor              run quick health checks (PASS/WARN/FAIL/SKIP)
-    doctor --json       same checks as machine-readable JSON
-    pick-window [--timeout <s>]  click a window to print it; Escape cancels
-    pick-color [--timeout <s>]   click to print the on-screen pixel color;
-                        Escape cancels
-    ebb stats [--json]     show Ebb resource history and warnings
-    ebb run [--deep]       queue a safe cache pass
-    ebb init [--config <path>] create ebb.wave and add its include
-    perf [--window|-w <s>] sample the compositor's RAM/CPU and render state
-                        over a window (default 3s); --json for raw output.
-                        No GPU-busy% (not portable); use a vendor tool.
-    report [--output|-o <path>]   write a full diagnostic report file (default
-                        tidewm-report.txt) for attaching to a GitHub issue;
-                        embeds the doctor quick check, stays compact unless
-                        problems were detected
-
-SHELL:
-    completions bash|zsh|fish  print a shell completion script
-
-ACTIONS:
-    Any action a `bind` accepts in config.wave works here too, e.g.:
-        spawn:<command>, spawn-terminal,
-        close-window, toggle-floating, toggle-fullscreen, toggle-windowed-fullscreen, toggle-pin,
-        toggle-scratchpad, move-to-scratchpad, toggle-pseudo-tile,
-        toggle-float-ambient, toggle-float-anchor,
-        raise-window, lower-window, focus-urgent, focus-floating, focus-tiling, switch-focus-between-floating-and-tiling, reload-config, load-config-file:<path> (or `tidectl load-config <file>`), toggle-keyboard-shortcuts-inhibit, toggle-touchpad, toggle-dpms, power-off-monitors, power-on-monitors,
-        cycle-focus, focus-window-previous, focus-left/right/up/down, swap-left/right/up/down,
-        group-left/right/up/down, ungroup, cycle-tab-next/prev, quit,
-        mode:<name>, exit-mode, layout:bsp, layout:master,
-        master-grow, master-shrink, resize-left/right/up/down,
-        move-left/right/up/down, center-window, snap:left/right/top/bottom,
-        consume-or-expel-left/right, consume-into-column, expel-from-column,
-        switch-preset-width(-back), set-column-width:<+10%|50%|800>, maximize-column, expand-column, center-column, center-visible-columns, move-column-to-workspace:<n|name>, set-window-height:<+10%|50%|400>, reset-window-height, switch-preset-height(-back),
-        focus-column-first/last, focus-column-right-or-first,
-        focus-column-left-or-last, focus-window-top/bottom, move-column-first/last, move-column-to-index:<n>, toggle-column-tabbed,
-        workspace-down/up (focus-workspace-down/up), focus-workspace-previous,
-        snap:top-left/top-right/bottom-left/bottom-right, snap:fullscreen,
-        toggle-overview
-
-    A few space-separated shorthands, equivalent to the colon syntax above:
-        tidectl engine classic|ocean|scroll  switch the live spatial engine
-        tidectl focus-window <ID>          reveal and activate an exact window
-        tidectl focus-app <app_id>         reveal the most recently used matching app
-        tidectl workspace <N>              same as "workspace:N"
-        tidectl workspace-on <output> <N>  same as "workspace-on:<output>:N"
-        tidectl move-to-workspace <N>      same as "move-to-workspace:N"
-        tidectl swap-workspaces <output>   same as "swap-workspaces:<output>"
-        tidectl spawn <cmd...>             same as "spawn:<cmd...>"
-        tidectl mode <name>                same as "mode:<name>"
-        tidectl action <string>            explicit passthrough
-        tidectl reload                     same as "reload-config"
-        tidectl batch <action>...          validate then execute up to 128 actions
-
-FLAGS:
-    --json, -j        print the raw JSON response instead of a formatted view;
-                      before any command, or after a query (tidectl outputs --json)
-    --socket <path>   connect to this socket instead of auto-discovering one;
-                      give it before the command: tidectl --socket <path> outputs
-    -V, --version     print the tidectl version and exit
-    -h, --help        global help, before the command; after a command the
-                      flag belongs to that command
-
-By default tidectl uses $TIDEWM_SOCKET if set, otherwise the newest
-tidewm-*.sock under $XDG_RUNTIME_DIR.
-"#
-    .to_string()
+    print!("{}", tidectl_help::help_text());
 }
 
 #[cfg(test)]
@@ -1683,21 +1438,6 @@ mod tests {
         assert_eq!(check_subscribe_events(&known), Ok(()));
         let error = check_subscribe_events(&["windows".to_string()]).unwrap_err();
         assert!(error.contains("unknown event 'windows'"), "{error}");
-    }
-
-    #[test]
-    fn help_lists_exactly_the_subscribe_events() {
-        let help = help_text();
-        let (_, after) = help
-            .split_once("Channel names:")
-            .expect("help names the subscribe events");
-        let (names, _) = after
-            .split_once(". No names")
-            .expect("the event list ends before the default");
-        // Compare whole names, so a channel that only appears inside a
-        // longer word cannot pass.
-        let listed: Vec<&str> = names.split(',').map(str::trim).collect();
-        assert_eq!(listed, tidectl_completions::EVENTS);
     }
 
     #[test]
@@ -1833,10 +1573,13 @@ mod tests {
             "r": 30, "g": 32, "b": 48, "a": 255, "hex": "#1e2030",
         });
         assert_eq!(
-            picked_color_line(&picked),
+            tidectl_picks::picked_color_line(&picked),
             "#1e2030  rgba(30, 32, 48, 255)  HDMI-A-2 @ 1234,567"
         );
-        assert_eq!(picked_color_line(&Value::Null), "(no color picked)");
+        assert_eq!(
+            tidectl_picks::picked_color_line(&Value::Null),
+            "(no color picked)"
+        );
     }
 
     #[test]
@@ -2048,57 +1791,5 @@ mod tests {
         );
         let err = read_bounded_to_end(std::io::Cursor::new(b"12345"), 4).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    }
-
-    #[test]
-    fn help_says_global_flags_go_before_the_command() {
-        let help = help_text();
-        assert!(help.contains("tidectl --socket <path> outputs"));
-        assert!(!help.contains("(after it, it is ignored)"));
-        assert!(help.contains("global help, before the command"));
-        // The text is no longer a format string, so escaped braces must not leak.
-        assert!(help.contains("mode <name> { }"));
-        assert!(help.contains(r#"({"event": "...", "data": ...})"#));
-    }
-
-    #[test]
-    fn help_lists_every_subscribe_channel() {
-        let help = help_text();
-        assert!(help.contains("Channel names: window, workspace, focus, urgent,"));
-        assert!(help.contains("scroll, ebb, bell. No names subscribes to all."));
-        assert!(!help.contains("Event names:"));
-        let listed = help
-            .split("Channel names:")
-            .nth(1)
-            .and_then(|rest| rest.split("No names").next())
-            .expect("channel list");
-        for name in [
-            "window",
-            "workspace",
-            "focus",
-            "urgent",
-            "depth",
-            "config",
-            "layout",
-            "output",
-            "mode",
-            "engine",
-            "scroll",
-            "ebb",
-            "bell",
-        ] {
-            assert!(listed.contains(name), "{name}");
-        }
-    }
-
-    #[test]
-    fn help_lists_every_query_and_shorthand() {
-        let help = help_text();
-        assert!(help.contains("current XKB layout (alias: layout;"));
-        assert!(help.contains("eval <expression>"));
-        assert!(help.contains("tidectl eval \"tide.workspace\""));
-        assert!(help.contains("tidectl reload"));
-        assert!(help.contains("perf [--window|-w <s>]"));
-        assert!(help.contains("report [--output|-o <path>]"));
     }
 }

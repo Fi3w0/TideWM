@@ -3,10 +3,9 @@
 //! rasterized text), then handed to the renderer as a single texture. No
 //! layer-shell/notification-daemon dependency: this is TideWM's own UI.
 
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use fontdue::{Font, FontSettings};
+use fontdue::Font;
 use smithay::{
     backend::allocator::Fourcc,
     backend::renderer::element::{
@@ -19,8 +18,10 @@ use smithay::{
 
 use crate::animation::Animation;
 use crate::config::ToastStyle;
+use crate::raster::{
+    blend_color_pixel, draw_text_run, put_pixel, rounded_rect_coverage, TextRun, TextStop,
+};
 
-const FONT_BYTES: &[u8] = include_bytes!("../../assets/fonts/AdwaitaSans-Regular.ttf");
 const FONT_SIZE: f32 = 15.0;
 const LABEL_SIZE: f32 = 9.5;
 // Errors carry a lot more text (a file path plus a parser message) than the
@@ -60,10 +61,7 @@ const BANNER_MIN_WIDTH: i32 = 320;
 
 /// Shared with `tab_strip.rs`, which composites text the same way.
 pub(crate) fn font() -> &'static Font {
-    static FONT: OnceLock<Font> = OnceLock::new();
-    FONT.get_or_init(|| {
-        Font::from_bytes(FONT_BYTES, FontSettings::default()).expect("bundled font is valid")
-    })
+    crate::text::bundled_font_ref()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +165,7 @@ impl Toast {
 
     /// Text and urgency retained alongside the render buffer so optional
     /// accessibility support can expose the same notification to AT-SPI.
-    #[cfg(feature = "accessibility")]
+    #[cfg(any(feature = "accessibility", test))]
     pub(crate) fn message(&self) -> &str {
         &self.message
     }
@@ -535,7 +533,7 @@ fn rasterize_pill_for_output(
     let radius = theme.radius.min(CARD_HEIGHT / 2) as f32;
     for y in 0..height {
         for x in 0..width {
-            let shadow = rounded_rect_coverage_local(
+            let shadow = rounded_rect_coverage(
                 x,
                 y,
                 card_x - 3,
@@ -547,8 +545,7 @@ fn rasterize_pill_for_output(
             if shadow > 0.0 {
                 put_pixel(&mut pixels, width, x, y, (0, 0, 0, (70.0 * shadow) as u8));
             }
-            let coverage =
-                rounded_rect_coverage_local(x, y, card_x, card_y, card_w, CARD_HEIGHT, radius);
+            let coverage = rounded_rect_coverage(x, y, card_x, card_y, card_w, CARD_HEIGHT, radius);
             if coverage <= 0.0 {
                 continue;
             }
@@ -563,7 +560,7 @@ fn rasterize_pill_for_output(
             );
             let stroke = theme.border_width.round().max(1.0) as i32;
             let border = coverage
-                - rounded_rect_coverage_local(
+                - rounded_rect_coverage(
                     x,
                     y,
                     card_x + stroke,
@@ -727,7 +724,7 @@ fn rasterize_banner_for_output(
 
     for y in 0..height {
         for x in 0..width {
-            let shadow = rounded_rect_coverage_local(
+            let shadow = rounded_rect_coverage(
                 x,
                 y,
                 card_x - 3,
@@ -739,8 +736,7 @@ fn rasterize_banner_for_output(
             if shadow > 0.0 {
                 put_pixel(&mut pixels, width, x, y, (0, 0, 0, (70.0 * shadow) as u8));
             }
-            let coverage =
-                rounded_rect_coverage_local(x, y, card_x, card_y, card_w, card_h, radius);
+            let coverage = rounded_rect_coverage(x, y, card_x, card_y, card_w, card_h, radius);
             if coverage <= 0.0 {
                 continue;
             }
@@ -755,7 +751,7 @@ fn rasterize_banner_for_output(
             );
             let stroke = theme.border_width.round().max(1.0) as i32;
             let border = coverage
-                - rounded_rect_coverage_local(
+                - rounded_rect_coverage(
                     x,
                     y,
                     card_x + stroke,
@@ -786,7 +782,7 @@ fn rasterize_banner_for_output(
     // Solid accent bar down the left edge -- the piece of Hyprland's own
     // notification look this style borrows most directly, unlike the thin
     // border stroke alone. Rounded only on its outer (card) corners: the
-    // mask box is widened by `radius` so `rounded_rect_coverage_local`
+    // mask box is widened by `radius` so `rounded_rect_coverage`
     // curves the top/bottom-left the same as the card itself, then only
     // the true `BANNER_ACCENT_WIDTH` columns are actually painted.
     let accent_bar_mask_w = BANNER_ACCENT_WIDTH + radius as i32;
@@ -797,15 +793,8 @@ fn rasterize_banner_for_output(
     };
     for y in 0..accent_bar_rows {
         for x in 0..(card_x + BANNER_ACCENT_WIDTH).min(width) {
-            let coverage = rounded_rect_coverage_local(
-                x,
-                y,
-                card_x,
-                card_y,
-                accent_bar_mask_w,
-                card_h,
-                radius,
-            );
+            let coverage =
+                rounded_rect_coverage(x, y, card_x, card_y, accent_bar_mask_w, card_h, radius);
             if coverage <= 0.0 {
                 continue;
             }
@@ -958,58 +947,6 @@ fn stamp_progress_fill(
     }
 }
 
-/// 1.0 fully inside, 0.0 fully outside, feathered over ~1px at the rounded
-/// corners so the pill doesn't look jagged. `pub(crate)`: also reused by
-/// `crate::minimap`'s decorated presets for rounded window/viewport boxes
-/// and their soft glow/shadow rims.
-pub(crate) fn rounded_rect_coverage_local(
-    x: i32,
-    y: i32,
-    left: i32,
-    top: i32,
-    width: i32,
-    height: i32,
-    radius: f32,
-) -> f32 {
-    let (fx, fy) = ((x - left) as f32 + 0.5, (y - top) as f32 + 0.5);
-    let (fw, fh) = (width as f32, height as f32);
-
-    // See the identical fix in `error_overlay::rounded_rect_coverage`'s own
-    // doc comment: floor each axis's flat-region distance at zero instead
-    // of short-circuiting to "fully inside" the moment either axis alone
-    // is flat, or a point far outside on one axis read as fully covered as
-    // long as the other axis was in its flat middle.
-    let qx = (fx - fw / 2.0).abs() - (fw / 2.0 - radius);
-    let qy = (fy - fh / 2.0).abs() - (fh / 2.0 - radius);
-    let (dx, dy) = (qx.max(0.0), qy.max(0.0));
-
-    // Signed distance to the rounded rectangle. The `min(max(qx, qy), 0)`
-    // term is what keeps the interior fully covered when `radius` < 0.5:
-    // without it a square card (`radius = 0`) rendered at half coverage.
-    let signed = (dx * dx + dy * dy).sqrt() + qx.max(qy).min(0.0) - radius;
-    (0.5 - signed).clamp(0.0, 1.0)
-}
-
-fn put_pixel(pixels: &mut [u8], width: i32, x: i32, y: i32, (r, g, b, a): (u8, u8, u8, u8)) {
-    let i = ((y * width + x) * 4) as usize;
-    // Fourcc::Argb8888 in memory (little-endian) is byte order B, G, R, A.
-    pixels[i] = b;
-    pixels[i + 1] = g;
-    pixels[i + 2] = r;
-    pixels[i + 3] = a;
-}
-
-fn blend_color_pixel(pixels: &mut [u8], width: i32, x: i32, y: i32, rgb: [u8; 3], coverage: u8) {
-    let i = ((y * width + x) * 4) as usize;
-    let t = coverage as f32 / 255.0;
-    let [r, g, b] = rgb;
-    for (channel, target) in [b, g, r].into_iter().enumerate() {
-        let bg = pixels[i + channel] as f32;
-        pixels[i + channel] = (bg + (target as f32 - bg) * t) as u8;
-    }
-    pixels[i + 3] = pixels[i + 3].max(coverage);
-}
-
 /// Small procedural "Tide" mark: a filled accent disc with a wavy
 /// current-line across it, no bitmap asset. Shared by both toast styles
 /// (scaled by `radius`) so they read as the same chrome family.
@@ -1050,24 +987,20 @@ fn draw_text(
     size: f32,
     rgb: [u8; 3],
 ) {
-    let (width, height) = canvas;
-    let mut pen_x = x0;
-    for ch in text.chars() {
-        let (metrics, bitmap) = font().rasterize(ch, size);
-        let glyph_x = pen_x + metrics.xmin;
-        let glyph_y = baseline - metrics.ymin - metrics.height as i32;
-        for gy in 0..metrics.height {
-            for gx in 0..metrics.width {
-                let coverage = bitmap[gy * metrics.width + gx];
-                let x = glyph_x + gx as i32;
-                let y = glyph_y + gy as i32;
-                if coverage > 0 && x >= 0 && y >= 0 && x < width && y < height {
-                    blend_color_pixel(pixels, width, x, y, rgb, coverage);
-                }
-            }
-        }
-        pen_x += metrics.advance_width.round().max(1.0) as i32;
-    }
+    draw_text_run(
+        pixels,
+        canvas,
+        TextRun {
+            font: font(),
+            text,
+            size,
+            rgb,
+            pen_x: x0,
+            baseline,
+            clip: (0, 0, i32::MAX, i32::MAX),
+            stop: TextStop::Never,
+        },
+    );
 }
 
 #[cfg(test)]
@@ -1083,17 +1016,17 @@ mod tests {
         let (left, top, width, height) = (6, 6, 300, 46);
         for (x, y) in [(6, 6), (305, 6), (6, 51), (305, 51), (150, 28)] {
             assert_eq!(
-                rounded_rect_coverage_local(x, y, left, top, width, height, 0.0),
+                rounded_rect_coverage(x, y, left, top, width, height, 0.0),
                 1.0,
                 "({x}, {y})"
             );
         }
         assert_eq!(
-            rounded_rect_coverage_local(5, 6, left, top, width, height, 0.0),
+            rounded_rect_coverage(5, 6, left, top, width, height, 0.0),
             0.0
         );
         assert_eq!(
-            rounded_rect_coverage_local(6, 52, left, top, width, height, 0.0),
+            rounded_rect_coverage(6, 52, left, top, width, height, 0.0),
             0.0
         );
     }
@@ -1103,11 +1036,11 @@ mod tests {
         let (left, top, width, height, radius) = (6, 6, 300, 70, 14.0);
         let x_mid = left + width / 2;
         assert_eq!(
-            rounded_rect_coverage_local(x_mid, 0, left, top, width, height, radius),
+            rounded_rect_coverage(x_mid, 0, left, top, width, height, radius),
             0.0
         );
         assert_eq!(
-            rounded_rect_coverage_local(x_mid, top + height / 2, left, top, width, height, radius),
+            rounded_rect_coverage(x_mid, top + height / 2, left, top, width, height, radius),
             1.0
         );
     }

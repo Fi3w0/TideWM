@@ -6,34 +6,78 @@ use smithay::{
             memory::MemoryRenderBufferRenderElement, solid::SolidColorRenderElement,
             surface::WaylandSurfaceRenderElement, AsRenderElements, Kind,
         },
-        gles::{GlesPixelProgram, GlesRenderer, GlesTexture},
+        gles::{GlesRenderer, GlesTexture},
     },
     desktop::layer_map_for_output,
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Physical, Point, Rectangle, Scale},
+    utils::{Physical, Rectangle, Scale},
     wayland::shell::wlr_layer::Layer as WlrLayer,
 };
 
 use super::{selected_glass_mode, surface_shader, KeyboardFocusTarget, SessionLock, Tide};
 
 impl Tide {
-    pub(crate) fn screencast_picker_element(
-        &self,
+    /// The modal overlays on `output`: the region drag while one runs (it
+    /// hides a screen-share picker waiting under it), otherwise the picker
+    /// with its live thumbnails, then the panel. Empty under a lock.
+    pub(crate) fn screencast_picker_elements(
+        &mut self,
         output: &Output,
         renderer: &mut GlesRenderer,
-    ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
+    ) -> Vec<crate::backend::udev::OutputRenderElements> {
+        if let Some(pick) = self.region_pick.as_ref() {
+            let geometry = self.space.output_geometry(output);
+            let (true, Some(geometry)) =
+                (matches!(self.session_lock, SessionLock::Unlocked), geometry)
+            else {
+                return Vec::new();
+            };
+            let selection = pick
+                .drag
+                .as_ref()
+                .filter(|drag| drag.output == output.name())
+                .map(|drag| drag.rect())
+                .filter(|rect| rect.size.w > 0 && rect.size.h > 0);
+            let stream = selection
+                .and_then(|rect| crate::capture::output_capture_rect(output, Some(rect)))
+                .map(|rect| (rect.size.w, rect.size.h));
+            let view = crate::region_overlay::RegionView {
+                output: output.name(),
+                size: (geometry.size.w, geometry.size.h),
+                scale: output.current_scale().fractional_scale(),
+                selection,
+                stream,
+                caption: pick.caption.clone(),
+            };
+            return self
+                .region_overlay
+                .elements(renderer, &view, &self.config.region_picker);
+        }
+        #[cfg_attr(not(feature = "screencast"), allow(unused_mut))]
+        let mut elements = self.ocean_overview_chip_elements(output, renderer);
+        #[cfg(feature = "screencast")]
+        elements.extend(self.screencast_picker_frame(output, renderer));
+        elements
+    }
+
+    /// `refresh_scroll_pointer_focus` before a button, except under the
+    /// modal picker, where no client may get the pointer back.
+    pub(crate) fn refresh_scroll_pointer_focus_unless_modal(&mut self) {
+        if !self.screencast_picker_open() && self.region_pick.is_none() {
+            self.refresh_scroll_pointer_focus();
+        }
+    }
+
+    /// Whether the modal screen-share picker is up.
+    pub(crate) fn screencast_picker_open(&self) -> bool {
         #[cfg(feature = "screencast")]
         {
-            self.screencast_picker
-                .as_ref()
-                .filter(|picker| picker.output_name() == output.name())
-                .and_then(|picker| picker.render_element(renderer))
+            self.screencast_picker.is_some()
         }
         #[cfg(not(feature = "screencast"))]
         {
-            let _ = (output, renderer);
-            None
+            false
         }
     }
 
@@ -124,6 +168,18 @@ impl Tide {
             })
             .filter(|width| *width > 0)
             .min()
+    }
+
+    /// Replaces the toast with an informational one and schedules a frame.
+    pub(crate) fn show_info_toast(&mut self, message: &str) {
+        let theme = crate::ui_theme::UiTheme::from_config(&self.config);
+        self.toast = crate::toast::Toast::new(
+            message,
+            crate::toast::ToastKind::Info,
+            theme,
+            self.toast_output_width(),
+        );
+        self.request_redraw();
     }
 
     pub(crate) fn toast_element(
@@ -233,7 +289,7 @@ impl Tide {
     /// Deferred to idle: the panel reserves tiling space, so it must not
     /// appear while a frame is being assembled. A hard config error on the
     /// panel stays in front.
-    pub(super) fn queue_shader_failure(&mut self, message: String) {
+    pub(crate) fn queue_shader_failure(&mut self, message: String) {
         tracing::warn!(%message, "Custom shader unavailable");
         self.loop_handle.insert_idle(move |state| {
             if state.config_warnings.contains(&message) {
@@ -259,7 +315,7 @@ impl Tide {
 
     /// Whether a custom effect can draw for this window this frame: assigned
     /// with the master on, and a last-good program or an untried source.
-    fn custom_shader_drawable(&self, surface: &WlSurface) -> bool {
+    pub(super) fn custom_shader_drawable(&self, surface: &WlSurface) -> bool {
         !self.render.gpu.custom_shader_bypassed.contains(surface)
             && self.custom_shader_wanted(surface)
     }
@@ -383,6 +439,7 @@ impl Tide {
         self.custom_shader_drawable(surface)
             || (self.config.water_effects
                 && self.glass_mode_for_surface(surface, fullscreen).is_some())
+            || self.window_background_blur(surface)
     }
 
     fn glass_mode_for_surface(
@@ -422,7 +479,10 @@ impl Tide {
             .unwrap_or(1.0)
     }
 
-    fn frost_config_for_surface(&self, surface: &WlSurface) -> crate::config::FrostConfig {
+    pub(super) fn frost_config_for_surface(
+        &self,
+        surface: &WlSurface,
+    ) -> crate::config::FrostConfig {
         if self.is_x11_overlay(surface) {
             let mut config = self.config.frost.clone();
             config.enabled = false;
@@ -435,7 +495,10 @@ impl Tide {
             .unwrap_or_else(|| self.config.frost.clone())
     }
 
-    fn shadow_config_for_surface(&self, surface: &WlSurface) -> crate::config::ShadowConfig {
+    pub(super) fn shadow_config_for_surface(
+        &self,
+        surface: &WlSurface,
+    ) -> crate::config::ShadowConfig {
         if self.is_x11_overlay(surface) {
             let mut config = self.config.shadow.clone();
             config.enabled = false;
@@ -532,6 +595,8 @@ impl Tide {
 
     pub(super) fn borders_possible(&self) -> bool {
         self.config.border.enabled
+            || self.live_overview.is_some()
+            || self.ocean_overview.is_some()
             || self.config.window_rules.iter().any(|rule| {
                 rule.border
                     .as_ref()
@@ -571,68 +636,6 @@ impl Tide {
             && (!self.fullscreen.contains_key(surface) || border.fullscreen)
     }
 
-    pub(super) fn window_border_element(
-        &self,
-        output: &Output,
-        placement: &crate::placement::PlacedWindow,
-        surface: &WlSurface,
-        program: GlesPixelProgram,
-        visual: crate::window_animation::VisualSample,
-    ) -> Option<crate::decoration::BorderElement> {
-        let window = &placement.window;
-        let floating = placement.is_floating();
-        let fullscreen = placement.is_fullscreen();
-        let mut border = self.border_config_for_surface(surface);
-        border.opacity *= visual.opacity;
-        border.inactive_opacity *= visual.opacity;
-        border.urgent_opacity *= visual.opacity;
-        // A smart-tiling drag's current swap target borrows the active
-        // border as a magnet-style highlight -- no real focus change, no
-        // new render element, just the existing per-window border reused
-        // for a different reason while the drag hint names this surface.
-        let focused = matches!(
-            &self.input.keyboard_focus,
-            KeyboardFocusTarget::Window(focused) if focused == surface
-        ) || self.spatial.ocean.drag_hint() == Some(surface);
-        let urgent = self.urgent.contains(surface);
-        if !border.enabled
-            || border.width <= 0.0
-            || (!focused && !urgent && !border.inactive_enabled)
-            || (border.floating_only && !floating)
-            || (fullscreen && !border.fullscreen)
-        {
-            return None;
-        }
-        let output_geo = self.space.output_geometry(output)?;
-        let output_scale = output.current_scale().fractional_scale();
-        let visual_offset = Point::from((
-            visual.offset.x.round() as i32,
-            visual.offset.y.round() as i32,
-        ));
-        let visual_size = visual.rounded_size_or(window.geometry().size);
-        let logical_rect = Rectangle::new(
-            placement.rect.loc - output_geo.loc + visual_offset,
-            visual_size,
-        );
-        let physical_rect = logical_rect.to_physical_precise_round(output_scale);
-        let mut rounding = self.rounding_config_for_surface(surface);
-        if !rounding.enabled {
-            rounding.radii = [0.0; 4];
-        }
-        let id = smithay::backend::renderer::element::Id::from(surface);
-        Some(crate::decoration::BorderElement::new(
-            &id,
-            physical_rect,
-            output_scale,
-            program,
-            &rounding,
-            &border,
-            focused,
-            urgent,
-            self.start_time.elapsed().as_secs_f32(),
-        ))
-    }
-
     pub(super) fn shadows_possible(&self) -> bool {
         self.config.shadow.enabled
             || self.config.window_rules.iter().any(|rule| {
@@ -641,63 +644,6 @@ impl Tide {
                     .and_then(|shadow| shadow.enabled)
                     .unwrap_or(false)
             })
-    }
-
-    pub(super) fn window_shadow_element(
-        &self,
-        output: &Output,
-        placement: &crate::placement::PlacedWindow,
-        surface: &WlSurface,
-        program: GlesPixelProgram,
-        visual: crate::window_animation::VisualSample,
-    ) -> Option<crate::shadow::ShadowElement> {
-        let window = &placement.window;
-        let floating = placement.is_floating();
-        let fullscreen = placement.is_fullscreen();
-        let mut config = self.shadow_config_for_surface(surface);
-        config.opacity *= visual.opacity;
-        config.inactive_opacity *= visual.opacity;
-        config.urgent_opacity *= visual.opacity;
-        if config.corner_radius == 0.0 {
-            let rounding = self.rounding_config_for_surface(surface);
-            if rounding.enabled {
-                config.corner_radius = rounding.radii[0];
-            }
-        }
-        if !config.enabled
-            || (config.floating_only && !floating)
-            || (fullscreen && !config.fullscreen)
-        {
-            return None;
-        }
-
-        let output_geo = self.space.output_geometry(output)?;
-        let output_scale = output.current_scale().fractional_scale();
-        let visual_offset = Point::from((
-            visual.offset.x.round() as i32,
-            visual.offset.y.round() as i32,
-        ));
-        let visual_size = visual.rounded_size_or(window.geometry().size);
-        let logical_rect = Rectangle::new(
-            placement.rect.loc - output_geo.loc + visual_offset,
-            visual_size,
-        );
-        let physical_rect = logical_rect.to_physical_precise_round(output_scale);
-        let focused = matches!(
-            &self.input.keyboard_focus,
-            KeyboardFocusTarget::Window(focused) if focused == surface
-        );
-        let urgent = self.urgent.contains(surface);
-        let id = crate::shadow::shadow_id(surface, &config, focused, urgent);
-        Some(crate::shadow::ShadowElement::new(
-            id,
-            physical_rect,
-            output_scale,
-            program,
-            config,
-            focused,
-            urgent,
-        ))
     }
 
     /// Reconciles one class of capture against an output's latest scene.
@@ -1037,6 +983,7 @@ impl Tide {
                 .filter(|layer| {
                     self.custom_shader_drawable(layer.wl_surface())
                         || (frost_enabled && self.config.layer_blur(layer.namespace()))
+                        || self.layer_background_blur(layer.wl_surface())
                 })
                 .filter_map(|layer| {
                     let geometry = layer_map.layer_geometry(layer)?;
@@ -1216,7 +1163,7 @@ impl Tide {
 
     /// Windows on `output` eligible for a captured glass layer this frame:
     /// a drawable custom effect, or `water_effects` on with either an
-    /// explicit `glass` mode or the backward-compatible implicit trigger
+    /// explicit `glass` mode or the implicit trigger
     /// (`opacity` below 1.0 means water), and a backdrop already captured.
     /// Tiled and floating placements share this path; ordinary opaque tiles
     /// never enter it.
@@ -1251,6 +1198,7 @@ impl Tide {
     ) -> HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>> {
         let mut layers: HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>> =
             HashMap::new();
+        self.prune_background_masks();
         if surfaces.is_empty() {
             return layers;
         }
@@ -1331,6 +1279,21 @@ impl Tide {
                     .glass_mode_for_surface(surface, placement.is_fullscreen())
                     .is_none()
             {
+                // No glass of its own: serve the client's blur request.
+                if self.window_background_blur(surface) {
+                    let rounding = self.rounding_config_for_surface(surface);
+                    if let Some(element) = self.window_background_blur_element(
+                        renderer,
+                        output,
+                        surface,
+                        placement.window.geometry(),
+                        physical_rect,
+                        visual.opacity,
+                        &rounding,
+                    ) {
+                        layers.entry(surface.clone()).or_default().push(element);
+                    }
+                }
                 continue;
             }
             match self.render.windows.window_glass_modes.get(surface).copied() {
@@ -1452,125 +1415,5 @@ impl Tide {
             }
         }
         layers
-    }
-
-    /// The layer-shell analog of `glass_layer_elements`, much smaller:
-    /// layers have no water mode, no per-window opacity/rounding to fold
-    /// in, and no rule-scoped frost override -- just the global `frost { }`
-    /// block, matching how Hyprland's own `layerrule = blur` has no
-    /// per-namespace strength knob either. Callers merge the result into
-    /// the same `glass_layers` map already threaded through
-    /// `desktop_render_elements` for windows -- disjoint `WlSurface` keys,
-    /// so a plain `HashMap::extend` is enough, no new parameter needed
-    /// anywhere in that call chain.
-    #[allow(clippy::mutable_key_type)]
-    pub(crate) fn layer_glass_elements(
-        &mut self,
-        renderer: &mut GlesRenderer,
-        output: &Output,
-    ) -> HashMap<WlSurface, Vec<crate::backend::udev::OutputRenderElements>> {
-        let mut result = HashMap::new();
-        let output_scale = output.current_scale().fractional_scale();
-        let frost_enabled = self.config.frost.enabled;
-        // Surface, physical rect, `ignore_alpha` threshold, frost fallback.
-        type LayerEffect = (WlSurface, Rectangle<i32, Physical>, Option<f32>, bool);
-        let eligible: Vec<LayerEffect> = {
-            let layer_map = layer_map_for_output(output);
-            layer_map
-                .layers()
-                .filter(|layer| !self.unmapped_layer_surfaces.contains(layer.wl_surface()))
-                .filter_map(|layer| {
-                    let blur = frost_enabled && self.config.layer_blur(layer.namespace());
-                    if !blur && !self.custom_shader_drawable(layer.wl_surface()) {
-                        return None;
-                    }
-                    let geometry = layer_map.layer_geometry(layer)?;
-                    Some((
-                        layer.wl_surface().clone(),
-                        geometry.to_physical_precise_round(output_scale),
-                        self.config.layer_ignore_alpha(layer.namespace()),
-                        blur,
-                    ))
-                })
-                .collect()
-        };
-        if eligible.is_empty() {
-            return result;
-        }
-        let program = eligible
-            .iter()
-            .any(|(_, _, _, blur)| *blur)
-            .then(|| {
-                crate::frost_glass::frost_glass_program(
-                    &mut self.render.gpu.frost_glass_program,
-                    renderer,
-                )
-            })
-            .flatten();
-        let frost = self.config.frost.clone();
-        let scale = output_scale as f32;
-        let corner_radii = [frost.corner_radius * scale; 4];
-        let rounding_power = 2.0;
-        let corner_softness = frost.corner_softness * scale;
-        for (surface, physical_rect, ignore_alpha, blur) in eligible {
-            let Some(capture) = self.render.gpu.backdrop_textures.get(&surface) else {
-                continue;
-            };
-            let (id, version, texture) =
-                (capture.id.clone(), capture.version, capture.texture.clone());
-            let alpha_mask = ignore_alpha.and_then(|threshold| {
-                self.render
-                    .gpu
-                    .layer_alpha_masks
-                    .get(&surface)
-                    .map(|mask| (mask.texture.clone(), mask.version, threshold))
-            });
-            // A layer's own effect replaces its frost; without a program yet
-            // it falls back to frost if its rule also blurs.
-            if let Some(element) = self.custom_shader_last_stage(
-                renderer,
-                &surface,
-                (id.clone(), version, &texture),
-                physical_rect,
-                None,
-                alpha_mask.as_ref(),
-            ) {
-                result.entry(surface).or_insert_with(Vec::new).push(
-                    crate::backend::udev::OutputRenderElements::CustomShader(element),
-                );
-                continue;
-            }
-            let Some(program) = program.as_ref().filter(|_| blur) else {
-                continue;
-            };
-            let commit_mask = alpha_mask
-                .as_ref()
-                .map(|(_, version, threshold)| (*version, *threshold));
-            let mut element = crate::frost_glass::FrostGlassElement::new(
-                id,
-                crate::frost_glass::frost_glass_commit(
-                    version,
-                    &frost,
-                    corner_radii,
-                    rounding_power,
-                    corner_softness,
-                    commit_mask,
-                ),
-                texture,
-                physical_rect,
-                program.clone(),
-                frost.clone(),
-                corner_radii,
-                rounding_power,
-                corner_softness,
-            );
-            if let Some((mask, _, threshold)) = alpha_mask {
-                element = element.with_alpha_mask(mask, threshold);
-            }
-            result.entry(surface).or_insert_with(Vec::new).push(
-                crate::backend::udev::OutputRenderElements::FrostGlass(element),
-            );
-        }
-        result
     }
 }

@@ -225,7 +225,7 @@ impl Tide {
         // still-open peek would keep consuming pointer input meant for the
         // lock surface until the trigger chord eventually releases.
         self.minimap_peek = None;
-        self.cancel_pick("the session was locked");
+        self.cancel_all_picks("the session was locked");
 
         if self.space.outputs().next().is_none() {
             // No displays attached -- nothing to render a locked frame on,
@@ -380,12 +380,13 @@ impl Tide {
     /// Destroy callbacks cannot find these surfaces after the output leaves
     /// `Space`, so disconnect must perform the cleanup first.
     pub(crate) fn remove_layer_output(&mut self, output: &Output) {
-        self.render.motion.native_render_stats.remove(output);
+        self.forget_output_counters(output);
         self.spatial
             .workspaces
             .layout
             .scroll_section_requests
             .remove(&output.name());
+        self.remove_hidden_layers_on(output);
         let layers: Vec<desktop::LayerSurface> =
             layer_map_for_output(output).layers().cloned().collect();
         if layers.is_empty() {
@@ -546,6 +547,9 @@ impl Tide {
     /// rendered. `placements` is that frame's scene from `render_placements`.
     /// A window asleep under Depth gets none here; the Depth tick trickles
     /// it one per second instead (`send_depth_sleep_frames`).
+    /// An unfocused window under `rule { max_fps }` is answered at its cap
+    /// instead (`frame_cap_allows`).
+    /// A placement's own `frame_throttle` is paced by the same call.
     pub(crate) fn send_window_frames(
         &self,
         output: &Output,
@@ -557,6 +561,9 @@ impl Tide {
                 .surface()
                 .is_some_and(|surface| self.depth_asleep(surface))
             {
+                continue;
+            }
+            if !self.frame_cap_allows(&placement.window, output, time, placement.frame_throttle) {
                 continue;
             }
             placement
@@ -800,30 +807,28 @@ impl Tide {
         });
         let workspace_label = primary
             .as_ref()
-            .map(|(_, workspace)| {
-                self.config
-                    .workspace_names
-                    .iter()
-                    .find_map(|(name, number)| (*number == *workspace).then(|| name.clone()))
+            .map(|(output_name, workspace)| {
+                self.workspace_name(output_name, *workspace)
+                    .map(str::to_string)
                     .unwrap_or_else(|| workspace.to_string())
             })
             .unwrap_or_default();
 
-        let workspace_name = |workspace: u32| {
-            self.config
-                .workspace_names
-                .iter()
-                .find_map(|(name, number)| (*number == workspace).then(|| name.clone()))
-                .unwrap_or_else(|| workspace.to_string())
-        };
         let overview_workspaces = self
             .overview
             .as_ref()
             .map(|overview| {
+                let output_name = primary.as_ref().map(|(o, _)| o.as_str()).unwrap_or("");
                 overview
                     .workspaces()
                     .iter()
-                    .map(|&workspace| (workspace, workspace_name(workspace)))
+                    .map(|&workspace| {
+                        let label = self
+                            .workspace_name(output_name, workspace)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| workspace.to_string());
+                        (workspace, label)
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -873,64 +878,6 @@ impl Tide {
         };
         if let Some(accessibility) = self.accessibility.as_mut() {
             accessibility.update_ui(snapshot);
-        }
-    }
-
-    /// Runs the udev backend's real DRM power hook (if any -- `None` under
-    /// winit, logical-only there) for `output`, then updates
-    /// `wlr_output_power_management_state`'s own tracking/broadcast on
-    /// success. The one place that does both together, shared by the
-    /// protocol's own `SetMode` handler and `toggle_dpms` below.
-    fn set_output_power_state(&mut self, output: &Output, on: bool) -> bool {
-        let applied = if self.is_virtual_output(output) {
-            true
-        } else {
-            match &mut self.set_output_power {
-                Some(hook) => hook(output, on),
-                None => true,
-            }
-        };
-        if applied {
-            if !on {
-                let output_name = output.name();
-                self.remove_workspace_transition_output(&output_name);
-                self.remove_backdrop_output(&output_name);
-            }
-            self.wlr_output_power_management_state.set(output, on);
-        }
-        applied
-    }
-
-    /// `toggle-dpms` (Phase N tier 2): both niri (`power-off-monitors`) and
-    /// Hyprland (`dpms`) treat this as an ordinary bindable WM action, not
-    /// external-tool-only, even though `wlr-output-power-management-v1`
-    /// already exposes the same control to a client like `wlopm`. Toggles
-    /// every output together rather than just one -- if any output is
-    /// currently on, this turns all of them off, otherwise turns all back
-    /// on, so a multi-monitor setup doesn't end up in a mixed on/off state
-    /// from one bind press.
-    pub fn toggle_dpms(&mut self) {
-        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-        let any_on = outputs
-            .iter()
-            .any(|output| self.wlr_output_power_management_state.is_on(output));
-        self.set_all_outputs_power(!any_on);
-    }
-
-    /// Sets every output's power to the same explicit target, backing both
-    /// `power-on-monitors` and `power-off-monitors`. Unlike `toggle_dpms`
-    /// this is idempotent, so an idle daemon or script can say what it wants
-    /// instead of inspecting the current state first. An output already at
-    /// the target is skipped, so a repeat reaches neither the backend hook
-    /// nor the protocol broadcast; a failed transition leaves the tracked
-    /// state alone and is retried by the next request.
-    pub fn set_all_outputs_power(&mut self, on: bool) {
-        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-        for output in &outputs {
-            if self.wlr_output_power_management_state.is_on(output) == on {
-                continue;
-            }
-            self.set_output_power_state(output, on);
         }
     }
 

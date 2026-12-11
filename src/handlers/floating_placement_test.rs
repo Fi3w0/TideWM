@@ -292,7 +292,7 @@ rule {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -303,6 +303,7 @@ rule {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -574,7 +575,7 @@ fn tiled_fullscreen_round_trip_does_not_relock_surface_state() {
         return;
     }
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -585,6 +586,7 @@ fn tiled_fullscreen_round_trip_does_not_relock_surface_state() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -757,7 +759,7 @@ fn unmapped_fullscreen_request_defers_eviction_until_map() {
     }
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     let (server, peer) = UnixStream::pair().unwrap();
     state
         .display_handle
@@ -768,6 +770,7 @@ fn unmapped_fullscreen_request_defers_eviction_until_map() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();
@@ -987,7 +990,7 @@ fn destroy_mapped_toplevel_refreshes_screencast_windows() {
     }
 
     let mut event_loop = EventLoop::try_new().unwrap();
-    let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
+    let mut state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
     state.screencast = Some(crate::screencast::ScreencastState::new_for_test());
     let (server, peer) = UnixStream::pair().unwrap();
     state
@@ -999,6 +1002,7 @@ fn destroy_mapped_toplevel_refreshes_screencast_windows() {
                 compositor_state: CompositorClientState::default(),
                 security_context: None,
                 disconnect_sender: None,
+                peer: None,
             }),
         )
         .unwrap();

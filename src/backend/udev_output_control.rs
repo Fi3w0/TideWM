@@ -7,21 +7,24 @@
 //! the hotplug paths: `create_surface` plus `connect_output`, and
 //! `disconnect_output` plus dropping the surface, which clears the CRTC.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use smithay::{
     output::{Mode, Output},
     reexports::drm::control::{connector, crtc, Mode as DrmMode},
 };
 
-use super::{connector_type_name, create_surface, publish_disabled_heads, DeviceData};
+use super::{
+    connector_head_modes, connector_type_name, create_surface, ConnectorIdentity, DeviceData,
+};
 use crate::state::{
-    output_heads::{OutputBackend, OutputSetup},
+    output_heads::{DisabledHead, OutputBackend, OutputSetup},
     Tide,
 };
 
 pub(super) struct UdevOutputBackend {
     pub(super) device: Rc<RefCell<DeviceData>>,
+    pub(super) lid_disabled: HashSet<connector::Handle>,
 }
 
 fn crtc_of(dev: &DeviceData, output: &Output) -> Result<crtc::Handle, String> {
@@ -124,21 +127,14 @@ impl OutputBackend for UdevOutputBackend {
         let dev = &mut *guard;
         require_active(dev)?;
         let (connector, crtc) = disabled_connector(dev, name)?;
-        let surface = create_surface(
-            &mut dev.drm,
-            &dev.gbm,
-            dev.gpu.primary_render_node,
-            &dev.render_formats,
-            &connector,
-            crtc,
-            state,
-            Some(setup),
-        )
-        .ok_or_else(|| format!("could not bring up {name}"))?;
-        dev.surfaces.insert(crtc, surface);
-        publish_disabled_heads(dev, state);
+        enable_connector(dev, state, &connector, crtc, Some(setup))?;
+        self.lid_disabled.remove(&connector.handle());
         tracing::info!(name, "Output enabled");
         Ok(())
+    }
+
+    fn reconcile_lid_outputs(&mut self, state: &mut Tide) -> bool {
+        self.apply_lid_policy(state)
     }
 
     fn disable(&mut self, state: &mut Tide, output: &Output) -> Result<(), String> {
@@ -152,11 +148,66 @@ impl OutputBackend for UdevOutputBackend {
             return Err(format!("{} has no scanout surface", output.name()));
         };
         state.disconnect_output(&surface.output);
-        state.retract_output_global(surface.global.clone());
+        if let Some(global) = state.take_output_global(&surface.output) {
+            state.retract_output_global(global);
+        }
         // Dropping the DRM surface clears the CRTC, as on unplug.
         drop(surface);
         publish_disabled_heads(dev, state);
         tracing::info!(name = %output.name(), "Output disabled");
         Ok(())
     }
+}
+
+pub(super) fn enable_connector(
+    dev: &mut DeviceData,
+    state: &mut Tide,
+    connector: &connector::Info,
+    crtc: crtc::Handle,
+    setup: Option<OutputSetup>,
+) -> Result<(), String> {
+    let surface = create_surface(
+        &mut dev.drm,
+        &dev.gbm,
+        dev.gpu.primary_render_node,
+        &dev.render_formats,
+        connector,
+        crtc,
+        state,
+        setup,
+    )
+    .ok_or_else(|| format!("could not bring up {}", connector_type_name(connector)))?;
+    dev.surfaces.insert(crtc, surface);
+    publish_disabled_heads(dev, state);
+    Ok(())
+}
+
+/// Lists connected connectors that have no scanout surface as disabled
+/// heads, so output management can show and enable them.
+pub(super) fn publish_disabled_heads(dev: &DeviceData, state: &mut Tide) {
+    let mut heads: Vec<DisabledHead> = dev
+        .scanner
+        .crtcs()
+        .filter(|(connector, crtc)| {
+            connector.state() == connector::State::Connected && !dev.surfaces.contains_key(crtc)
+        })
+        .map(|(connector, _)| {
+            let name = connector_type_name(connector);
+            let identity = ConnectorIdentity::read(&dev.drm, connector, &name);
+            let (width, height) = connector.size().unwrap_or((0, 0));
+            DisabledHead {
+                name,
+                make: identity.make,
+                model: identity.model,
+                serial_number: identity.serial_number,
+                physical_size: (
+                    i32::try_from(width).unwrap_or(0),
+                    i32::try_from(height).unwrap_or(0),
+                ),
+                modes: connector_head_modes(connector, identity.preferred_timing),
+            }
+        })
+        .collect();
+    heads.sort_by(|a, b| a.name.cmp(&b.name));
+    state.set_disabled_heads(heads);
 }

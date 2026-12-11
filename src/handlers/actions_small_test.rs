@@ -1,9 +1,13 @@
 //! State-level coverage for the small bindable actions added together in
 //! this batch, on the real-protocol pointer fixture.
 
-use super::pointer_fixture::{run_isolated, Fixture, NEXT_ID, SURFACE};
+use super::pointer_fixture::{
+    run_isolated, Fixture, TestButton, TestKey, TestMotion, TestMouse, TestTouchDown, TestTouchUp,
+    NEXT_ID, SURFACE,
+};
 use crate::config::{Action, Direction};
 use smithay::{
+    backend::input::{ButtonState, InputEvent, KeyState},
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
 };
@@ -260,6 +264,114 @@ fn power_actions_touch_only_outputs_that_need_a_transition() {
     assert_eq!(on, vec![(first.name(), true), (second.name(), true)]);
     fixture.state.run_action(Action::PowerOnMonitors);
     assert_eq!(take(), vec![], "a repeat must not reach the backend");
+}
+
+#[test]
+fn dpms_input_wakes_action_blanks_and_consumes_the_wake_key() {
+    if run_isolated(
+        "TIDEWM_DPMS_WAKE_INPUT_CHILD",
+        concat!(
+            module_path!(),
+            "::dpms_input_wakes_action_blanks_and_consumes_the_wake_key"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let first = fixture.state.space.outputs().next().cloned().unwrap();
+    let second = add_second_output(&mut fixture);
+    fixture
+        .state
+        .wlr_output_power_management_state
+        .set(&second, false);
+    fixture.state.run_action(Action::PowerOffMonitors);
+
+    let keyboard = fixture.state.seat.get_keyboard().unwrap();
+    let send_key = |fixture: &mut Fixture, state| {
+        fixture
+            .state
+            .process_input_event(InputEvent::<TestMouse>::Keyboard {
+                event: TestKey(29, state), // Left Ctrl
+            });
+    };
+    send_key(&mut fixture, KeyState::Pressed);
+    assert!(keyboard.pressed_keys().is_empty());
+    let power = &fixture.state.wlr_output_power_management_state;
+    assert!(power.is_on(&first));
+    assert!(!power.is_on(&second));
+    send_key(&mut fixture, KeyState::Released);
+    send_key(&mut fixture, KeyState::Pressed);
+    assert_eq!(keyboard.pressed_keys().len(), 1);
+    send_key(&mut fixture, KeyState::Released);
+
+    fixture.state.run_action(Action::ToggleDpms);
+    let pointer = fixture.state.seat.get_pointer().unwrap();
+    let before = pointer.current_location();
+    // Releases from whatever triggered DPMS off must not immediately wake.
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerButton {
+            event: TestButton(0x110, ButtonState::Released),
+        });
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::TouchUp { event: TestTouchUp });
+    assert!(!fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerMotion {
+            event: TestMotion(5.0, 0.0),
+        });
+    assert_ne!(pointer.current_location(), before);
+    assert!(fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+
+    // Button press and touch down wake and continue normal dispatch.
+    fixture.state.run_action(Action::PowerOffMonitors);
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerButton {
+            event: TestButton(0x110, ButtonState::Pressed),
+        });
+    assert!(fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::PointerButton {
+            event: TestButton(0x110, ButtonState::Released),
+        });
+
+    fixture.state.run_action(Action::PowerOffMonitors);
+    fixture
+        .state
+        .process_input_event(InputEvent::<TestMouse>::TouchDown {
+            event: TestTouchDown(10.0, 10.0),
+        });
+    assert!(fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+
+    // Disabling `dpms_wake_on_input` keeps monitors off and delivers the key.
+    fixture.state.config.dpms_wake_on_input = false;
+    fixture.state.run_action(Action::PowerOffMonitors);
+    send_key(&mut fixture, KeyState::Pressed);
+    assert!(!fixture
+        .state
+        .wlr_output_power_management_state
+        .is_on(&first));
+    assert_eq!(keyboard.pressed_keys().len(), 1);
+    send_key(&mut fixture, KeyState::Released);
 }
 
 #[test]
@@ -557,4 +669,123 @@ fn previous_window_selection_skips_the_focus_and_dead_entries() {
         previous_in_history(&[1, 2, 3], Some(&1), |entry| *entry != 2),
         Some(3)
     );
+}
+
+#[test]
+fn global_shortcut_keys_activate_on_press_and_deactivate_on_release() {
+    use crate::tide_core::global_shortcuts::{
+        PortalRequest, PortalSignal, ShortcutReport, ShortcutRequest,
+    };
+    const SHORTCUT_CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = false\ngaps = 0\nanimations {\n enabled = false\n}\nbind Super+F10 { \"global-shortcut:test.app:wave\" }\n";
+    if run_isolated(
+        "TIDEWM_GLOBAL_SHORTCUT_KEYS_CHILD",
+        concat!(
+            module_path!(),
+            "::global_shortcut_keys_activate_on_press_and_deactivate_on_release"
+        ),
+        SHORTCUT_CONFIG,
+    ) {
+        return;
+    }
+
+    let (mut fixture, _) = Fixture::with_window();
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    fixture
+        .state
+        .handle_global_shortcuts_request(PortalRequest::CreateSession {
+            session: "/session/1".into(),
+            owner: ":1.5".into(),
+            app_id: "test.app".into(),
+            reply,
+        });
+    answer.recv().unwrap().unwrap();
+    let request = |id: &str, trigger: Option<&str>| ShortcutRequest {
+        id: id.into(),
+        description: id.into(),
+        preferred_trigger: trigger.map(str::to_string),
+    };
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    fixture
+        .state
+        .handle_global_shortcuts_request(PortalRequest::Bind {
+            session: "/session/1".into(),
+            owner: ":1.5".into(),
+            shortcuts: vec![
+                request("ptt", Some("LOGO+F9")),
+                request("wave", Some("LOGO+F9")),
+            ],
+            reply,
+        });
+    let reports = answer.recv().unwrap().unwrap();
+    let report = |id: &str, trigger: &str| ShortcutReport {
+        id: id.into(),
+        description: id.into(),
+        trigger_description: trigger.into(),
+    };
+    assert_eq!(
+        reports,
+        vec![report("ptt", "Super+F9"), report("wave", "Super+F10")]
+    );
+
+    let key = |fixture: &mut Fixture, code, state| {
+        fixture
+            .state
+            .process_input_event(InputEvent::<TestMouse>::Keyboard {
+                event: TestKey(code, state),
+            });
+    };
+    const SUPER: u32 = 125;
+    const F9: u32 = 67;
+    const F10: u32 = 68;
+    for code in [F9, F10] {
+        key(&mut fixture, SUPER, KeyState::Pressed);
+        key(&mut fixture, code, KeyState::Pressed);
+        key(&mut fixture, SUPER, KeyState::Released);
+        // The trigger key's release ends the shortcut even after the
+        // modifier went up first.
+        key(&mut fixture, code, KeyState::Released);
+    }
+    // A plain F9 is not the trigger.
+    key(&mut fixture, F9, KeyState::Pressed);
+    key(&mut fixture, F9, KeyState::Released);
+
+    let ids: Vec<(bool, String)> = fixture
+        .state
+        .global_shortcuts
+        .sent
+        .iter()
+        .map(|signal| match signal {
+            PortalSignal::Activated(activation, time) => {
+                assert_eq!(*time, 4);
+                (true, activation.shortcut_id.clone())
+            }
+            PortalSignal::Deactivated(activation, _) => (false, activation.shortcut_id.clone()),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            (true, "ptt".to_string()),
+            (false, "ptt".to_string()),
+            (true, "wave".to_string()),
+            (false, "wave".to_string()),
+        ]
+    );
+
+    // IPC fires a tap; an unknown target is an error.
+    let reply = crate::ipc::test_response(
+        &mut fixture.state,
+        r#"{"request":"action","action":"global-shortcut:test.app:ptt"}"#,
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(fixture.state.global_shortcuts.sent.len(), 6);
+    let reply = crate::ipc::test_response(
+        &mut fixture.state,
+        r#"{"request":"action","action":"global-shortcut:test.app:missing"}"#,
+    );
+    assert_eq!(reply["ok"], false, "{reply}");
+    let listing =
+        crate::ipc::test_response(&mut fixture.state, r#"{"request":"global-shortcuts"}"#);
+    assert_eq!(listing["data"][0]["shortcuts"][1]["source"], "wave");
 }

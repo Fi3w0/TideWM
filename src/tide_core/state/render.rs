@@ -12,7 +12,7 @@ use smithay::{
         },
         gles::{GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture},
     },
-    desktop::{layer_map_for_output, space::SpaceRenderElements, WindowSurfaceType},
+    desktop::{layer_map_for_output, space::SpaceRenderElements},
     output::Output,
     reexports::{calloop::RegistrationToken, wayland_server::protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size},
@@ -20,6 +20,8 @@ use smithay::{
 };
 
 use super::{SessionLock, SnapPreview, Tide};
+
+mod redraw_requests;
 
 /// Render-side state, grouped so GPU resources, per-window render
 /// properties and animation/redraw state each have one owner (plan
@@ -210,13 +212,15 @@ pub(crate) struct RenderMotionState {
     /// One bounded analytical fill while a Classic floating drag is inside
     /// a configured edge/corner snap zone. Dropped on every grab teardown.
     pub(crate) snap_preview: Option<SnapPreview>,
-    pub(super) redraw_requests: crate::redraw::RedrawRequests,
+    pub(crate) redraw_requests: crate::redraw::RedrawRequests,
     /// Optional backend wake-up used by native DRM to propagate damage as
     /// an event instead of waiting for a fixed polling interval. The winit
     /// backend keeps its host-refresh timer and leaves this unset.
     pub(super) redraw_wakeup: Option<smithay::reexports::calloop::ping::Ping>,
     pub(crate) native_render_stats: HashMap<Output, crate::backend::perf::OutputRenderStats>,
     pub(crate) native_maintenance: crate::backend::perf::MaintenanceStats,
+    /// Border animation steps per output (`border.animation_fps`).
+    pub(super) border_pacing: super::border_pacing::BorderPacing,
 }
 
 impl Tide {
@@ -321,14 +325,22 @@ impl Tide {
         &self,
         placement: &crate::placement::PlacedWindow,
     ) -> crate::window_animation::VisualSample {
-        let mut sample = self.base_window_visual_sample(placement.surface());
+        // A scaled placement (the live overview card) keeps animation offsets
+        // out: they are real pixels and would not scale with the window.
+        let mut sample = if placement.animate_lifecycle {
+            self.base_window_visual_sample(placement.surface())
+        } else {
+            crate::window_animation::VisualSample::default()
+        };
         // Ocean's interactive viscosity is sampled in world coordinates,
         // while this shared renderer consumes view pixels. The ordinary
         // placement already applies the camera transform to `rect`; apply
         // the same transform to the temporary viscosity correction or a
         // zoomed-out drag makes the window grow and a zoomed-in drag makes it
         // shrink for the duration of the grab.
-        if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
+        if placement.animate_lifecycle
+            && self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean
+        {
             if let Some(surface) = placement.surface() {
                 if let Some(viscosity) = self.physics.window_viscosity.get(surface) {
                     if let Some(window) = self.mapped_toplevel_window(surface) {
@@ -351,6 +363,7 @@ impl Tide {
             }
         }
         sample.offset += placement.view_offset;
+        sample.opacity *= (1.0 - placement.dim) * placement.fade;
         if placement.fits_content_to_placement() && sample.size.is_none() {
             sample.size = Some(placement.rect.size.to_f64());
         }
@@ -462,7 +475,8 @@ impl Tide {
                 )
                 .with_view_offset(view_offset)
                 .with_kind(kind)
-                .with_stack(stack);
+                .with_stack(stack)
+                .with_tile(surface.and_then(|surface| self.classic_tile_size(surface)));
                 // Space's cached output membership is refreshed later in the
                 // backend loop and tracks final geometry, not moving columns.
                 // Scroll resolves its current visible rectangle directly.
@@ -535,94 +549,6 @@ impl Tide {
         Some(result)
     }
 
-    /// Appends one workspace's floating and tiled windows as non-interactive
-    /// preview placements at `view_offset`. Shared by horizontal swim and the
-    /// vertical workspace slide so both render the same live content.
-    fn append_workspace_previews(
-        &self,
-        output_name: &str,
-        workspace: u32,
-        area: Rectangle<i32, Logical>,
-        output_geo: Rectangle<i32, Logical>,
-        view_offset: Point<f64, Logical>,
-        result: &mut Vec<crate::placement::PlacedWindow>,
-    ) {
-        // Floating windows are frontmost among ordinary windows. Their
-        // relative order is already not retained while hidden (the
-        // workspace-switch map pass reads this same bounded tag map),
-        // so using its iteration order matches the existing model.
-        result.extend(
-            self.spatial
-                .workspaces
-                .floating_workspace
-                .iter()
-                .filter(|(surface, tag)| {
-                    tag.output == output_name
-                        && tag.workspace == workspace
-                        && !self.spatial.workspaces.pinned.contains(*surface)
-                })
-                .map(|(surface, tag)| {
-                    let mut rect = tag.rect;
-                    if self
-                        .fullscreen
-                        .get(surface)
-                        .is_some_and(|entry| entry.output == output_name)
-                    {
-                        rect = output_geo;
-                    } else if self
-                        .maximized
-                        .get(surface)
-                        .is_some_and(|entry| entry.output == output_name)
-                    {
-                        rect = crate::layout::inset(area, self.gaps_for(output_name, workspace));
-                    }
-                    let stack = if self
-                        .fullscreen
-                        .get(surface)
-                        .is_some_and(|entry| entry.output == output_name)
-                    {
-                        crate::placement::PlacementStack::Fullscreen
-                    } else {
-                        crate::placement::PlacementStack::Normal
-                    };
-                    crate::placement::PlacedWindow::preview(tag.window.clone(), rect)
-                        .with_view_offset(view_offset)
-                        .with_kind(crate::placement::PlacementKind::Floating)
-                        .with_stack(stack)
-                }),
-        );
-
-        let mut tiled = self.spatial.workspaces.layout.layout(
-            output_name,
-            workspace,
-            area,
-            self.gaps_for(output_name, workspace),
-        );
-        // Mirror the active `Space` walk's front-to-back direction.
-        // Tiled windows usually do not overlap, but cascade does.
-        tiled.reverse();
-        result.extend(tiled.into_iter().map(|(window, mut rect)| {
-            let mut stack = crate::placement::PlacementStack::Normal;
-            if let Some(surface) = window.toplevel().map(|toplevel| toplevel.wl_surface()) {
-                if self
-                    .fullscreen
-                    .get(surface)
-                    .is_some_and(|entry| entry.output == output_name)
-                {
-                    rect = output_geo;
-                    stack = crate::placement::PlacementStack::Fullscreen;
-                } else if self.spatial.workspaces.pseudo_tiled.contains(surface) {
-                    rect = crate::layout::scale_centered(rect, self.config.pseudo_tile_scale);
-                } else {
-                    rect = self.group_tab_reserve(surface, rect);
-                }
-            }
-            crate::placement::PlacedWindow::preview(window, rect)
-                .with_view_offset(view_offset)
-                .with_stack(stack)
-        }));
-    }
-
     /// Spatial-engine boundary consumed by the shared renderer. Classic and
     /// Ocean own different spatial state but produce the same scene contract.
     pub(crate) fn render_placements(
@@ -631,44 +557,14 @@ impl Tide {
     ) -> Option<Vec<crate::placement::PlacedWindow>> {
         #[cfg(test)]
         RENDER_PLACEMENTS_CALLS.with(|calls| calls.set(calls.get() + 1));
+        if self.live_overview_owns(output) {
+            return self
+                .overview_scene_now(output)
+                .map(|scene| scene.placements);
+        }
         match self.spatial.engine.ownership() {
             crate::config::SpatialOwnership::Workspaces => self.classic_render_placements(output),
-            crate::config::SpatialOwnership::Ocean => {
-                let output_geo = self.space.output_geometry(output)?;
-                let mut placements = self.spatial.ocean.placements(
-                    &output.name(),
-                    output_geo,
-                    self.config.gaps,
-                    self.config.bsp_split_bias,
-                );
-                placements.retain_mut(|placement| {
-                    let Some(surface) = placement.surface() else {
-                        return true;
-                    };
-                    if let Some(fullscreen) = self.fullscreen.get(surface) {
-                        if fullscreen.output != output.name() {
-                            return false;
-                        }
-                        placement.rect = output_geo;
-                        placement.view_offset = Point::from((0.0, 0.0));
-                        placement.view_scale = 1.0;
-                        placement.stack = crate::placement::PlacementStack::Fullscreen;
-                        return true;
-                    }
-                    if self
-                        .maximized
-                        .get(surface)
-                        .is_some_and(|entry| entry.output == output.name())
-                    {
-                        let area = self.output_tiling_area(output).unwrap_or(output_geo);
-                        placement.rect = crate::layout::inset(area, self.config.gaps);
-                        placement.view_offset = Point::from((0.0, 0.0));
-                        placement.view_scale = 1.0;
-                    }
-                    true
-                });
-                Some(placements)
-            }
+            crate::config::SpatialOwnership::Ocean => self.ocean_render_placements(output),
         }
     }
 
@@ -769,7 +665,7 @@ impl Tide {
                             program.clone(),
                             visual,
                         ) {
-                            result.push(crate::backend::udev::OutputRenderElements::Border(border));
+                            result.push(border);
                         }
                     }
                     result.extend(depth_look);
@@ -781,7 +677,7 @@ impl Tide {
                             program.clone(),
                             visual,
                         ) {
-                            result.push(crate::backend::udev::OutputRenderElements::Shadow(shadow));
+                            result.push(shadow);
                         }
                     }
                     continue;
@@ -794,7 +690,6 @@ impl Tide {
                     visual.offset.x.round() as i32,
                     visual.offset.y.round() as i32,
                 ));
-                let visual_size = visual.rounded_size_or(window.geometry().size);
                 let render_location =
                     entry.rect.loc - output_geo.loc - window.geometry().loc + visual_offset;
                 if let Some(surface) = surface {
@@ -804,11 +699,13 @@ impl Tide {
                         window,
                         surface,
                         render_location,
-                        visual_size,
+                        visual,
                         alpha,
                         rounded_program.cloned(),
                         entry.is_floating(),
                         entry.is_fullscreen(),
+                        entry.decoration_scale,
+                        entry,
                     );
                     result.extend(popups);
                     // A group's tabs sit above its own window and below
@@ -833,11 +730,20 @@ impl Tide {
                             program.clone(),
                             visual,
                         ) {
-                            result.push(crate::backend::udev::OutputRenderElements::Border(border));
+                            result.push(border);
                         }
                     }
                     result.extend(depth_look);
                     result.extend(main);
+                    // A dimmed card's black backing sits right behind it.
+                    if let Some(program) = border_program {
+                        result.extend(state.window_dim_backing(
+                            output,
+                            entry,
+                            surface,
+                            program.clone(),
+                        ));
+                    }
                 } else {
                     result.extend(
                         window
@@ -864,7 +770,7 @@ impl Tide {
                     if let Some(shadow) =
                         state.window_shadow_element(output, entry, surface, program.clone(), visual)
                     {
-                        result.push(crate::backend::udev::OutputRenderElements::Shadow(shadow));
+                        result.push(shadow);
                     }
                 }
             }
@@ -971,6 +877,8 @@ impl Tide {
                 ));
             }
         }
+        result.extend(self.overview_pin_marks(output, placements));
+        result.extend(self.overview_title_elements(renderer, output, placements));
         append_windows(
             self,
             renderer,
@@ -994,6 +902,7 @@ impl Tide {
         // cover them -- exactly what happened when these were spliced after
         // `space_elements` by the backends.
         result.extend(backdrop);
+        result.extend(self.overview_dim_element(output));
         append_layers(
             self,
             renderer,
@@ -1065,108 +974,6 @@ impl Tide {
             })
     }
 
-    /// Marks that something changed and a frame needs to be composited.
-    /// Backends should render only when this is true (or a toast is active)
-    /// rather than redrawing every frame regardless of damage.
-    pub fn request_redraw(&mut self) {
-        self.render.motion.redraw_requests.request_all();
-        if let Some(wakeup) = &self.render.motion.redraw_wakeup {
-            wakeup.ping();
-        }
-        #[cfg(feature = "accessibility")]
-        self.schedule_accessibility_sync();
-    }
-
-    /// Scope backend work to a live output. Capture and animation wakeups
-    /// change pixels, not the accessibility tree. Coalescing is bounded by
-    /// the live output set rather than a hardware-specific output count.
-    pub(crate) fn request_output_redraw(&mut self, output: &Output) {
-        if !self.space.outputs().any(|mapped| mapped == output) {
-            return;
-        }
-        self.render.motion.redraw_requests.request_output(output);
-        if let Some(wakeup) = &self.render.motion.redraw_wakeup {
-            wakeup.ping();
-        }
-    }
-
-    /// Damage a committed surface's current scene. The compositor calls this
-    /// before and after role/geometry handling so both old and new extents
-    /// are cleared. Lifecycle/layout/focus changes may still request global
-    /// damage through their existing paths; unknown roles retain that fallback.
-    #[allow(clippy::mutable_key_type)] // Stable Wayland protocol identity.
-    pub(crate) fn request_surface_commit_redraw(&mut self, root: &WlSurface) {
-        #[cfg(feature = "accessibility")]
-        self.schedule_accessibility_sync();
-        if self.mapped_toplevel_window(root).is_some() {
-            self.request_surface_redraws(&HashSet::from([root.clone()]));
-            return;
-        }
-        let output = self
-            .space
-            .outputs()
-            .find(|output| {
-                layer_map_for_output(output)
-                    .layer_for_surface(root, WindowSurfaceType::TOPLEVEL)
-                    .is_some()
-            })
-            .cloned();
-        if let Some(output) = output {
-            self.request_output_redraw(&output);
-        } else {
-            self.request_redraw();
-        }
-    }
-
-    /// Queue cosmetic physics changes on every output that renders an
-    /// affected window. Placement filtering preserves independent/shared Ocean
-    /// views, screen pins, and Classic floating overlap without an owner cache.
-    #[allow(clippy::mutable_key_type)] // Bounded set of stable Wayland protocol identities.
-    pub(super) fn request_surface_redraws(&mut self, surfaces: &HashSet<WlSurface>) {
-        if surfaces.is_empty()
-            || self.render.motion.redraw_requests.is_global()
-            || !matches!(self.session_lock, SessionLock::Unlocked)
-        {
-            return;
-        }
-        // Mapping may have happened since the last backend frame; Classic's
-        // per-output Space cache must reflect those live windows before use.
-        self.refresh_space();
-        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-        let mut requested = false;
-        for output in outputs {
-            let Some(placements) = self.render_placements(&output) else {
-                continue;
-            };
-            requested |= self.render.motion.redraw_requests.request_surface_changes(
-                &output,
-                &placements,
-                surfaces,
-            );
-        }
-        if requested {
-            if let Some(wakeup) = &self.render.motion.redraw_wakeup {
-                wakeup.ping();
-            }
-        }
-    }
-
-    pub(crate) fn install_redraw_wakeup(
-        &mut self,
-        wakeup: smithay::reexports::calloop::ping::Ping,
-    ) {
-        self.render.motion.redraw_wakeup = Some(wakeup);
-    }
-
-    /// Whether a frame was explicitly marked dirty. Timed toasts request
-    /// their next frame from the backend after each successful render;
-    /// treating every live toast as implicitly dirty here would make a
-    /// persistent error toast redraw forever at the timer's full rate.
-    /// Clears the flag as a side effect, since the caller is about to render.
-    pub(crate) fn take_redraw_requests(&mut self) -> crate::redraw::RedrawRequests {
-        self.render.motion.redraw_requests.take()
-    }
-
     /// The area tiled windows lay out into on `output`: the output's own
     /// geometry with any layer-shell exclusive zone (a bar's height, say)
     /// subtracted, translated from `non_exclusive_zone()`'s output-local
@@ -1201,7 +1008,7 @@ impl Tide {
             visual.offset.x.round() as i32,
             visual.offset.y.round() as i32,
         ));
-        let size = visual.rounded_size_or(placement.window.geometry().size);
+        let size = placement.frame_size(visual.size);
         let logical_rect =
             Rectangle::new(placement.rect.loc - output_geo.loc + visual_offset, size);
         Some(logical_rect.to_physical_precise_round(output_scale))
@@ -1496,10 +1303,7 @@ impl Tide {
         // on_created_empty for this output's workspace numbers shouldn't
         // silently suppress the command if a different monitor is later
         // plugged into the same port and gets the same connector name.
-        self.spatial
-            .workspaces
-            .workspace_created_empty_fired
-            .retain(|(o, _)| o != output_name);
+        self.prune_workspace_output(output_name);
         if self
             .minimap_peek
             .as_ref()

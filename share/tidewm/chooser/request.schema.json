@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Fi3w0/TideWM/share/tidewm/chooser/request.schema.json",
+  "title": "TideWM screencast chooser request",
+  "description": "One JSON object written to the chooser's stdin, then stdin is closed. With `chooser_ipc = true` the same object arrives as `request` inside a `screencast-choose` event. At most 256 KiB, 64 outputs and 256 windows.",
+  "type": "object",
+  "required": [
+    "version",
+    "type",
+    "app",
+    "source_types",
+    "multiple",
+    "cursor_modes",
+    "remember",
+    "timeout_ms",
+    "outputs",
+    "windows"
+  ],
+  "properties": {
+    "version": { "const": 1 },
+    "type": { "const": "pick-sources" },
+    "app": {
+      "type": "object",
+      "properties": {
+        "app_id": { "type": "string", "description": "The requesting application's id, when the portal knows it." }
+      }
+    },
+    "source_types": {
+      "type": "array",
+      "items": { "enum": ["monitor", "window", "virtual"] },
+      "description": "Which kinds of source the application allows."
+    },
+    "multiple": { "type": "boolean", "description": "Whether more than one selection is accepted. True when the application asked for several streams." },
+    "regions": { "type": "boolean", "description": "Whether a region selection is accepted: a rectangle of one offered monitor. Absent means false." },
+    "cursor_modes": {
+      "type": "array",
+      "items": { "enum": ["hidden", "embedded", "metadata"] }
+    },
+    "remember": {
+      "type": "object",
+      "required": ["supported", "default"],
+      "properties": {
+        "supported": { "type": "boolean", "description": "False when `screencast { restore = false }`; hide the toggle." },
+        "default": { "type": "boolean" }
+      }
+    },
+    "preselect": { "$ref": "#/$defs/selection", "description": "The source to highlight first." },
+    "timeout_ms": { "type": "integer", "minimum": 1, "description": "TideWM kills the chooser after this long." },
+    "outputs": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": ["name", "description", "make", "model", "width", "height", "scale", "x", "y", "focused", "pointer"],
+        "properties": {
+          "name": { "type": "string", "description": "Connector name, the id a monitor selection uses." },
+          "description": { "type": "string" },
+          "make": { "type": "string" },
+          "model": { "type": "string" },
+          "width": { "type": "integer", "minimum": 1 },
+          "height": { "type": "integer", "minimum": 1 },
+          "refresh_mhz": { "type": "integer", "minimum": 1, "description": "Refresh rate in millihertz (59951 is 59.951 Hz). Absent when unknown." },
+          "scale": { "type": "number" },
+          "x": { "type": "integer" },
+          "y": { "type": "integer" },
+          "focused": { "type": "boolean" },
+          "pointer": { "type": "boolean", "description": "The pointer is on this output." }
+        }
+      }
+    },
+    "windows": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "width", "height", "focused"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 1, "description": "The window_id `tidectl windows` reports, the id a window selection uses." },
+          "app_id": { "type": "string" },
+          "title": { "type": "string", "description": "Client controlled text, cut to 256 characters." },
+          "width": { "type": "integer", "minimum": 1 },
+          "height": { "type": "integer", "minimum": 1 },
+          "output": { "type": "string" },
+          "workspace": { "type": "integer", "minimum": 0 },
+          "focused": { "type": "boolean" }
+        }
+      }
+    },
+    "virtual_display": {
+      "type": "object",
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 }
+      },
+      "description": "Present only when a virtual display is offered."
+    }
+  },
+  "$defs": {
+    "selection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "output"],
+          "properties": { "kind": { "const": "monitor" }, "output": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "id"],
+          "properties": { "kind": { "const": "window" }, "id": { "type": "integer", "minimum": 1 } }
+        },
+        {
+          "type": "object",
+          "required": ["kind"],
+          "properties": { "kind": { "const": "virtual" } }
+        }
+      ]
+    }
+  }
+}

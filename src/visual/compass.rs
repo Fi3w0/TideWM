@@ -420,8 +420,7 @@ fn build_label(
     let radius = height as f32 / 2.0;
     for y in 0..height {
         for x in 0..width {
-            let coverage =
-                crate::toast::rounded_rect_coverage_local(x, y, 0, 0, width, height, radius);
+            let coverage = crate::raster::rounded_rect_coverage(x, y, 0, 0, width, height, radius);
             if coverage > 0.0 {
                 crate::text::blend_premultiplied(
                     &mut pixels,

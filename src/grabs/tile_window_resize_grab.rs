@@ -10,10 +10,8 @@
 use crate::{layout::Axis, layout::SplitResizeHandle, Tide};
 use smithay::{
     input::pointer::{
-        AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
-        GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
-        GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData,
-        MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+        ButtonEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerGrab,
+        PointerInnerHandle,
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
@@ -73,16 +71,6 @@ impl PointerGrab<Tide> for TileWindowResizeGrab {
         data.retile_viscous();
     }
 
-    fn relative_motion(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        focus: Option<(WlSurface, Point<f64, Logical>)>,
-        event: &RelativeMotionEvent,
-    ) {
-        handle.relative_motion(data, focus, event);
-    }
-
     fn button(
         &mut self,
         data: &mut Tide,
@@ -96,90 +84,8 @@ impl PointerGrab<Tide> for TileWindowResizeGrab {
         }
     }
 
-    fn axis(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        details: AxisFrame,
-    ) {
-        handle.axis(data, details)
-    }
-
-    fn frame(&mut self, data: &mut Tide, handle: &mut PointerInnerHandle<'_, Tide>) {
-        handle.frame(data);
-    }
-
-    fn gesture_swipe_begin(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureSwipeBeginEvent,
-    ) {
-        handle.gesture_swipe_begin(data, event)
-    }
-
-    fn gesture_swipe_update(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureSwipeUpdateEvent,
-    ) {
-        handle.gesture_swipe_update(data, event)
-    }
-
-    fn gesture_swipe_end(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureSwipeEndEvent,
-    ) {
-        handle.gesture_swipe_end(data, event)
-    }
-
-    fn gesture_pinch_begin(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GesturePinchBeginEvent,
-    ) {
-        handle.gesture_pinch_begin(data, event)
-    }
-
-    fn gesture_pinch_update(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GesturePinchUpdateEvent,
-    ) {
-        handle.gesture_pinch_update(data, event)
-    }
-
-    fn gesture_pinch_end(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GesturePinchEndEvent,
-    ) {
-        handle.gesture_pinch_end(data, event)
-    }
-
-    fn gesture_hold_begin(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureHoldBeginEvent,
-    ) {
-        handle.gesture_hold_begin(data, event)
-    }
-
-    fn gesture_hold_end(
-        &mut self,
-        data: &mut Tide,
-        handle: &mut PointerInnerHandle<'_, Tide>,
-        event: &GestureHoldEndEvent,
-    ) {
-        handle.gesture_hold_end(data, event)
-    }
+    forward_relative_motion!();
+    forward_pointer_events!();
 
     fn start_data(&self) -> &PointerGrabStartData<Tide> {
         &self.start_data

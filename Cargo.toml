@@ -1,6 +1,6 @@
 [package]
 name = "tidewm"
-version = "0.92.0"
+version = "0.93.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 # Floor: Smithay (since upstream 62ec78db) and mlua 0.12 both require Rust
@@ -34,10 +34,11 @@ x11rb = { version = "0.14", features = ["record"] }
 notify = "8"
 calloop = { version = "0.14", features = ["signals"] }
 fontdue = "0.9.3"
+# Already in the lock through fontdue (same version and features): reads single glyphs
+# for the system-font fallback without parsing a whole CJK font.
+ttf-parser = { version = "0.21", default-features = false, features = ["opentype-layout"] }
 png = "0.18"
-# Pinned while the floor was Rust 1.86 (0.25.10 requires 1.88); unpinning is
-# now possible but is a separate change.
-image = { version = "=0.25.9", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 regex = "1"
 xcursor = "0.3"
 wayland-protocols-wlr = "0.3.12"
@@ -45,7 +46,7 @@ wayland-protocols-wlr = "0.3.12"
 # already in the tree through wayland-protocols, same version.
 wayland-scanner = "0.31.10"
 # Screencasting only (org.gnome.Mutter.ScreenCast over DBus + PipeWire
-# monitor/window streaming, see AGENT.md's "Screencasting" section) --
+# monitor/window streaming, see TECHNICAL_REPORT.md) --
 # optional and default-off to keep these native/runtime dependencies out of
 # a minimal build. Versions match niri's known-good pins.
 zbus = { version = "5.13.2", optional = true }
@@ -101,10 +102,15 @@ features = [
     "desktop",
 ]
 
+[dev-dependencies]
+# Strict XML parsing of the D-Bus introspection data (src/dbus_introspection_test.rs);
+# already in the tree through wayland-scanner, same version.
+quick-xml = "0.39.4"
+
 [features]
 # Off by default: pulls in the project's first async runtime (zbus) and
 # PipeWire threads talking back to the single-threaded compositor over
-# calloop channels). See AGENT.md's "Screencasting" section.
+# calloop channels). See TECHNICAL_REPORT.md.
 screencast = [
     "dep:zbus",
     "dep:async-io",
@@ -115,8 +121,8 @@ screencast = [
 # Off by default, same reasoning as `screencast` (pulls in zbus/async-io) --
 # deliberately its own flag, not bundled with `screencast`, so enabling
 # accessibility doesn't also drag in PipeWire/`libclang`. Implements
-# `org.freedesktop.a11y.KeyboardMonitor` (see AGENT.md's "Accessibility"
-# section) so a screen reader (Orca) can grab/watch keys system-wide --
+# `org.freedesktop.a11y.KeyboardMonitor` (see DOCUMENTATION.md)
+# so a screen reader (Orca) can grab/watch keys system-wide --
 # Wayland's per-client input isolation otherwise makes that impossible.
 accessibility = [
     "dep:zbus",

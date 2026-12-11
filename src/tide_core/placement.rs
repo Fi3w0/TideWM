@@ -7,10 +7,15 @@
 //! records from world rectangles and per-output cameras without teaching the
 //! renderer about reefs, bookmarks, or workspace ownership.
 
+#[path = "placement_tile.rs"]
+mod tile;
+
+use std::time::Duration;
+
 use smithay::{
     desktop::Window,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, Rectangle},
+    utils::{Logical, Point, Rectangle, Size},
 };
 
 /// Whether a placement is part of the spatial engine's authoritative scene or
@@ -44,6 +49,19 @@ pub(crate) enum PlacementStack {
     Fullscreen,
 }
 
+/// How an overview card is marked. Outside the overview every placement is
+/// `Plain` and keeps whatever focus decoration the window really has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum CardEmphasis {
+    #[default]
+    Plain,
+    /// The card the keyboard or a click will pick: it wears the active
+    /// border whatever the real focus is.
+    Selected,
+    /// The card under the pointer: a faint version of the active border.
+    Hovered,
+}
+
 /// Applies a fractional camera/view translation at the final logical-pixel
 /// boundary. Shared by compositor-owned chrome which follows a placement but
 /// does not consume the full window animation sample.
@@ -53,6 +71,25 @@ pub(crate) fn translated_rect(
 ) -> Rectangle<i32, Logical> {
     rect.loc += Point::from((view_offset.x.round() as i32, view_offset.y.round() as i32));
     rect
+}
+
+/// Maps `rect` through a uniform scale about `origin` (`origin + p * scale`),
+/// rounding each edge once. Adjacent rectangles keep sharing their edge, so
+/// scaled tiles never open a one pixel seam.
+pub(crate) fn scaled_rect(
+    rect: Rectangle<i32, Logical>,
+    scale: f64,
+    origin: Point<f64, Logical>,
+) -> Rectangle<i32, Logical> {
+    let edge = |from: i32, shift: f64| (shift + f64::from(from) * scale).round() as i32;
+    let left = edge(rect.loc.x, origin.x);
+    let top = edge(rect.loc.y, origin.y);
+    let right = edge(rect.loc.x + rect.size.w, origin.x);
+    let bottom = edge(rect.loc.y + rect.size.h, origin.y);
+    Rectangle::new(
+        Point::from((left, top)),
+        Size::from(((right - left).max(1), (bottom - top).max(1))),
+    )
 }
 
 /// One window positioned in an output's model-neutral render scene.
@@ -73,6 +110,42 @@ pub(crate) struct PlacedWindow {
     pub(crate) content_sizing: ContentSizing,
     pub(crate) kind: PlacementKind,
     pub(crate) stack: PlacementStack,
+    /// Smallest gap between frame callbacks sent to this window while this
+    /// placement is on screen. `None` answers every frame, as always.
+    pub(crate) frame_throttle: Option<Duration>,
+    /// Factor applied to border width, corner radii and shadow geometry, so
+    /// decoration shrinks with a scaled placement instead of staying at full
+    /// size around a small window. `1.0` leaves decoration untouched.
+    pub(crate) decoration_scale: f64,
+    /// Whether open, move and physics animations offset this placement.
+    /// Those offsets are in real pixels, so a scaled placement turns them off.
+    pub(crate) animate_lifecycle: bool,
+    /// Overview marking. `Some` also means the real keyboard focus no longer
+    /// decides this window's border: the overview does.
+    pub(crate) emphasis: Option<CardEmphasis>,
+    /// Logical rectangle, in global coordinates, that the window and its
+    /// border and shadow are all cropped to. `None` draws them whole. The
+    /// window keeps the rounding it would have uncropped, except on the
+    /// sides the region cuts (see `overview::crop::Cut`).
+    pub(crate) clip: Option<Rectangle<i32, Logical>>,
+    /// Size of the Classic tile this window was configured to. Classic
+    /// ignores client minimum sizes, so a client may draw larger than its
+    /// tile; the excess is cut off and the border, rounding and shadow
+    /// follow the tile (sway's convention). Popups stay whole. `None`
+    /// leaves the window whole.
+    pub(crate) tile: Option<Size<i32, Logical>>,
+    /// Draw the overview's pin mark on this window's card.
+    pub(crate) pin_mark: bool,
+    /// The window is parked in the Depth Deck. Only the overview draws such
+    /// a window, as a dimmed card in the trailing slot of its workspace's row.
+    pub(crate) parked: bool,
+    /// How dark the window is drawn, `0` to `1`: its opacity falls by this
+    /// much over a black backing of the same shape.
+    pub(crate) dim: f32,
+    /// How much of the placement is drawn at all, `0` to `1`: window, border,
+    /// shadow and the dim's backing all scale by it. An overview card with no
+    /// place on the real desktop fades with the zoom through this.
+    pub(crate) fade: f32,
 }
 
 impl PlacedWindow {
@@ -86,6 +159,16 @@ impl PlacedWindow {
             content_sizing: ContentSizing::Committed,
             kind: PlacementKind::Tiled,
             stack: PlacementStack::Normal,
+            frame_throttle: None,
+            decoration_scale: 1.0,
+            animate_lifecycle: true,
+            emphasis: None,
+            clip: None,
+            tile: None,
+            pin_mark: false,
+            parked: false,
+            dim: 0.0,
+            fade: 1.0,
         }
     }
 
@@ -99,6 +182,16 @@ impl PlacedWindow {
             content_sizing: ContentSizing::FitPlacement,
             kind: PlacementKind::Tiled,
             stack: PlacementStack::Normal,
+            frame_throttle: None,
+            decoration_scale: 1.0,
+            animate_lifecycle: true,
+            emphasis: None,
+            clip: None,
+            tile: None,
+            pin_mark: false,
+            parked: false,
+            dim: 0.0,
+            fade: 1.0,
         }
     }
 
@@ -127,6 +220,66 @@ impl PlacedWindow {
         self
     }
 
+    pub(crate) fn with_frame_throttle(mut self, throttle: Option<Duration>) -> Self {
+        self.frame_throttle = throttle;
+        self
+    }
+
+    pub(crate) fn without_lifecycle_animation(mut self) -> Self {
+        self.animate_lifecycle = false;
+        self
+    }
+
+    /// Maps this placement through a uniform scale about `origin`: a model
+    /// point `p` lands on `origin + p * scale`. Each edge is rounded once, so
+    /// tiles that shared an edge before still share it, at any scale. The
+    /// view scale and the decoration scale follow, which keeps borders,
+    /// radii and shadows in proportion with the window.
+    pub(crate) fn transformed(mut self, scale: f64, origin: Point<f64, Logical>) -> Self {
+        self.rect = scaled_rect(self.rect, scale, origin);
+        self.view_offset = Point::from((self.view_offset.x * scale, self.view_offset.y * scale));
+        self.view_scale = (self.view_scale * scale).max(0.05);
+        self.decoration_scale = (self.decoration_scale * scale).clamp(0.01, 16.0);
+        self
+    }
+
+    pub(crate) fn with_emphasis(mut self, emphasis: CardEmphasis) -> Self {
+        self.emphasis = Some(emphasis);
+        self
+    }
+
+    pub(crate) fn with_pin_mark(mut self, pin_mark: bool) -> Self {
+        self.pin_mark = pin_mark;
+        self
+    }
+
+    pub(crate) fn with_parked(mut self, parked: bool) -> Self {
+        self.parked = parked;
+        self
+    }
+
+    pub(crate) fn with_dim(mut self, dim: f32) -> Self {
+        self.dim = dim.clamp(0.0, 1.0);
+        self
+    }
+
+    pub(crate) fn with_fade(mut self, fade: f32) -> Self {
+        self.fade = fade.clamp(0.0, 1.0);
+        self
+    }
+
+    pub(crate) fn with_clip(mut self, clip: Option<Rectangle<i32, Logical>>) -> Self {
+        self.clip = clip;
+        self
+    }
+
+    /// The sides of this placement that its clip region cuts off.
+    pub(crate) fn cut(&self) -> crate::tide_core::overview::crop::Cut {
+        self.clip
+            .map(|region| crate::tide_core::overview::crop::Cut::of(self.rect, region))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn surface(&self) -> Option<&WlSurface> {
         self.window.toplevel().map(|toplevel| toplevel.wl_surface())
     }
@@ -151,7 +304,6 @@ impl PlacedWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smithay::utils::Size;
 
     #[test]
     fn translated_rect_rounds_the_shared_view_transform_once() {
@@ -166,5 +318,31 @@ mod tests {
     fn zero_view_transform_preserves_the_spatial_rect() {
         let rect = Rectangle::new(Point::from((-20, 5)), Size::from((80, 60)));
         assert_eq!(translated_rect(rect, Point::from((0.0, 0.0))), rect);
+    }
+
+    #[test]
+    fn scaled_tiles_keep_sharing_their_edges_at_fractional_scales() {
+        // Two tiles that touch at x = 333 and no gap between them.
+        let left = Rectangle::new(Point::from((0, 0)), Size::from((333, 200)));
+        let right = Rectangle::new(Point::from((333, 0)), Size::from((667, 200)));
+        for scale in [0.5, 0.375, 0.3, 1.0 / 3.0, 0.625, 0.7] {
+            let origin = Point::from((13.4, 7.7));
+            let a = scaled_rect(left, scale, origin);
+            let b = scaled_rect(right, scale, origin);
+            assert_eq!(a.loc.x + a.size.w, b.loc.x, "seam at scale {scale}");
+        }
+    }
+
+    #[test]
+    fn scaled_rect_at_unit_scale_is_the_identity() {
+        let rect = Rectangle::new(Point::from((-20, 5)), Size::from((81, 63)));
+        assert_eq!(scaled_rect(rect, 1.0, Point::from((0.0, 0.0))), rect);
+    }
+
+    #[test]
+    fn scaled_rect_never_collapses_below_one_pixel() {
+        let rect = Rectangle::new(Point::from((10, 10)), Size::from((2, 2)));
+        let scaled = scaled_rect(rect, 0.1, Point::from((0.0, 0.0)));
+        assert!(scaled.size.w >= 1 && scaled.size.h >= 1);
     }
 }

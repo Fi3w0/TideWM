@@ -2,22 +2,49 @@
 //! dirtying a reconnected output that happens to reuse the same name.
 
 use smithay::{output::Output, reexports::wayland_server::protocol::wl_surface::WlSurface};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::placement::PlacedWindow;
+use crate::{
+    placement::PlacedWindow,
+    redraw_sources::{RedrawSource, RedrawSources},
+};
 
 #[derive(Default)]
 pub(crate) struct RedrawRequests {
     all: bool,
     outputs: Vec<Output>,
+    /// Who asked for redraws, per output, since the output appeared. Unlike
+    /// the damage above it survives `take`, so `tidectl perf` can read it.
+    sources: HashMap<Output, RedrawSources>,
 }
 
 impl RedrawRequests {
     pub(crate) fn global() -> Self {
         Self {
             all: true,
-            outputs: Vec::new(),
+            ..Self::default()
         }
+    }
+
+    /// Counts one request from `source` against `output`. Only a new key
+    /// allocates.
+    pub(crate) fn record_source(&mut self, output: &Output, source: &RedrawSource<'_>) {
+        match self.sources.get_mut(output) {
+            Some(sources) => sources.record(source),
+            None => self
+                .sources
+                .entry(output.clone())
+                .or_default()
+                .record(source),
+        }
+    }
+
+    pub(crate) fn sources_for(&self, output: &Output) -> Option<&RedrawSources> {
+        self.sources.get(output)
+    }
+
+    pub(crate) fn forget_sources(&mut self, output: &Output) {
+        self.sources.remove(output);
     }
 
     pub(crate) fn request_all(&mut self) {
@@ -60,8 +87,13 @@ impl RedrawRequests {
         self.all || self.outputs.contains(output)
     }
 
+    /// Moves the pending damage out. The source counters stay behind.
     pub(crate) fn take(&mut self) -> Self {
-        std::mem::take(self)
+        Self {
+            all: std::mem::take(&mut self.all),
+            outputs: std::mem::take(&mut self.outputs),
+            sources: HashMap::new(),
+        }
     }
 }
 

@@ -12,15 +12,10 @@ const CONFIG: &str = "engine = classic\nwelcome_hint = false\nwater_effects = fa
 /// first client object id free after the fixture's own setup, so a second
 /// registry can be requested without disturbing it.
 fn advertised(fixture: &mut Fixture) -> Vec<String> {
-    fixture.request(1, 1, &[NEXT_ID], &[]);
     fixture
-        .dispatch()
+        .registry_globals(NEXT_ID)
         .into_iter()
-        .filter(|(object, opcode, _)| (*object, *opcode) == (NEXT_ID, 0))
-        .map(|(_, _, body)| {
-            let length = u32::from_ne_bytes(body[4..8].try_into().unwrap()) as usize;
-            String::from_utf8(body[8..8 + length - 1].to_vec()).unwrap()
-        })
+        .map(|(interface, _)| interface)
         .collect()
 }
 
@@ -125,12 +120,12 @@ fn system_bell_json_is_null_without_a_surface() {
 #[test]
 fn bell_throttle_accepts_the_first_ring_and_rejects_a_flood() {
     let now = Instant::now();
-    assert!(super::bell_allowed(None, now));
-    assert!(!super::bell_allowed(
+    assert!(super::xdg_system_bell::bell_allowed(None, now));
+    assert!(!super::xdg_system_bell::bell_allowed(
         Some(now),
         now + Duration::from_millis(10)
     ));
-    assert!(super::bell_allowed(
+    assert!(super::xdg_system_bell::bell_allowed(
         Some(now),
         now + Duration::from_millis(60)
     ));
@@ -175,4 +170,72 @@ fn ringing_the_bell_is_throttled_and_names_the_window() {
     let wire: serde_json::Value = serde_json::from_slice(&line).unwrap();
     assert_eq!(wire["event"], "system-bell", "{wire}");
     assert!(wire["data"]["window_id"].is_number(), "{wire}");
+}
+
+#[test]
+fn frame_and_pointer_globals_reach_sandboxed_clients() {
+    use smithay::{
+        reexports::wayland_server::Resource, wayland::security_context::SecurityContext,
+    };
+    use std::{os::unix::net::UnixStream, sync::Arc};
+
+    if run_isolated(
+        "TIDEWM_TEST_PROTOCOL_SANDBOX",
+        concat!(
+            module_path!(),
+            "::frame_and_pointer_globals_reach_sandboxed_clients"
+        ),
+        CONFIG,
+    ) {
+        return;
+    }
+    let (mut fixture, _) = Fixture::with_window();
+    let trusted = advertised(&mut fixture);
+    let creator_client_id = fixture
+        .state
+        .space
+        .elements()
+        .next()
+        .unwrap()
+        .toplevel()
+        .unwrap()
+        .wl_surface()
+        .client()
+        .unwrap()
+        .id();
+    let (server, peer) = UnixStream::pair().unwrap();
+    fixture
+        .state
+        .display_handle
+        .clone()
+        .insert_client(
+            server,
+            Arc::new(crate::state::ClientState {
+                security_context: Some(SecurityContext {
+                    sandbox_engine: None,
+                    app_id: None,
+                    instance_id: None,
+                    creator_client_id,
+                }),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    peer.set_nonblocking(true).unwrap();
+    let _trusted_peer = std::mem::replace(&mut fixture.peer, peer);
+    let sandboxed = fixture.registry_globals(2);
+    assert!(sandboxed.iter().any(|(name, _)| name == "wl_compositor"));
+    for protocol in [
+        "wp_alpha_modifier_v1",
+        "wp_commit_timing_manager_v1",
+        "wp_fifo_manager_v1",
+        "wp_pointer_warp_v1",
+    ] {
+        // Games run in Flatpak, and these only act on the client's own surface.
+        assert!(trusted.iter().any(|name| name == protocol), "{protocol}");
+        assert!(
+            sandboxed.iter().any(|(name, _)| name == protocol),
+            "{protocol}"
+        );
+    }
 }

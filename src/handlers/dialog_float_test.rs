@@ -230,6 +230,7 @@ animations {
 }
 ocean {
  camera_animation_ms = 0
+ placement = reef
 }
 rule {
  app_id = left

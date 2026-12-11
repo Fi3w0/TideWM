@@ -304,7 +304,7 @@ mod tests {
         }
 
         let mut event_loop = EventLoop::try_new().unwrap();
-        let mut state = Tide::new(&mut event_loop, Display::new().unwrap());
+        let mut state = Tide::new(&mut event_loop, Display::new().unwrap(), "winit");
         let (server, mut peer) = UnixStream::pair().unwrap();
         state
             .display_handle
@@ -315,6 +315,7 @@ mod tests {
                     compositor_state: CompositorClientState::default(),
                     security_context: None,
                     disconnect_sender: None,
+                    peer: None,
                 }),
             )
             .unwrap();

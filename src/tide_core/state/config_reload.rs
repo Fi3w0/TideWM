@@ -1,16 +1,13 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use smithay::reexports::{
-    calloop::timer::{TimeoutAction, Timer},
-    wayland_server::protocol::wl_surface::WlSurface,
-};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
 use crate::{
     config::Config,
     toast::{Toast, ToastKind},
 };
 
-use super::{tide_workspace_value, Tide};
+use super::{config_error::ConfigError, Tide};
 
 impl Tide {
     pub(super) fn has_lua_handler(&self, name: &str) -> bool {
@@ -19,38 +16,6 @@ impl Tide {
             .get::<mlua::Table>("_handlers")
             .and_then(|handlers| handlers.get::<mlua::Value>(name))
             .is_ok_and(|value| matches!(value, mlua::Value::Table(_)))
-    }
-
-    /// Records one relevant filesystem event and ensures a single trailing
-    /// reload runs after the event stream has been quiet for 150ms. Editors
-    /// that truncate then rewrite a file can otherwise make the first event
-    /// load a partial file and have the completed write discarded by a
-    /// leading-edge debounce.
-    pub fn note_config_event(&mut self) {
-        const QUIET: Duration = Duration::from_millis(150);
-        self.last_config_event = Instant::now();
-        if self.config_reload_timer_armed {
-            return;
-        }
-        self.config_reload_timer_armed = true;
-        let result = self.loop_handle.insert_source(
-            Timer::from_duration(QUIET),
-            move |_, _, state: &mut Tide| {
-                let elapsed = state.last_config_event.elapsed();
-                if elapsed >= QUIET {
-                    state.config_reload_timer_armed = false;
-                    state.reload_config();
-                    TimeoutAction::Drop
-                } else {
-                    TimeoutAction::ToDuration(QUIET - elapsed)
-                }
-            },
-        );
-        if let Err(err) = result {
-            self.config_reload_timer_armed = false;
-            tracing::warn!(%err, "Failed to register config debounce timer; reloading immediately");
-            self.reload_config();
-        }
     }
 
     /// Re-anchor watches after a filesystem event may have created a
@@ -65,139 +30,6 @@ impl Tide {
         if let Some(watcher) = &mut self.config_watcher {
             watcher.update_paths(&self.config.source_paths);
         }
-    }
-
-    /// Runs `on "event"` handlers registered in the session Lua (the
-    /// config's `_handlers` table), then drains the actions they queued
-    /// through `spawn(...)`/`action(...)`. The tide table is refreshed
-    /// first so handlers see the live workspace/outputs. Guarded by a
-    /// nesting cap: a handler whose queued action emits another event
-    /// cannot recurse unboundedly.
-    pub(crate) fn run_lua_handlers(&mut self, event: &crate::ipc::IpcEvent) {
-        // Most configs have no handler for most events; skip the `tide`
-        // table sync entirely unless one exists.
-        let registered = self
-            .config_lua
-            .globals()
-            .get::<mlua::Table>("_handlers")
-            .and_then(|handlers| handlers.get::<mlua::Value>(event.event_name()))
-            .is_ok_and(|value| matches!(value, mlua::Value::Table(_)));
-        if !registered {
-            return;
-        }
-        if self.handler_depth >= 16 {
-            tracing::warn!("Wave event handler nesting cap reached, skipping");
-            return;
-        }
-        self.handler_depth += 1;
-        self.sync_tide();
-        let name = event.event_name();
-        let run_result = (|| -> Result<(), mlua::Error> {
-            let handlers: mlua::Table = self.config_lua.globals().get("_handlers")?;
-            let mlua::Value::Table(for_event) = handlers.get::<mlua::Value>(name)? else {
-                return Ok(());
-            };
-            for pair in for_event.sequence_values::<mlua::Function>() {
-                let f = pair?;
-                crate::wave::set_handler_active(&self.config_lua, true)?;
-                let result = crate::wave::with_execution_budget(
-                    &self.config_lua,
-                    crate::wave::ExecutionBudget::Handler,
-                    || f.call::<()>(()),
-                );
-                crate::wave::set_handler_active(&self.config_lua, false)?;
-                if let Err(e) = result {
-                    tracing::warn!(event = name, error = %e, "Wave event handler failed");
-                }
-            }
-            Ok(())
-        })();
-        if let Err(e) = run_result {
-            tracing::warn!(event = name, error = %e, "Wave event handlers could not run");
-        }
-        let queued: Vec<String> = self
-            .config_lua
-            .globals()
-            .get::<mlua::Table>("_actions")
-            .ok()
-            .and_then(|actions| {
-                actions
-                    .sequence_values::<String>()
-                    .take(crate::wave::MAX_QUEUED_ACTIONS + 1)
-                    .collect::<Result<Vec<_>, _>>()
-                    .ok()
-            })
-            .unwrap_or_default();
-        let queue_overflowed = queued.len() > crate::wave::MAX_QUEUED_ACTIONS;
-        let queued = queued
-            .into_iter()
-            .take(crate::wave::MAX_QUEUED_ACTIONS)
-            .collect::<Vec<_>>();
-        if let Ok(actions) = self.config_lua.globals().get::<mlua::Table>("_actions") {
-            let _ = actions.clear();
-        }
-        if queue_overflowed {
-            tracing::warn!(
-                limit = crate::wave::MAX_QUEUED_ACTIONS,
-                "Wave handler action queue exceeded its limit; dropping excess actions"
-            );
-        }
-        for action in queued {
-            match crate::config::parse_action(&action) {
-                Some(parsed) => self.run_action(parsed),
-                None => tracing::warn!(action, "Wave handler queued an unknown action"),
-            }
-        }
-        self.handler_depth -= 1;
-    }
-
-    /// Refreshes the `tide` table's live facts (outputs and, for Classic,
-    /// the first output's active workspace) from the current scene, then
-    /// rebuilds the Lua `tide` table so `tidectl eval` sees the live session.
-    /// Ocean and a zero-output session publish the documented `0` sentinel;
-    /// neither has a meaningful numbered active workspace.
-    pub(crate) fn sync_tide(&mut self) {
-        self.tide.backend = self.backend_name;
-        self.tide.outputs = self
-            .space
-            .outputs()
-            .filter_map(|output| {
-                let mode = output.current_mode()?;
-                Some((
-                    output.name().to_string(),
-                    mode.size.w as u32,
-                    mode.size.h as u32,
-                ))
-            })
-            .collect();
-        let first_workspace = self.space.outputs().next().map(|output| {
-            let name = output.name().to_string();
-            self.spatial.workspaces.layout.active_workspace(&name)
-        });
-        self.tide.workspace = tide_workspace_value(self.spatial.engine, first_workspace);
-        if let Ok(tide_table) = crate::wave::build_tide_table(&self.config_lua, &self.tide) {
-            let _ = self.config_lua.globals().set("tide", tide_table);
-        }
-    }
-
-    /// Evaluates a Wave expression on the session Lua (the `tide` table
-    /// is refreshed first), returning the value as JSON for `tidectl
-    /// eval`. Config globals and section tables are visible, so
-    /// `theme.primary` and `mod` both answer.
-    pub(crate) fn eval_expression(
-        &mut self,
-        expression: &str,
-    ) -> Result<serde_json::Value, String> {
-        self.sync_tide();
-        let lua_expr = crate::wave::compile_eval_expression(expression)?;
-        let chunk = self.config_lua.load(&lua_expr).set_name("eval");
-        let value: mlua::Value = crate::wave::with_execution_budget(
-            &self.config_lua,
-            crate::wave::ExecutionBudget::Eval,
-            || chunk.eval(),
-        )
-        .map_err(|e| e.to_string())?;
-        crate::wave::lua_value_to_json(value)
     }
 
     /// Re-reads the config file and applies what can be applied live
@@ -305,63 +137,49 @@ impl Tide {
         notices
     }
 
-    /// Switches the running session to the config file at `path` and reloads
-    /// it (`load-config-file`). A file that does not exist, or that fails to
-    /// load, leaves the current configuration and path in place; the usual
-    /// error overlay explains why. Session-only: nothing is written, and a
-    /// restart goes back to the normal path.
-    pub fn load_config_file(&mut self, path: &str) {
-        let Some(target) = crate::config::session_config_path(path) else {
-            tracing::warn!(path, "load-config-file: no such file");
-            return;
-        };
-        let previous = crate::config::set_config_path_override(target.clone());
-        self.reload_config();
-        if !self
-            .config
-            .source_paths
-            .iter()
-            .any(|loaded| loaded == &target)
-        {
-            // The new file did not load, so the old configuration is still
-            // live: keep watching and reloading that one.
-            crate::config::replace_config_path_override(previous);
-            tracing::warn!(path = %target.display(), "load-config-file: keeping the previous config");
-        } else {
-            tracing::info!(path = %target.display(), "Loaded config file for this session");
-        }
-    }
-
-    pub fn reload_config(&mut self) {
+    /// Reloads the config; on failure the previous one stays active and
+    /// the error is returned (and kept in `config_error`).
+    pub(crate) fn try_reload_config(&mut self) -> Result<(), ConfigError> {
+        // Taken before the files are read: a debounced watcher reload that
+        // is still pending skips itself when this reload already saw every
+        // event it was waiting for (`config_debounce.rs`). A failed reload
+        // applied nothing, so it puts the old stamp back and the pending
+        // watcher reload still runs.
+        let previous_reload_stamp = self.config_debounce.reload;
+        self.config_debounce.reload = Instant::now();
         self.sync_tide();
-        match Config::reload_staged(&self.tide) {
+        let outcome = match Config::reload_staged(&self.tide) {
             Ok((staged_lua, mut new_config, mut warnings)) => {
                 let previous_input_device_rules = self.config.input.devices.clone();
-                // The staged runtime is complete and valid. Swap it in as
-                // one transaction so a failed parse/evaluation can never
-                // clear or partially replace the handlers and globals from
-                // the configuration that remains active.
+                // Swap the staged runtime in as one transaction: a failed
+                // reload must not clobber the active handlers or globals.
                 self.config_lua = staged_lua;
+                // The old Lua state took every timer with it; arm the new config's.
+                self.sync_lua_timers();
                 let had_error_overlay = self.config_error_overlay.take().is_some();
                 let diff = crate::config::diff_entries(
                     &self.config.loaded_entries,
                     &new_config.loaded_entries,
                 );
                 let mut migrated_engine = false;
+                let mut engine_notice = None;
                 // The file's engine is a request; `self.spatial.engine` is
-                // what runs. Whenever they differ, translate every live
-                // window to the requested engine in place (S6). A refused
-                // migration keeps the running engine and leaves the request
-                // in `config`, so the next reload tries again. The notice
-                // goes to a toast, not the persistent warning panel -- this
-                // is the user's intent, not a config problem.
-                if new_config.spatial_engine != self.spatial.engine {
-                    migrated_engine = self.migrate_spatial_engine(new_config.spatial_engine);
-                    if !migrated_engine {
-                        warnings.push(
-                            "Spatial-engine migration needs a live output; keeping the current engine"
-                                .to_string(),
-                        );
+                // what runs. Every reload applies it, so a live
+                // `tidectl engine` switch lasts until the next reload (S6).
+                // A refused switch keeps the running engine, retries until
+                // the block clears, and tells the user why in a toast, not
+                // the persistent warning panel: it is the user's intent,
+                // not a config problem.
+                if new_config.spatial_engine == self.spatial.engine {
+                    self.engine_retry = None;
+                } else {
+                    match self.try_migrate_spatial_engine(new_config.spatial_engine) {
+                        Ok(()) => migrated_engine = true,
+                        Err(block) => {
+                            engine_notice = Some(
+                                self.defer_engine_migration(new_config.spatial_engine, &block),
+                            );
+                        }
                     }
                 }
                 if new_config.ocean.reefs != self.config.ocean.reefs
@@ -427,7 +245,16 @@ impl Tide {
                 if self.backend_name == "udev" {
                     crate::export_env_change(env_change);
                 }
-                self.config = new_config;
+                self.replace_config(new_config);
+                #[cfg(feature = "screencast")]
+                {
+                    crate::screencast::set_configured_max_fps(self.config.screencast.max_fps);
+                    crate::screencast::set_capture_exclusions(
+                        self.config.has_layer_capture_exclusions(),
+                    );
+                    crate::screencast::set_dmabuf_enabled(self.config.screencast.dmabuf);
+                }
+                self.frame_cap_reload();
                 if !self.config.tabs.frost {
                     self.clear_tab_frost();
                 }
@@ -440,6 +267,7 @@ impl Tide {
                 if outputs_changed {
                     warnings.extend(self.apply_output_blocks_live());
                 }
+                self.refresh_lid_outputs();
                 warnings.extend(
                     self.render
                         .gpu
@@ -447,12 +275,16 @@ impl Tide {
                         .retain_definitions(&self.config.shader_definitions),
                 );
                 self.input.rescue_keybinds_active = false;
-                self.input.helper_keys_down.clear();
+                self.clear_key_tracking();
+                // A held pointer bind carries the old binds' actions.
+                self.cancel_pointer_bind();
+                // Wave binds may now name, or take, an app's shortcut.
+                self.refresh_global_shortcuts();
                 // A live `workspace_count` change should show up in the
                 // ext-workspace-v1/IPC workspace listing immediately, same
                 // as everything else hot-reloadable. Cheap no-op diff when
                 // nothing actually changed.
-                self.refresh_ext_workspaces();
+                self.reset_workspace_names_and_refresh();
                 if self.spatial.engine.ownership() == crate::config::SpatialOwnership::Ocean {
                     if self.config.ocean.zoom_enabled {
                         self.spatial
@@ -679,15 +511,10 @@ impl Tide {
                 // message) instead of the persistent warning panel, which is
                 // reserved for footguns and would otherwise sit on screen
                 // until a further clean reload.
-                let migration_toast = if migrated_engine {
-                    let message = format!(
-                        "Migrated live windows to the {} engine",
-                        match self.spatial.engine {
-                            crate::config::SpatialEngine::Classic => "classic",
-                            crate::config::SpatialEngine::Scroll => "scroll",
-                            crate::config::SpatialEngine::Ocean => "ocean",
-                        }
-                    );
+                let migration_toast = if let Some(message) = migrated_engine
+                    .then(|| self.engine_migrated_message())
+                    .or(engine_notice)
+                {
                     Toast::new(&message, ToastKind::Info, ui_theme, toast_output_width)
                 } else {
                     (self.config.show_config_reload_toast && warnings.is_empty())
@@ -717,9 +544,11 @@ impl Tide {
                 if !diff.is_empty() || had_error_overlay || !warnings.is_empty() {
                     self.request_redraw();
                 }
+                Ok(())
             }
             Err(err) => {
                 tracing::warn!(%err, "Failed to reload config, keeping the previous one");
+                self.config_debounce.reload = previous_reload_stamp;
                 // "Config error {err}" (no colon) rather than "Config
                 // error: {err}" -- err already starts with "in file ... at
                 // line N: ...", matching Hyprland's own on-screen config
@@ -738,11 +567,14 @@ impl Tide {
                 self.toast = None;
                 self.retile();
                 self.request_redraw();
+                Err(ConfigError::parse(&err))
             }
-        }
+        };
+        self.config_error = outcome.clone().err();
         // Emit on both success and failure: a bar may want to refresh
         // config-derived state either way, and a reload that failed
         // still left the previously-applied config in place.
         self.emit_ipc_event(crate::ipc::IpcEvent::ConfigReloaded);
+        outcome
     }
 }

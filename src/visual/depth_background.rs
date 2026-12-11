@@ -1,5 +1,6 @@
 //! One artwork source/timeline for every deep window. File IO and decoding
-//! stay on a worker; only one requested frame can be in flight. Smithay's
+//! stay on one long-lived worker thread (so its malloc arena is reused, not
+//! rebuilt per asset); only one requested frame can be in flight. Smithay's
 //! memory buffer caches imports by renderer context, including multiple GPUs.
 
 use std::{
@@ -8,10 +9,7 @@ use std::{
     io::{Cursor, Read},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
-    },
+    sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
 
@@ -36,35 +34,25 @@ use smithay::{
     },
 };
 
+use super::depth_decoder::{DecodeRequest, Decoder, FrameResult};
 use crate::config::DepthBackgroundFit;
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 const MIN_DELAY: Duration = Duration::from_millis(20);
 
-struct DecodedFrame {
-    size: (i32, i32),
-    pixels: Vec<u8>,
-    delay: Option<Duration>,
-    opaque: bool,
-}
-
-struct Worker {
-    requests: mpsc::SyncSender<()>,
-    results: mpsc::Receiver<Result<DecodedFrame, String>>,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
-    }
+pub(super) struct DecodedFrame {
+    pub(super) size: (i32, i32),
+    pub(super) pixels: Vec<u8>,
+    pub(super) delay: Option<Duration>,
+    pub(super) opaque: bool,
 }
 
 pub struct DepthBackground {
     wake: Ping,
     path: Option<PathBuf>,
-    worker: Option<Worker>,
+    decoder: Option<Decoder>,
+    results: Option<mpsc::Receiver<FrameResult>>,
     buffer: Option<MemoryRenderBuffer>,
     size: (i32, i32),
     delay: Option<Duration>,
@@ -75,9 +63,6 @@ pub struct DepthBackground {
     imported_contexts: HashSet<ContextId<GlesTexture>>,
     presented_frames: u64,
     error: Option<String>,
-    /// Survives asset resets: a slow cancelled decode must finish before a
-    /// replacement can allocate its decoder state. Queued stale jobs exit.
-    decode_gate: Arc<Mutex<()>>,
 }
 
 impl DepthBackground {
@@ -85,7 +70,8 @@ impl DepthBackground {
         Self {
             wake,
             path: None,
-            worker: None,
+            decoder: None,
+            results: None,
             buffer: None,
             size: (0, 0),
             delay: None,
@@ -96,17 +82,19 @@ impl DepthBackground {
             imported_contexts: HashSet::new(),
             presented_frames: 0,
             error: None,
-            decode_gate: Arc::new(Mutex::new(())),
         }
     }
 
     /// Reload invalidates even a same-path asset (file-watch edits/recovery).
-    /// Dropping both channels cancels an old decoder without joining on the
-    /// compositor thread. At most its already-started decode can finish.
+    /// Dropping the receiver discards an in-flight result; the decoder thread
+    /// is kept for the next asset and is told to drop any animation state.
     pub fn reset(&mut self) {
-        let gate = self.decode_gate.clone();
-        *self = Self::new(self.wake.clone());
-        self.decode_gate = gate;
+        let mut cleared = Self::new(self.wake.clone());
+        cleared.decoder = self.decoder.take();
+        *self = cleared;
+        if let Some(decoder) = &self.decoder {
+            decoder.submit(DecodeRequest::Cancel);
+        }
     }
 
     pub fn configure(&mut self, path: Option<&Path>, visible: bool, now: Instant) {
@@ -123,80 +111,43 @@ impl DepthBackground {
                 None
             };
         }
-        if visible && self.worker.is_none() && self.buffer.is_none() {
-            if let Some(path) = &self.path {
-                let (requests, commands) = mpsc::sync_channel(1);
-                let (results, frames) = mpsc::sync_channel(1);
-                let path = path.clone();
-                let wake = self.wake.clone();
-                let gate = self.decode_gate.clone();
-                let cancelled = Arc::new(AtomicBool::new(false));
-                let worker_cancelled = cancelled.clone();
-                match std::thread::Builder::new()
-                    .name("depth-artwork".into())
-                    .spawn(move || {
-                        if worker_cancelled.load(Ordering::Acquire) {
-                            return;
-                        }
-                        // This mutex is only acquired by workers, never by
-                        // the compositor. It bounds heavy decode memory even
-                        // across rapid IPC reselections/config watcher reloads.
-                        let _decode = gate.lock().unwrap_or_else(|error| error.into_inner());
-                        if worker_cancelled.load(Ordering::Acquire) {
-                            return;
-                        }
-                        let mut source = match Source::open(&path) {
-                            Ok(source) => source,
-                            Err(error) => {
-                                let _ = results.send(Err(error));
-                                wake.ping();
-                                return;
-                            }
-                        };
-                        loop {
-                            if worker_cancelled.load(Ordering::Acquire) {
-                                break;
-                            }
-                            let frame = source.next();
-                            let done = frame.as_ref().map_or(true, |frame| frame.delay.is_none());
-                            if results.send(frame).is_err() {
-                                break;
-                            }
-                            wake.ping();
-                            if done || commands.recv().is_err() {
-                                break;
-                            }
-                        }
-                    }) {
-                    Ok(_) => {
-                        self.worker = Some(Worker {
-                            requests,
-                            results: frames,
-                            cancelled,
-                        });
-                        self.waiting = true;
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "Cannot start depth artwork decoder");
-                        self.error = Some(error.to_string());
-                        // Keep a disconnected worker to avoid frame-rate retries.
-                        self.worker = Some(Worker {
-                            requests,
-                            results: frames,
-                            cancelled,
-                        });
-                    }
+        if visible && self.results.is_none() && self.buffer.is_none() && self.error.is_none() {
+            self.open();
+        }
+    }
+
+    fn open(&mut self) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        if self.decoder.is_none() {
+            match Decoder::spawn(self.wake.clone()) {
+                Ok(decoder) => self.decoder = Some(decoder),
+                Err(error) => {
+                    tracing::warn!(%error, "Cannot start depth artwork decoder");
+                    // Keep the error so a missing thread is not retried every frame.
+                    self.error = Some(error.to_string());
+                    return;
                 }
             }
         }
+        let (results, frames) = mpsc::sync_channel(1);
+        self.waiting = self
+            .decoder
+            .as_ref()
+            .is_some_and(|decoder| decoder.submit(DecodeRequest::Open { path, results }));
+        if !self.waiting {
+            self.error = Some("depth artwork decoder stopped".into());
+        }
+        self.results = Some(frames);
     }
 
     /// Called by the decoder wakeup or one shared GIF deadline, never per window.
     pub fn poll(&mut self, now: Instant) -> bool {
         let result = self
-            .worker
+            .results
             .as_ref()
-            .and_then(|worker| worker.results.try_recv().ok());
+            .and_then(|frames| frames.try_recv().ok());
         let mut changed = false;
         if let Some(result) = result {
             self.waiting = false;
@@ -247,8 +198,8 @@ impl DepthBackground {
         }
         if self.visible && !self.waiting && self.deadline.is_some_and(|due| now >= due) {
             self.deadline = None;
-            if let Some(worker) = &self.worker {
-                self.waiting = worker.requests.try_send(()).is_ok();
+            if let Some(decoder) = &self.decoder {
+                self.waiting = decoder.submit(DecodeRequest::Next);
             }
         }
         changed
@@ -353,7 +304,7 @@ fn check_size((width, height): (u32, u32)) -> Result<(), String> {
     }
 }
 
-enum Source {
+pub(super) enum Source {
     Static(Option<image::RgbaImage>),
     Gif {
         bytes: Arc<[u8]>,
@@ -363,7 +314,7 @@ enum Source {
 }
 
 impl Source {
-    fn open(path: &Path) -> Result<Self, String> {
+    pub(super) fn open(path: &Path) -> Result<Self, String> {
         // A FIFO/device selected accidentally must not strand a decoder.
         let file = OpenOptions::new()
             .read(true)
@@ -381,9 +332,10 @@ impl Source {
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Err("depth artwork file grew beyond 64 MiB".into());
         }
-        let bytes: Arc<[u8]> = bytes.into();
         let format = image::guess_format(&bytes).map_err(|e| e.to_string())?;
         if format == image::ImageFormat::Gif {
+            // A GIF keeps its encoded bytes to loop; a still does not.
+            let bytes: Arc<[u8]> = bytes.into();
             let frames = gif_frames(bytes.clone())?;
             Ok(Self::Gif {
                 bytes,
@@ -400,7 +352,7 @@ impl Source {
         }
     }
 
-    fn next(&mut self) -> Result<DecodedFrame, String> {
+    pub(super) fn next(&mut self) -> Result<DecodedFrame, String> {
         let (pixels, delay) = match self {
             Self::Static(image) => (image.take().ok_or("static artwork already decoded")?, None),
             Self::Gif {
@@ -742,7 +694,7 @@ mod tests {
         let mut background = DepthBackground::new(wake);
         let now = Instant::now();
         background.configure(Some(&path), false, now);
-        assert!(background.worker.is_none(), "hidden asset must not load");
+        assert!(background.decoder.is_none(), "hidden asset must not load");
         background.configure(Some(&path), true, now);
         receive(&mut background);
         assert_eq!(background.presented_frames, 1);
@@ -762,7 +714,7 @@ mod tests {
         assert_eq!(background.presented_frames, 2);
         background.reset();
         assert!(background.buffer.is_none());
-        assert!(background.worker.is_none());
+        assert!(background.results.is_none());
     }
 
     #[test]
@@ -795,27 +747,24 @@ mod tests {
     }
 
     #[test]
-    fn rapid_reselection_cancels_queued_decoders_without_blocking_the_compositor() {
+    fn rapid_reselection_reuses_the_decoder_and_presents_the_latest_asset() {
         let fixture = Fixture::new();
         let path = fixture.png();
         let (wake, _source) = smithay::reexports::calloop::ping::make_ping().unwrap();
         let mut background = DepthBackground::new(wake);
-        let gate = background.decode_gate.clone();
-        // Simulate one previous slow decode while selections keep arriving.
-        let slow_decode = gate.lock().unwrap();
-        let mut cancelled = Vec::new();
+        let missing = fixture.0.join("missing.png");
+        background.configure(Some(&missing), true, Instant::now());
+        let pending = background.decoder.as_ref().unwrap().pending.clone();
         for _ in 0..12 {
             background.reset();
-            assert!(Arc::ptr_eq(&gate, &background.decode_gate));
-            background.configure(Some(&path), true, Instant::now());
-            cancelled.push(background.worker.as_ref().unwrap().cancelled.clone());
+            background.configure(Some(&missing), true, Instant::now());
+            assert!(Arc::ptr_eq(
+                &pending,
+                &background.decoder.as_ref().unwrap().pending
+            ));
         }
-        assert!(cancelled[..11]
-            .iter()
-            .all(|flag| flag.load(Ordering::Acquire)));
-        assert!(!cancelled[11].load(Ordering::Acquire));
+        background.configure(Some(&path), true, Instant::now());
         assert!(background.buffer.is_none());
-        drop(slow_decode);
         receive(&mut background);
         assert_eq!(background.presented_frames, 1);
         assert!(background.buffer.is_some());

@@ -871,8 +871,8 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
         &[
             assign("shared_canvas", "true"),
             assign("freeform_windows", "false"),
+            assign("placement", "reef"),
             assign("smart_tiling", "false"),
-            assign("smart_tiling_snap_distance", "128"),
             assign("smart_tiling_preserve_size", "false"),
             assign("canvas_pan_button", "middle"),
             assign("canvas_pan_requires_modifier", "true"),
@@ -894,8 +894,8 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
     );
     assert!(ocean.shared_canvas);
     assert!(!ocean.freeform_windows);
+    assert!(!ocean.places_beside());
     assert!(!ocean.smart_tiling);
-    assert_eq!(ocean.smart_tiling_snap_distance, 128);
     assert!(!ocean.smart_tiling_preserve_size);
     assert_eq!(ocean.canvas_pan_button, OceanPanButton::Middle);
     assert!(ocean.canvas_pan_requires_modifier);
@@ -939,7 +939,6 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
     apply_ocean_block(
         &mut ocean,
         &[
-            assign("smart_tiling_snap_distance", "0"),
             assign("camera_step", "8192"),
             assign("canvas_grid_size", "32"),
             assign("camera_animation_ms", "5000"),
@@ -951,7 +950,6 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
             assign("zoom_step", "3"),
         ],
     );
-    assert_eq!(ocean.smart_tiling_snap_distance, 0);
     assert_eq!(ocean.camera_step, 8192);
     assert_eq!(ocean.canvas_grid_size, 32);
     assert_eq!(ocean.camera_animation_ms, 5_000);
@@ -967,7 +965,6 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
         &mut ocean,
         &[
             assign("shared_canvas", "maybe"),
-            assign("smart_tiling_snap_distance", "513"),
             assign("canvas_pan_button", "thumb"),
             assign("camera_step", "31"),
             assign("min_zoom", "0.04"),
@@ -981,7 +978,16 @@ fn ocean_block_lowers_every_top_level_key_clamping_and_rejecting() {
             assign("bogus", "1"),
         ],
     );
-    assert_eq!(ocean, OceanConfig::default());
+    // Zoom limits are clamped into the hard 0.05..8 range; everything else
+    // out of range is rejected and keeps its default.
+    assert_eq!(
+        ocean,
+        OceanConfig {
+            min_zoom: 0.05,
+            max_zoom: 8.0,
+            ..OceanConfig::default()
+        }
+    );
 }
 
 #[test]
@@ -1221,4 +1227,16 @@ fn scroll_preset_lists_sort_dedup_and_reject_bad_lists() {
         )],
     );
     assert_eq!(scroll.preset_widths.as_slice().len(), 16);
+}
+
+#[test]
+fn ocean_placement_defaults_to_beside_and_ignores_unknown_values() {
+    let mut ocean = OceanConfig::default();
+    assert!(ocean.places_beside());
+    apply_ocean_block(&mut ocean, &[assign("placement", "reef")]);
+    assert!(!ocean.places_beside());
+    apply_ocean_block(&mut ocean, &[assign("placement", "nowhere")]);
+    assert!(!ocean.places_beside());
+    apply_ocean_block(&mut ocean, &[assign("placement", "beside")]);
+    assert!(ocean.places_beside());
 }

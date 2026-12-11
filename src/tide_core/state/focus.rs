@@ -24,13 +24,13 @@ use smithay::{
     wayland::{
         compositor::{get_parent, with_states},
         fractional_scale::with_fractional_scale,
-        pointer_constraints::with_pointer_constraint,
         shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer},
     },
 };
 
 use crate::config::{Direction, TrackLayout};
 
+use super::fractional_scale::FractionalScaleBound;
 use super::{
     client_scale_for_view_scale, directional_score, is_window, surface_origin,
     surface_origin_for_view, ClientState, CompositorGesture, FocusOrigin, KeyboardFocusTarget,
@@ -66,12 +66,6 @@ type PointerToplevel = (Size<i32, Logical>, bool, bool);
 /// The origin and scale a window is drawn at, for mapping a point into it.
 type ViewTransform = (Point<f64, Logical>, f64);
 
-/// Marks an xwayland-satellite surface that bound `wp_fractional_scale`.
-/// Smithay keeps that private, and placement pre-fills a preferred scale on
-/// every window, so without the mark the first scale satellite hears looks
-/// like no change.
-struct FractionalScaleBound;
-
 /// Focus authority, key and bind state, pointer grabs and gestures, cursor
 /// and input devices (plan step 8e). `reconcile_keyboard_focus` stays the
 /// only writer of seat keyboard focus.
@@ -83,9 +77,13 @@ pub(crate) struct InputState {
     /// Explicit/first-map OnDemand layer focus. Unlike Exclusive layers it
     /// is not globally preemptive; a later window/empty click clears it.
     pub(super) on_demand_layer_focus: Option<WlSurface>,
+    /// An Exclusive layer that stepped aside for a window the overview
+    /// picked. It gets the keyboard back only by being focused again (a
+    /// click, a new map) or when a different Exclusive layer appears.
+    pub(super) yielded_exclusive: Option<WlSurface>,
     /// Last target applied to both wl_keyboard focus and XDG Activated.
     /// Every mutation goes through `reconcile_keyboard_focus`.
-    pub(super) keyboard_focus: KeyboardFocusTarget,
+    pub(crate) keyboard_focus: KeyboardFocusTarget,
     /// Most-recently-focused-first order of every window that has ever
     /// held keyboard focus, updated from `reconcile_keyboard_focus`'s own
     /// activation-change block (except while `cycling_focus` is set, see
@@ -121,12 +119,18 @@ pub(crate) struct InputState {
     /// `exit-mode` bind clears it, matching sway/Hyprland's own "mode"
     /// behavior.
     pub active_mode: Option<String>,
-    /// Emergency table is separate from Waves and starts only after the
-    /// deliberate Ctrl+Alt+Escape rescue chord. A successful config reload
-    /// clears it. Ordinary non-XKB helper keys held for arbitrary chords are
-    /// tracked here so their press/release never leaks into clients.
+    /// Emergency table is separate from Waves and starts only after the deliberate Ctrl+Alt+Escape
+    /// rescue chord. A successful config reload clears it. Ordinary non-XKB helper keys held for
+    /// arbitrary chords are tracked here so their press/release never leaks into clients.
     pub(crate) rescue_keybinds_active: bool,
     pub(crate) helper_keys_down: HashSet<Keysym>,
+    pub(crate) hold: crate::tide_core::input::HoldRuntime,
+    /// Cooldowns, armed `:release` binds and the repeating key (see `input/key_flags.rs`).
+    pub(crate) key_flags: crate::tide_core::input::KeyFlagRuntime,
+    /// The held pointer-button bind, if any (see `input/pointer_bind.rs`).
+    pub(crate) pointer_bind: crate::tide_core::input::PointerBindRuntime,
+    /// Device and keycode pairs whose press was consumed before XKB.
+    pub(super) dpms_wake_keys: HashSet<(String, smithay::input::keyboard::Keycode)>,
     /// Last XKB layout group + layout names announced over IPC, so
     /// `layout-changed` fires only on an actual change (the `grp:` xkb
     /// option changes the group inside `keyboard.input`, where no action
@@ -145,6 +149,11 @@ pub(crate) struct InputState {
     /// Active compositor-consumed touchpad gesture. `None` means gesture
     /// events continue through the ordinary client protocol path.
     pub(crate) compositor_gesture: Option<CompositorGesture>,
+    /// Ocean canvas navigation in flight: scroll pans, edge pans, drag origin.
+    pub(crate) ocean_nav: crate::state::ocean_nav::OceanNavState,
+    /// A touchpad gesture began while the region drag ran and was kept from
+    /// clients; its update and end must not reach one that never saw it begin.
+    pub(crate) gesture_swallowed: bool,
     /// Mouse presses consumed by compositor-owned modal UI whose matching
     /// release must not be delivered to a client after that UI closes and
     /// pointer focus is restored. Entries are button codes, not device-
@@ -233,38 +242,6 @@ pub(crate) struct InputState {
 }
 
 impl Tide {
-    /// Finds the topmost surface under `pos`, checking the same manually
-    /// interleaved order used by `desktop_render_elements`: fullscreen,
-    /// Overlay/Top, regular windows, then Bottom/Background.
-    /// Walk up through `surface`'s parent chain and return the first
-    /// ancestor (including `surface` itself) that has a pointer constraint
-    /// registered for `pointer`. Constraints are typically created on the
-    /// xdg-toplevel's main surface, but `surface_under` may return a
-    /// subsurface of that toplevel (a popup, a sub-surface the client uses
-    /// for its own cursor, etc.) -- this resolves the disconnect.
-    ///
-    /// Returns `None` if no constraint is found anywhere in the chain.
-    pub(crate) fn root_with_constraint(
-        &self,
-        surface: &WlSurface,
-        pointer: &PointerHandle<Tide>,
-    ) -> Option<WlSurface> {
-        let mut current = Some(surface.clone());
-        while let Some(s) = current.clone() {
-            let mut found: Option<WlSurface> = None;
-            with_pointer_constraint(&s, pointer, |c| {
-                if c.is_some() {
-                    found = Some(s.clone());
-                }
-            });
-            if let Some(root) = found {
-                return Some(root);
-            }
-            current = get_parent(&s);
-        }
-        None
-    }
-
     /// Walk up through `surface`'s parent chain and return its root
     /// (the topmost ancestor with no parent). Used to compare two surfaces
     /// for "same window" without caring whether either is a subsurface.
@@ -278,6 +255,9 @@ impl Tide {
         }
     }
 
+    /// Finds the topmost surface under `pos`, checking the same manually
+    /// interleaved order used by `desktop_render_elements`: fullscreen,
+    /// Overlay/Top, regular windows, then Bottom/Background.
     pub fn surface_under(
         &self,
         pos: Point<f64, Logical>,
@@ -317,11 +297,10 @@ impl Tide {
                             .find_map(|placement| self.surface_under_placement(&placement, pos))
                     })
                 } else {
-                    // `Space::element_under` already returns the surface
+                    // `tiled_element_under` already returns the surface
                     // render location (`map location - geometry().loc`), so
                     // this branch needs no geometry correction.
-                    self.space
-                        .element_under(pos)
+                    self.tiled_element_under(pos)
                         .and_then(|(window, location)| {
                             window
                                 .surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)
@@ -348,8 +327,7 @@ impl Tide {
     ) -> Option<(Window, Point<i32, Logical>)> {
         if self.spatial.hit_tests_through_space() {
             return self
-                .space
-                .element_under(pos)
+                .tiled_element_under(pos)
                 .map(|(window, location)| (window.clone(), location));
         }
         let output = self.output_for_point(pos)?;
@@ -375,7 +353,7 @@ impl Tide {
     /// coordinates, with the origin and scale the window is drawn at
     /// (`None` while a Scroll resize stretches it). `None` when `pos` misses
     /// the window and its popups.
-    pub(super) fn placement_local_point(
+    pub(crate) fn placement_local_point(
         &self,
         placement: &crate::placement::PlacedWindow,
         pos: Point<f64, Logical>,
@@ -647,6 +625,7 @@ impl Tide {
     /// or click. Exclusive priority itself is derived globally; only an
     /// OnDemand target must be remembered as explicit intent.
     pub(crate) fn focus_layer(&mut self, surface: WlSurface, serial: smithay::utils::Serial) {
+        self.input.yielded_exclusive = None;
         if self.layer_keyboard_interactivity(&surface) == Some(KeyboardInteractivity::OnDemand) {
             self.input.on_demand_layer_focus = Some(surface);
         }
@@ -686,7 +665,7 @@ impl Tide {
                 .map(KeyboardFocusTarget::Lock)
                 .unwrap_or(KeyboardFocusTarget::None)
         } else {
-            self.exclusive_layer()
+            self.exclusive_layer_in_charge()
                 .map(|layer| KeyboardFocusTarget::Layer(layer.wl_surface().clone()))
                 .or_else(|| {
                     self.input
@@ -702,6 +681,7 @@ impl Tide {
                 })
                 .unwrap_or(KeyboardFocusTarget::None)
         };
+        let resolved = self.overview_takes_keyboard(resolved);
 
         self.release_popup_grab_if_focus_leaves(&resolved);
 
@@ -766,23 +746,12 @@ impl Tide {
                 activation_changed |= self.set_window_activated(&surface, true);
                 self.refresh_wlr_toplevel_state(&surface);
                 self.note_depth_attention(&surface);
-                if self.urgent.remove(&surface) {
-                    if let Some(depth) = self.render.windows.window_depths.get_mut(&surface) {
-                        depth.visual_changed();
-                    }
-                    // Mirrors `mark_urgent`'s own refresh on the way in --
-                    // a rule keyed on `urgent = true` must stop applying
-                    // the moment urgency clears, not linger until reload.
-                    self.refresh_window_opacity_and_glass_for(&surface);
-                    self.emit_ipc_event(crate::ipc::IpcEvent::UrgentChanged {
-                        surface: surface.clone(),
-                        urgent: false,
-                    });
-                }
+                self.clear_urgent(&surface);
                 self.input.focus_recent.retain(|s| s != &surface);
                 self.input.focus_recent.insert(0, surface.clone());
                 if !self.input.cycling_focus {
                     self.input.focus_history.retain(|s| s != &surface);
+                    super::focus_stamp::note(&surface, self.start_time.elapsed());
                     self.input.focus_history.insert(0, surface);
                 }
             }
@@ -794,6 +763,7 @@ impl Tide {
             self.emit_ipc_event(crate::ipc::IpcEvent::FocusChanged {
                 surface: new_window_for_event,
             });
+            self.note_monitor_visit();
             self.physics.buoyancy_dirty = true;
         }
 
@@ -1542,68 +1512,13 @@ impl Tide {
         }
     }
 
-    /// Pushes `output`'s fractional scale to every surface in `window`'s
-    /// tree that bound wp_fractional_scale. Cheap to call from placement
-    /// paths: Smithay only emits the protocol event when the value
-    /// actually changes.
-    pub(crate) fn set_window_fractional_scale(&self, window: &Window, output: &Output) {
-        let scale = output.current_scale().fractional_scale();
-        let mut changed = false;
-        window.with_surfaces(|_, states| {
-            with_fractional_scale(states, |fractional| {
-                changed |= fractional.preferred_scale() != Some(scale);
-                fractional.set_preferred_scale(scale);
-            });
-        });
-        // xwayland-satellite under a still pointer must be entered again to
-        // see the new scale (see `PointerContents::preferred_scale`).
-        if changed
-            && window
-                .toplevel()
-                .is_some_and(|toplevel| self.is_xwayland_surface(toplevel.wl_surface()))
-        {
-            self.queue_pointer_focus_refresh();
-        }
-    }
-
-    /// `surface`, under `root`, bound `wp_fractional_scale` and got its first
-    /// preferred scale. A pointer already on `root` entered while
-    /// xwayland-satellite still had its default scale, so enter it again.
-    pub(crate) fn fractional_scale_bound(&self, surface: &WlSurface, root: &WlSurface) {
-        if !self.is_xwayland_surface(surface) {
-            return;
-        }
-        smithay::wayland::compositor::with_states(surface, |states| {
-            states.data_map.insert_if_missing(|| FractionalScaleBound);
-        });
-        let pointer_root = self
-            .seat
-            .get_pointer()
-            .and_then(|pointer| pointer.current_focus())
-            .and_then(|focus| self.surface_root(&focus));
-        if pointer_root.as_ref() == Some(root) {
-            self.queue_pointer_focus_refresh();
-        }
-    }
-
-    /// Same as `set_window_fractional_scale` for a layer-shell surface.
-    pub(crate) fn set_layer_fractional_scale(
-        &self,
-        layer: &desktop::LayerSurface,
-        output: &Output,
-    ) {
-        let scale = output.current_scale().fractional_scale();
-        layer.with_surfaces(|_, states| {
-            with_fractional_scale(states, |fractional| {
-                fractional.set_preferred_scale(scale);
-            });
-        });
-    }
-
-    /// Refreshes mapped layer surfaces after their output's live scale changes.
-    pub(crate) fn refresh_layer_fractional_scales(&self, output: &Output) {
-        for layer in layer_map_for_output(output).layers() {
-            self.set_layer_fractional_scale(layer, output);
+    /// `refocus_after_hide` for `surface`, which just left the view of
+    /// `output_name`, but only when it held keyboard focus. Moving a window
+    /// the user is not on (a scoped action, `on app=x: move-to-workspace:3`)
+    /// must not take focus from wherever the user is.
+    pub(super) fn refocus_after_moving_away(&mut self, surface: &WlSurface, output_name: &str) {
+        if self.focused_window_surface().as_ref() == Some(surface) {
+            self.refocus_after_hide(output_name);
         }
     }
 
@@ -1857,7 +1772,7 @@ impl Tide {
     /// ownership (Classic and Scroll); `None` in Ocean or for an unowned
     /// surface. A parked group member isn't in any tree under its own
     /// surface, so the group's slot answers for it.
-    fn workspace_owner(&self, surface: &WlSurface) -> Option<(String, u32)> {
+    pub(super) fn workspace_owner(&self, surface: &WlSurface) -> Option<(String, u32)> {
         if self.spatial.engine.ownership() != crate::config::SpatialOwnership::Workspaces {
             return None;
         }
@@ -1881,7 +1796,7 @@ impl Tide {
     /// Pinned windows follow the view and are never hidden. Scroll keeps
     /// windows of other workspaces mapped in `Space`, so being mapped does
     /// not mean being visible.
-    fn on_hidden_workspace(&self, surface: &WlSurface) -> bool {
+    pub(crate) fn on_hidden_workspace(&self, surface: &WlSurface) -> bool {
         self.workspace_owner(surface)
             .is_some_and(|(output_name, workspace)| {
                 self.spatial
@@ -1957,14 +1872,10 @@ impl Tide {
                         self.config.bsp_split_bias,
                     ),
                 ) {
+                    // A window that is already fully on screen stays put;
+                    // only a clipped or hidden one moves the camera.
                     if !self.spatial.ocean.is_screen_pinned(&target) {
-                        self.spatial.ocean.center_on_rect(
-                            &output.name(),
-                            viewport,
-                            rect,
-                            Duration::from_millis(self.config.ocean.camera_animation_ms),
-                            self.config.ocean.camera_sway,
-                        );
+                        self.ocean_reveal_rect(&output.name(), viewport, rect);
                     }
                 }
             }
@@ -2184,6 +2095,7 @@ impl Tide {
         if self.monitor_action_blocked() {
             return;
         }
+        self.note_monitor_visit();
         let Some(geometry) = self.space.output_geometry(output) else {
             return;
         };
@@ -2230,6 +2142,7 @@ impl Tide {
             self.focus_window(None, SERIAL_COUNTER.next_serial());
         }
         self.warp_pointer_to_monitor(output);
+        self.note_monitor_visit();
     }
 
     pub(super) fn monitor_action_blocked(&self) -> bool {
@@ -2316,8 +2229,7 @@ impl Tide {
             let Some(viewport) = self.space.output_geometry(&output).map(|geo| geo.size) else {
                 return;
             };
-            let Some((next, target_rect, already_visible)) =
-                self.ocean_focus_target(&focused, &output, direction)
+            let Some((next, target_rect)) = self.ocean_focus_target(&focused, &output, direction)
             else {
                 return;
             };
@@ -2325,15 +2237,10 @@ impl Tide {
                 return;
             };
 
-            if !already_visible {
-                self.spatial.ocean.center_on_rect(
-                    &output.name(),
-                    viewport,
-                    target_rect,
-                    Duration::from_millis(self.config.ocean.camera_animation_ms),
-                    self.config.ocean.camera_sway,
-                );
-                self.request_redraw();
+            // Only a window that is not fully on screen moves the camera:
+            // a partly clipped one scrolls into view, a hidden one is centred.
+            if !self.spatial.ocean.is_screen_pinned(&next_surface) {
+                self.ocean_reveal_rect(&output.name(), viewport, target_rect);
             }
             if !self.spatial_is_tiled(&next_surface) {
                 self.space.raise_element(&next, false);
@@ -2427,7 +2334,7 @@ impl Tide {
             return;
         }
         if self.spatial.engine.projection() == Some(crate::config::WorkspaceProjection::Scroll) {
-            let moved = match self.scroll_axis_step(direction) {
+            let moved = match self.scroll_axis_step(&focused, direction) {
                 // A page's windows sit along the strip; nothing to swap across.
                 (true, step) if self.config.scroll.pages => self
                     .spatial

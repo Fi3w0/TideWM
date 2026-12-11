@@ -10,10 +10,7 @@ use smithay::{
     },
     desktop::Window,
     output::Output,
-    reexports::{
-        calloop::timer::{TimeoutAction, Timer},
-        wayland_server::protocol::wl_surface::WlSurface,
-    },
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER},
 };
 
@@ -194,63 +191,6 @@ impl Tide {
         self.request_redraw();
     }
 
-    /// One decoder wakeup/deadline for the entire artwork, regardless of window count.
-    pub(super) fn poll_depth_background(&mut self) {
-        let image = self.depth_active()
-            && self.config.depth.effective_look() == crate::config::DepthLook::Image;
-        let path = image
-            .then(|| self.config.depth.background.clone())
-            .flatten();
-        let visible = path.is_some()
-            && self.render.motion.depth_background.can_present()
-            && matches!(self.session_lock, SessionLock::Unlocked)
-            && self.space.outputs().any(|output| {
-                if !self.wlr_output_power_management_state.is_on(output) {
-                    return false;
-                }
-                let Some(view) = self.space.output_geometry(output) else {
-                    return false;
-                };
-                self.render_placements(output).is_some_and(|placements| {
-                    placements.iter().any(|p| {
-                        p.replacement_eligible()
-                            && p.rect.overlaps(view)
-                            && p.surface().is_some_and(|s| self.depth_asleep(s))
-                    })
-                })
-            });
-        let now = Instant::now();
-        let old_status = self.render.motion.depth_background.status();
-        self.render
-            .motion
-            .depth_background
-            .configure(path.as_deref(), visible, now);
-        if self.render.motion.depth_background.poll(now) {
-            self.request_redraw();
-        }
-        if self.render.motion.depth_background.status() != old_status {
-            self.emit_ipc_event(crate::ipc::IpcEvent::DepthBackgroundChanged);
-        }
-        let deadline = self.render.motion.depth_background.deadline();
-        if deadline != self.render.motion.depth_background_deadline {
-            if let Some(token) = self.render.motion.depth_background_timer.take() {
-                self.loop_handle.remove(token);
-            }
-            self.render.motion.depth_background_deadline = deadline;
-            if let Some(deadline) = deadline {
-                self.render.motion.depth_background_timer = self
-                    .loop_handle
-                    .insert_source(Timer::from_deadline(deadline), |_, _, state| {
-                        state.render.motion.depth_background_timer = None;
-                        state.render.motion.depth_background_deadline = None;
-                        state.poll_depth_background();
-                        TimeoutAction::Drop
-                    })
-                    .ok();
-            }
-        }
-    }
-
     /// Builds the Depth look of every sleeping window on one output. Each
     /// window's elements sit in its own stacking slot, above its surface and
     /// below its border. The returned surface list holds the windows whose
@@ -288,7 +228,7 @@ impl Tide {
                     visual.offset.x.round() as i32,
                     visual.offset.y.round() as i32,
                 ));
-                rect.size = visual.rounded_size_or(placement.window.geometry().size);
+                rect.size = placement.frame_size(visual.size);
                 rect.overlaps(output_geo).then(|| {
                     (
                         surface,

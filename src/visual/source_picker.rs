@@ -5,229 +5,549 @@
 //! the only value crossing that boundary.
 //!
 //! The panel is CPU-composited (same technique as `toast.rs`): one
-//! in-memory BGRA buffer rebuilt on state changes, rounded and bordered
-//! to match the rest of the water identity. Layout and interaction follow
-//! the KDE portal picker's shape: a header with a hint, one row per
-//! source with an icon, a hover highlight, click-to-share, arrow keys,
-//! Enter/Escape, and an explicit Cancel button. Pointer input is modal --
-//! clicks and motion are consumed here, never leaked to a client.
+//! in-memory buffer at the output's scale, rebuilt on state changes, over a
+//! soft shadow and a dim on every output. A header names the requesting
+//! app with its own icon, underline tabs split Screens from Windows when
+//! the request allows both, Screens shows the monitors as they sit on the
+//! desk and Windows a grid of cards, and an action bar holds the remember
+//! switch, Cancel and a Share button naming the choice. Live thumbnails
+//! and the cards' app icons are render elements of their own over the
+//! panel. Input is modal: clicks, motion and keys are consumed here, never
+//! leaked to a client. The compositor side (opening it, routing input,
+//! feeding thumbnails, the fade) lives in `screencast::picker`.
 
-use std::sync::mpsc;
+mod desk;
+mod draw;
+mod draw_content;
+mod geometry;
+mod glyphs;
+mod grid;
+pub(crate) mod icon;
+mod model;
+mod paint;
+mod region;
+mod shadow;
+mod tabs;
+mod thumb;
 
-use fontdue::Font;
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Instant,
+};
+
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::element::{
+    backend::renderer::{
+        element::{
             memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+            solid::{SolidColorBuffer, SolidColorRenderElement},
             Kind,
         },
-        renderer::gles::GlesRenderer,
+        gles::{GlesRenderer, GlesTexProgram},
     },
+    desktop::Window,
     input::keyboard::Keysym,
-    utils::{Logical, Rectangle, Transform},
+    utils::{Logical, Rectangle},
 };
 
 use crate::{
-    screencast::{ScreencastSource, SourceChoice},
-    state::Tide,
+    backend::udev::OutputRenderElements,
+    screencast::{chooser::MONITOR, PickResponse, ScreencastFrame, ScreencastSource, SourceChoice},
 };
+use geometry::{ItemKind, Layout, Rect, TabSpec};
+use icon::AppIcon;
+use model::{Key, Model, Outcome};
+use thumb::ScreenThumb;
 
-const MONITOR: u32 = 1;
-const WINDOW: u32 = 2;
-const VIRTUAL: u32 = 4;
-const PANEL_WIDTH: i32 = 720;
-const ROW_HEIGHT: i32 = 60;
-const PAD: i32 = 22;
-const HEADER_HEIGHT: i32 = 46;
-const FOOTER_HEIGHT: i32 = 52;
-const CORNER_RADIUS: i32 = 14;
+/// How dark the desktop gets behind the picker, on every output.
+const DIM: f32 = 0.55;
+const SUBTITLE: &str = "Pick a screen or a window. Nothing is shared until you press Share.";
+/// Longest app name the header and switch keep; drawing cuts it to fit.
+const MAX_NAME: usize = 256;
 
-/// Palette -- the rice's ink/cyan, in toast-style tuples.
-const BG: (u8, u8, u8, u8) = (10, 15, 20, 240);
-const TEXT: (u8, u8, u8) = (228, 237, 242);
-const DIM: (u8, u8, u8) = (107, 126, 138);
-const CYAN: (u8, u8, u8) = (140, 199, 220);
-const CYAN_TINT: (u8, u8, u8, u8) = (140, 199, 220, 42);
-const HOVER_TINT: (u8, u8, u8, u8) = (255, 255, 255, 18);
-const ALERT: (u8, u8, u8) = (232, 117, 107);
+/// What the picker shows about one source, worked out by the compositor.
+pub(crate) struct CardText {
+    pub(crate) title: String,
+    /// "W × H · R Hz" for a monitor, the app's name for a window.
+    pub(crate) detail: String,
+    /// A window's app icon.
+    pub(crate) icon: Option<Arc<AppIcon>>,
+    /// A monitor's place in the output layout.
+    pub(crate) desk: Option<Rectangle<i32, Logical>>,
+}
+
+/// Everything the picker shows besides the sources themselves.
+pub(crate) struct PickerSetup {
+    pub(crate) output_name: String,
+    pub(crate) output_geometry: Rectangle<i32, Logical>,
+    pub(crate) scale: f64,
+    /// The requesting application's name (already with its fallback).
+    pub(crate) app_name: String,
+    pub(crate) app_icon: Option<Arc<AppIcon>>,
+    /// Show the remember switch, and whether it starts on.
+    pub(crate) persist: bool,
+    pub(crate) remember: bool,
+    /// Offer the "part of a screen" button.
+    pub(crate) region: bool,
+}
+
+/// Whether a source's live preview could be made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Preview {
+    Pending,
+    Live,
+    Unavailable,
+}
+
+pub(crate) struct Entry {
+    choice: usize,
+    kind: ItemKind,
+    title: String,
+    detail: String,
+    icon: Option<Arc<AppIcon>>,
+}
+
+pub(crate) struct Tab {
+    label: &'static str,
+    /// Sources counted in the tab's name: monitors or windows.
+    count: usize,
+    entries: Vec<Entry>,
+}
+
+/// What the compositor does after the picker handled an input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PickerAction {
+    None,
+    Redraw,
+    Share,
+    Cancel,
+    /// Hide the picker and run the region drag (`state::region_pick`).
+    PickRegion,
+}
+
+/// A memory buffer with its size in pixels.
+type Pixels = (MemoryRenderBuffer, (i32, i32));
+
+static NEXT_SERIAL: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct SourcePicker {
+    serial: u64,
+    opened: Instant,
     output_name: String,
-    choices: Vec<SourceChoice>,
-    selected: usize,
-    /// Row under the pointer, or None. `hover_cancel` is the Cancel button.
-    hovered: Option<usize>,
-    hover_cancel: bool,
-    /// Output-local panel origin; `output_loc` converts global input into it.
-    location: (i32, i32),
     output_loc: (i32, i32),
-    size: (i32, i32),
-    first_visible: usize,
-    visible_rows: usize,
-    buffer: MemoryRenderBuffer,
-    response: Option<mpsc::SyncSender<Option<SourceChoice>>>,
+    scale: f64,
+    title: String,
+    app_name: String,
+    app_icon: Option<Arc<AppIcon>>,
+    toggle: Option<String>,
+    share: String,
+    choices: Vec<SourceChoice>,
+    tabs: Vec<Tab>,
+    layout: Layout,
+    model: Model,
+    previews: Vec<Preview>,
+    screens: HashMap<usize, ScreenThumb>,
+    panel: Pixels,
+    /// The shadow and the panel-local rect it covers.
+    shadow: (Pixels, Rect),
+    /// Window cards' icon badges at `scale`, by choice.
+    badges: HashMap<usize, Pixels>,
+    dims: HashMap<String, SolidColorBuffer>,
+    /// The picked region's outline on its monitor, and the selection
+    /// before the region button took it.
+    region: region::RegionState,
+    response: Option<PickResponse>,
 }
 
 impl SourcePicker {
-    fn new(
-        output_name: String,
-        output_geometry: Rectangle<i32, Logical>,
+    pub(crate) fn new(
+        setup: PickerSetup,
         choices: Vec<SourceChoice>,
-        response: mpsc::SyncSender<Option<SourceChoice>>,
+        texts: Vec<CardText>,
+        response: PickResponse,
     ) -> Self {
-        let output_size = (output_geometry.size.w, output_geometry.size.h);
-        let rows = choices.len() as i32;
-        let height = (PAD + HEADER_HEIGHT + rows * ROW_HEIGHT + FOOTER_HEIGHT + PAD)
-            .min(output_size.1.max(1));
-        let width = PANEL_WIDTH.min(output_size.0.max(1));
-        let location = ((output_size.0 - width) / 2, (output_size.1 - height) / 2);
-        let visible_rows =
-            ((height - PAD * 2 - HEADER_HEIGHT - FOOTER_HEIGHT).max(0) / ROW_HEIGHT) as usize;
-        let visible_rows = visible_rows.min(choices.len());
-        let buffer = build_buffer(width, height, &choices[..visible_rows], 0, None, false);
-        Self {
-            output_name,
+        let tabs = tabs::build_tabs(&choices, texts, setup.region);
+        let app_name = crate::text::bounded_text(setup.app_name.trim(), MAX_NAME);
+        let toggle = setup.persist.then(|| format!("Remember for {app_name}"));
+        let specs: Vec<TabSpec<'_>> = tabs
+            .iter()
+            .map(|tab| TabSpec {
+                label: tab.label,
+                count: tab.count,
+                items: tab.entries.iter().map(|entry| entry.kind).collect(),
+            })
+            .collect();
+        let font = crate::toast::font();
+        let geometry = setup.output_geometry;
+        let layout = Layout::new(
+            (geometry.size.w, geometry.size.h),
+            &specs,
+            toggle.as_deref(),
+            &|text, size| paint::measure(font, text, size),
+        );
+        let model = Model::new(tabs.len(), setup.persist, setup.remember);
+        let shadow = shadow::build((layout.panel.w, layout.panel.h));
+        let previews = vec![Preview::Pending; choices.len()];
+        let mut picker = Self {
+            serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
+            opened: Instant::now(),
+            output_name: setup.output_name,
+            output_loc: (geometry.loc.x, geometry.loc.y),
+            scale: setup.scale,
+            title: format!("{app_name} wants to record your screen"),
+            app_name,
+            app_icon: setup.app_icon,
+            toggle,
+            share: String::new(),
             choices,
-            selected: 0,
-            hovered: None,
-            hover_cancel: false,
-            location,
-            output_loc: (output_geometry.loc.x, output_geometry.loc.y),
-            size: (width, height),
-            first_visible: 0,
-            visible_rows,
-            buffer,
+            tabs,
+            layout,
+            model,
+            previews,
+            screens: HashMap::new(),
+            panel: (MemoryRenderBuffer::default(), (1, 1)),
+            shadow,
+            badges: HashMap::new(),
+            dims: HashMap::new(),
+            region: region::RegionState::default(),
             response: Some(response),
-        }
+        };
+        picker.rebuild();
+        picker
     }
 
     pub(crate) fn output_name(&self) -> &str {
         &self.output_name
     }
 
-    pub(crate) fn render_element(
-        &self,
-        renderer: &mut GlesRenderer,
-    ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
-        MemoryRenderBufferRenderElement::from_buffer(
-            renderer,
-            (self.location.0 as f64, self.location.1 as f64),
-            &self.buffer,
-            None,
-            None,
-            None,
-            Kind::Unspecified,
-        )
-        .ok()
+    /// Tells pickers apart, so a refresh timer only serves its own.
+    pub(crate) fn serial(&self) -> u64 {
+        self.serial
     }
 
-    /// Whether a global logical position is inside the panel.
-    pub(crate) fn contains(&self, global: (f64, f64)) -> bool {
-        let (x, y) = self.to_local(global);
-        x >= 0.0 && x < self.size.0 as f64 && y >= 0.0 && y < self.size.1 as f64
+    /// When the picker opened, for its fade.
+    pub(crate) fn opened(&self) -> Instant {
+        self.opened
     }
 
-    /// Applies a pointer hover at a global position, returning whether the
-    /// rendered buffer changed. Rows and the Cancel button highlight.
-    pub(crate) fn hover_at(&mut self, global: (f64, f64)) -> bool {
-        let local = self.to_local(global);
-        let row = self.row_at(local);
-        let cancel = self.cancel_at(local);
-        if row == self.hovered && cancel == self.hover_cancel {
-            return false;
+    fn rebuild(&mut self) {
+        self.share = self.share_label();
+        let font = crate::toast::font();
+        let cancel = paint::measure(font, geometry::CANCEL, geometry::BUTTON_TEXT);
+        let share = paint::measure(font, &self.share, geometry::BUTTON_TEXT);
+        self.layout.fit_buttons(cancel, share);
+        let header = draw::Header {
+            title: &self.title,
+            subtitle: SUBTITLE,
+            app_name: &self.app_name,
+            icon: self.app_icon.as_deref(),
+            toggle: self.toggle.as_deref(),
+        };
+        let scene = draw::Scene {
+            layout: &self.layout,
+            model: &self.model,
+            header: &header,
+            tabs: &self.tabs,
+            previews: &self.previews,
+            share: &self.share,
+        };
+        self.panel = draw::panel(&scene, self.scale);
+    }
+
+    /// "Share <what>" for the selection, or "Share" with nothing selected.
+    fn share_label(&self) -> String {
+        let entry = self
+            .tabs
+            .get(self.model.active)
+            .zip(self.model.selection())
+            .and_then(|(tab, index)| tab.entries.get(index));
+        match entry {
+            Some(entry) if entry.kind == ItemKind::Virtual => "Share virtual screen".to_string(),
+            Some(entry) if entry.kind == ItemKind::Region => self.region_share_label(),
+            Some(entry) => crate::text::bounded_prefixed("Share ", &entry.title, MAX_NAME),
+            None => "Share".to_string(),
         }
-        self.hovered = row;
-        self.hover_cancel = cancel;
-        self.rebuild_buffer();
-        true
     }
 
-    /// Routes a press at a global position. `Some(true)` accepts the
-    /// hovered row, `Some(false)` cancels, `None` means the press missed
-    /// every interactive element.
-    pub(crate) fn click_at(&mut self, global: (f64, f64)) -> Option<bool> {
-        let local = self.to_local(global);
-        if self.cancel_at(local) {
-            return Some(false);
-        }
-        if let Some(row) = self.row_at(local) {
-            self.selected = row;
-            return Some(true);
-        }
-        None
-    }
-
-    fn to_local(&self, global: (f64, f64)) -> (f64, f64) {
-        (
-            global.0 - (self.output_loc.0 + self.location.0) as f64,
-            global.1 - (self.output_loc.1 + self.location.1) as f64,
-        )
-    }
-
-    fn row_at(&self, local: (f64, f64)) -> Option<usize> {
-        let (x, y) = local;
-        if x < PAD as f64 || x >= (self.size.0 - PAD) as f64 {
-            return None;
-        }
-        let rows_top = (PAD + HEADER_HEIGHT) as f64;
-        let row = ((y - rows_top) / ROW_HEIGHT as f64).floor() as isize;
-        (row >= 0 && (row as usize) < self.visible_rows)
-            .then_some(self.first_visible + row as usize)
-            .filter(|row| *row < self.choices.len())
-    }
-
-    fn cancel_at(&self, local: (f64, f64)) -> bool {
-        let (x, y) = local;
-        let bottom = self.size.1 - PAD;
-        if y < (bottom - 30) as f64 || y >= bottom as f64 {
-            return false;
-        }
-        let right = self.size.0 - PAD;
-        x >= (right - 92) as f64 && x < right as f64
-    }
-
-    fn move_selection(&mut self, delta: isize) {
-        let len = self.choices.len();
-        if len == 0 {
-            return;
-        }
-        self.selected = (self.selected as isize + delta).rem_euclid(len as isize) as usize;
-        if self.visible_rows > 0 {
-            if self.selected < self.first_visible {
-                self.first_visible = self.selected;
-            } else if self.selected >= self.first_visible + self.visible_rows {
-                self.first_visible = self.selected + 1 - self.visible_rows;
+    fn apply(&mut self, outcome: Outcome) -> PickerAction {
+        match outcome {
+            Outcome::Unchanged => PickerAction::None,
+            Outcome::Redraw => {
+                self.rebuild();
+                PickerAction::Redraw
             }
+            Outcome::Share if self.region_unpicked() => self.start_region(self.model.selection()),
+            Outcome::Share => PickerAction::Share,
+            Outcome::Cancel => PickerAction::Cancel,
         }
-        self.hovered = None;
-        self.rebuild_buffer();
     }
 
-    fn rebuild_buffer(&mut self) {
-        let end = (self.first_visible + self.visible_rows).min(self.choices.len());
-        let selected = self.selected.saturating_sub(self.first_visible);
-        let hovered = self
-            .hovered
-            .filter(|row| *row >= self.first_visible && *row < end)
-            .map(|row| row - self.first_visible);
-        self.buffer = build_buffer(
-            self.size.0,
-            self.size.1,
-            &self.choices[self.first_visible..end],
-            selected,
-            hovered,
-            self.hover_cancel,
+    fn to_local(&self, global: (f64, f64)) -> Option<(f64, f64)> {
+        let panel = self.layout.panel;
+        let local = (
+            global.0 - (self.output_loc.0 + panel.x) as f64,
+            global.1 - (self.output_loc.1 + panel.y) as f64,
         );
+        Rect::new(0, 0, panel.w, panel.h)
+            .contains(local)
+            .then_some(local)
     }
 
-    fn complete(mut self, accepted: bool) {
-        let choice = (accepted && self.visible_rows > 0)
-            .then(|| self.choices.get(self.selected).cloned())
-            .flatten();
-        if let Some(response) = self.response.take() {
-            let _ = response.send(choice);
+    pub(crate) fn key(&mut self, keysym: Keysym) -> PickerAction {
+        let key = match keysym {
+            Keysym::Up => Key::Up,
+            Keysym::Down => Key::Down,
+            Keysym::Left => Key::Left,
+            Keysym::Right => Key::Right,
+            Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
+            Keysym::Return | Keysym::KP_Enter => Key::Enter,
+            Keysym::Escape => Key::Escape,
+            Keysym::space => Key::Space,
+            _ => Key::Other,
+        };
+        let outcome = self.model.key(&self.layout, key);
+        self.apply(outcome)
+    }
+
+    pub(crate) fn pointer_motion(&mut self, global: (f64, f64)) -> PickerAction {
+        let outcome = self.model.hover(&self.layout, self.to_local(global));
+        self.apply(outcome)
+    }
+
+    pub(crate) fn press(&mut self, global: (f64, f64), now: Instant) -> PickerAction {
+        let local = self.to_local(global);
+        let (on_region, before) = (self.region_hit(local), self.model.selection());
+        let outcome = self.model.press(&self.layout, local, now);
+        if on_region {
+            return self.start_region(before);
         }
+        self.apply(outcome)
+    }
+
+    pub(crate) fn release(&mut self, global: (f64, f64)) -> PickerAction {
+        let outcome = self.model.release(&self.layout, self.to_local(global));
+        self.apply(outcome)
+    }
+
+    pub(crate) fn wheel(&mut self, amount: f64) -> PickerAction {
+        let outcome = self.model.wheel(&self.layout, amount);
+        self.apply(outcome)
+    }
+
+    /// Answers the portal: the selected source when `accepted`, with the
+    /// switch deciding whether it is remembered. The picker can still be
+    /// drawn afterwards, to fade out.
+    pub(crate) fn finish(&mut self, accepted: bool) {
+        let choice = accepted
+            .then(|| self.selected_choice())
+            .flatten()
+            .and_then(|index| self.choices.get(index).cloned())
+            .map(|mut choice| {
+                if self.model.toggle {
+                    choice.remember = self.model.remember;
+                }
+                choice
+            });
+        if let Some(response) = self.response.take() {
+            let _ = response.send(choice.map(|choice| vec![choice]));
+        }
+    }
+
+    fn selected_choice(&self) -> Option<usize> {
+        let tab = self.tabs.get(self.model.active)?;
+        Some(tab.entries.get(self.model.selection()?)?.choice)
+    }
+
+    /// Each visible source with a preview in the showing tab: its choice,
+    /// kind, output-local item rect and the content clip.
+    fn visible_cards(&self) -> Vec<(usize, ItemKind, Rect, Rect)> {
+        let Some(tab) = self.tabs.get(self.model.active) else {
+            return Vec::new();
+        };
+        let origin = (self.layout.panel.x, self.layout.panel.y);
+        let clip = self.layout.content.offset(origin.0, origin.1);
+        tab.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !matches!(entry.kind, ItemKind::Virtual | ItemKind::Region))
+            .filter_map(|(index, entry)| {
+                let rect = self
+                    .layout
+                    .item_rect(self.model.active, index, self.model.scroll())?
+                    .offset(origin.0, origin.1);
+                thumb_box(entry.kind, rect).intersect(&clip)?;
+                Some((entry.choice, entry.kind, rect, clip))
+            })
+            .collect()
+    }
+
+    /// Window ids of the cards on screen, for the compositor to look up.
+    pub(crate) fn visible_windows(&self) -> Vec<(usize, u64)> {
+        self.visible_cards()
+            .into_iter()
+            .filter_map(|(choice, ..)| match self.choices[choice].source {
+                ScreencastSource::Window(id) => Some((choice, id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Output names of the monitors on screen.
+    pub(crate) fn visible_screens(&self) -> Vec<(usize, String)> {
+        self.visible_cards()
+            .into_iter()
+            .filter_map(|(choice, ..)| match &self.choices[choice].source {
+                ScreencastSource::Output(name) if self.choices[choice].source_type == MONITOR => {
+                    Some((choice, name.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn set_preview(&mut self, choice: usize, preview: Preview) -> bool {
+        match self.previews.get_mut(choice) {
+            Some(slot) if *slot != preview => {
+                *slot = preview;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Takes a monitor's new capture, or `None` when it failed. Returns
+    /// whether the picker needs a redraw.
+    pub(crate) fn screen_frame(&mut self, choice: usize, frame: Option<&ScreencastFrame>) -> bool {
+        let thumb = self
+            .visible_cards()
+            .into_iter()
+            .find(|(candidate, ..)| *candidate == choice)
+            .map(|(_, kind, rect, _)| thumb_box(kind, rect));
+        let made = frame
+            .zip(thumb)
+            .and_then(|(frame, thumb)| ScreenThumb::from_frame(frame, thumb, self.scale));
+        let preview = match made {
+            Some(made) => {
+                self.screens.insert(choice, made);
+                Preview::Live
+            }
+            None => {
+                self.screens.remove(&choice);
+                Preview::Unavailable
+            }
+        };
+        if self.set_preview(choice, preview) {
+            self.rebuild();
+            return true;
+        }
+        preview == Preview::Live
+    }
+
+    /// The dim over an output of `size` (logical) at `scale`, at `alpha`
+    /// of its full strength.
+    pub(crate) fn dim_element(
+        &mut self,
+        output: &str,
+        size: (i32, i32),
+        (scale, alpha): (f64, f32),
+    ) -> SolidColorRenderElement {
+        let buffer = self.dims.entry(output.to_string()).or_default();
+        buffer.update(size, [0.0, 0.0, 0.0, DIM]);
+        SolidColorRenderElement::from_buffer(buffer, (0, 0), scale, alpha, Kind::Unspecified)
+    }
+
+    /// The badges, thumbnails, panel and shadow for this frame, frontmost
+    /// first, at `alpha`. `windows` holds the mapped window behind each
+    /// visible window card.
+    pub(crate) fn frame_elements(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        (scale, alpha): (f64, f32),
+        windows: &[(usize, Option<Window>)],
+        program: Option<&GlesTexProgram>,
+    ) -> Vec<OutputRenderElements> {
+        if (scale - self.scale).abs() > f64::EPSILON {
+            self.scale = scale;
+            self.screens.clear();
+            self.badges.clear();
+            self.rebuild();
+        }
+        let mut badges = Vec::new();
+        let mut thumbs = Vec::new();
+        let mut changed = false;
+        for (choice, kind, rect, clip) in self.visible_cards() {
+            let thumb = thumb_box(kind, rect);
+            if kind != ItemKind::Card {
+                if let Some(screen) = self.screens.get(&choice) {
+                    let made = screen.element(renderer, (thumb, clip), (scale, alpha));
+                    thumbs.extend(made.map(OutputRenderElements::Composited));
+                }
+                continue;
+            }
+            let window = windows
+                .iter()
+                .find(|(candidate, _)| *candidate == choice)
+                .and_then(|(_, window)| window.as_ref());
+            let surface = window.and_then(|window| window.toplevel());
+            let made = match (window, surface, program) {
+                (Some(window), Some(toplevel), Some(program)) => thumb::window_elements(
+                    renderer,
+                    window,
+                    toplevel.wl_surface(),
+                    (thumb, clip),
+                    (scale, alpha),
+                    program,
+                ),
+                _ => Vec::new(),
+            };
+            let preview = if made.is_empty() {
+                Preview::Unavailable
+            } else {
+                Preview::Live
+            };
+            changed |= self.set_preview(choice, preview);
+            thumbs.extend(made);
+            let place = geometry::card_icon(rect).inset(-2);
+            let badge = self.badge(choice);
+            let made = thumb::clipped(renderer, (&badge.0, badge.1), (place, clip), (scale, alpha));
+            badges.extend(made.map(OutputRenderElements::Composited));
+        }
+        if changed {
+            self.rebuild();
+        }
+        let mut elements = self.region_outline(scale, alpha);
+        elements.extend(badges);
+        elements.extend(thumbs);
+        let panel = self.layout.panel;
+        let ((shadow, shadow_pixels), shadow_rect) = &self.shadow;
+        let layers = [
+            (&self.panel.0, self.panel.1, panel),
+            (shadow, *shadow_pixels, shadow_rect.offset(panel.x, panel.y)),
+        ];
+        for (buffer, pixels, rect) in layers {
+            let made = whole(renderer, (buffer, pixels), rect, (scale, alpha));
+            elements.extend(made.map(OutputRenderElements::Composited));
+        }
+        elements
+    }
+
+    /// The icon badge of a window card, made once per scale.
+    fn badge(&mut self, choice: usize) -> &Pixels {
+        let scale = self.scale;
+        let entry = self
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.entries.iter())
+            .find(|entry| entry.choice == choice);
+        let (icon, name) = entry.map_or((None, ""), |entry| {
+            (entry.icon.as_deref(), entry.detail.as_str())
+        });
+        self.badges
+            .entry(choice)
+            .or_insert_with(|| draw_content::badge(icon, name, scale))
     }
 }
 
@@ -239,608 +559,35 @@ impl Drop for SourcePicker {
     }
 }
 
-impl Tide {
-    pub(crate) fn open_screencast_picker(
-        &mut self,
-        source_types: u32,
-        response: mpsc::SyncSender<Option<SourceChoice>>,
-    ) {
-        // Replacing a stale picker cancels its pending portal request.
-        self.screencast_picker.take();
-        if !matches!(self.session_lock, crate::state::SessionLock::Unlocked) {
-            let _ = response.send(None);
-            return;
-        }
-        let Some(ui_output) = self.primary_output() else {
-            let _ = response.send(None);
-            return;
-        };
-        let Some(ui_mode) = ui_output.current_mode() else {
-            let _ = response.send(None);
-            return;
-        };
-        let Some(ui_geometry) = self.space.output_geometry(&ui_output) else {
-            let _ = response.send(None);
-            return;
-        };
-
-        let mut choices = Vec::new();
-        if source_types & MONITOR != 0 {
-            for output in self.space.outputs() {
-                let Some(mode) = output.current_mode() else {
-                    continue;
-                };
-                choices.push(SourceChoice {
-                    source: ScreencastSource::Output(output.name()),
-                    source_type: MONITOR,
-                    width: mode.size.w.max(1) as u32,
-                    height: mode.size.h.max(1) as u32,
-                    label: format!(
-                        "Monitor — {} ({}×{})",
-                        output.name(),
-                        mode.size.w,
-                        mode.size.h
-                    ),
-                });
-            }
-        }
-        if source_types & WINDOW != 0 {
-            for (surface, id) in &self.foreign_toplevel_numeric_ids {
-                // The size the stream negotiates must be the buffer a
-                // capture fills, popups and shadow margins included.
-                let Some(snapshot) = self.screencast_window_snapshot(surface) else {
-                    continue;
-                };
-                choices.push(SourceChoice {
-                    source: ScreencastSource::Window(*id),
-                    source_type: WINDOW,
-                    width: snapshot.width,
-                    height: snapshot.height,
-                    label: format!("Window — {}", crate::tab_strip::window_title(surface)),
-                });
-            }
-        }
-        if source_types & VIRTUAL != 0 {
-            // A virtual source is intentionally isolated from the physical
-            // source identity exposed to the requester. Until headless DRM
-            // outputs are available, its backing content mirrors the current
-            // output while still negotiating the portal's VIRTUAL type.
-            choices.push(SourceChoice {
-                source: ScreencastSource::Output(ui_output.name()),
-                source_type: VIRTUAL,
-                width: ui_mode.size.w.max(1) as u32,
-                height: ui_mode.size.h.max(1) as u32,
-                label: format!("Virtual display — {}×{}", ui_mode.size.w, ui_mode.size.h),
-            });
-        }
-
-        if choices.len() == 1 {
-            let _ = response.send(choices.pop());
-            return;
-        }
-        if choices.is_empty() {
-            let _ = response.send(None);
-            return;
-        }
-        self.screencast_picker = Some(SourcePicker::new(
-            ui_output.name(),
-            ui_geometry,
-            choices,
-            response,
-        ));
-        // The picker swallows touches and pen tips from here on.
-        self.end_input_sequences();
-        self.request_redraw();
-    }
-
-    /// Returns true when the picker owns the key and it must not reach the
-    /// focused client.
-    pub(crate) fn handle_screencast_picker_key(&mut self, keysym: Keysym) -> bool {
-        let Some(picker) = self.screencast_picker.as_mut() else {
-            return false;
-        };
-        match keysym {
-            Keysym::Up | Keysym::Left => picker.move_selection(-1),
-            Keysym::Down | Keysym::Right | Keysym::Tab => picker.move_selection(1),
-            Keysym::Return | Keysym::KP_Enter => {
-                let picker = self.screencast_picker.take().unwrap();
-                picker.complete(true);
-            }
-            Keysym::Escape => {
-                let picker = self.screencast_picker.take().unwrap();
-                picker.complete(false);
-            }
-            _ => return true,
-        }
-        self.request_redraw();
-        true
-    }
-
-    /// Returns true when the picker consumed the motion (it is modal: no
-    /// motion reaches a client while it is open).
-    pub(crate) fn handle_screencast_picker_motion(&mut self, global: (f64, f64)) -> bool {
-        let Some(picker) = self.screencast_picker.as_mut() else {
-            return false;
-        };
-        let changed = picker.hover_at(global);
-        if changed {
-            self.request_redraw();
-        }
-        true
-    }
-
-    /// Returns true when the picker consumed the press (click a row to
-    /// share, the Cancel button or the panel's outside to cancel).
-    pub(crate) fn handle_screencast_picker_button(&mut self, global: (f64, f64)) -> bool {
-        let Some(picker) = self.screencast_picker.as_ref() else {
-            return false;
-        };
-        if !picker.contains(global) {
-            // Click outside the panel cancels, same as KDE's picker.
-            let picker = self.screencast_picker.take().unwrap();
-            picker.complete(false);
-            self.request_redraw();
-            return true;
-        }
-        match self.screencast_picker.as_mut().unwrap().click_at(global) {
-            Some(true) => {
-                let picker = self.screencast_picker.take().unwrap();
-                picker.complete(true);
-                self.request_redraw();
-                true
-            }
-            Some(false) => {
-                let picker = self.screencast_picker.take().unwrap();
-                picker.complete(false);
-                self.request_redraw();
-                true
-            }
-            None => true,
-        }
+/// Where a source's live preview goes inside its item.
+fn thumb_box(kind: ItemKind, rect: Rect) -> Rect {
+    match kind {
+        ItemKind::Card => geometry::card_thumb(rect),
+        _ => rect,
     }
 }
 
-fn build_buffer(
-    width: i32,
-    height: i32,
-    choices: &[SourceChoice],
-    selected: usize,
-    hovered: Option<usize>,
-    hover_cancel: bool,
-) -> MemoryRenderBuffer {
-    let mut pixels = vec![0u8; (width * height * 4) as usize];
-    // Panel body: rounded, ink, thin cyan border.
-    fill_rounded_rect(
-        &mut pixels,
-        width,
-        height,
-        (0, 0, width, height),
-        CORNER_RADIUS,
-        BG,
-    );
-    stroke_rounded_rect(
-        &mut pixels,
-        width,
-        height,
-        (0, 0, width, height),
-        CORNER_RADIUS,
-        (CYAN.0, CYAN.1, CYAN.2, 60),
-    );
-
-    let font = crate::toast::font();
-
-    // Header: title + hint.
-    draw_text(
-        &mut pixels,
-        width,
-        height,
-        font,
-        "Share a source",
-        PAD + 2,
-        PAD + 26,
-        21.0,
-        TEXT,
-    );
-    let hint = "↑↓ navigate · Enter share · Esc cancel";
-    let hint_w = text_width(font, hint, 12.0);
-    draw_text(
-        &mut pixels,
-        width,
-        height,
-        font,
-        hint,
-        width - PAD - hint_w,
-        PAD + 26,
-        12.0,
-        DIM,
-    );
-
-    // Rows.
-    let rows_top = PAD + HEADER_HEIGHT;
-    for (row, choice) in choices.iter().enumerate() {
-        let y = rows_top + row as i32 * ROW_HEIGHT;
-        let is_selected = row == selected;
-        let is_hovered = hovered == Some(row);
-        if is_selected {
-            fill_rect(
-                &mut pixels,
-                width,
-                height,
-                (PAD, y, width - PAD * 2, ROW_HEIGHT - 6),
-                CYAN_TINT,
-            );
-            // Accent bar on the selected row's leading edge.
-            fill_rect(
-                &mut pixels,
-                width,
-                height,
-                (PAD, y + 6, 4, ROW_HEIGHT - 18),
-                (CYAN.0, CYAN.1, CYAN.2, 255),
-            );
-        } else if is_hovered {
-            fill_rect(
-                &mut pixels,
-                width,
-                height,
-                (PAD, y, width - PAD * 2, ROW_HEIGHT - 6),
-                HOVER_TINT,
-            );
-        }
-        let accent = if is_selected {
-            CYAN
-        } else if is_hovered {
-            TEXT
-        } else {
-            DIM
-        };
-        draw_source_icon(
-            &mut pixels,
-            width,
-            height,
-            choice.source_type,
-            PAD + 16,
-            y + (ROW_HEIGHT - 24) / 2,
-            accent,
-        );
-        draw_text(
-            &mut pixels,
-            width,
-            height,
-            font,
-            &choice.label,
-            PAD + 56,
-            y + 24,
-            16.0,
-            TEXT,
-        );
-        let tag = match choice.source_type {
-            MONITOR => "Monitor",
-            WINDOW => "Window",
-            _ => "Virtual",
-        };
-        let tag_w = text_width(font, tag, 11.0);
-        draw_text(
-            &mut pixels,
-            width,
-            height,
-            font,
-            tag,
-            width - PAD - 14 - tag_w,
-            y + 24,
-            11.0,
-            if is_selected { CYAN } else { DIM },
-        );
-    }
-
-    // Footer: hint on the left, Cancel button on the right.
-    let footer_y = height - PAD - 30;
-    draw_text(
-        &mut pixels,
-        width,
-        height,
-        font,
-        "Share with an app that requests screen access",
-        PAD + 2,
-        footer_y + 21,
-        12.0,
-        DIM,
-    );
-    let cancel_bg = if hover_cancel {
-        (ALERT.0, ALERT.1, ALERT.2, 72)
-    } else {
-        (ALERT.0, ALERT.1, ALERT.2, 40)
-    };
-    fill_rounded_rect(
-        &mut pixels,
-        width,
-        height,
-        (width - PAD - 92, footer_y, 92, 30),
-        9,
-        cancel_bg,
-    );
-    let cancel_w = text_width(font, "Cancel", 14.0);
-    draw_text(
-        &mut pixels,
-        width,
-        height,
-        font,
-        "Cancel",
-        width - PAD - 46 - cancel_w / 2,
-        footer_y + 21,
-        14.0,
-        ALERT,
-    );
-
-    MemoryRenderBuffer::from_slice(
-        &pixels,
-        Fourcc::Argb8888,
-        (width, height),
-        1,
-        Transform::Normal,
-        None,
+/// A whole memory buffer of `pixels` size stretched over the output-local
+/// logical `rect`.
+fn whole(
+    renderer: &mut GlesRenderer,
+    (buffer, pixels): (&MemoryRenderBuffer, (i32, i32)),
+    rect: Rect,
+    (scale, alpha): (f64, f32),
+) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
+    let src = Rectangle::<f64, Logical>::from_size((pixels.0 as f64, pixels.1 as f64).into());
+    MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        (rect.x as f64 * scale, rect.y as f64 * scale),
+        buffer,
+        Some(alpha),
+        Some(src),
+        Some((rect.w, rect.h).into()),
+        Kind::Unspecified,
     )
-}
-
-fn text_width(font: &Font, text: &str, size: f32) -> i32 {
-    let mut width = 0;
-    for ch in text.chars() {
-        let (metrics, _) = font.rasterize(ch, size);
-        width += metrics.advance_width.round().max(1.0) as i32;
-    }
-    width
-}
-
-/// A small geometric glyph: monitor = outlined screen on a stand, window =
-/// outlined screen with a title bar.
-fn draw_source_icon(
-    pixels: &mut [u8],
-    width: i32,
-    height: i32,
-    source_type: u32,
-    x: i32,
-    y: i32,
-    color: (u8, u8, u8),
-) {
-    let (r, g, b) = color;
-    let stroke = |pixels: &mut [u8], x: i32, y: i32, w: i32, h: i32| {
-        fill_rect(pixels, width, height, (x, y, w, 2), (r, g, b, 255));
-        fill_rect(pixels, width, height, (x, y + h - 2, w, 2), (r, g, b, 255));
-        fill_rect(pixels, width, height, (x, y, 2, h), (r, g, b, 255));
-        fill_rect(pixels, width, height, (x + w - 2, y, 2, h), (r, g, b, 255));
-    };
-    match source_type {
-        WINDOW => {
-            // Window: rect outline + title bar.
-            stroke(pixels, x, y, 24, 18);
-            fill_rect(pixels, width, height, (x, y, 24, 5), (r, g, b, 255));
-        }
-        VIRTUAL => {
-            // Virtual: same screen, plus a smaller one behind it.
-            stroke(pixels, x + 6, y, 24, 18);
-            stroke(pixels, x, y + 4, 24, 18);
-        }
-        _ => {
-            // Monitor: rect outline + stand.
-            stroke(pixels, x, y, 24, 16);
-            fill_rect(pixels, width, height, (x + 8, y + 16, 8, 3), (r, g, b, 255));
-            fill_rect(
-                pixels,
-                width,
-                height,
-                (x + 10, y + 19, 4, 2),
-                (r, g, b, 255),
-            );
-        }
-    }
-}
-
-fn in_rounded_rect(px: i32, py: i32, x: i32, y: i32, w: i32, h: i32, r: i32) -> bool {
-    if px < x || py < y || px >= x + w || py >= y + h {
-        return false;
-    }
-    let r = r.min((w - 1).max(0) / 2).min((h - 1).max(0) / 2);
-    let (cx, cy) = (
-        px.clamp(x + r, x + w - r - 1),
-        py.clamp(y + r, y + h - r - 1),
-    );
-    let (dx, dy) = (px - cx, py - cy);
-    dx * dx + dy * dy <= r * r
-}
-
-fn fill_rounded_rect(
-    pixels: &mut [u8],
-    width: i32,
-    height: i32,
-    (x, y, w, h): (i32, i32, i32, i32),
-    radius: i32,
-    color: (u8, u8, u8, u8),
-) {
-    for py in y.max(0)..(y + h).min(height) {
-        for px in x.max(0)..(x + w).min(width) {
-            if !in_rounded_rect(px, py, x, y, w, h, radius) {
-                continue;
-            }
-            let index = ((py * width + px) * 4) as usize;
-            composite_pixel(pixels, index, color);
-        }
-    }
-}
-
-/// A 1px rounded outline: fill the rounded rect, then re-draw the body
-/// with the background color inset by one, leaving only the border.
-fn stroke_rounded_rect(
-    pixels: &mut [u8],
-    width: i32,
-    height: i32,
-    (x, y, w, h): (i32, i32, i32, i32),
-    radius: i32,
-    color: (u8, u8, u8, u8),
-) {
-    fill_rounded_rect(pixels, width, height, (x, y, w, h), radius, color);
-    fill_rounded_rect(
-        pixels,
-        width,
-        height,
-        (x + 1, y + 1, w - 2, h - 2),
-        radius.saturating_sub(1),
-        BG,
-    );
-}
-
-fn fill_rect(
-    pixels: &mut [u8],
-    width: i32,
-    height: i32,
-    (x, y, w, h): (i32, i32, i32, i32),
-    color: (u8, u8, u8, u8),
-) {
-    for py in y.max(0)..(y + h).min(height) {
-        for px in x.max(0)..(x + w).min(width) {
-            let index = ((py * width + px) * 4) as usize;
-            composite_pixel(pixels, index, color);
-        }
-    }
-}
-
-/// Straight-alpha composite one pixel into the buffer. This is what keeps
-/// translucent fills (the selected/hover row tints, the Cancel button)
-/// legible: without it, a 16%-alpha box was *written* at 16% alpha, and
-/// the text drawn on top only blended RGB -- so the whole row, text
-/// included, rendered at 16% opacity and the label vanished into the
-/// background. Compositing the tint over the panel first keeps the pixel
-/// nearly opaque while the tint itself stays translucent.
-fn composite_pixel(pixels: &mut [u8], index: usize, (r, g, b, a): (u8, u8, u8, u8)) {
-    let sa = a as f32 / 255.0;
-    if sa <= 0.0 {
-        return;
-    }
-    let da = pixels[index + 3] as f32 / 255.0;
-    let out_a = sa + da * (1.0 - sa);
-    if out_a <= 0.0 {
-        return;
-    }
-    let src = [b as f32, g as f32, r as f32];
-    for (offset, src_channel) in src.iter().enumerate() {
-        let dst = pixels[index + offset] as f32;
-        let value = (src_channel * sa + dst * da * (1.0 - sa)) / out_a;
-        pixels[index + offset] = value.round().clamp(0.0, 255.0) as u8;
-    }
-    pixels[index + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
-}
-
-#[allow(clippy::too_many_arguments)] // CPU text rasterization helper
-fn draw_text(
-    pixels: &mut [u8],
-    width: i32,
-    height: i32,
-    font: &Font,
-    text: &str,
-    mut pen_x: i32,
-    baseline: i32,
-    size: f32,
-    color: (u8, u8, u8),
-) {
-    for ch in text.chars() {
-        let (metrics, bitmap) = font.rasterize(ch, size);
-        let x0 = pen_x + metrics.xmin;
-        let y0 = baseline - metrics.ymin - metrics.height as i32;
-        for gy in 0..metrics.height {
-            for gx in 0..metrics.width {
-                let coverage = bitmap[gy * metrics.width + gx];
-                let x = x0 + gx as i32;
-                let y = y0 + gy as i32;
-                if coverage == 0 || x < 0 || y < 0 || x >= width || y >= height {
-                    continue;
-                }
-                let i = ((y * width + x) * 4) as usize;
-                let t = coverage as f32 / 255.0;
-                for (offset, target) in [(0, color.2), (1, color.1), (2, color.0)] {
-                    pixels[i + offset] = (pixels[i + offset] as f32
-                        + (target as f32 - pixels[i + offset] as f32) * t)
-                        as u8;
-                }
-            }
-        }
-        pen_x += metrics.advance_width.round().max(1.0) as i32;
-        if pen_x >= width - PAD {
-            break;
-        }
-    }
+    .ok()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn choices(count: usize) -> Vec<SourceChoice> {
-        (0..count)
-            .map(|index| SourceChoice {
-                source: ScreencastSource::Window(index as u64),
-                source_type: WINDOW,
-                width: 1,
-                height: 1,
-                label: format!("source-{index}"),
-            })
-            .collect()
-    }
-
-    fn picker(count: usize) -> SourcePicker {
-        let (tx, _rx) = mpsc::sync_channel(1);
-        SourcePicker::new(
-            "test-output".to_string(),
-            Rectangle::new((-317, 241).into(), (613, 269).into()),
-            choices(count),
-            tx,
-        )
-    }
-
-    #[test]
-    fn global_input_accounts_for_output_origin() {
-        let picker = picker(2);
-        let panel_x = picker.output_loc.0 + picker.location.0;
-        let panel_y = picker.output_loc.1 + picker.location.1;
-
-        assert!(picker.contains((panel_x as f64 + 1.0, panel_y as f64 + 1.0)));
-        assert!(!picker.contains((picker.location.0 as f64, picker.location.1 as f64)));
-    }
-
-    #[test]
-    fn keyboard_scrolls_and_cancel_cannot_hit_clipped_row() {
-        let mut picker = picker(6);
-        assert!(picker.visible_rows < picker.choices.len());
-        for _ in 0..5 {
-            picker.move_selection(1);
-        }
-        assert!(picker.selected >= picker.first_visible);
-        assert!(picker.selected < picker.first_visible + picker.visible_rows);
-
-        let panel_x = picker.output_loc.0 + picker.location.0;
-        let panel_y = picker.output_loc.1 + picker.location.1;
-        let cancel = (
-            (panel_x + picker.size.0 - PAD - 1) as f64,
-            (panel_y + picker.size.1 - PAD - 1) as f64,
-        );
-        assert_eq!(picker.click_at(cancel), Some(false));
-    }
-
-    #[test]
-    fn rounded_rect_stays_ordered_on_tiny_rectangles() {
-        assert!(in_rounded_rect(10, 10, 0, 0, 20, 20, 14));
-        assert!(!in_rounded_rect(0, 0, 0, 0, 20, 20, 14));
-        assert!(in_rounded_rect(5, 5, 0, 0, 28, 100, 14));
-        assert!(in_rounded_rect(0, 0, 0, 0, 1, 1, 14));
-    }
-
-    #[test]
-    fn tiny_output_picker_does_not_panic() {
-        let (tx, _rx) = mpsc::sync_channel(1);
-        let picker = SourcePicker::new(
-            "tiny".to_string(),
-            Rectangle::new((0, 0).into(), (20, 20).into()),
-            choices(2),
-            tx,
-        );
-
-        assert_eq!(picker.size, (20, 20));
-    }
-}
+#[path = "source_picker/picker_tests.rs"]
+mod tests;

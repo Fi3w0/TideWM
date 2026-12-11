@@ -1,5 +1,18 @@
 use super::*;
 
+#[path = "ocean_placement.rs"]
+mod ocean_placement;
+pub use ocean_placement::OceanPlacement;
+#[path = "ocean_overview.rs"]
+mod ocean_overview;
+use ocean_overview::apply_ocean_overview_block;
+pub use ocean_overview::OceanOverviewConfig;
+#[path = "ocean_nav.rs"]
+mod ocean_nav;
+use super::values::set_f64_clamped;
+use ocean_nav::apply_nav_key;
+pub use ocean_nav::OceanNavConfig;
+
 /// Which tiling geometry a workspace uses (see `layout::Layouts::layout`).
 /// Not `Deserialize` -- like `Action`, this is resolved from the same
 /// string syntax binds/the `default_layout` config key use (see
@@ -647,11 +660,12 @@ pub struct OceanConfig {
     /// into a freely placed world rectangle. Reefs remain available as local
     /// tiling zones through the ordinary toggle-floating action.
     pub freeform_windows: bool,
+    /// Where a newly mapped window goes: beside the focused one (default) or
+    /// tiled into a reef.
+    pub placement: OceanPlacement,
     /// Keeps tiled Ocean move drags inside the reef and reattaches floating
     /// windows released near an existing tile.
     pub smart_tiling: bool,
-    /// Maximum screen-pixel distance for floating-to-tiled attachment.
-    pub smart_tiling_snap_distance: i32,
     /// Preserve a floating window's current size when it is reattached.
     pub smart_tiling_preserve_size: bool,
     /// Empty-canvas camera grab. `Disabled` leaves every button untouched.
@@ -670,9 +684,11 @@ pub struct OceanConfig {
     pub zoom_step: f64,
     /// Zero makes keyboard/bookmark camera movement immediate.
     pub camera_animation_ms: u64,
-    /// Screen-pixel arc applied perpendicular to an animated camera move.
-    /// Zero keeps a straight path.
+    /// Retired with the fixed-duration camera tween: accepted so old configs
+    /// load, and ignored.
     pub camera_sway: f64,
+    /// Camera speed, momentum, gestures, edge panning and framing.
+    pub nav: OceanNavConfig,
     /// World-anchored reference field behind windows. This can be disabled
     /// independently from camera movement, zoom, depth, and water effects.
     pub canvas_guides: bool,
@@ -681,6 +697,8 @@ pub struct OceanConfig {
     /// Center navigation point shown only after camera movement.
     pub canvas_marker: bool,
     pub canvas_marker_fade_ms: u64,
+    /// `ocean { overview { } }`: the zoomed-out find-a-window overview.
+    pub overview: OceanOverviewConfig,
     pub reefs: Vec<OceanReefConfig>,
     pub bookmarks: Vec<OceanBookmarkConfig>,
 }
@@ -691,24 +709,26 @@ impl Default for OceanConfig {
             shared_canvas: false,
             camera_step: 480,
             freeform_windows: true,
+            placement: OceanPlacement::default(),
             smart_tiling: true,
-            smart_tiling_snap_distance: 64,
             smart_tiling_preserve_size: true,
             canvas_pan_button: OceanPanButton::Left,
             canvas_pan_requires_modifier: false,
             depth_enabled: true,
             zoom_enabled: true,
             modifier_zoom: true,
-            min_zoom: 0.25,
-            max_zoom: 2.0,
+            min_zoom: 0.1,
+            max_zoom: 4.0,
             zoom_step: 1.2,
             camera_animation_ms: 260,
             camera_sway: 18.0,
+            nav: OceanNavConfig::default(),
             canvas_guides: true,
             canvas_grid_size: 240,
             canvas_grid_alpha: 0.10,
             canvas_marker: true,
             canvas_marker_fade_ms: 4200,
+            overview: OceanOverviewConfig::default(),
             reefs: Vec::new(),
             bookmarks: Vec::new(),
         }
@@ -852,12 +872,12 @@ impl Default for ClassicDepthConfig {
 }
 
 pub(super) fn apply_snap_block(cfg: &mut SnapConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `snap` block, ignoring");
+            warnings::unexpected_entry(entry, "snap", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "snap", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "preset" => match value.trim().to_ascii_lowercase().as_str() {
                 "halves" => cfg.preset = crate::snap::SnapPreset::Halves,
@@ -881,13 +901,13 @@ pub(super) fn apply_snap_block(cfg: &mut SnapConfig, body: &[waves::Entry]) {
                 None => tracing::warn!(value, "Expected a list of snap zones, ignoring"),
             },
             "distance" => match value.parse::<i32>() {
-                Ok(value) => cfg.distance = value.clamp(0, 512),
+                Ok(value) => cfg.distance = clamp_i32_warn(value, 0, 512, "snap.distance"),
                 Err(_) => tracing::warn!(value, "Expected snap distance from 0 to 512, ignoring"),
             },
             "gap" => match value.trim() {
                 "workspace" | "inherit" | "auto" => cfg.gap = None,
                 value => match value.parse::<i32>() {
-                    Ok(value) => cfg.gap = Some(value.clamp(0, 256)),
+                    Ok(value) => cfg.gap = Some(clamp_i32_warn(value, 0, 256, "snap.gap")),
                     Err(_) => tracing::warn!(
                         value,
                         "Expected snap gap from 0 to 256 or workspace, ignoring"
@@ -903,210 +923,112 @@ pub(super) fn apply_snap_block(cfg: &mut SnapConfig, body: &[waves::Entry]) {
                     "Expected snap preview_color as #RRGGBB or RRGGBB, ignoring"
                 ),
             },
-            "preview_opacity" | "opacity" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.preview_opacity = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected snap preview_opacity from 0 to 1, ignoring"),
-            },
-            other => tracing::warn!(key = %other, "Unknown key in `snap` block, ignoring"),
-        }
+            "preview_opacity" | "opacity" => set_f32_clamped(&mut cfg.preview_opacity, "snap.preview_opacity", value, 0.0, 1.0),
+        });
     }
 }
 
 pub(super) fn apply_connected_vessels_block(cfg: &mut VesselsConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `vessels` block, ignoring");
+            warnings::unexpected_entry(entry, "vessels", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "vessels", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "falloff" | "damping" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.falloff = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected vessels.falloff from 0 to 1, ignoring"),
-            },
+            "falloff" | "damping" => set_f32_clamped(&mut cfg.falloff, "vessels.falloff", value, 0.0, 1.0),
             "max_splits" | "depth" => match value.parse::<u8>() {
                 Ok(value) if (1..=8).contains(&value) => cfg.max_splits = value,
                 _ => tracing::warn!(value, "Expected vessels.max_splits from 1 to 8, ignoring"),
             },
-            other => {
-                tracing::warn!(key = %other, "Unknown key in `vessels` block, ignoring")
-            }
-        }
+        });
     }
 }
 
 pub(super) fn apply_sway_block(cfg: &mut SwayConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `sway` block, ignoring");
+            warnings::unexpected_entry(entry, "sway", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "sway", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "response" | "gain" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.response = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected sway.response from 0 to 1, ignoring"),
-            },
-            "max_offset" | "amplitude" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.max_offset = value.clamp(0.0, 128.0),
-                _ => tracing::warn!(value, "Expected sway.max_offset from 0 to 128, ignoring"),
-            },
-            "frequency" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.frequency = value.clamp(0.1, 10.0),
-                _ => tracing::warn!(value, "Expected sway.frequency from 0.1 to 10, ignoring"),
-            },
-            "damping" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.damping = value.clamp(0.1, 20.0),
-                _ => tracing::warn!(value, "Expected sway.damping from 0.1 to 20, ignoring"),
-            },
-            other => tracing::warn!(key = %other, "Unknown key in `sway` block, ignoring"),
-        }
+            "response" | "gain" => set_f32_clamped(&mut cfg.response, "sway.response", value, 0.0, 1.0),
+            "max_offset" | "amplitude" => set_f32_clamped(&mut cfg.max_offset, "sway.max_offset", value, 0.0, 128.0),
+            "frequency" => set_f32_clamped(&mut cfg.frequency, "sway.frequency", value, 0.1, 10.0),
+            "damping" => set_f32_clamped(&mut cfg.damping, "sway.damping", value, 0.1, 20.0),
+        });
     }
 }
 
 pub(super) fn apply_float_physics_block(cfg: &mut FloatPhysicsConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         match entry {
-            waves::Entry::Assign(key, value) => match key.as_str() {
-                "tier" => match value.trim().to_ascii_lowercase().as_str() {
-                    "off" => cfg.tier = FloatPhysicsTier::Off,
-                    "light" => cfg.tier = FloatPhysicsTier::Light,
-                    "full" => cfg.tier = FloatPhysicsTier::Full,
-                    _ => tracing::warn!(
-                        value,
-                        "Expected float_physics.tier: off light full, ignoring"
-                    ),
-                },
-                "response" | "gain" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => cfg.response = value.clamp(0.0, 1.0),
-                    _ => {
-                        tracing::warn!(
+            waves::Entry::Assign(key, value) => {
+                warnings::match_names!(key.as_str(), "key", "physics", {
+                    "tier" => match value.trim().to_ascii_lowercase().as_str() {
+                        "off" => cfg.tier = FloatPhysicsTier::Off,
+                        "light" => cfg.tier = FloatPhysicsTier::Light,
+                        "full" => cfg.tier = FloatPhysicsTier::Full,
+                        _ => tracing::warn!(
                             value,
-                            "Expected float_physics.response from 0 to 1, ignoring"
-                        )
-                    }
-                },
-                "max_offset" | "amplitude" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => cfg.max_offset = value.clamp(0.0, 128.0),
-                    _ => tracing::warn!(
-                        value,
-                        "Expected float_physics.max_offset from 0 to 128, ignoring"
-                    ),
-                },
-                "frequency" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => cfg.frequency = value.clamp(0.1, 10.0),
-                    _ => tracing::warn!(
-                        value,
-                        "Expected float_physics.frequency from 0.1 to 10, ignoring"
-                    ),
-                },
-                "damping" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => cfg.damping = value.clamp(0.1, 20.0),
-                    _ => {
-                        tracing::warn!(
-                            value,
-                            "Expected float_physics.damping from 0.1 to 20, ignoring"
-                        )
-                    }
-                },
-                "bob_ratio" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => cfg.bob_ratio = value.clamp(0.0, 2.0),
-                    _ => {
-                        tracing::warn!(
-                            value,
-                            "Expected float_physics.bob_ratio from 0 to 2, ignoring"
-                        )
-                    }
-                },
-                "radius" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => cfg.radius = value.clamp(0.0, 2048.0),
-                    _ => {
-                        tracing::warn!(
-                            value,
-                            "Expected float_physics.radius from 0 to 2048, ignoring"
-                        )
-                    }
-                },
-                "falloff" => set_bool(&mut cfg.falloff, key, value),
-                "ambient_period_s" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => cfg.ambient_period_s = value.clamp(0.5, 60.0),
-                    _ => tracing::warn!(
-                        value,
-                        "Expected float_physics.ambient_period_s from 0.5 to 60, ignoring"
-                    ),
-                },
-                "restitution" | "bounciness" => match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() => cfg.restitution = value.clamp(0.0, 1.0),
-                    _ => tracing::warn!(
-                        value,
-                        "Expected float_physics.restitution from 0 to 1, ignoring"
-                    ),
-                },
-                "bounce_off_edges" => set_bool(&mut cfg.bounce_off_edges, key, value),
-                other => {
-                    tracing::warn!(key = %other, "Unknown key in `float_physics` block, ignoring")
-                }
-            },
+                            "Expected float_physics.tier: off light full, ignoring"
+                        ),
+                    },
+                    "response" | "gain" => set_f32_clamped(&mut cfg.response, "float_physics.response", value, 0.0, 1.0),
+                    "max_offset" | "amplitude" => set_f32_clamped(&mut cfg.max_offset, "float_physics.max_offset", value, 0.0, 128.0),
+                    "frequency" => set_f32_clamped(&mut cfg.frequency, "float_physics.frequency", value, 0.1, 10.0),
+                    "damping" => set_f32_clamped(&mut cfg.damping, "float_physics.damping", value, 0.1, 20.0),
+                    "bob_ratio" => set_f32_clamped(&mut cfg.bob_ratio, "float_physics.bob_ratio", value, 0.0, 2.0),
+                    "radius" => set_f32_clamped(&mut cfg.radius, "float_physics.radius", value, 0.0, 2048.0),
+                    "falloff" => set_bool(&mut cfg.falloff, key, value),
+                    "ambient_period_s" => set_f32_clamped(&mut cfg.ambient_period_s, "float_physics.ambient_period_s", value, 0.5, 60.0),
+                    "restitution" | "bounciness" => set_f32_clamped(&mut cfg.restitution, "float_physics.restitution", value, 0.0, 1.0),
+                    "bounce_off_edges" => set_bool(&mut cfg.bounce_off_edges, key, value),
+                })
+            }
             waves::Entry::Block(keyword, header, wave_body) if keyword == "wave" => {
                 if !header.trim().is_empty() {
                     tracing::warn!(header, "float_physics.wave block headers are ignored");
                 }
                 apply_float_physics_wave_block(&mut cfg.wave, wave_body);
             }
-            waves::Entry::Block(keyword, ..) => {
-                tracing::warn!(block = %keyword, "Unknown block in `float_physics`, ignoring");
-            }
-            _ => tracing::warn!("Unexpected entry in `float_physics` block, ignoring"),
+            _ => warnings::unexpected_entry(entry, "physics", &["wave"]),
         }
     }
 }
 
 fn apply_float_physics_wave_block(cfg: &mut FloatPhysicsWaveConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `float_physics.wave` block, ignoring");
+            warnings::unexpected_entry(entry, "physics.wave", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "physics.wave", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "amplitude" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.amplitude = value.clamp(0.0, 128.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected float_physics.wave.amplitude from 0 to 128, ignoring"
-                ),
-            },
+            "amplitude" => set_f32_clamped(&mut cfg.amplitude, "float_physics.wave.amplitude", value, 0.0, 128.0),
             "wavelength" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() && value > 0.0 => {
-                    cfg.wavelength = value.clamp(10.0, 4096.0)
+                    cfg.wavelength =
+                        clamp_f32_warn(value, 10.0, 4096.0, "float_physics.wave.wavelength")
                 }
                 _ => tracing::warn!(
                     value,
                     "Expected float_physics.wave.wavelength from 10 to 4096, ignoring"
                 ),
             },
-            "speed" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.speed = value.clamp(-2000.0, 2000.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected float_physics.wave.speed from -2000 to 2000, ignoring"
-                ),
-            },
-            other => tracing::warn!(
-                key = %other,
-                "Unknown key in `float_physics.wave` block, ignoring"
-            ),
-        }
+            "speed" => set_f32_clamped(&mut cfg.speed, "float_physics.wave.speed", value, -2000.0, 2000.0),
+        });
     }
 }
 
 pub(super) fn apply_currents_block(cfg: &mut CurrentsConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `currents` block, ignoring");
+            warnings::unexpected_entry(entry, "currents", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "currents", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "direction" => {
                 let cardinal = match value.trim().to_ascii_lowercase().as_str() {
@@ -1123,90 +1045,68 @@ pub(super) fn apply_currents_block(cfg: &mut CurrentsConfig, body: &[waves::Entr
                         "Expected currents.direction as right/down/left/up or degrees, ignoring"
                     ),
                 }
-            }
-            "strength" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.strength = value.clamp(0.0, 64.0),
-                _ => tracing::warn!(value, "Expected currents.strength from 0 to 64, ignoring"),
             },
+            "strength" => set_f32_clamped(&mut cfg.strength, "currents.strength", value, 0.0, 64.0),
             "period" => match parse_duration_ms(value) {
                 Some(value) if (1_000..=120_000).contains(&value) => cfg.period_ms = value,
                 _ => tracing::warn!(value, "Expected currents.period from 1s to 120s, ignoring"),
             },
-            other => tracing::warn!(key = %other, "Unknown key in `currents` block, ignoring"),
-        }
+        });
     }
 }
 
 pub(super) fn apply_buoyancy_block(cfg: &mut BuoyancyConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `buoyancy` block, ignoring");
+            warnings::unexpected_entry(entry, "buoyancy", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "buoyancy", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
-            "default_weight" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.default_weight = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected buoyancy.default_weight from 0 to 1, ignoring"
-                ),
-            },
-            "max_sink" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.max_sink = value.clamp(0.0, 64.0),
-                _ => tracing::warn!(value, "Expected buoyancy.max_sink from 0 to 64, ignoring"),
-            },
+            "default_weight" => set_f32_clamped(&mut cfg.default_weight, "buoyancy.default_weight", value, 0.0, 1.0),
+            "max_sink" => set_f32_clamped(&mut cfg.max_sink, "buoyancy.max_sink", value, 0.0, 64.0),
             "settle" => match parse_duration_ms_including_zero(value) {
                 Some(value) if value <= 5_000 => cfg.settle_ms = value,
                 _ => tracing::warn!(value, "Expected buoyancy.settle from 0ms to 5s, ignoring"),
             },
-            "flow_reduction" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.flow_reduction = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected buoyancy.flow_reduction from 0 to 1, ignoring"
-                ),
-            },
-            other => tracing::warn!(key = %other, "Unknown key in `buoyancy` block, ignoring"),
-        }
+            "flow_reduction" => set_f32_clamped(&mut cfg.flow_reduction, "buoyancy.flow_reduction", value, 0.0, 1.0),
+        });
     }
 }
 
 pub(super) fn apply_swim_block(cfg: &mut SwimConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `swim` block, ignoring");
+            warnings::unexpected_entry(entry, "swim", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "swim", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "neighbors" | "window" => match value.parse::<u8>() {
-                Ok(value) => cfg.neighbors = value.clamp(1, 4),
+                Ok(value) => cfg.neighbors = clamp_warn(value, 1, 4, "swim.neighbors"),
                 _ => tracing::warn!(value, "Expected swim.neighbors from 1 to 4, ignoring"),
             },
-            "response" | "gain" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.response = value.clamp(0.1, 4.0),
-                _ => tracing::warn!(value, "Expected swim.response from 0.1 to 4, ignoring"),
-            },
+            "response" | "gain" => set_f32_clamped(&mut cfg.response, "swim.response", value, 0.1, 4.0),
             "snap_duration_ms" | "snap_ms" => match parse_duration_ms_including_zero(value) {
-                Some(value) => cfg.snap_duration_ms = value.min(2000),
+                Some(value) => {
+                    cfg.snap_duration_ms = clamp_warn(value, 0, 2000, "swim.snap_duration_ms")
+                }
                 _ => tracing::warn!(
                     value,
                     "Expected swim.snap_duration from 0 to 2000ms, ignoring"
                 ),
             },
-            other => tracing::warn!(key = %other, "Unknown key in `swim` block, ignoring"),
-        }
+        });
     }
 }
 
 pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `compass` block, ignoring");
+            warnings::unexpected_entry(entry, "compass", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "compass", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "urgent_color" | "urgent" => {
                 if let Some(color) = parse_ripple_color(value) {
@@ -1217,7 +1117,7 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
                         "Expected compass.urgent_color as #RRGGBB or RRGGBB, ignoring"
                     );
                 }
-            }
+            },
             "deep_color" | "deep" => {
                 if let Some(color) = parse_ripple_color(value) {
                     cfg.deep_color = color;
@@ -1227,23 +1127,20 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
                         "Expected compass.deep_color as #RRGGBB or RRGGBB, ignoring"
                     );
                 }
-            }
+            },
             "max_distance" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() && value > 0.0 => {
-                    cfg.max_distance = value.min(50_000.0)
+                    cfg.max_distance = clamp_f32_warn(value, 0.0, 50_000.0, "compass.max_distance")
                 }
                 _ => tracing::warn!(value, "Expected compass.max_distance > 0, ignoring"),
             },
             "size" => match value.parse::<f32>() {
                 Ok(value) if value.is_finite() && value > 0.0 => {
-                    cfg.size = value.clamp(8.0, 1024.0)
+                    cfg.size = clamp_f32_warn(value, 8.0, 1024.0, "compass.size")
                 }
                 _ => tracing::warn!(value, "Expected compass.size from 8 to 1024, ignoring"),
             },
-            "alpha" | "peak_alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.alpha = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(value, "Expected compass.alpha from 0 to 1, ignoring"),
-            },
+            "alpha" | "peak_alpha" => set_f32_clamped(&mut cfg.alpha, "compass.alpha", value, 0.0, 1.0),
             "shape" => match crate::compass::CompassShape::parse(value) {
                 Some(shape) => cfg.shape = shape,
                 None => tracing::warn!(
@@ -1262,31 +1159,34 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
                 if let Some(v) = parse_f32_clamped(value, 0.0, 512.0, key) {
                     cfg.inset = v;
                 }
-            }
+            },
             "glow" | "softness" => {
                 if let Some(v) = parse_f32_clamped(value, 0.1, 4.0, key) {
                     cfg.glow = v;
                 }
-            }
+            },
             "far_scale" => {
                 if let Some(v) = parse_f32_clamped(value, 0.1, 1.0, key) {
                     cfg.far_scale = v;
                 }
-            }
+            },
             "max_cues" => match value.trim().parse::<usize>() {
-                Ok(n) => cfg.max_cues = n.clamp(1, crate::compass::MAX_CUES_LIMIT),
+                Ok(n) => {
+                    cfg.max_cues =
+                        clamp_warn(n, 1, crate::compass::MAX_CUES_LIMIT, "compass.max_cues")
+                }
                 Err(_) => tracing::warn!(value, "Expected compass.max_cues as a count, ignoring"),
             },
             "pulse" => {
                 if let Some(v) = parse_f32_clamped(value, 0.0, 1.0, key) {
                     cfg.pulse = v;
                 }
-            }
+            },
             "pulse_speed" => {
                 if let Some(v) = parse_f32_clamped(value, 0.05, 10.0, key) {
                     cfg.pulse_speed = v;
                 }
-            }
+            },
             "labels" => match crate::compass::CueLabels::parse(value) {
                 Some(labels) => cfg.labels = labels,
                 None => tracing::warn!(value, "Expected compass.labels off/app/title, ignoring"),
@@ -1301,24 +1201,23 @@ pub(super) fn apply_compass_block(cfg: &mut CompassConfig, body: &[waves::Entry]
             "label_font" | "font" => {
                 let path = value.trim().trim_matches('"');
                 cfg.label_font = (!path.is_empty()).then(|| path.to_string());
-            }
+            },
             "label_size" | "font_size" => {
                 if let Some(v) = parse_f32_clamped(value, 4.0, 96.0, key) {
                     cfg.label_size = v;
                 }
-            }
-            other => tracing::warn!(key = %other, "Unknown key in `compass` block, ignoring"),
-        }
+            },
+        });
     }
 }
 
 pub(super) fn apply_minimap_block(cfg: &mut MinimapConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `minimap` block, ignoring");
+            warnings::unexpected_entry(entry, "minimap", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "minimap", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "key" => match parse_simple_chord(value) {
                 Some((mods, keysym)) => {
@@ -1377,22 +1276,22 @@ pub(super) fn apply_minimap_block(cfg: &mut MinimapConfig, body: &[waves::Entry]
                         _ => cfg.glow_opacity = Some(v),
                     }
                 }
-            }
+            },
             "radius" => cfg.radius = parse_f32_clamped(value, 0.0, 64.0, key).or(cfg.radius),
             "glow_spread" => {
                 cfg.glow_spread = parse_f32_clamped(value, 0.0, 64.0, key).or(cfg.glow_spread)
-            }
+            },
             "show_titles" | "titles" => set_bool(&mut cfg.show_titles, key, value),
             "show_output_names" => set_bool(&mut cfg.show_output_names, key, value),
             "font" => {
                 let path = value.trim().trim_matches('"');
                 cfg.font = (!path.is_empty()).then(|| path.to_string());
-            }
+            },
             "font_size" => {
                 if let Some(v) = parse_f32_clamped(value, 4.0, 96.0, key) {
                     cfg.font_size = v;
                 }
-            }
+            },
             "title_color" | "text_color" => match parse_rgba_color(value) {
                 Some(color) => cfg.title_color = color,
                 None => tracing::warn!(value, "Expected minimap.title_color as RRGGBB[AA], ignoring"),
@@ -1401,7 +1300,7 @@ pub(super) fn apply_minimap_block(cfg: &mut MinimapConfig, body: &[waves::Entry]
                 if let Some(v) = parse_f32_clamped(value, 0.15, 1.0, key) {
                     cfg.size = v;
                 }
-            }
+            },
             "position" => match crate::minimap::MinimapPosition::parse(value) {
                 Some(position) => cfg.position = position,
                 None => tracing::warn!(
@@ -1413,10 +1312,10 @@ pub(super) fn apply_minimap_block(cfg: &mut MinimapConfig, body: &[waves::Entry]
                 if let Some(v) = parse_f32_clamped(value, 0.0, 512.0, key) {
                     cfg.margin = v;
                 }
-            }
+            },
             "panel_radius" => {
                 cfg.panel_radius = parse_f32_clamped(value, 0.0, 128.0, key).or(cfg.panel_radius)
-            }
+            },
             "cursor_color" => match parse_rgba_color(value) {
                 Some(color) => cfg.cursor_color = Some(color),
                 None => tracing::warn!(value, "Expected minimap.cursor_color as RRGGBB[AA], ignoring"),
@@ -1425,7 +1324,7 @@ pub(super) fn apply_minimap_block(cfg: &mut MinimapConfig, body: &[waves::Entry]
                 if let Some(v) = parse_f32_clamped(value, 4.0, 128.0, key) {
                     cfg.cursor_size = v;
                 }
-            }
+            },
             "cursor_shape" | "cursor" => match crate::minimap::CursorShape::parse(value) {
                 Some(shape) => cfg.cursor_shape = shape,
                 None => tracing::warn!(
@@ -1433,8 +1332,7 @@ pub(super) fn apply_minimap_block(cfg: &mut MinimapConfig, body: &[waves::Entry]
                     "Expected minimap.cursor_shape crosshair/ring/dot/none, ignoring"
                 ),
             },
-            other => tracing::warn!(key = %other, "Unknown key in `minimap` block, ignoring"),
-        }
+        });
     }
 }
 
@@ -1456,20 +1354,26 @@ pub(super) fn apply_depth_block(cfg: &mut DepthConfig, body: &[waves::Entry]) {
         "urgent_color",
         "urgent_alpha",
     ];
-    let mut retired = Vec::new();
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `depth` block, ignoring");
+            warnings::unexpected_entry(entry, "depth", &[]);
             continue;
         };
-        match key.as_str() {
+        if RETIRED.contains(&key.as_str()) {
+            tracing::warn!(
+                key,
+                "Depth has one sleep stage now; this old `depth` key is ignored"
+            );
+            continue;
+        }
+        warnings::match_names!(key.as_str(), "key", "depth", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "after" | "sink_after_ms" | "delay_ms" => {
                 match parse_duration_ms_including_zero(value) {
                     Some(value) if value <= 86_400_000 => cfg.sink_after_ms = value,
                     _ => tracing::warn!(value, "Expected depth.after from 0 to 1440m, ignoring"),
                 }
-            }
+            },
             "wake" => match value.trim() {
                 "click" => cfg.wake = DepthWake::Click,
                 "hover" => cfg.wake = DepthWake::Hover,
@@ -1492,31 +1396,23 @@ pub(super) fn apply_depth_block(cfg: &mut DepthConfig, body: &[waves::Entry]) {
                 } else {
                     Some(PathBuf::from(value))
                 };
-            }
+            },
             "fit" | "background_fit" => match value.as_str() {
                 "cover" => cfg.background_fit = DepthBackgroundFit::Cover,
                 "contain" => cfg.background_fit = DepthBackgroundFit::Contain,
                 _ => tracing::warn!(value, "Expected depth.fit cover or contain, ignoring"),
             },
-            other if RETIRED.contains(&other) => retired.push(other),
-            other => tracing::warn!(key = %other, "Unknown key in `depth` block, ignoring"),
-        }
-    }
-    if !retired.is_empty() {
-        tracing::warn!(
-            keys = %retired.join(", "),
-            "Depth has one sleep stage now; these old `depth` keys are ignored"
-        );
+        });
     }
 }
 
 pub(super) fn apply_classic_depth_block(cfg: &mut ClassicDepthConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!("Unexpected entry in `classic_depth` block, ignoring");
+            warnings::unexpected_entry(entry, "depth_deck", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "depth_deck", {
             "enabled" => set_bool(&mut cfg.enabled, key, value),
             "animation" | "animate" => set_bool(&mut cfg.animation, key, value),
             "animation_duration_ms" => match parse_duration_ms_including_zero(value) {
@@ -1533,25 +1429,19 @@ pub(super) fn apply_classic_depth_block(cfg: &mut ClassicDepthConfig, body: &[wa
                     "Expected a hex color for classic_depth.wave_color, ignoring"
                 ),
             },
-            "wave_alpha" | "alpha" => match value.parse::<f32>() {
-                Ok(value) if value.is_finite() => cfg.wave_alpha = value.clamp(0.0, 1.0),
-                _ => tracing::warn!(
-                    value,
-                    "Expected classic_depth.wave_alpha from 0 to 1, ignoring"
-                ),
-            },
-            other => tracing::warn!(key = %other, "Unknown key in `classic_depth` block, ignoring"),
-        }
+            "wave_alpha" | "alpha" => set_f32_clamped(&mut cfg.wave_alpha, "classic_depth.wave_alpha", value, 0.0, 1.0),
+        });
     }
 }
 
 pub(super) fn apply_scroll_block(cfg: &mut crate::scroll::ScrollConfig, body: &[waves::Entry]) {
     use crate::scroll::{Orientation, WorkspaceMode};
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
+            warnings::unexpected_entry(entry, "scroll", &[]);
             continue;
         };
-        match key.as_str() {
+        warnings::match_names!(key.as_str(), "key", "scroll", {
             "workspaces" => match value.as_str() {
                 "separate" => cfg.workspaces = WorkspaceMode::Separate,
                 "sections" => cfg.workspaces = WorkspaceMode::Sections,
@@ -1607,7 +1497,7 @@ pub(super) fn apply_scroll_block(cfg: &mut crate::scroll::ScrollConfig, body: &[
             },
             "workspace_scroll" => {
                 set_bool(&mut cfg.workspace_scroll, "scroll.workspace_scroll", value)
-            }
+            },
             "workspace_scroll_duration" => match parse_duration_ms(value) {
                 Some(ms) if (1..=10_000).contains(&ms) => cfg.workspace_scroll_duration_ms = ms,
                 _ => tracing::warn!(
@@ -1640,149 +1530,153 @@ pub(super) fn apply_scroll_block(cfg: &mut crate::scroll::ScrollConfig, body: &[
                         "Expected a list of 1 to 16 sizes from 0.1 to 1.0"
                     ),
                 }
-            }
-            _ => tracing::warn!(key, "Unknown scroll setting"),
-        }
+            },
+        });
     }
 }
 
 pub(super) fn apply_ocean_block(cfg: &mut OceanConfig, body: &[waves::Entry]) {
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         match entry {
-            waves::Entry::Assign(key, value) if key == "shared_canvas" => {
-                set_bool(&mut cfg.shared_canvas, "ocean.shared_canvas", value)
-            }
-            waves::Entry::Assign(key, value) if key == "freeform_windows" => {
-                set_bool(&mut cfg.freeform_windows, "ocean.freeform_windows", value)
-            }
-            waves::Entry::Assign(key, value) if key == "smart_tiling" => {
-                set_bool(&mut cfg.smart_tiling, "ocean.smart_tiling", value)
-            }
-            waves::Entry::Assign(key, value) if key == "smart_tiling_snap_distance" => {
-                match value.parse::<i32>() {
-                    Ok(value) if (0..=512).contains(&value) => {
-                        cfg.smart_tiling_snap_distance = value
-                    }
-                    _ => tracing::warn!(
-                        value,
-                        "Expected ocean.smart_tiling_snap_distance from 0 to 512, ignoring"
-                    ),
+            waves::Entry::Assign(key, value) => {
+                if apply_nav_key(&mut cfg.nav, key, value) {
+                    continue;
                 }
-            }
-            waves::Entry::Assign(key, value) if key == "smart_tiling_preserve_size" => set_bool(
-                &mut cfg.smart_tiling_preserve_size,
-                "ocean.smart_tiling_preserve_size",
-                value,
-            ),
-            waves::Entry::Assign(key, value) if key == "canvas_pan_button" => {
-                cfg.canvas_pan_button = match value.trim().to_ascii_lowercase().as_str() {
-                    "none" | "disabled" | "off" => OceanPanButton::Disabled,
-                    "left" | "primary" => OceanPanButton::Left,
-                    "middle" => OceanPanButton::Middle,
-                    "right" | "secondary" => OceanPanButton::Right,
-                    _ => {
-                        tracing::warn!(
+                warnings::match_names!(key.as_str(), "key", "ocean", {
+                    // Handled by `apply_nav_key` above; listed so a typo of
+                    // one of them still gets a did-you-mean suggestion.
+                    "camera_speed" | "drift" | "scroll_pan" | "touchpad_pan_speed"
+                    | "swipe_pan_fingers" | "pinch_zoom" | "modifier_drag_pans" | "edge_pan"
+                    | "edge_pan_zone" | "edge_pan_speed" | "fit_padding" => {},
+                    "shared_canvas" => {
+                        set_bool(&mut cfg.shared_canvas, "ocean.shared_canvas", value)
+                    },
+                    "freeform_windows" => {
+                        set_bool(&mut cfg.freeform_windows, "ocean.freeform_windows", value)
+                    },
+                    "placement" => match OceanPlacement::parse(value) {
+                        Some(placement) => cfg.placement = placement,
+                        None => tracing::warn!(
                             value,
-                            "Expected ocean.canvas_pan_button left, middle, right, or none; ignoring"
-                        );
-                        cfg.canvas_pan_button
-                    }
-                }
-            }
-            waves::Entry::Assign(key, value) if key == "canvas_pan_requires_modifier" => set_bool(
-                &mut cfg.canvas_pan_requires_modifier,
-                "ocean.canvas_pan_requires_modifier",
-                value,
-            ),
-            waves::Entry::Assign(key, value) if key == "camera_step" => {
-                match value.parse::<i32>() {
-                    Ok(value) if (32..=8192).contains(&value) => cfg.camera_step = value,
-                    _ => tracing::warn!(
+                            "Expected ocean.placement beside or reef, ignoring"
+                        ),
+                    },
+                    "smart_tiling" => {
+                        set_bool(&mut cfg.smart_tiling, "ocean.smart_tiling", value)
+                    },
+                    "smart_tiling_preserve_size" => set_bool(
+                        &mut cfg.smart_tiling_preserve_size,
+                        "ocean.smart_tiling_preserve_size",
                         value,
-                        "Expected ocean.camera_step from 32 to 8192, ignoring"
                     ),
-                }
-            }
-            waves::Entry::Assign(key, value) if key == "depth_enabled" => {
-                set_bool(&mut cfg.depth_enabled, "ocean.depth_enabled", value)
-            }
-            waves::Entry::Assign(key, value) if key == "zoom_enabled" => {
-                set_bool(&mut cfg.zoom_enabled, "ocean.zoom_enabled", value)
-            }
-            waves::Entry::Assign(key, value) if key == "modifier_zoom" => {
-                set_bool(&mut cfg.modifier_zoom, "ocean.modifier_zoom", value)
-            }
-            waves::Entry::Assign(key, value) if key == "min_zoom" => match value.parse::<f64>() {
-                Ok(value) if value.is_finite() && (0.05..=8.0).contains(&value) => {
-                    cfg.min_zoom = value
-                }
-                _ => tracing::warn!(value, "Expected ocean.min_zoom from 0.05 to 8.0, ignoring"),
-            },
-            waves::Entry::Assign(key, value) if key == "max_zoom" => match value.parse::<f64>() {
-                Ok(value) if value.is_finite() && (0.05..=8.0).contains(&value) => {
-                    cfg.max_zoom = value
-                }
-                _ => tracing::warn!(value, "Expected ocean.max_zoom from 0.05 to 8.0, ignoring"),
-            },
-            waves::Entry::Assign(key, value) if key == "zoom_step" => match value.parse::<f64>() {
-                Ok(value) if value.is_finite() && (1.01..=3.0).contains(&value) => {
-                    cfg.zoom_step = value
-                }
-                _ => tracing::warn!(value, "Expected ocean.zoom_step from 1.01 to 3.0, ignoring"),
-            },
-            waves::Entry::Assign(key, value) if key == "camera_animation_ms" => {
-                match value.parse::<u64>() {
-                    Ok(value) if value <= 5000 => cfg.camera_animation_ms = value,
-                    _ => tracing::warn!(
+                    "canvas_pan_button" => {
+                        cfg.canvas_pan_button = match value.trim().to_ascii_lowercase().as_str() {
+                            "none" | "disabled" | "off" => OceanPanButton::Disabled,
+                            "left" | "primary" => OceanPanButton::Left,
+                            "middle" => OceanPanButton::Middle,
+                            "right" | "secondary" => OceanPanButton::Right,
+                            _ => {
+                                tracing::warn!(
+                                    value,
+                                    "Expected ocean.canvas_pan_button left, middle, right, or none; ignoring"
+                                );
+                                cfg.canvas_pan_button
+                            }
+                        }
+                    },
+                    "canvas_pan_requires_modifier" => set_bool(
+                        &mut cfg.canvas_pan_requires_modifier,
+                        "ocean.canvas_pan_requires_modifier",
                         value,
-                        "Expected ocean.camera_animation_ms from 0 to 5000, ignoring"
                     ),
-                }
+                    "camera_step" => {
+                        match value.parse::<i32>() {
+                            Ok(value) if (32..=8192).contains(&value) => cfg.camera_step = value,
+                            _ => tracing::warn!(
+                                value,
+                                "Expected ocean.camera_step from 32 to 8192, ignoring"
+                            ),
+                        }
+                    },
+                    "depth_enabled" => {
+                        set_bool(&mut cfg.depth_enabled, "ocean.depth_enabled", value)
+                    },
+                    "zoom_enabled" => {
+                        set_bool(&mut cfg.zoom_enabled, "ocean.zoom_enabled", value)
+                    },
+                    "modifier_zoom" => {
+                        set_bool(&mut cfg.modifier_zoom, "ocean.modifier_zoom", value)
+                    },
+                    "min_zoom" => {
+                        set_f64_clamped(&mut cfg.min_zoom, "ocean.min_zoom", value, 0.05, 8.0)
+                    },
+                    "max_zoom" => {
+                        set_f64_clamped(&mut cfg.max_zoom, "ocean.max_zoom", value, 0.05, 8.0)
+                    },
+                    "zoom_step" => match value.parse::<f64>() {
+                        Ok(value) if value.is_finite() && (1.01..=3.0).contains(&value) => {
+                            cfg.zoom_step = value
+                        }
+                        _ => tracing::warn!(value, "Expected ocean.zoom_step from 1.01 to 3.0, ignoring"),
+                    },
+                    "camera_animation_ms" => {
+                        match value.parse::<u64>() {
+                            Ok(value) if value <= 5000 => cfg.camera_animation_ms = value,
+                            _ => tracing::warn!(
+                                value,
+                                "Expected ocean.camera_animation_ms from 0 to 5000, ignoring"
+                            ),
+                        }
+                    },
+                    "camera_sway" => {
+                        match value.parse::<f64>() {
+                            Ok(value) if value.is_finite() && (0.0..=256.0).contains(&value) => {
+                                cfg.camera_sway = value
+                            }
+                            _ => {
+                                tracing::warn!(value, "Expected ocean.camera_sway from 0 to 256, ignoring")
+                            }
+                        }
+                    },
+                    "canvas_guides" => {
+                        set_bool(&mut cfg.canvas_guides, "ocean.canvas_guides", value)
+                    },
+                    "canvas_grid_size" => {
+                        match value.parse::<i32>() {
+                            Ok(value) if (32..=8192).contains(&value) => cfg.canvas_grid_size = value,
+                            _ => tracing::warn!(
+                                value,
+                                "Expected ocean.canvas_grid_size from 32 to 8192, ignoring"
+                            ),
+                        }
+                    },
+                    "canvas_grid_alpha" => {
+                        match value.parse::<f32>() {
+                            Ok(value) if value.is_finite() && (0.0..=1.0).contains(&value) => {
+                                cfg.canvas_grid_alpha = value
+                            }
+                            _ => tracing::warn!(
+                                value,
+                                "Expected ocean.canvas_grid_alpha from 0 to 1, ignoring"
+                            ),
+                        }
+                    },
+                    "canvas_marker" => {
+                        set_bool(&mut cfg.canvas_marker, "ocean.canvas_marker", value)
+                    },
+                    "canvas_marker_fade_ms" => {
+                        match value.parse::<u64>() {
+                            Ok(value) if value <= 30_000 => cfg.canvas_marker_fade_ms = value,
+                            _ => tracing::warn!(
+                                value,
+                                "Expected ocean.canvas_marker_fade_ms from 0 to 30000, ignoring"
+                            ),
+                        }
+                    },
+                })
             }
-            waves::Entry::Assign(key, value) if key == "camera_sway" => {
-                match value.parse::<f64>() {
-                    Ok(value) if value.is_finite() && (0.0..=256.0).contains(&value) => {
-                        cfg.camera_sway = value
-                    }
-                    _ => {
-                        tracing::warn!(value, "Expected ocean.camera_sway from 0 to 256, ignoring")
-                    }
-                }
-            }
-            waves::Entry::Assign(key, value) if key == "canvas_guides" => {
-                set_bool(&mut cfg.canvas_guides, "ocean.canvas_guides", value)
-            }
-            waves::Entry::Assign(key, value) if key == "canvas_grid_size" => {
-                match value.parse::<i32>() {
-                    Ok(value) if (32..=8192).contains(&value) => cfg.canvas_grid_size = value,
-                    _ => tracing::warn!(
-                        value,
-                        "Expected ocean.canvas_grid_size from 32 to 8192, ignoring"
-                    ),
-                }
-            }
-            waves::Entry::Assign(key, value) if key == "canvas_grid_alpha" => {
-                match value.parse::<f32>() {
-                    Ok(value) if value.is_finite() && (0.0..=1.0).contains(&value) => {
-                        cfg.canvas_grid_alpha = value
-                    }
-                    _ => tracing::warn!(
-                        value,
-                        "Expected ocean.canvas_grid_alpha from 0 to 1, ignoring"
-                    ),
-                }
-            }
-            waves::Entry::Assign(key, value) if key == "canvas_marker" => {
-                set_bool(&mut cfg.canvas_marker, "ocean.canvas_marker", value)
-            }
-            waves::Entry::Assign(key, value) if key == "canvas_marker_fade_ms" => {
-                match value.parse::<u64>() {
-                    Ok(value) if value <= 30_000 => cfg.canvas_marker_fade_ms = value,
-                    _ => tracing::warn!(
-                        value,
-                        "Expected ocean.canvas_marker_fade_ms from 0 to 30000, ignoring"
-                    ),
-                }
+            waves::Entry::Block(keyword, _, entries) if keyword == "overview" => {
+                apply_ocean_overview_block(&mut cfg.overview, entries);
             }
             waves::Entry::Block(keyword, header, entries) if keyword == "reef" => {
                 if let Some(reef) = lower_ocean_reef(header, entries) {
@@ -1807,7 +1701,7 @@ pub(super) fn apply_ocean_block(cfg: &mut OceanConfig, body: &[waves::Entry]) {
                     }
                 }
             }
-            _ => tracing::warn!("Unexpected entry in `ocean` block, ignoring"),
+            _ => warnings::unexpected_entry(entry, "ocean", &["reef", "bookmark", "overview"]),
         }
     }
     if cfg.min_zoom > cfg.max_zoom {
@@ -1828,9 +1722,9 @@ fn lower_ocean_reef(header: &str, body: &[waves::Entry]) -> Option<OceanReefConf
         width: None,
         height: None,
     };
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!(reef = name, "Unexpected reef entry, ignoring");
+            warnings::unexpected_entry(entry, "ocean.reef", &[]);
             continue;
         };
         match (key.as_str(), value.parse::<i32>()) {
@@ -1855,7 +1749,7 @@ fn lower_ocean_reef(header: &str, body: &[waves::Entry]) -> Option<OceanReefConf
                 )
             }
             (other, _) => {
-                tracing::warn!(key = other, reef = name, "Unknown reef key, ignoring")
+                warnings::unknown_name(other, &["x", "y", "width", "height"], "key", "ocean.reef")
             }
         }
     }
@@ -1873,20 +1767,16 @@ fn lower_ocean_bookmark(header: &str, body: &[waves::Entry]) -> Option<OceanBook
         x: 0.0,
         y: 0.0,
     };
-    for entry in body {
+    for (entry, _source) in warnings::located(body) {
         let waves::Entry::Assign(key, value) = entry else {
-            tracing::warn!(bookmark = name, "Unexpected bookmark entry, ignoring");
+            warnings::unexpected_entry(entry, "ocean.bookmark", &[]);
             continue;
         };
         let target = match key.as_str() {
             "x" => &mut bookmark.x,
             "y" => &mut bookmark.y,
             other => {
-                tracing::warn!(
-                    key = other,
-                    bookmark = name,
-                    "Unknown bookmark key, ignoring"
-                );
+                warnings::unknown_name(other, &["x", "y"], "key", "ocean.bookmark");
                 continue;
             }
         };
@@ -1946,68 +1836,4 @@ pub(super) fn parse_split_bias(s: &str) -> Option<SplitBias> {
         "vertical" => Some(SplitBias::Vertical),
         _ => None,
     }
-}
-
-/// Parses every raw `"<N> <name>"` `workspace_name` line into a
-/// `name -> number` map. A malformed entry (no name, or a non-numeric `N`)
-/// warns and is skipped, same "bad config, log and move on" convention as
-/// an unrecognized keybind action. A repeated name keeps the last entry,
-/// same "last one wins" convention `resolve_window_rules` uses for a
-/// scalar field.
-/// Parses every raw `"<N|name> <pixels>"` `workspace_gaps` line into a
-/// `workspace number -> gap` map. A name resolves through the already-parsed
-/// `workspace_name` aliases; malformed entries warn and are skipped, same
-/// convention as `parse_workspace_names`.
-pub(super) fn parse_workspace_gaps(
-    raw: &[String],
-    names: &HashMap<String, u32>,
-) -> HashMap<u32, i32> {
-    let mut gaps = HashMap::new();
-    for entry in raw {
-        let Some((workspace, pixels)) = entry.split_once(char::is_whitespace) else {
-            tracing::warn!(
-                entry,
-                "workspace_gaps needs a workspace and a pixel value, ignoring"
-            );
-            continue;
-        };
-        let number = match workspace.parse::<u32>() {
-            Ok(n) => Some(n),
-            Err(_) => names.get(workspace.trim()).copied(),
-        };
-        let (Some(number), Ok(pixels)) = (number, pixels.trim().parse::<i32>()) else {
-            tracing::warn!(
-                entry,
-                "Invalid workspace or pixel value in workspace_gaps, ignoring"
-            );
-            continue;
-        };
-        gaps.insert(number, pixels);
-    }
-    gaps
-}
-
-pub(super) fn parse_workspace_names(raw: &[String]) -> HashMap<String, u32> {
-    let mut names = HashMap::new();
-    for entry in raw {
-        let Some((number, name)) = entry.split_once(char::is_whitespace) else {
-            tracing::warn!(entry, "workspace_name needs a number and a name, ignoring");
-            continue;
-        };
-        let name = name.trim();
-        if name.is_empty() {
-            tracing::warn!(entry, "workspace_name needs a number and a name, ignoring");
-            continue;
-        }
-        match number.parse::<u32>() {
-            Ok(n) => {
-                names.insert(name.to_string(), n);
-            }
-            Err(_) => tracing::warn!(
-                entry,
-                "Invalid workspace number in workspace_name, ignoring"
-            ),
-        }
-    }
-    names
 }

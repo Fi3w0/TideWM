@@ -210,8 +210,9 @@ fn decode_canonical_wallpaper() -> Result<Vec<u8>, String> {
     for y in 0..HEIGHT as usize {
         for x in 0..WIDTH as usize {
             let i = (y * WIDTH as usize + x) * 3;
-            put_pixel(
+            crate::raster::put_pixel(
                 &mut pixels,
+                WIDTH,
                 x as i32,
                 y as i32,
                 (source[i], source[i + 1], source[i + 2], 255),
@@ -232,7 +233,7 @@ fn procedural_fallback() -> Vec<u8> {
             let r = (7.0 + 5.0 * (1.0 - t) + 4.0 * glow) as u8;
             let g = (18.0 + 16.0 * (1.0 - t) + 35.0 * glow) as u8;
             let b = (26.0 + 19.0 * (1.0 - t) + 46.0 * glow) as u8;
-            put_pixel(&mut pixels, x, y, (r, g, b, 255));
+            crate::raster::put_pixel(&mut pixels, WIDTH, x, y, (r, g, b, 255));
         }
     }
 
@@ -247,30 +248,21 @@ fn procedural_fallback() -> Vec<u8> {
                 let yy = y + thickness;
                 if (0..HEIGHT).contains(&yy) {
                     let alpha = if thickness.abs() == 2 { 38 } else { 72 };
-                    blend_pixel(&mut pixels, x, yy, (61, 188, 215), alpha);
+                    // Byte-identical to RGB-only blend because every pixel already has alpha 255.
+                    crate::raster::blend_color_pixel(
+                        &mut pixels,
+                        WIDTH,
+                        x,
+                        yy,
+                        [61, 188, 215],
+                        alpha,
+                    );
                 }
             }
         }
     }
 
     pixels
-}
-
-fn put_pixel(pixels: &mut [u8], x: i32, y: i32, (r, g, b, a): (u8, u8, u8, u8)) {
-    let i = ((y * WIDTH + x) * 4) as usize;
-    pixels[i] = b;
-    pixels[i + 1] = g;
-    pixels[i + 2] = r;
-    pixels[i + 3] = a;
-}
-
-fn blend_pixel(pixels: &mut [u8], x: i32, y: i32, rgb: (u8, u8, u8), alpha: u8) {
-    let i = ((y * WIDTH + x) * 4) as usize;
-    let t = alpha as f32 / 255.0;
-    let (r, g, b) = rgb;
-    pixels[i] = (pixels[i] as f32 + (b as f32 - pixels[i] as f32) * t) as u8;
-    pixels[i + 1] = (pixels[i + 1] as f32 + (g as f32 - pixels[i + 1] as f32) * t) as u8;
-    pixels[i + 2] = (pixels[i + 2] as f32 + (r as f32 - pixels[i + 2] as f32) * t) as u8;
 }
 
 #[cfg(test)]

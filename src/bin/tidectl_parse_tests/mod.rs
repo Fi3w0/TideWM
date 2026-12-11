@@ -16,6 +16,17 @@ fn action_of(words: &[&str]) -> String {
 }
 
 #[test]
+fn devices_accepts_a_trailing_json_flag_and_no_arguments() {
+    let mut command = args(&["devices", "--json"]);
+    assert!(take_trailing_json_flag(&mut command));
+    assert_eq!(
+        build_request(&command).unwrap(),
+        json!({"request": "devices"})
+    );
+    assert!(build_request(&args(&["devices", "pointer"])).is_err());
+}
+
+#[test]
 fn workspace_shorthands_build_action_strings() {
     for (words, expected) in [
         (&["workspace", "3"][..], "workspace:3"),
@@ -25,6 +36,25 @@ fn workspace_shorthands_build_action_strings() {
         (&["swap-workspaces", "DP-2"][..], "swap-workspaces:DP-2"),
         (&["mode", "nav"][..], "mode:nav"),
         (&["engine", "ocean"][..], "engine:ocean"),
+        (
+            &["set-workspace-name", "--workspace", "2", "web"][..],
+            "set-workspace-name --workspace 2 web",
+        ),
+        (
+            &["set-workspace-name", "my", "name"][..],
+            "set-workspace-name my name",
+        ),
+        (&["unset-workspace-name"][..], "unset-workspace-name"),
+        (&["move-workspace-up"][..], "move-workspace-up"),
+        (
+            &["move-workspace-to-index", "3"][..],
+            "move-workspace-to-index 3",
+        ),
+        (
+            &["hide-layer", "panel", "DP-1"][..],
+            "hide-layer panel DP-1",
+        ),
+        (&["toggle-layer", "panel"][..], "toggle-layer panel"),
     ] {
         assert_eq!(action_of(words), expected, "{words:?}");
     }
@@ -48,6 +78,82 @@ fn incomplete_shorthands_fall_through_to_a_passthrough_action() {
 #[test]
 fn reload_maps_to_the_reload_config_action() {
     assert_eq!(action_of(&["reload"]), "reload-config");
+}
+
+#[test]
+fn screencasts_query_and_stop_shorthand_build_expected_requests() {
+    assert_eq!(
+        build_request(&args(&["screencasts"])).unwrap(),
+        json!({ "request": "screencasts" })
+    );
+    assert!(build_request(&args(&["screencasts", "extra"])).is_err());
+    let mut query = args(&["screencasts", "--json"]);
+    assert!(take_trailing_json_flag(&mut query));
+    assert_eq!(query, args(&["screencasts"]));
+    assert_eq!(action_of(&["screencast", "stop", "5"]), "screencast-stop:5");
+    assert_eq!(action_of(&["screencast-stop", "5"]), "screencast-stop 5");
+    assert!(build_request(&args(&["screencast", "stop", "0"])).is_err());
+    assert!(build_request(&args(&["screencast"])).is_err());
+}
+
+#[test]
+fn screencast_answer_builds_the_action_with_the_json_intact() {
+    let json = r#"{"version":1,"selections":[{"kind":"monitor","output":"DP-1"}]}"#;
+    let expected = format!("screencast-answer 4 {json}");
+    assert_eq!(action_of(&["screencast", "answer", "4", json]), expected);
+    assert_eq!(action_of(&["screencast-answer", "4", json]), expected);
+    // A shell that split the object into words still sends it whole.
+    assert_eq!(
+        action_of(&[
+            "screencast",
+            "answer",
+            "4",
+            r#"{"version":1,"#,
+            r#""cancelled":true}"#
+        ]),
+        r#"screencast-answer 4 {"version":1, "cancelled":true}"#
+    );
+    for bad in [
+        &["screencast", "answer"][..],
+        &["screencast", "answer", "4"],
+        &["screencast", "answer", "0", json],
+        &["screencast", "answer", "x", json],
+        &["screencast", "answer", "4", "not json"],
+        &["screencast", "answer", "4", "[1]"],
+        &["screencast-answer", "4"],
+    ] {
+        assert!(build_request(&args(bad)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn overview_queries_and_runs_the_overview_actions() {
+    assert_eq!(
+        build_request(&args(&["overview"])).unwrap(),
+        json!({ "request": "overview" })
+    );
+    assert_eq!(action_of(&["overview", "open"]), "overview-open");
+    assert_eq!(action_of(&["overview", "close"]), "overview-close");
+    assert_eq!(action_of(&["overview", "toggle"]), "toggle-overview");
+    assert_eq!(
+        action_of(&["overview", "open", "spread"]),
+        "overview-open:spread"
+    );
+    assert_eq!(
+        action_of(&["overview", "open", "rows"]),
+        "overview-open:rows"
+    );
+    assert_eq!(
+        action_of(&["overview", "toggle", "spread"]),
+        "toggle-overview:spread"
+    );
+    assert!(build_request(&args(&["overview", "close", "spread"])).is_err());
+    assert!(build_request(&args(&["overview", "open", "grid"])).is_err());
+    assert!(build_request(&args(&["overview", "sideways"])).is_err());
+    assert!(build_request(&args(&["overview", "open", "now"])).is_err());
+    let mut query = args(&["overview", "--json"]);
+    assert!(take_trailing_json_flag(&mut query));
+    assert_eq!(query, args(&["overview"]));
 }
 
 #[test]
@@ -93,6 +199,22 @@ fn batch_eval_and_action_keep_their_arguments() {
 #[test]
 fn unknown_first_word_is_forwarded_as_an_action() {
     assert_eq!(action_of(&["frobnicate", "x"]), "frobnicate x");
+}
+
+#[test]
+fn a_scope_reaches_the_compositor_as_one_action_string() {
+    assert_eq!(
+        action_of(&["on", "app=firefox:", "close-window"]),
+        "on app=firefox: close-window"
+    );
+    assert_eq!(
+        action_of(&["on title=\"Inbox: Mail\": focus-window"]),
+        "on title=\"Inbox: Mail\": focus-window"
+    );
+    assert_eq!(
+        action_of(&["action", "on id=4: toggle-floating"]),
+        "on id=4: toggle-floating"
+    );
 }
 
 #[test]
@@ -158,45 +280,6 @@ fn resolve_window_accepts_all_three_selectors_together() {
         .unwrap_or_else(|error| panic!("resolve-window with all selectors: {error}")),
         json!({"request":"resolve-window","pid":5,"app_id":"firefox","window_id":7})
     );
-}
-
-#[test]
-fn pick_window_timeout_must_be_within_one_to_120_seconds() {
-    assert_eq!(
-        build_request(&args(&["pick-window", "--timeout", "1"]))
-            .unwrap_or_else(|error| panic!("pick-window 1: {error}")),
-        json!({"request":"pick-window","timeout_ms":1000})
-    );
-    assert_eq!(
-        build_request(&args(&["pick-window", "--timeout", "120"]))
-            .unwrap_or_else(|error| panic!("pick-window 120: {error}")),
-        json!({"request":"pick-window","timeout_ms":120000})
-    );
-    for words in [
-        &["pick-window", "--timeout", "121"][..],
-        &["pick-window", "--timeout", "abc"][..],
-    ] {
-        let error = build_request(&args(words)).expect_err("out-of-range timeout");
-        assert!(error.contains("1 to 120 seconds"), "{words:?}: {error}");
-    }
-}
-
-#[test]
-fn pick_window_rejects_a_missing_value_or_extra_words() {
-    for words in [
-        &["pick-window", "--timeout"][..],
-        &["pick-window", "--timeout", "5", "x"][..],
-    ] {
-        let error = build_request(&args(words)).expect_err("bad pick-window invocation");
-        assert!(error.contains("usage"), "{words:?}: {error}");
-    }
-}
-
-#[test]
-fn pick_color_rejects_a_non_numeric_timeout() {
-    let error = build_request(&args(&["pick-color", "--timeout", "abc"]))
-        .expect_err("a non-numeric timeout must be rejected");
-    assert!(error.contains("1 to 120 seconds"), "{error}");
 }
 
 #[test]
@@ -269,3 +352,6 @@ fn cpu_percent_saturates_when_counters_go_backwards() {
         Some(0.0)
     );
 }
+
+mod binds_tests;
+mod picks_tests;

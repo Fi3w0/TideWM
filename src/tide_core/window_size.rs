@@ -63,7 +63,7 @@ impl FloatingSizeConstraints {
         rule: &WindowRule,
     ) -> Self {
         let axis = |min: i32, max: i32, rule_min: Option<i32>, rule_max: Option<i32>| {
-            let min = min.max(rule_min.unwrap_or(0)).max(1);
+            let min = min.max(rule_min.unwrap_or(0)).clamp(1, 16_384); // `window_limits::MAX_MIN_SIDE`
             let max = if max > 0 { max } else { i32::MAX };
             let max = max.min(rule_max.filter(|max| *max > 0).unwrap_or(i32::MAX));
             (min, max.max(min))

@@ -4,19 +4,23 @@
 
 ### A modular Wayland window manager that stays out of your way.
 
+**Documentation, guides and a live config sandbox: [tidewm.fiwlabs.dev](https://tidewm.fiwlabs.dev)**
+
 [![License](https://img.shields.io/badge/license-GPL--3.0-5685bd?style=flat-square)](LICENSE)
 ![Status](https://img.shields.io/badge/status-beta-607cbb?style=flat-square)
 ![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20Smithay-3a5ca9?style=flat-square)
+[![Wiki](https://img.shields.io/badge/wiki-tidewm.fiwlabs.dev-2ea3c8?style=flat-square)](https://tidewm.fiwlabs.dev)
 [![Stars](https://img.shields.io/github/stars/Fi3w0/TideWM?style=flat-square&logo=github&label=stars&color=8EDDFF)](https://github.com/Fi3w0/TideWM/stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/ZhkxA83cKk)
+[![Discussions](https://img.shields.io/github/discussions/Fi3w0/TideWM?style=flat-square&logo=github&label=discussions&color=5685bd)](https://github.com/Fi3w0/TideWM/discussions)
 
-[**Install**](#install) · [**Three ways to work**](#three-ways-to-work) · [**Wave config**](#wave-your-best-config) · [**Docs**](DOCUMENTATION.md) · [**Changelog**](CHANGELOG.md)
+[**Docs & Wiki**](https://tidewm.fiwlabs.dev) · [**Install**](#install) · [**Three ways to work**](#three-ways-to-work) · [**Wave config**](#wave-your-best-config) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Changelog**](CHANGELOG.md)
 
 </div>
 
 Pick how your windows behave: tiled workspaces, scrolling columns or an endless canvas. Switch between them live without closing a single app. Everything else is yours too: your bar, your launcher, your look, one readable config file that reloads on save.
 
-<img src="share/media/demo-clasic.gif" width="100%" alt="TideWM demo: tiling, floating glass windows and a wave workspace transition">
+<img src="share/media/demo-clasic.gif" width="100%" alt="TideWM showcase: Classic tabs and frosted glass, Depth Deck, water workspace transition, Spread, live switch to Scroll columns and Ocean canvas, and Wave hot reload">
 
 <p align="center"><sub><a href="share/media/demo-clasic.mp4">Watch in full quality (mp4)</a></sub></p>
 
@@ -141,7 +145,7 @@ Save, and it's live. A typo shows you the file and line on screen while your las
 
 ```text
 for i = 1, 9 do                         # nine workspace binds, one loop
-    bind $mod+Num$i { workspace:$i }
+    bind $mod+$i { workspace:$i }
 end
 
 theme {
@@ -158,7 +162,7 @@ on "workspace-changed" {                # react to your session
 }
 ```
 
-Split it with `include`, format it with `wavefmt`, ask the running session anything with `tidectl eval`. → [The Wave guide](WAVE.md) · [Every key and action](DOCUMENTATION.md)
+Split it with `include`, format it with `wavefmt`, ask the running session anything with `tidectl eval`. → [Wiki and sandbox](https://tidewm.fiwlabs.dev) · [The Wave guide](WAVE.md) · [Legacy Docs (md)](DOCUMENTATION.md)
 
 ## Install
 
@@ -193,13 +197,13 @@ sudo pacman -S pkg-config wayland systemd-libs libinput libxkbcommon mesa libdrm
 sudo dnf install pkgconf-pkg-config wayland-devel systemd-devel libinput-devel libxkbcommon-devel mesa-libEGL-devel mesa-libgbm-devel libdrm-devel pixman-devel libseat-devel
 # Debian / Ubuntu
 sudo apt install pkg-config libwayland-dev libudev-dev libinput-dev libxkbcommon-dev libegl1-mesa-dev libgbm-dev libdrm-dev libpixman-1-dev libseat-dev
-# Gentoo (systemd or OpenRC)
+# Gentoo, systemd or OpenRC (skip sys-fs/eudev if systemd is installed)
 sudo emerge --ask dev-util/pkgconf dev-libs/wayland dev-libs/libinput x11-libs/libxkbcommon media-libs/mesa x11-libs/libdrm x11-libs/pixman sys-auth/seatd sys-fs/eudev
 # Void
 sudo xbps-install -S pkg-config wayland-devel eudev-libudev-devel libinput-devel libxkbcommon-devel MesaLib-devel libdrm-devel pixman-devel libseat-devel seatd
 ```
 
-Screen sharing (OBS, Discord, browsers) needs `--features screencast` and clang/libclang at build time.
+Screen sharing (OBS, Discord, browsers) needs `--features screencast`, PipeWire development headers (`pipewire` / `pipewire-devel` / `libpipewire-0.3-dev`), and clang/libclang at build time.
 
 **GL apps slow but TideWM smooth?** Your user can't reach `/dev/dri/renderD*`; add the `video` group or a `uaccess` rule.
 
@@ -234,7 +238,7 @@ Every bind lives in your `keybinds.wave`; nothing is hidden or hardcoded.
 
 Bug reports from new hardware are the most useful thing you can send right now. I build TideWM with help from AI coding agents and check every change on real hardware before trusting it.
 
-[**Discord**](https://discord.gg/ZhkxA83cKk) · [**Open an issue**](https://github.com/Fi3w0/TideWM/issues/new/choose) · [**Contribute**](CONTRIBUTING.md) · [**What's verified where**](TECHNICAL_REPORT.md)
+[**Wiki**](https://tidewm.fiwlabs.dev) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Discord**](https://discord.gg/ZhkxA83cKk) · [**Discussions**](https://github.com/Fi3w0/TideWM/discussions) · [**Open an issue**](https://github.com/Fi3w0/TideWM/issues/new/choose) · [**Contribute**](CONTRIBUTING.md) · [**What's verified where**](TECHNICAL_REPORT.md)
 
 <details>
 <summary><b>License</b></summary>
@@ -247,6 +251,14 @@ Bug reports from new hardware are the most useful thing you can send right now. 
 Copyright (C) 2026 Fi3w0 and contributors. See [LICENSING.md](LICENSING.md) for scope, attribution and packaging details.
 
 </details>
+
+<br>
+
+<div align="center">
+
+[![Read the docs and wiki](https://img.shields.io/badge/Read_the_docs_and_wiki-tidewm.fiwlabs.dev-2ea3c8?style=for-the-badge)](https://tidewm.fiwlabs.dev)
+
+</div>
 
 <br>
 

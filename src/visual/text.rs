@@ -18,7 +18,9 @@ pub(crate) struct RasterizedLine {
 }
 
 fn rasterize_glyph(font: &Font, character: char, font_size: f32) -> RasterizedGlyph {
-    let (metrics, bitmap) = font.rasterize(character, font_size);
+    // A character the font lacks is drawn from a system font when there is one.
+    let (metrics, bitmap) = super::font_fallback::glyph_if_missing(font, character, font_size)
+        .unwrap_or_else(|| font.rasterize(character, font_size));
     let advance = metrics.advance_width.round().max(1.0).min(i32::MAX as f32) as i32;
     RasterizedGlyph {
         #[cfg(test)]
@@ -67,6 +69,7 @@ pub(crate) fn rasterize_line(
         }
     }
 
+    super::font_fallback::release();
     RasterizedLine {
         glyphs,
         advance,
@@ -137,14 +140,10 @@ pub(crate) fn clear_font_cache() {
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     cache.clear();
+    super::font_fallback::clear();
 }
 
-/// The bundled font, shared.
-pub(crate) fn bundled_font() -> std::sync::Arc<Font> {
-    static FONT: std::sync::OnceLock<std::sync::Arc<Font>> = std::sync::OnceLock::new();
-    FONT.get_or_init(|| std::sync::Arc::new(crate::toast::font().clone()))
-        .clone()
-}
+pub(crate) use super::bundled_font::{bundled_font, bundled_font_ref};
 
 /// A configured TTF/OTF file (`~/` allowed), parsed once per path; the
 /// bundled font when unset or unreadable, with a warning per failed load.
@@ -181,7 +180,7 @@ pub(crate) fn font_from_path(path: Option<&str>) -> std::sync::Arc<Font> {
 /// Reads a font without following the path into a FIFO or device (which
 /// report length 0 and would block or never end) and without trusting the
 /// metadata length: at most `MAX_FONT_BYTES` are accepted.
-fn read_font_file(path: &std::path::Path) -> Option<Vec<u8>> {
+pub(super) fn read_font_file(path: &std::path::Path) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
