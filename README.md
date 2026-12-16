@@ -4,25 +4,26 @@
 
 ### A modular Wayland window manager that stays out of your way.
 
-**Documentation, guides and a live config sandbox: [tidewm.fiwlabs.dev](https://tidewm.fiwlabs.dev)**
+[![Docs & Sandbox](https://img.shields.io/badge/Docs_%26_Sandbox-tidewm.fiwlabs.dev-2ea3c8?style=for-the-badge)](https://tidewm.fiwlabs.dev)
 
 [![License](https://img.shields.io/badge/license-GPL--3.0-5685bd?style=flat-square)](LICENSE)
-![Status](https://img.shields.io/badge/status-beta-607cbb?style=flat-square)
+[![Release](https://img.shields.io/github/v/release/Fi3w0/TideWM?include_prereleases&style=flat-square&label=release&color=607cbb)](https://github.com/Fi3w0/TideWM/releases)
 ![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20Smithay-3a5ca9?style=flat-square)
-[![Wiki](https://img.shields.io/badge/wiki-tidewm.fiwlabs.dev-2ea3c8?style=flat-square)](https://tidewm.fiwlabs.dev)
 [![Stars](https://img.shields.io/github/stars/Fi3w0/TideWM?style=flat-square&logo=github&label=stars&color=8EDDFF)](https://github.com/Fi3w0/TideWM/stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/ZhkxA83cKk)
 [![Discussions](https://img.shields.io/github/discussions/Fi3w0/TideWM?style=flat-square&logo=github&label=discussions&color=5685bd)](https://github.com/Fi3w0/TideWM/discussions)
 
-[**Docs & Wiki**](https://tidewm.fiwlabs.dev) · [**Install**](#install) · [**Three ways to work**](#three-ways-to-work) · [**Wave config**](#wave-your-best-config) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Changelog**](CHANGELOG.md)
+[**Install**](#install) · [**Three ways to work**](#three-ways-to-work) · [**Wave config**](#wave-your-best-config) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Changelog**](CHANGELOG.md)
 
 </div>
 
-Pick how your windows behave: tiled workspaces, scrolling columns or an endless canvas. Switch between them live without closing a single app. Everything else is yours too: your bar, your launcher, your look, one readable config file that reloads on save.
+> **Pick how your windows behave:** tiled workspaces, scrolling columns, or an endless canvas. Switch between them live without closing a single app.
 
 <img src="share/media/demo-clasic.gif" width="100%" alt="TideWM showcase: Classic tabs and frosted glass, Depth Deck, water workspace transition, Spread, live switch to Scroll columns and Ocean canvas, and Wave hot reload">
 
 <p align="center"><sub><a href="share/media/demo-clasic.mp4">Watch in full quality (mp4)</a></sub></p>
+
+TideWM is built around **modular choice with guardrails**, combining proven workflows with original ideas like **Depth Deck**, **Ocean** reefs, **Wave**, and **Ebb**. Instead of locking you into one style or making you assemble a window manager from scratch, it ships polished, prebuilt options you can turn on or off without unnecessary runtime overhead. Start simple with a readable config and safe hot reload that keeps your session running if something goes wrong, then go deeper when you want to with Lua scripting, custom shaders, and an IPC layer that drives almost everything.
 
 ## Three ways to work
 
@@ -90,7 +91,7 @@ Rounding, gradient borders, shadows, frost and water glass, open/close/move anim
 <td valign="top">
 
 **🖥️ Real-desktop ready**<br>
-Mixed-scale monitors, hotplug, X11 apps via xwayland-satellite, screenshots, OBS and Discord screen sharing, session lock, tablets and touch.
+Mixed-scale monitors, VRR and direct scanout, hotplug, X11 apps via xwayland-satellite, screenshots, OBS and Discord screen sharing, session lock, tablets and touch.
 
 </td>
 </tr>
@@ -162,12 +163,12 @@ on "workspace-changed" {                # react to your session
 }
 ```
 
-Split it with `include`, format it with `wavefmt`, ask the running session anything with `tidectl eval`. → [Wiki and sandbox](https://tidewm.fiwlabs.dev) · [The Wave guide](WAVE.md) · [Legacy Docs (md)](DOCUMENTATION.md)
+Split it with `include`, format it with `wavefmt`, ask the running session anything with `tidectl eval`. → [Live sandbox](https://tidewm.fiwlabs.dev) · [The Wave guide](WAVE.md) · [Legacy Docs (md)](DOCUMENTATION.md)
 
 ## Install
 
 > [!NOTE]
-> TideWM is in **beta** and built by one person. It is a daily driver on Arch and Gentoo (AMD and NVIDIA); other distros should work, and reports are very welcome.
+> Daily-driven on Arch and Gentoo (AMD and NVIDIA). Other distros should work, and hardware reports are welcome ([what's verified where](TECHNICAL_REPORT.md)).
 >
 > **No systemd required.** TideWM gets its seat through libseat, so it runs on OpenRC, runit (Void), s6 and friends with seatd or elogind.
 
@@ -232,13 +233,32 @@ Every bind lives in your `keybinds.wave`; nothing is hidden or hardcoded.
 <div align="center">
 
 **Like where TideWM is heading? [⭐ Give it a star](https://github.com/Fi3w0/TideWM)**<br>
-<sub>It takes one click and helps a one-person project reach people who would enjoy it.</sub>
+<sub>It takes one click and helps more people discover TideWM.</sub>
 
 </div>
 
-Bug reports from new hardware are the most useful thing you can send right now. I build TideWM with help from AI coding agents and check every change on real hardware before trusting it.
+<table>
+<tr>
+<td width="50%" valign="top">
 
-[**Wiki**](https://tidewm.fiwlabs.dev) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Discord**](https://discord.gg/ZhkxA83cKk) · [**Discussions**](https://github.com/Fi3w0/TideWM/discussions) · [**Open an issue**](https://github.com/Fi3w0/TideWM/issues/new/choose) · [**Contribute**](CONTRIBUTING.md) · [**What's verified where**](TECHNICAL_REPORT.md)
+**🤝 Contribute**<br>
+Pull requests, ideas, and bug reports from new hardware are always welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [what's verified where](TECHNICAL_REPORT.md).
+
+</td>
+<td width="50%" valign="top">
+
+**🛠️ How it's built**<br>
+TideWM is developed with [AI coding agents](AI.md) and verified on real hardware, backed by `archcheck`, clippy, and strict PSS budgets.
+
+</td>
+</tr>
+</table>
+
+<div align="center">
+
+[**Docs**](https://tidewm.fiwlabs.dev) · [**Legacy Docs (md)**](DOCUMENTATION.md) · [**Discord**](https://discord.gg/ZhkxA83cKk) · [**Discussions**](https://github.com/Fi3w0/TideWM/discussions) · [**Open an issue**](https://github.com/Fi3w0/TideWM/issues/new/choose)
+
+</div>
 
 <details>
 <summary><b>License</b></summary>
@@ -251,14 +271,6 @@ Bug reports from new hardware are the most useful thing you can send right now. 
 Copyright (C) 2026 Fi3w0 and contributors. See [LICENSING.md](LICENSING.md) for scope, attribution and packaging details.
 
 </details>
-
-<br>
-
-<div align="center">
-
-[![Read the docs and wiki](https://img.shields.io/badge/Read_the_docs_and_wiki-tidewm.fiwlabs.dev-2ea3c8?style=for-the-badge)](https://tidewm.fiwlabs.dev)
-
-</div>
 
 <br>
 

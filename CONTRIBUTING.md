@@ -1,6 +1,6 @@
 # Contributing to TideWM
 
-TideWM is a solo/free-time project, and the gates are open. Issues, forks, and pull requests are all genuinely welcome, not just tolerated — bug reports and hardware/driver testing especially, since real-hardware coverage is the thing a solo maintainer can least scale alone. These are the ground rules.
+Issues, forks, and pull requests are all welcome. Bug reports and hardware/driver testing help especially, since real-hardware coverage is the hardest thing to scale. These are the ground rules.
 
 Contributions follow the license of the component being changed: GPL-3.0-or-later
 for TideWM software and its bundled Wave engine, CC BY-SA 4.0 for the icon
@@ -25,16 +25,17 @@ cargo run --locked                # runs nested inside your current session
 
 ## Development Workflow
 
-- Open an issue or start a [Discussion](https://github.com/Fi3w0/TideWM/discussions) before starting anything non-trivial. Saves everyone a rewrite. For quick back-and-forth, [Discord](https://discord.gg/ZhkxA83cKk) is the main place to reach me.
+- Open an issue or start a [Discussion](https://github.com/Fi3w0/TideWM/discussions) before starting anything non-trivial. Saves everyone a rewrite. For quick back-and-forth, jump into [Discord](https://discord.gg/ZhkxA83cKk).
+- **Avoid feature bloat.** Features should justify their resource consumption and maintenance cost. Efficiency should come from optimization rather than sacrificing useful functionality, so prefer extending existing features over introducing another system that solves the same problem.
 - Keep PRs focused. One feature or fix per PR, not a grab-bag.
 - Run `cargo fmt` and `cargo clippy` before pushing; CI will reject anything that fails either.
 
 ## Code Conventions
 
 - **Match the surrounding module's style** rather than introducing a new pattern for the same problem.
-- **No AI co-author trailers on commits. Author must be a human.** Use AI tools if you want, but you own and understand every line you submit.
+- **No AI co-author trailers on commits. Author must be a human.** Using AI tools is fine. Just test your changes and describe how you verified them.
 - **Small, focused commits.** One logical change per commit, with a conventional prefix and an imperative subject: `feat: add …`, `fix: keep …`, `docs: …`. Add a short body explaining *why* when the diff doesn't make it obvious.
-- **Mind the RAM budget.** 2GB is the absolute ceiling -- a tripwire for runaway feature growth, not a resting point; real usage is far below it (~50MB PSS plain tiling and ~60-70MB with the full water stack on AMD, ~100MB on NVIDIA where a third is the driver's own mappings). Avoid per-frame allocations, unbounded caches, or dependencies that drag in a large runtime for a small feature. When actually measuring, use a `--release` build and PSS (`grep Pss /proc/<pid>/smaps_rollup`), not a debug build's raw RSS -- a debug binary and its shared driver stack can dwarf the real marginal cost of a change.
+- **Mind the RAM budget.** 200MB is the absolute ceiling -- a tripwire for runaway feature growth, not a resting point; real usage is far below it (~50MB PSS plain tiling and ~60-70MB with the full water stack on AMD, ~100MB on NVIDIA where a third is the driver's own mappings). Avoid per-frame allocations, unbounded caches, or dependencies that drag in a large runtime for a small feature. When actually measuring, use a `--release` build and PSS (`grep Pss /proc/<pid>/smaps_rollup`), not a debug build's raw RSS -- a debug binary and its shared driver stack can dwarf the real marginal cost of a change.
 - **No `unsafe` without a comment justifying it** and, ideally, a narrower safe wrapper around it.
 
 ## Testing
