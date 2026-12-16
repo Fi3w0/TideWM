@@ -31,6 +31,8 @@ Current version: **0.93.0**.
 
 ## Feature status
 
+*Note: "pending" in the **Verified on** column does not mean a feature is broken. It means the feature is implemented and passes automated or nested checks, and is just waiting on a manual pass on that specific hardware or system setup. Reports from anyone testing those paths are welcome.*
+
 | Area | Status | Verified on |
 | --- | --- | --- |
 | Tiling (BSP, master/stack, cascade, floating, snapping, dialogs, PiP) | Done | Daily on AMD & NVIDIA |

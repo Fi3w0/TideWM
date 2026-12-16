@@ -174,8 +174,8 @@ Split it with `include`, format it with `wavefmt`, ask the running session anyth
 
 | Distro | Command |
 | --- | --- |
-| Arch and derivatives | `packaging/arch/install.sh` |
-| Gentoo | `packaging/gentoo/install.sh` |
+| Arch and derivatives | `packaging/arch/install.sh` *(builds a tracked `pacman` package via `PKGBUILD` / `makepkg`)* |
+| Gentoo | `packaging/gentoo/install.sh` *(installs via local Portage overlay)* |
 | NixOS / Nix | `nix run github:Fi3w0/TideWM` |
 | Anything else | `./install.sh` after the [build dependencies](TECHNICAL_REPORT.md#building) |
 
